@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { HostToUiMessage, RerankerSettings, RerankerTestResult, Transport, UiToHostMessage } from '@light-code/core/browser'
 
 import { Select } from '../Select.js'
-import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { Panel } from './Panel.js'
 import { SeatModelPicker } from './SeatModelPicker.js'
@@ -66,7 +66,7 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
   return (
     <div style={{ padding: '0 12px 12px' }}>
       <Panel id="search.reranker" title="Reranker" summary={chosen ? (profiles.find((p) => p.id === current.profileId)?.label ?? '') : 'Not set up'}>
-        <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 8px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>
           A reranking model - such as BAAI&rsquo;s bge-reranker - set up under Providers as an OpenAI-compatible profile. It reads each thing a search
           found together with the question and puts the most relevant first, setting aside what does not fit. Without one, searches work as before.
         </p>
@@ -79,23 +79,51 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
         />
         {chosen && <SeatModelPicker transport={transport} profileId={current.profileId} value={current.model} onChange={(model) => save({ ...current, model })} />}
         {profiles.length === 0 && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
             Add the reranker under Providers first: OpenAI-compatible, its server&rsquo;s address as the base URL (e.g. ending in /v1 or not - both work), and its
             model name (e.g. bge-reranker-v2-m3).
           </p>
         )}
-        {error !== undefined && <p style={{ color: colors.error, fontSize: 11, margin: '6px 0 0' }}>{error}</p>}
+        {error !== undefined && <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>{error}</p>}
 
         {chosen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
             <div>
+              <label style={labelStyle()}>Address</label>
+              <Select
+                value={current.exactUrl === true ? 'exact' : endpoint.trim() !== '' || current.endpoint !== undefined ? 'path' : 'auto'}
+                options={[
+                  { value: 'auto', label: 'Find it - try the usual paths, then the base URL itself' },
+                  { value: 'exact', label: 'The base URL itself - add nothing to it' },
+                  { value: 'path', label: 'A path added to the base URL' },
+                ]}
+                onChange={(value) => {
+                  if (value === 'exact') save({ ...current, exactUrl: true })
+                  else if (value === 'auto') {
+                    setEndpoint('')
+                    save({ ...current, exactUrl: undefined, endpoint: undefined })
+                  } else {
+                    if (endpoint.trim() === '') setEndpoint('/rerank')
+                    save({ ...current, exactUrl: undefined, endpoint: endpoint.trim() === '' ? '/rerank' : endpoint.trim() })
+                  }
+                }}
+                ariaLabel="Reranker address"
+              />
+              {current.exactUrl === true && (
+                <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
+                  Requests go to the profile&rsquo;s base URL exactly as typed under Providers - for a gateway that gives the reranker its own full
+                  address (for example one ending in <code style={{ fontFamily: monospaceFamily }}>/rerank</code>).
+                </span>
+              )}
+            </div>
+            <div style={{ display: current.exactUrl === true ? 'none' : 'block' }}>
               <label style={labelStyle()} htmlFor="reranker-endpoint">
                 Endpoint
               </label>
               <input
                 id="reranker-endpoint"
                 value={endpoint}
-                placeholder="Automatic: /v1/rerank, /rerank, then /v1/score"
+                placeholder="Automatic: /v1/rerank, /rerank, /v1/score, /score, then the base URL itself"
                 onChange={(event) => setEndpoint(event.target.value)}
                 onBlur={() => {
                   const next = endpoint.trim()
@@ -103,13 +131,13 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
                 }}
                 style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
               />
-              <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+              <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
                 Added to the provider&rsquo;s base URL. vLLM, Infinity and TEI answer on <code style={{ fontFamily: monospaceFamily }}>/rerank</code> or{' '}
-                <code style={{ fontFamily: monospaceFamily }}>/v1/rerank</code>; blank tries those and vLLM&rsquo;s <code style={{ fontFamily: monospaceFamily }}>/v1/score</code>,
-                and remembers the one that answered.
+                <code style={{ fontFamily: monospaceFamily }}>/v1/rerank</code>; blank tries those, vLLM&rsquo;s <code style={{ fontFamily: monospaceFamily }}>/v1/score</code>{' '}
+                and the base URL itself, and remembers the one that answered. A failed test lists every address it tried.
               </span>
             </div>
-            <span style={{ fontWeight: 600, fontSize: 12 }}>Use it for</span>
+            <span style={{ fontWeight: 600, fontSize: fs(12) }}>Use it for</span>
             {(
               [
                 ['docs', 'Finding tools and skills (search_docs) - with no vector index, it ranks every tool and skill itself'],
@@ -132,7 +160,7 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
               {number('reranker-candidates', current.candidates ?? 30, 5, 200, 5, (v) => save({ ...current, candidates: Math.round(v) }))}
               nearest results to reorder
             </label>
-            <span style={{ color: colors.muted, fontSize: 11, marginTop: -6 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -6 }}>
               If it is slow or does not answer (5 seconds), a search keeps its own order and says so - nothing stops working.
             </span>
             <div>
@@ -150,7 +178,7 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
               </button>
             </div>
             {result !== undefined && (
-              <div data-testid="reranker-test" style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div data-testid="reranker-test" style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, fontSize: fs(12), display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <div style={{ fontWeight: 600 }}>{result.query}</div>
                 {result.ok ? (
                   <>

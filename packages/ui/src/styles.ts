@@ -180,6 +180,41 @@ function writeTokens(prefix: string, hex: string, fallback: string): void {
   root.setProperty(`--lc-${prefix}-a35`, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.35)`)
 }
 
+/** The size every font size in the panel is written for; a chosen size is applied as a scale of it (`fs` in theme.ts). */
+export const BASE_FONT_SIZE = 13
+export const MIN_FONT_SIZE = 9
+export const MAX_FONT_SIZE = 24
+
+/**
+ * A family name as a CSS value: quoted, with nothing that could end the declaration. Names come from the system's own
+ * font list or are typed, and are written into a custom property, so they are made inert rather than trusted.
+ */
+export function cssFontFamily(name: string): string | undefined {
+  const clean = name.replace(/["\\;{}<>\n\r]/g, '').trim()
+  if (clean === '' || clean.length > 100) return undefined
+  return `"${clean}"`
+}
+
+/**
+ * The chosen fonts and size, on the document root - read by `fontFamily`, `monospaceFamily` and `fs` in theme.ts and
+ * by the stylesheet. Undefined puts each back to the editor's (or the browser host's) own. Asked for: "provide a way to
+ * increase or set font size, along to choose custom font based on available fonts in the system".
+ */
+export function applyFont(font: { family?: string | undefined; codeFamily?: string | undefined; size?: number | undefined }): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement.style
+  const family = font.family !== undefined ? cssFontFamily(font.family) : undefined
+  const code = font.codeFamily !== undefined ? cssFontFamily(font.codeFamily) : undefined
+  if (family !== undefined) root.setProperty('--lc-font-family', `${family}, var(--vscode-font-family, sans-serif)`)
+  else root.removeProperty('--lc-font-family')
+  if (code !== undefined) root.setProperty('--lc-code-font-family', `${code}, var(--vscode-editor-font-family, monospace)`)
+  else root.removeProperty('--lc-code-font-family')
+  const size = font.size
+  if (size !== undefined && Number.isFinite(size) && size >= MIN_FONT_SIZE && size <= MAX_FONT_SIZE && size !== BASE_FONT_SIZE) {
+    root.setProperty('--lc-font-scale', String(Math.round((size / BASE_FONT_SIZE) * 1000) / 1000))
+  } else root.removeProperty('--lc-font-scale')
+}
+
 /** The product's own colour: buttons, bubbles, selection, focus rings. */
 export function applyAccent(hex: string): void {
   writeTokens('accent', hex, DEFAULT_ACCENT)
@@ -348,6 +383,15 @@ const CSS = `
   --lc-ease: cubic-bezier(0.22, 0.85, 0.28, 1);
   --lc-fast: 130ms;
   --lc-med: 190ms;
+}
+body, textarea, input, button, select {
+  font-family: var(--lc-font-family, var(--vscode-font-family, sans-serif));
+}
+body {
+  font-size: calc(var(--vscode-font-size, 13px) * var(--lc-font-scale, 1));
+}
+code, pre, kbd, samp {
+  font-family: var(--lc-code-font-family, var(--vscode-editor-font-family, monospace));
 }
 
 /* ---- buttons: soft press, gentle hover, accent focus ring ----

@@ -319,6 +319,15 @@ export class ObserverHub {
     if (memory.applied.length > 0) this.deps.memoryUsed?.(memory.applied)
     const note = guardVerdict(reply)
     if (note === undefined) return
+    this.addNote(note)
+  }
+
+  /**
+   * A note from the Anti Hallucinator for the main agent at its next step - from its review, or from a check the host
+   * made for it (an image reading compared with the picture, vision/vision.ts). Only while the Anti Hallucinator is on.
+   */
+  addNote(note: GuardVerdict): void {
+    if (!this.settings.guard.enabled) return
     // The same note twice in a row is a reviewer repeating itself, not new information.
     if (this.pendingNotes.some((n) => n.note === note.note) || this.notes[0]?.note === note.note) return
     this.pendingNotes.push(note)

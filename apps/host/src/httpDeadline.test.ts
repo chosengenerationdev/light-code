@@ -27,3 +27,28 @@ describe('the headers deadline', () => {
     expect(withHeadersDeadline({ request: () => Promise.reject(new Error('unused')) }).openWebSocket).toBeUndefined()
   })
 })
+
+/**
+ * Reported from Fire Code: an HTTP MCP server failed with "Streamable HTTP failed: fetch failed, SSE also failed" while
+ * the same server worked in VS Code. The wrapper dropped `fetchFunction`, so the MCP SDK used Node's global fetch.
+ */
+describe('every optional capability of the client is kept', () => {
+  it('keeps the fetch the MCP transports use', async () => {
+    const fetchLike = (): Promise<Response> => Promise.resolve(new Response('ok'))
+    const inner: HttpClient = { request: () => Promise.reject(new Error('unused')), fetchFunction: () => fetchLike }
+    expect(withHeadersDeadline(inner).fetchFunction?.()).toBe(fetchLike)
+  })
+
+  it('forwards every optional method the HttpClient interface declares', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const { fileURLToPath } = await import('node:url')
+    const source = await readFile(fileURLToPath(new URL('../../../packages/core/src/platform/http.ts', import.meta.url)), 'utf8')
+    const block = /export interface HttpClient \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
+    const optional = [...block.matchAll(/^\s+(\w+)\?\(/gm)].map((match) => match[1] ?? '')
+    expect(optional.length).toBeGreaterThan(1)
+    const inner = { request: () => Promise.reject(new Error('unused')) } as unknown as Record<string, unknown>
+    for (const name of optional) inner[name] = () => name
+    const wrapped = withHeadersDeadline(inner as unknown as HttpClient) as unknown as Record<string, (() => string) | undefined>
+    for (const name of optional) expect(wrapped[name]?.(), `${name} is dropped by withHeadersDeadline`).toBe(name)
+  })
+})

@@ -1,4 +1,5 @@
 import { StartupProgress } from './StartupProgress.js'
+import { IndexHealthNotice } from './IndexHealthNotice.js'
 import {
   PendingToolApprovals,
   type PendingToolApprovalsProps,
@@ -9,6 +10,7 @@ import type {
   ContextUsage,
   ImageAttachmentInput,
   ProfileSummary,
+  DocsIndexHealthInfo,
 } from '@light-code/core/browser'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { ApprovalPrompt, type PendingApproval } from './approval/ApprovalPrompt.js'
@@ -25,7 +27,7 @@ import { ExpertSpend } from './ExpertSpend.js'
 import { TokenBar } from './TokenBar.js'
 import { WorkingIndicator } from './WorkingIndicator.js'
 import { UndoIcon } from './icons.js'
-import { cls, colors, iconButtonStyle } from './theme.js'
+import { cls, colors, iconButtonStyle, fs } from './theme.js'
 
 /**
  * How close to the bottom still counts as "at the bottom", in pixels.
@@ -84,6 +86,10 @@ export interface ChatProps {
   onSetAutoHandoff?: ((value: boolean) => void) | undefined
   /** What the chat is still getting ready, for the bar over the message box. */
   startupWaiting?: readonly { label: string; since: number; full?: string | undefined }[] | undefined
+  /** The tool and skill search index's last update, shown when it failed (`IndexHealthNotice`). */
+  docsHealth?: DocsIndexHealthInfo | undefined
+  onRetryDocsIndex?: () => void
+  onOpenSearchSettings?: () => void
   /** Agent team with a decision model: where it sent the message (`DecisionRouteNote`). */
   decisionRoute?: DecisionRoute | undefined
   onAnswerYourself?: ((role: string) => void) | undefined
@@ -112,6 +118,14 @@ export interface ChatProps {
   profiles: ProfileSummary[]
   activeProfileId: string | undefined
   onSelectProfile: (id: string) => void
+  activeProfileModels?: readonly string[] | undefined
+  onSelectModel?: (profileId: string, model: string) => void
+  modelSeesImages?: boolean | undefined
+  imagesSetHere?: boolean | undefined
+  onSetModelImages?: (value: boolean) => void
+  thinkingControl?: 'levels' | 'onoff' | 'none' | undefined
+  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | undefined
+  onSetThinking?: (level: 'off' | 'low' | 'medium' | 'high' | null) => void
   expertEnabled: boolean
   /** Waiting to be folded into the turn, passed straight to the composer. */
   queued: { text: string; images?: number }[]
@@ -340,7 +354,7 @@ export function Chat(props: ChatProps): ReactElement {
             padding: '6px 10px',
             borderTop: `1px solid ${colors.border}`,
             color: colors.muted,
-            fontSize: 11,
+            fontSize: fs(11),
             flexShrink: 0,
           }}
         >
@@ -371,6 +385,7 @@ export function Chat(props: ChatProps): ReactElement {
         onSetAutoHandoff={props.onSetAutoHandoff}
       />
       <StartupProgress waiting={props.startupWaiting ?? []} />
+      <IndexHealthNotice health={props.docsHealth} onRetry={() => props.onRetryDocsIndex?.()} {...(props.onOpenSearchSettings !== undefined ? { onOpenSettings: props.onOpenSearchSettings } : {})} />
       <DecisionRouteNote route={props.decisionRoute} busy={props.isStreaming} onAnswerYourself={(role) => props.onAnswerYourself?.(role)} onDismiss={() => props.onDismissRoute?.()} />
       <FeedbackBanner
         replyTo={props.replyTo}
@@ -393,6 +408,14 @@ export function Chat(props: ChatProps): ReactElement {
         profiles={props.profiles}
         activeProfileId={props.activeProfileId}
         onSelectProfile={props.onSelectProfile}
+        activeProfileModels={props.activeProfileModels}
+        {...(props.onSelectModel !== undefined ? { onSelectModel: props.onSelectModel } : {})}
+        modelSeesImages={props.modelSeesImages}
+        imagesSetHere={props.imagesSetHere}
+        {...(props.onSetModelImages !== undefined ? { onSetModelImages: props.onSetModelImages } : {})}
+        thinkingControl={props.thinkingControl}
+        thinkingLevel={props.thinkingLevel}
+        {...(props.onSetThinking !== undefined ? { onSetThinking: props.onSetThinking } : {})}
         expertEnabled={props.expertEnabled}
         queued={props.queued}
         onUnqueue={props.onUnqueue}

@@ -1,6 +1,6 @@
 import type { ContextUsage } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 export interface TokenBarProps {
   usage: ContextUsage | undefined
@@ -46,7 +46,7 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
   const nearLimit = fractionUsed !== undefined && fractionUsed > 0.75
 
   return (
-    <div style={{ padding: '4px 12px 6px', borderTop: `1px solid ${colors.border}`, fontFamily, fontSize: 11 }}>
+    <div style={{ padding: '4px 12px 6px', borderTop: `1px solid ${colors.border}`, fontFamily, fontSize: fs(11) }}>
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
@@ -61,7 +61,7 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
           cursor: 'pointer',
           padding: 0,
           fontFamily,
-          fontSize: 11,
+          fontSize: fs(11),
           textAlign: 'left',
         }}
       >
@@ -124,7 +124,7 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
               borderRadius: 4,
               padding: '1px 8px',
               fontFamily,
-              fontSize: 11,
+              fontSize: fs(11),
               cursor: props.busy === true ? 'default' : 'pointer',
               opacity: props.busy === true ? 0.6 : 1,
             }}

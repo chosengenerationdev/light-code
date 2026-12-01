@@ -1,9 +1,9 @@
 import { useState, type ReactElement } from 'react'
 import type { JuniorAssessment } from '@light-code/core/browser'
 import { Select } from '../Select.js'
-import { badgeStyle, colors, secondaryButtonStyle } from '../theme.js'
+import { badgeStyle, colors, secondaryButtonStyle, fs } from '../theme.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /** One seat and the probes that speak to it, as the host computed it. */
 export interface SeatFitView {
@@ -66,10 +66,10 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <strong style={{ fontSize: 12, color: colors.foreground }}>Which model suits which seat</strong>
+        <strong style={{ fontSize: fs(12), color: colors.foreground }}>Which model suits which seat</strong>
       </div>
 
-      <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 8px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 8px', lineHeight: 1.5 }}>
         A model answers five short probes and whoever is in the expert seat grades the actual
         answers — not the model&rsquo;s name, which would be a recollection rather than a
         measurement, and which says nothing about the gateway in front of it. Assess several and
@@ -91,7 +91,7 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
         </div>
         <button
           type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '2px 8px' }}
+          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '2px 8px' }}
           disabled={!canAssess}
           title={
             props.assessing === true
@@ -107,14 +107,14 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
       </div>
 
       {props.assessor !== undefined && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
           Graded by <strong>{props.assessor.label}</strong>
           {props.assessor.available ? '' : ' — which is not available'}.
         </p>
       )}
 
       {props.assessing && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
           {props.step ?? 'Working…'}
         </p>
       )}
@@ -129,7 +129,7 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
 
       <button
         type="button"
-        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px', marginTop: 10 }}
+        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px', marginTop: 10 }}
         onClick={() => setShowFits((value) => !value)}
       >
         {showFits ? 'Hide' : 'Show'} what each seat needs
@@ -138,7 +138,7 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
       {showFits && (
         <div style={{ marginTop: 8 }}>
           {props.seatFits.map((fit) => (
-            <div key={fit.role} style={{ marginTop: 8, fontSize: 11 }}>
+            <div key={fit.role} style={{ marginTop: 8, fontSize: fs(11) }}>
               <div style={{ color: colors.foreground }}>
                 <strong>{fit.name}</strong>{' '}
                 <span style={{ color: colors.muted }}>· read {fit.probes.join(', ')}</span>
@@ -146,7 +146,7 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
               <div style={{ color: colors.muted, lineHeight: 1.5 }}>{fit.lookFor}</div>
             </div>
           ))}
-          <div style={{ marginTop: 8, fontSize: 11 }}>
+          <div style={{ marginTop: 8, fontSize: fs(11) }}>
             <div style={{ color: colors.foreground }}>
               <strong>Expert</strong>{' '}
               <span style={{ color: colors.muted }}>· no probe predicts this</span>
@@ -158,7 +158,7 @@ export function ModelFitPanel(props: ModelFitPanelProps): ReactElement {
             reviewing work it wrote agrees with itself, and an approving reviewer is worse than
             none because it gets believed.
           */}
-          <div style={{ marginTop: 8, fontSize: 11, color: colors.muted, lineHeight: 1.5 }}>
+          <div style={{ marginTop: 8, fontSize: fs(11), color: colors.muted, lineHeight: 1.5 }}>
             Whatever the answers say, do not put the same model in the programmer and reviewer
             seats. A model reviewing its own work agrees with itself.
           </div>
@@ -185,7 +185,7 @@ function AssessmentView(props: {
   return (
     <div style={{ marginTop: 10, paddingTop: 8, borderTop: `1px solid ${colors.border}` }}>
       <div
-        style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', fontSize: 11 }}
+        style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap', fontSize: fs(11) }}
       >
         <span style={{ fontFamily: monospace, color: colors.foreground }}>{assessment.model}</span>
         <span style={{ color: colors.muted }}>
@@ -197,7 +197,7 @@ function AssessmentView(props: {
           aria-label={`Forget the assessment of ${assessment.model}`}
           style={{
             ...secondaryButtonStyle(),
-            fontSize: 10,
+            fontSize: fs(10),
             padding: '0 5px',
             marginLeft: 'auto',
           }}
@@ -210,7 +210,7 @@ function AssessmentView(props: {
       <div
         style={{
           whiteSpace: 'pre-wrap',
-          fontSize: 11,
+          fontSize: fs(11),
           color: colors.foreground,
           marginTop: 6,
           paddingLeft: 8,
@@ -222,7 +222,7 @@ function AssessmentView(props: {
 
       <button
         type="button"
-        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px', marginTop: 6 }}
+        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px', marginTop: 6 }}
         onClick={() => setOpen((value) => !value)}
       >
         {open ? 'Hide' : 'Show'} what it answered ({assessment.probes.length})
@@ -230,10 +230,10 @@ function AssessmentView(props: {
 
       {open &&
         assessment.probes.map((probe) => (
-          <div key={probe.id} style={{ marginTop: 8, fontSize: 11 }}>
+          <div key={probe.id} style={{ marginTop: 8, fontSize: fs(11) }}>
             <div style={{ color: colors.foreground }}>
               {probe.measures}{' '}
-              <span style={{ ...badgeStyle('neutral'), fontSize: 9 }}>{probe.id}</span>
+              <span style={{ ...badgeStyle('neutral'), fontSize: fs(9) }}>{probe.id}</span>
             </div>
             <pre
               style={{
@@ -241,7 +241,7 @@ function AssessmentView(props: {
                 padding: 6,
                 whiteSpace: 'pre-wrap',
                 fontFamily: monospace,
-                fontSize: 10,
+                fontSize: fs(10),
                 color: probe.error !== undefined ? colors.error : colors.muted,
                 background: colors.inputBackground,
                 borderRadius: 3,

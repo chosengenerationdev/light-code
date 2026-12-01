@@ -3,13 +3,13 @@ import { IndexProbe } from './IndexProbe.js'
 import { IndexingProgress, type IndexingProgressState } from './IndexingProgress.js'
 import type { ToolCatalogueEntry } from '@light-code/core/browser'
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { badgeStyle, colors, fontFamily, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { LanguageServersSection, type LanguageServersState } from './LanguageServersSection.js'
 import type { LspSettings } from '@light-code/core/browser'
 import { disabledWhen } from '../disabledWhen.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface ToolsTabProps {
   tools: ToolCatalogueEntry[]
@@ -120,15 +120,15 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
   const hidden = props.tools.filter((tool) => !tool.advertised).length
 
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 4px' }}>Tools</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Everything the assistant can call right now — built in, from your MCP servers, and your
         own Python tools. Read-only: each is configured where it comes from.
       </p>
 
       {props.dispatcher && (
-        <p style={{ color: colors.muted, fontSize: 11 }}>
+        <p style={{ color: colors.muted, fontSize: fs(11) }}>
           {/*
             Said plainly because the dispatcher invites exactly one misreading: that a shorter
             prompt means a shorter tool list. A hidden tool is still callable — the model finds
@@ -154,7 +154,7 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
                   : 'Matching by name'
           }
         >
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             Tool schemas are kept out of every request and looked up on demand, so a tool has to be
             indexed before it can be found by meaning. That happens on its own a few seconds after
             anything changes &mdash; this is for when you would rather not wonder.{' '}
@@ -194,7 +194,7 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
               Clear tool entries
             </button>
             {props.docsIndex.result !== undefined && (
-              <span style={{ color: colors.muted, fontSize: 11 }}>{props.docsIndex.result}</span>
+              <span style={{ color: colors.muted, fontSize: fs(11) }}>{props.docsIndex.result}</span>
             )}
           </div>
           <IndexingProgress progress={props.progress} onStop={props.onStopIndexing} />
@@ -242,12 +242,12 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
         </div>
       </div>
 
-      <p style={{ color: colors.muted, fontSize: 11 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11) }}>
         {matches.length} of {props.tools.length} {props.tools.length === 1 ? 'tool' : 'tools'}
       </p>
 
       {props.tools.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 12 }}>
+        <p style={{ color: colors.muted, fontSize: fs(12) }}>
           Nothing yet. Open a folder and configure a provider — the built-in tools appear once a
           session can start.
         </p>
@@ -255,23 +255,23 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
 
       {[...bySource.entries()].map(([source, tools]) => (
         <div key={source} style={{ marginTop: 14 }}>
-          <strong style={{ fontSize: 12 }}>
+          <strong style={{ fontSize: fs(12) }}>
             {SOURCE_LABELS[source]} <span style={{ color: colors.muted }}>({tools.length})</span>
           </strong>
 
           {tools.map((tool) => (
             <div key={tool.name} style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}` }}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontFamily: monospace, fontSize: 12 }}>{tool.name}</span>
-                <span style={{ ...badgeStyle(), fontSize: 9 }}>{GROUP_LABELS[tool.group] ?? tool.group}</span>
+                <span style={{ fontFamily: monospace, fontSize: fs(12) }}>{tool.name}</span>
+                <span style={{ ...badgeStyle(), fontSize: fs(9) }}>{GROUP_LABELS[tool.group] ?? tool.group}</span>
                 {tool.server !== undefined && (
-                  <span style={{ ...badgeStyle(), fontSize: 9 }} title={`From the ${tool.server} server`}>
+                  <span style={{ ...badgeStyle(), fontSize: fs(9) }} title={`From the ${tool.server} server`}>
                     {tool.server}
                   </span>
                 )}
                 {!tool.advertised && (
                   <span
-                    style={{ ...badgeStyle(), fontSize: 9 }}
+                    style={{ ...badgeStyle(), fontSize: fs(9) }}
                     title="Registered but kept out of the system prompt. Still callable — the assistant looks it up first."
                   >
                     looked up
@@ -279,7 +279,7 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
                 )}
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 2 }}>
-                <div style={{ color: colors.muted, fontSize: 11, flex: 1, minWidth: 0 }}>{tool.description}</div>
+                <div style={{ color: colors.muted, fontSize: fs(11), flex: 1, minWidth: 0 }}>{tool.description}</div>
                 {/*
                   This tool's own limit, showing the number that will actually apply.
 
@@ -327,7 +327,7 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
                     borderRadius: 2,
                     padding: '0 4px',
                     fontFamily,
-                    fontSize: 11,
+                    fontSize: fs(11),
                     textAlign: 'right',
                   }}
                 />
@@ -338,7 +338,7 @@ export function ToolsTab(props: ToolsTabProps): ReactElement {
       ))}
 
       {props.tools.length > 0 && matches.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 12, marginTop: 12 }}>
+        <p style={{ color: colors.muted, fontSize: fs(12), marginTop: 12 }}>
           Nothing matches “{query.trim()}”.
         </p>
       )}
@@ -376,7 +376,7 @@ function OfficeSection(props: {
   return (
     <Panel id="tools.office" title="Excel, Outlook and Teams" summary={summary}>
       <div style={{ opacity: office.supported ? 1 : 0.6 }}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         {office.supported
           ? 'Lets the assistant attach to the Office applications already running here. Off by ' +
             'default: nothing is started and nothing is read until you switch one on.'
@@ -393,8 +393,8 @@ function OfficeSection(props: {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>Excel</span>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', fontSize: fs(13) }}>Excel</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             Read cells and formulas from open workbooks, trace where a value comes from, and read
             or replace VBA. <strong>It can read any workbook you have open</strong>, including
             unsaved ones. Replacing a macro always asks first and shows the code.
@@ -411,8 +411,8 @@ function OfficeSection(props: {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>Outlook</span>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', fontSize: fs(13) }}>Outlook</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             Search and read mail from the Outlook installed here. <strong>Read-only</strong> —
             nothing can send, reply, delete or move a message. Message text becomes part of the
             conversation, so it goes to your model provider like anything else you paste in.
@@ -429,8 +429,8 @@ function OfficeSection(props: {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>Teams</span>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', fontSize: fs(13) }}>Teams</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             Open a chat with a colleague with a message already typed in, such as a pull request
             link. <strong>It cannot send</strong> — you press Send in Teams. Uses the Teams app
             installed here and your own account; no Graph API.
@@ -479,7 +479,7 @@ function TimeoutSection(props: { value: number | undefined; onSet: (seconds?: nu
       title="Tool timeout"
       summary={props.value === undefined ? 'each tool decides' : `${String(props.value)}s`}
     >
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         How long any one tool call may take. Applies to MCP servers, Python tools and the Excel and
         Outlook tools alike, and to anything added later. Blank leaves each kind at its own default.
         A timeout set on a particular tool or server still wins over this.
@@ -497,7 +497,7 @@ function TimeoutSection(props: { value: number | undefined; onSet: (seconds?: nu
           }}
           style={{ ...textFieldStyle(), width: 110 }}
         />
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {props.value === undefined ? 'each tool decides' : `${String(props.value)}s for everything`}
         </span>
       </div>

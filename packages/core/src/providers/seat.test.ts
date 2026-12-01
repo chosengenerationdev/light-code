@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { resolveTeam } from '../agents/team.js'
 import type { ProviderProfile } from './types.js'
-import { seatLabel, seatProfile } from './seat.js'
+import { seatLabel, seatProfile, withCapability, withProfileModel } from './seat.js'
 
 /** Asked for: choose the provider, then the model for the seat - not one provider profile per model. */
 describe('a seat with its own model', () => {
@@ -34,5 +34,33 @@ describe('a seat with its own model', () => {
     expect(tester?.model).toBeUndefined()
     expect(tester?.label).toBe('Gateway')
     expect(seatProfile(gateway, undefined)).toBe(gateway)
+  })
+})
+
+describe('capability corrections are per model', () => {
+  const base: ProviderProfile = { id: 'gw', label: 'Gateway', wireFormat: 'openai', baseUrl: 'https://llm.example/v1', model: 'glm-5.3', auth: { type: 'none' } }
+
+  it("files the current model's under it and takes the new model's", () => {
+    const corrected = { ...base, modelCapabilities: { supportsVision: true } }
+    const switched = withProfileModel(corrected, 'qwen3.8')
+    expect(switched.model).toBe('qwen3.8')
+    expect(switched.modelCapabilities).toBeUndefined()
+    expect(switched.modelOverrides).toEqual({ 'glm-5.3': { supportsVision: true } })
+    expect(withProfileModel(switched, 'glm-5.3').modelCapabilities).toEqual({ supportsVision: true })
+  })
+
+  it("gives a seat on another model that model's corrections, never the profile's own", () => {
+    const profile = { ...base, modelCapabilities: { supportsVision: true }, modelOverrides: { 'qwen3.8': { supportsVision: false } } }
+    expect(seatProfile(profile, 'qwen3.8').modelCapabilities).toEqual({ supportsVision: false })
+    expect(seatProfile(profile, 'kimi-k2.5').modelCapabilities).toBeUndefined()
+  })
+
+  it('stores a correction only when it differs from the table', () => {
+    const set = withCapability(base, 'supportsVision', true, false)
+    expect(set.modelCapabilities).toEqual({ supportsVision: true })
+    expect(set.modelOverrides).toEqual({ 'glm-5.3': { supportsVision: true } })
+    const cleared = withCapability(set, 'supportsVision', false, false)
+    expect(cleared.modelCapabilities).toBeUndefined()
+    expect(cleared.modelOverrides).toBeUndefined()
   })
 })

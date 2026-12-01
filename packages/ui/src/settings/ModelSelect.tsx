@@ -1,7 +1,9 @@
-import { resolveModelCapabilities, type ModelCapabilityInput } from '@light-code/core/browser'
+import { resolveModelCapabilities, thinkingControlFor, type ModelCapabilityInput, type WireFormat } from '@light-code/core/browser'
+
+const THINKING_NAMES = { levels: 'Off, Low, Medium, High', onoff: 'on or off', none: 'not adjustable' } as const
 import { type ReactElement } from 'react'
 import { Select } from '../Select.js'
-import { colors, fieldErrorStyle, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, fieldErrorStyle, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface ModelSelectProps {
@@ -17,6 +19,8 @@ export interface ModelSelectProps {
   /** Per-profile corrections, edited inline rather than hidden behind a disclosure. */
   capabilities: ModelCapabilityInput
   onCapabilitiesChange: (value: ModelCapabilityInput) => void
+  /** For the automatic Thinking rule, which depends on how the model is reached. */
+  wireFormat?: WireFormat | undefined
 }
 
 /**
@@ -86,7 +90,7 @@ export function ModelSelect(props: ModelSelectProps): ReactElement {
 
       {resolved !== undefined && (
         <div style={{ marginTop: 6, padding: 8, border: `1px solid ${colors.border}`, borderRadius: 3 }}>
-          <div style={{ color: colors.muted, fontSize: 11, marginBottom: 6 }}>
+          <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 6 }}>
             {resolved.known
               ? 'Capabilities for this model. Edit any of them if your deployment differs.'
               : 'Unrecognised model id — these are conservative guesses. Correct them here.'}
@@ -117,7 +121,7 @@ export function ModelSelect(props: ModelSelectProps): ReactElement {
           </div>
 
           <div style={{ display: 'flex', gap: 16 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: colors.foreground }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12), color: colors.foreground }}>
               <input
                 type="checkbox"
                 checked={resolved.supportsVision}
@@ -125,7 +129,7 @@ export function ModelSelect(props: ModelSelectProps): ReactElement {
               />
               Accepts images
             </label>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: colors.foreground }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12), color: colors.foreground }}>
               <input
                 type="checkbox"
                 checked={resolved.supportsTools}
@@ -133,6 +137,32 @@ export function ModelSelect(props: ModelSelectProps): ReactElement {
               />
               Supports tool calling
             </label>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+            <label style={{ ...labelStyle(), marginBottom: 0, flex: 1 }}>
+              Thinking can be adjusted
+            </label>
+            <div style={{ width: 220, flex: 'none' }}>
+              <Select
+                compact
+                ariaLabel="Thinking can be adjusted"
+                title="Whether the Thinking button beside the model picker is shown, and what it offers. Automatic follows Light Code's rule for the model."
+                value={props.capabilities.thinking ?? ''}
+                onChange={(value) => {
+                  if (value === '') {
+                    const { thinking: _drop, ...rest } = props.capabilities
+                    void _drop
+                    props.onCapabilitiesChange(rest)
+                  } else setCapability({ thinking: value as 'levels' | 'onoff' | 'none' })
+                }}
+                options={[
+                  { value: '', label: `Automatic (${THINKING_NAMES[thinkingControlFor(trimmed, props.wireFormat ?? 'openai')]})` },
+                  { value: 'levels', label: 'Off, Low, Medium, High' },
+                  { value: 'onoff', label: 'On or off' },
+                  { value: 'none', label: 'Not adjustable (hide)' },
+                ]}
+              />
+            </div>
           </div>
         </div>
       )}

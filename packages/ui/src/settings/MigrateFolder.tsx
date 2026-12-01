@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
 import { useState } from 'react'
 
-import { colors, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 /**
@@ -49,7 +49,7 @@ export function MigrateFolder(props: MigrateFolderProps): ReactElement {
   return (
     <section style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <h4 style={{ margin: '0 0 4px' }}>Bring {noun} in from another folder</h4>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px', lineHeight: 1.5 }}>
         For when you have changed where {noun} live and the old ones were left behind. Nothing is
         moved and nothing is overwritten: the old folder is untouched, and a name that already
         exists here is skipped and named back to you.
@@ -99,7 +99,7 @@ export function MigrateFolder(props: MigrateFolderProps): ReactElement {
           <button type="button" style={secondaryButtonStyle()} onClick={props.onPublishAll}>
             Upload all existing {noun} to the bucket
           </button>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
             New {noun} are uploaded as you write them. This is the one-off for everything that was
             already here when you turned the bucket on.
           </span>
@@ -109,4 +109,4 @@ export function MigrateFolder(props: MigrateFolderProps): ReactElement {
   )
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'

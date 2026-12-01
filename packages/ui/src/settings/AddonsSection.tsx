@@ -2,7 +2,7 @@ import type { AddonView, HostToUiMessage, Transport, UiToHostMessage } from '@li
 import { useEffect, useState, type ReactElement } from 'react'
 
 import { disabledWhen } from '../disabledWhen.js'
-import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import type { BrowseRequest } from './PathField.js'
 
@@ -67,7 +67,7 @@ export function AddonsSection({
 
   return (
     <Panel id="mcp.addons" title="Add-ons" summary={message === undefined ? 'Looking…' : `${String(addons.length)} installed, ${String(enabledCount)} enabled`}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         An add-on is a Node package that gives Light Code and Fire Code more tools. Install one with{' '}
         <code style={{ fontFamily: monospaceFamily }}>npm i -g &lt;package&gt;</code> and it is listed here.
         Installed is not enabled: nothing runs until you enable it, and an update stays off until you
@@ -76,13 +76,13 @@ export function AddonsSection({
       </p>
 
       {message?.error !== undefined && (
-        <p role="alert" style={{ color: colors.error, fontSize: 11, margin: '0 0 8px' }}>
+        <p role="alert" style={{ color: colors.error, fontSize: fs(11), margin: '0 0 8px' }}>
           {message.error}
         </p>
       )}
 
       {message !== undefined && addons.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
           No add-ons are installed. Light Code looks in npm's global folder and the folders below.
         </p>
       )}
@@ -98,7 +98,7 @@ export function AddonsSection({
       ))}
 
       {(message?.missing ?? []).map((row) => (
-        <div key={row.server} style={{ fontSize: 11, margin: '6px 0', color: colors.muted }}>
+        <div key={row.server} style={{ fontSize: fs(11), margin: '6px 0', color: colors.muted }}>
           <strong>{row.package}</strong> {row.version} is enabled as <code style={{ fontFamily: monospaceFamily }}>{row.server}</code> but
           no longer installed, so it is off.{' '}
           <button type="button" style={secondaryButtonStyle()} onClick={() => post({ type: 'removeAddon', server: row.server }, row.server)}>
@@ -111,7 +111,7 @@ export function AddonsSection({
         <div style={{ margin: '8px 0' }}>
           <div style={labelStyle()}>Found, but cannot be used</div>
           {(message?.problems ?? []).map((problem) => (
-            <div key={problem.dir} style={{ fontSize: 11, color: colors.error, margin: '2px 0' }}>
+            <div key={problem.dir} style={{ fontSize: fs(11), color: colors.error, margin: '2px 0' }}>
               {problem.package ?? problem.dir}: {problem.problem}
             </div>
           ))}
@@ -130,7 +130,7 @@ export function AddonsSection({
           onChange={(event) => setFoldersDraft(event.target.value)}
           style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box', fontFamily: monospaceFamily, resize: 'vertical' }}
         />
-        <div style={{ fontSize: 11, color: colors.muted, margin: '4px 0 6px' }}>
+        <div style={{ fontSize: fs(11), color: colors.muted, margin: '4px 0 6px' }}>
           A folder of packages, or one add-on you are writing. Always looked in:{' '}
           {(message?.defaultFolders ?? []).map((folder) => (
             <code key={folder} style={{ fontFamily: monospaceFamily, marginRight: 6 }}>
@@ -181,7 +181,7 @@ function AddonRow(props: { addon: AddonView; busy: boolean; onEnable: () => void
     <div style={{ border: `1px solid ${colors.border}`, borderRadius: 3, padding: '6px 8px', margin: '6px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <strong>{addon.displayName}</strong>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {addon.package} {addon.version}
         </span>
         <span style={badgeStyle(addon.state === 'updated' ? 'warning' : 'neutral')}>{badge}</span>
@@ -201,9 +201,9 @@ function AddonRow(props: { addon: AddonView; busy: boolean; onEnable: () => void
           </button>
         )}
       </div>
-      {addon.description !== undefined && <div style={{ fontSize: 11, margin: '4px 0 0' }}>{addon.description}</div>}
+      {addon.description !== undefined && <div style={{ fontSize: fs(11), margin: '4px 0 0' }}>{addon.description}</div>}
       {addon.state === 'enabled' && addon.status !== undefined && (
-        <div style={{ fontSize: 11, margin: '4px 0 0', color: addon.status === 'failed' ? colors.error : colors.muted }}>
+        <div style={{ fontSize: fs(11), margin: '4px 0 0', color: addon.status === 'failed' ? colors.error : colors.muted }}>
           {addon.status === 'ready' ? 'Running' : addon.status === 'failed' ? `Could not start${addon.error !== undefined ? `: ${addon.error}` : ''}` : 'Starting…'}
           {addon.status === 'failed' && (
             <button
@@ -218,16 +218,16 @@ function AddonRow(props: { addon: AddonView; busy: boolean; onEnable: () => void
           {(addon.logs ?? []).length > 0 && (
             <details style={{ marginTop: 2 }}>
               <summary style={{ cursor: 'pointer' }}>Log</summary>
-              <pre style={{ fontFamily: monospaceFamily, fontSize: 11, whiteSpace: 'pre-wrap', margin: '4px 0 0', maxHeight: 200, overflowY: 'auto' }}>{(addon.logs ?? []).join('\n')}</pre>
+              <pre style={{ fontFamily: monospaceFamily, fontSize: fs(11), whiteSpace: 'pre-wrap', margin: '4px 0 0', maxHeight: 200, overflowY: 'auto' }}>{(addon.logs ?? []).join('\n')}</pre>
             </details>
           )}
         </div>
       )}
-      <div style={{ fontSize: 11, color: colors.muted, margin: '4px 0 0' }}>
+      <div style={{ fontSize: fs(11), color: colors.muted, margin: '4px 0 0' }}>
         Tools appear as <code style={{ fontFamily: monospaceFamily }}>{addon.server}__…</code>
       </div>
       {confirming && addon.state !== 'enabled' && (
-        <div style={{ fontSize: 11, margin: '6px 0 0' }}>
+        <div style={{ fontSize: fs(11), margin: '6px 0 0' }}>
           Enabling runs this program now and whenever a chat starts, as you:
           <pre style={{ fontFamily: monospaceFamily, whiteSpace: 'pre-wrap', margin: '4px 0' }}>node {addon.main}</pre>
           Only enable add-ons you trust - it can do anything you can. Press <strong>Run it</strong> to confirm.{' '}

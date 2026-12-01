@@ -44,7 +44,20 @@ describe('sending skills to the team', () => {
   })
 
   it('is reached from the panel, with the ticks', () => {
-    expect(bridge).toContain('handlePublishTeamSkills(message.keepPrivate)')
+    expect(bridge).toContain('handlePublishTeamSkills(message.keepPrivate, message.all === true)')
     expect(bridge).toContain("message.type === 'saveTeamSkillSelection'")
+  })
+
+  /*
+   * Asked for: "why does it always send all the skills to team? it should send only new or updated". The pool's own text is
+   * compared with what would be sent now - the status check's comparison - and only differences are embedded.
+   */
+  it('sends only new and edited skills, unless asked for all or the embedding model changed', () => {
+    expect(publish).toContain('writer.scan(collection')
+    expect(publish).toContain('stored.get(teamSkillPath(skill)) !== teamSkillText(skill, body)')
+    expect(publish).toContain('if (!sendAll && !modelChanged)')
+    expect(publish).toContain('skills: toSend')
+    expect(publish).not.toContain('skills: withBodies')
+    expect(publish).toContain('writeTeamSkillsModel(collection, search.id, embedder.model)')
   })
 })

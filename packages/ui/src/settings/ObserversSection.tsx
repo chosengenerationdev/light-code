@@ -4,7 +4,7 @@ import { DEFAULT_AUDITOR_INSTRUCTIONS, DEFAULT_GUARD_INSTRUCTIONS, MAX_INSTRUCTI
 
 import { Select } from '../Select.js'
 import { disabledWhen } from '../disabledWhen.js'
-import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { MarkdownView } from '../MarkdownView.js'
 import { SeatModelPicker } from './SeatModelPicker.js'
@@ -58,7 +58,7 @@ function toConfig(draft: Draft, stored: ObserversMessage['config']): unknown {
   }
 }
 
-const hint = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hint = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 
 function Check(props: { id: string; checked: boolean; onChange: (value: boolean) => void; children: ReactNode; unavailable?: { reason: string } | undefined }): ReactElement {
   return (
@@ -80,7 +80,7 @@ function PromptEditor(props: { id: string; value: string; fallback: string; onCh
   const edited = props.value.trim() !== props.fallback
   return (
     <details style={{ margin: '6px 0' }}>
-      <summary style={{ cursor: 'pointer', fontSize: 12 }}>Instructions{edited ? ' (edited)' : ''}</summary>
+      <summary style={{ cursor: 'pointer', fontSize: fs(12) }}>Instructions{edited ? ' (edited)' : ''}</summary>
       <textarea
         id={props.id}
         aria-label="Instructions"
@@ -89,7 +89,7 @@ function PromptEditor(props: { id: string; value: string; fallback: string; onCh
         spellCheck={false}
         maxLength={MAX_INSTRUCTIONS}
         onChange={(event) => props.onChange(event.target.value)}
-        style={{ width: '100%', boxSizing: 'border-box', fontFamily: monospaceFamily, fontSize: 11, marginTop: 4, background: colors.inputBackground, color: colors.inputForeground, border: `1px solid ${colors.inputBorder}`, borderRadius: 4, padding: 6 }}
+        style={{ width: '100%', boxSizing: 'border-box', fontFamily: monospaceFamily, fontSize: fs(11), marginTop: 4, background: colors.inputBackground, color: colors.inputForeground, border: `1px solid ${colors.inputBorder}`, borderRadius: 4, padding: 6 }}
       />
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <button
@@ -100,7 +100,7 @@ function PromptEditor(props: { id: string; value: string; fallback: string; onCh
         >
           Reset to default
         </button>
-        <span style={{ color: colors.muted, fontSize: 11 }}>The reply format and its running notes are always added after these, so the handoff keeps working.</span>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>The reply format and its running notes are always added after these, so the handoff keeps working.</span>
       </div>
     </details>
   )
@@ -232,7 +232,7 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
         >
           Also record in my own OpenSearch index{message.state.index !== undefined ? <> (<code style={{ fontFamily: monospaceFamily }}>{message.state.index.name}</code>)</> : null}
         </Check>
-        <div style={{ fontSize: 12, lineHeight: 1.7, marginTop: 6 }}>
+        <div style={{ fontSize: fs(12), lineHeight: 1.7, marginTop: 6 }}>
           <div>
             Status: <span style={badgeStyle(auditor.tone)}>{auditor.text}</span>
           </div>
@@ -271,7 +271,7 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
         {message.state.alerts.length > 0 ? (
           <div style={{ marginTop: 8 }}>
             <strong>Recent alerts</strong>
-            <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: 12 }}>
+            <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: fs(12) }}>
               {message.state.alerts.map((alert, i) => (
                 <li key={`${String(alert.at)}-${String(i)}`} style={{ color: alert.level === 'high' ? colors.error : colors.foreground }}>
                   {time(alert.at)} - {alert.message}
@@ -305,13 +305,13 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
         />
         <PromptEditor id="obs-guard-prompt" value={draft.guard.prompt} fallback={DEFAULT_GUARD_INSTRUCTIONS} onChange={(v) => set((d) => ({ ...d, guard: { ...d.guard, prompt: v } }))} />
         <span style={hint}>A model at least as capable as the one doing the work catches more; a fast one keeps up better. Each step costs it one request.</span>
-        <div style={{ fontSize: 12, marginTop: 6 }}>
+        <div style={{ fontSize: fs(12), marginTop: 6 }}>
           Status: <span style={badgeStyle(guard.tone)}>{guard.text}</span>
         </div>
         {message.state.notes.length > 0 ? (
           <div style={{ marginTop: 8 }}>
             <strong>Recent notes</strong>
-            <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: 12 }}>
+            <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: fs(12) }}>
               {message.state.notes.map((note, i) => (
                 <li key={`${String(note.at)}-${String(i)}`}>
                   {time(note.at)} {note.delivered ? '' : '(waiting for the next step) '}- {note.note}
@@ -320,7 +320,7 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
             </ul>
           </div>
         ) : null}
-        {error !== undefined ? <div style={{ color: colors.error, fontSize: 12, marginTop: 6 }}>{error}</div> : null}
+        {error !== undefined ? <div style={{ color: colors.error, fontSize: fs(12), marginTop: 6 }}>{error}</div> : null}
         {saveBar}
       </Panel>
     </>

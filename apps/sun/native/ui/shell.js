@@ -319,6 +319,8 @@ const mix = (hex, target, amount) => {
 const appearance = () => ({
   theme: ['system', 'light', 'dark'].includes(model.settings.theme) ? model.settings.theme : 'system',
   accent: validHex(model.settings.accent) ? model.settings.accent.toLowerCase() : DEFAULT_ACCENT,
+  // Fonts chosen in any chat's Appearance tab, for every chat.
+  font: model.settings.font !== null && typeof model.settings.font === 'object' ? model.settings.font : {},
 })
 
 function applyAppearance() {
@@ -1554,6 +1556,18 @@ window.addEventListener('message', (event) => {
   if (typeof data.shortcut === 'string') shortcut(data.shortcut)
   // An accent picked in that codebase's own Appearance tab, or null to follow Fire Code's again.
   if (data.accent === null || validHex(data.accent)) send('projectAccent', { id: project.id, accent: data.accent })
+  // Fonts chosen in a chat's Appearance tab: Fire Code's, so every chat follows (Rust cleans the names).
+  if (data.font !== null && typeof data.font === 'object') {
+    const next = { ...(model.settings.font ?? {}) }
+    for (const [field, valid] of [['family', (v) => typeof v === 'string'], ['codeFamily', (v) => typeof v === 'string'], ['size', (v) => typeof v === 'number']]) {
+      if (!(field in data.font)) continue
+      const value = data.font[field]
+      if (value === null || value === '') delete next[field]
+      else if (valid(value)) next[field] = typeof value === 'string' ? value.slice(0, 100) : value
+    }
+    model.settings.font = next
+    send('settings', { patch: { font: next } })
+  }
   if (data.connected === true) frame.dataset.connected = 'true'
   // A Browse button: the page's agent has no dialog of its own, so Fire Code opens one.
   if (data.pick !== null && typeof data.pick === 'object' && typeof data.pick.purpose === 'string') {

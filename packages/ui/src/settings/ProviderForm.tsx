@@ -23,6 +23,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { AdvancedAuthSection, type AuthType } from './AdvancedAuthSection.js'
 import { ModelSelect } from './ModelSelect.js'
@@ -47,6 +48,8 @@ export interface ProviderFormValues {
   apigee?: ApigeeSummary
   certs?: CertSummary
   modelCapabilities?: ModelCapabilityInput
+  /** Corrections for every model the user corrected on this profile, by model id. */
+  modelOverrides?: Record<string, ModelCapabilityInput>
   connectionTls?: ConnectionTlsInput
   thinking?: { level: 'off' | 'low' | 'medium' | 'high'; style?: 'effort' | 'qwen' }
 }
@@ -92,9 +95,17 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
   const [clientSecret, setClientSecret] = useState('')
   const [certs, setCerts] = useState<CertSummary>(props.initial.certs ?? {})
   const [certPassphrase, setCertPassphrase] = useState('')
-  const [capabilities, setCapabilities] = useState<ModelCapabilityInput>(
-    props.initial.modelCapabilities ?? {},
-  )
+  /*
+   * Image support and the other corrections are per model, not per provider (asked for: "some models under same
+   * providers may not support images"). Changing the model shows that model's own; saving keeps every model's.
+   */
+  const [perModel, setPerModel] = useState<Record<string, ModelCapabilityInput>>(() => ({
+    ...(props.initial.modelOverrides ?? {}),
+    ...(props.initial.modelCapabilities !== undefined ? { [props.initial.model]: props.initial.modelCapabilities } : {}),
+  }))
+  const capabilities: ModelCapabilityInput = perModel[model.trim()] ?? {}
+  const setCapabilities = (next: ModelCapabilityInput): void => setPerModel((previous) => ({ ...previous, [model.trim()]: next }))
+  const overridesToSave = Object.fromEntries(Object.entries(perModel).filter(([id, value]) => id.length > 0 && Object.values(value).some((v) => v !== undefined)))
   /*
    * Thinking, and which parameter carries it.
    *
@@ -102,8 +113,12 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
    * existed and the only value that cannot break a gateway nobody has tested against.
    */
   const [thinkingLevel, setThinkingLevel] = useState<string>(props.initial.thinking?.level ?? '')
-  const [thinkingStyle, setThinkingStyle] = useState<'effort' | 'qwen'>(
-    props.initial.thinking?.style ?? 'effort',
+  /*
+   * 'auto' sends no style, so the model family's own switch is used (GLM and Qwen: enable_thinking, Kimi: thinking,
+   * others: reasoning_effort). It used to default to 'effort', which vLLM ignores for GLM, Kimi and Qwen.
+   */
+  const [thinkingStyle, setThinkingStyle] = useState<'auto' | 'effort' | 'qwen'>(
+    props.initial.thinking === undefined ? 'auto' : (props.initial.thinking.style ?? 'auto'),
   )
   const [connectionTls, setConnectionTls] = useState<ConnectionTlsInput>(
     props.initial.connectionTls ?? {},
@@ -160,7 +175,8 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
     ...(authType === 'tokenCommand' ? { tokenCommand } : {}),
     ...(authType === 'header' ? { authHeaders } : {}),
     ...(authType === 'apigeeMtls' ? { apigee, clientSecret, certs, certPassphrase } : {}),
-    ...(Object.keys(capabilities).length > 0 ? { modelCapabilities: capabilities } : {}),
+    ...(Object.values(capabilities).some((v) => v !== undefined) ? { modelCapabilities: capabilities } : {}),
+    ...(Object.keys(overridesToSave).length > 0 ? { modelOverrides: overridesToSave } : {}),
     ...(thinkingLevel === ''
       ? {}
       : {
@@ -168,7 +184,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
             level: thinkingLevel as 'off' | 'low' | 'medium' | 'high',
             // Only consulted for the OpenAI wire format; the others spell it unambiguously, and
             // storing a style against them would be a setting that reads as if it did something.
-            ...(wireFormat === 'openai' ? { style: thinkingStyle } : {}),
+            ...(wireFormat === 'openai' && thinkingStyle !== 'auto' ? { style: thinkingStyle } : {}),
           },
         }),
     ...(connectionTls.caFile !== undefined || connectionTls.rejectUnauthorized !== undefined
@@ -272,7 +288,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
       </div>
 
       {copilot ? (
-        <p style={{ color: colors.muted, fontSize: 11, lineHeight: 1.5, margin: '0 0 12px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), lineHeight: 1.5, margin: '0 0 12px' }}>
           GitHub Copilot as it is signed in to in VS Code. VS Code makes every request with
           Copilot's own sign-in, so there is no key or address to enter, and requests count against
           your Copilot plan. The first one asks in VS Code whether Light Code may use Copilot. In
@@ -309,6 +325,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
         {...(errorFor('model') !== undefined ? { error: errorFor('model') } : {})}
         capabilities={capabilities}
         onCapabilitiesChange={setCapabilities}
+        wireFormat={wireFormat}
       />
 
       {/*
@@ -344,8 +361,9 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
                   compact
                   ariaLabel="Thinking parameter"
                   value={thinkingStyle}
-                  onChange={(value) => setThinkingStyle(value as 'effort' | 'qwen')}
+                  onChange={(value) => setThinkingStyle(value as 'auto' | 'effort' | 'qwen')}
                   options={[
+                    { value: 'auto', label: 'Automatic, by model' },
                     { value: 'effort', label: 'as reasoning_effort' },
                     { value: 'qwen', label: 'as enable_thinking (Qwen)' },
                   ]}
@@ -353,12 +371,14 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
               </div>
             )}
           </div>
-          <span style={{ color: colors.muted, fontSize: 11, lineHeight: 1.5 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11), lineHeight: 1.5 }}>
             {thinkingLevel === ''
               ? 'Nothing is sent, which is how every profile behaved before this existed. Set it only against a gateway you know accepts it.'
               : wireFormat !== 'openai'
                 ? 'This wire format spells thinking one way, so there is nothing to choose.'
-                : thinkingStyle === 'effort'
+                : thinkingStyle === 'auto'
+                  ? 'Sent the way this model expects: enable_thinking for GLM and Qwen, thinking for Kimi, reasoning_effort for the rest.'
+                  : thinkingStyle === 'effort'
                   ? 'Sends reasoning_effort. Right for OpenAI and most gateways fronting a reasoning model.'
                   : 'Sends chat_template_kwargs.enable_thinking, which vLLM and SGLang expose for Qwen3 and its relatives. On or off only \u2014 the level is not a depth dial here.'}
           </span>
@@ -402,13 +422,13 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
             style={{
               display: 'block',
               color: colors.muted,
-              fontSize: 11,
+              fontSize: fs(11),
               marginTop: -10,
               marginBottom: 16,
             }}
           >
             Enter{' '}
-            <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>
+            <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>
               env:API_TOKEN
             </code>{' '}
             to read the key from that environment variable instead of storing it. It is read fresh

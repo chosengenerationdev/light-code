@@ -1,6 +1,6 @@
 import type { NetworkSettingsInput, NetworkSettingsSummary } from '@light-code/core/browser'
 import { useEffect, useState, type ReactElement } from 'react'
-import { colors, fontFamily, primaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, primaryButtonStyle, fs } from '../theme.js'
 import { PathField, type BrowseRequest } from './PathField.js'
 import { SecretField } from './SecretField.js'
 import { Panel } from './Panel.js'
@@ -15,7 +15,7 @@ export interface NetworkTabProps {
 
 const hint: React.CSSProperties = {
   fontFamily,
-  fontSize: 11,
+  fontSize: fs(11),
   color: colors.muted,
   marginTop: -12,
   marginBottom: 16,
@@ -68,7 +68,7 @@ function ProxyPanel(props: { settings: NetworkSettingsSummary | undefined; onSav
     has === true && value.trim().length > 0 && !/:[^/@]*@/.test(value.replace(/^https?:\/\//, '')) ? 'Password stored - leave it out of the address to keep it.' : undefined
   const field = (id: string, label: string, value: string, set: (v: string) => void, placeholder: string, note?: string): ReactElement => (
     <div style={{ marginBottom: 12 }}>
-      <label htmlFor={id} style={{ display: 'block', fontFamily, fontSize: 12, marginBottom: 4 }}>
+      <label htmlFor={id} style={{ display: 'block', fontFamily, fontSize: fs(12), marginBottom: 4 }}>
         {label}
       </label>
       <input
@@ -80,7 +80,7 @@ function ProxyPanel(props: { settings: NetworkSettingsSummary | undefined; onSav
           set(event.target.value)
           setSaved(false)
         }}
-        style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'var(--vscode-editor-font-family, monospace)', fontSize: 12, padding: '4px 6px', background: colors.inputBackground, color: colors.inputForeground, border: `1px solid ${colors.inputBorder}`, borderRadius: 2 }}
+        style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))', fontSize: fs(12), padding: '4px 6px', background: colors.inputBackground, color: colors.inputForeground, border: `1px solid ${colors.inputBorder}`, borderRadius: 2 }}
       />
       {note !== undefined && <div style={{ ...hint, marginTop: 2, marginBottom: 0 }}>{note}</div>}
     </div>
@@ -107,9 +107,9 @@ function ProxyPanel(props: { settings: NetworkSettingsSummary | undefined; onSav
           Save proxy
         </button>
         {props.settings?.proxyError !== undefined ? (
-          <span style={{ fontSize: 12, color: colors.error }}>{props.settings.proxyError}</span>
+          <span style={{ fontSize: fs(12), color: colors.error }}>{props.settings.proxyError}</span>
         ) : (
-          saved && <span style={{ fontSize: 12, color: colors.muted }}>Saved.</span>
+          saved && <span style={{ fontSize: fs(12), color: colors.muted }}>Saved.</span>
         )}
       </div>
     </Panel>
@@ -184,7 +184,7 @@ export function NetworkTab(props: NetworkTabProps): ReactElement {
   }
 
   return (
-    <div style={{ padding: 16, fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 16, fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <p style={{ ...hint, marginTop: 0, marginBottom: 20 }}>
         Applies to every connection Light Code makes. A provider profile or search cluster can still
         set its own — an extra CA there is added to this one, and its own client certificate replaces
@@ -286,7 +286,7 @@ export function NetworkTab(props: NetworkTabProps): ReactElement {
         <button type="button" style={primaryButtonStyle(false)} onClick={save}>
           Save
         </button>
-        {saved && <span style={{ fontSize: 12, color: colors.muted }}>Saved.</span>}
+        {saved && <span style={{ fontSize: fs(12), color: colors.muted }}>Saved.</span>}
       </div>
 
       <div style={{ marginTop: 20 }}>

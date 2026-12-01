@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import { FolderTree, type MailFolderNode } from './FolderTree.js'
 import { IndexingProgress, type IndexingProgressState } from './IndexingProgress.js'
 import { Select } from '../Select.js'
-import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
 
@@ -74,7 +74,7 @@ function Section(props: {
       defaultOpen={props.defaultOpen === true}
     >
       {props.hint !== undefined && (
-        <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: 11 }}>{props.hint}</p>
+        <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: fs(11) }}>{props.hint}</p>
       )}
       {props.children}
     </Panel>
@@ -138,8 +138,8 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
 
   const header = (
     <>
-      <h2 style={{ margin: '0 0 4px', fontSize: 14 }}>Outlook</h2>
-      <p style={{ margin: '0 0 14px', color: colors.muted, fontSize: 11 }}>
+      <h2 style={{ margin: '0 0 4px', fontSize: fs(14) }}>Outlook</h2>
+      <p style={{ margin: '0 0 14px', color: colors.muted, fontSize: fs(11) }}>
         Index mail folders so the assistant can answer questions about them &mdash; what arrived in
         the last few hours, whether an alert keeps repeating, and when it usually lands.
       </p>
@@ -150,7 +150,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
     return (
       <div>
         {header}
-        <span style={{ color: colors.muted, fontSize: 11 }}>Checking&hellip;</span>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>Checking&hellip;</span>
       </div>
     )
   }
@@ -159,7 +159,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
     return (
       <div>
         {header}
-        <div style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, fontSize: 11, color: colors.muted }}>
+        <div style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, fontSize: fs(11), color: colors.muted }}>
           <span style={{ display: 'block', marginBottom: 6 }}>
             Outlook access is switched off, so nothing here can run yet. It is Windows only.
           </span>
@@ -167,7 +167,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
               is what leaves people hunting through tabs. */}
           <button
             type="button"
-            style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+            style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
             onClick={props.onOpenTools}
           >
             Open Tools to enable Outlook
@@ -185,8 +185,8 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
         <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
           <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} style={{ marginTop: 2 }} />
           <span>
-            <span style={{ display: 'block', fontSize: 13 }}>Keep mail indexed automatically</span>
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+            <span style={{ display: 'block', fontSize: fs(13) }}>Keep mail indexed automatically</span>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
               New messages are collected on a timer. Unticking stops it entirely &mdash; nothing is
               read while it is off.
             </span>
@@ -208,11 +208,11 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
             {props.tree.loading ? 'Scanning…' : 'Rescan mailbox'}
           </button>
           {props.tree.scannedAt !== undefined && (
-            <span style={{ color: colors.muted, fontSize: 11 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>
               Scanned {new Date(props.tree.scannedAt).toLocaleString()}
             </span>
           )}
-          <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', fontSize: 11 }}>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', fontSize: fs(11) }}>
             <input
               type="checkbox"
               checked={includeSubfolders}
@@ -228,7 +228,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
         </div>
 
         {props.tree.error !== undefined && (
-          <span style={{ display: 'block', color: colors.error, fontSize: 11, marginBottom: 6 }}>{props.tree.error}</span>
+          <span style={{ display: 'block', color: colors.error, fontSize: fs(11), marginBottom: 6 }}>{props.tree.error}</span>
         )}
 
         <FolderTree
@@ -254,7 +254,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
           ariaLabel="Vector store for indexed mail"
         />
         {!status.semantic && (
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
             No embedding model configured, so searching by meaning is off. Time windows, alert
             filtering and repeat detection all still work.
           </span>
@@ -324,7 +324,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
           {confirming !== undefined ? (
             <>
-              <span style={{ fontSize: 11 }}>
+              <span style={{ fontSize: fs(11) }}>
                 {confirming === 'clear'
                   ? `Throw away all ${String(status.indexed)} indexed message(s)?`
                   : `Clear ${String(status.indexed)} message(s) and collect them again from Outlook?`}
@@ -374,7 +374,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
           and it is the shape of the actual complaint: the recent mail is the part that was wrong.
         */}
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
-          <span style={{ fontSize: 11, color: colors.muted }}>Re-read the last</span>
+          <span style={{ fontSize: fs(11), color: colors.muted }}>Re-read the last</span>
           <input
             type="text"
             inputMode="numeric"
@@ -383,7 +383,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
             onChange={(event) => setRefreshDays(event.target.value)}
             style={{ ...textFieldStyle(), width: 56 }}
           />
-          <span style={{ fontSize: 11, color: colors.muted }}>day(s)</span>
+          <span style={{ fontSize: fs(11), color: colors.muted }}>day(s)</span>
           <button
             type="button"
             style={secondaryButtonStyle()}
@@ -396,7 +396,7 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
 
         <IndexingProgress progress={props.progress} onStop={props.onStop} />
 
-        <div style={{ marginTop: 8, color: colors.muted, fontSize: 11 }}>
+        <div style={{ marginTop: 8, color: colors.muted, fontSize: fs(11) }}>
           <span style={{ display: 'block' }}>
             {status.indexed === 0
               ? 'Nothing indexed yet.'

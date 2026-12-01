@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactElement } from 'react'
 
-import { colors, textFieldStyle } from './theme.js'
+import { colors, textFieldStyle, fs } from './theme.js'
 
 export interface SearchableOption {
   value: string
@@ -97,7 +97,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactElement {
         }}
       >
         {visible.length === 0 ? (
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
             {props.emptyText ?? 'Nothing matches.'}
           </span>
         ) : (
@@ -106,7 +106,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactElement {
               {group.length > 0 && (
                 <div
                   style={{
-                    fontSize: 10,
+                    fontSize: fs(10),
                     fontWeight: 700,
                     letterSpacing: 0.4,
                     textTransform: 'uppercase',
@@ -131,7 +131,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactElement {
                     style={{ marginTop: 3 }}
                   />
                   <span style={{ minWidth: 0 }}>
-                    <span style={{ display: 'block', fontSize: 12, overflowWrap: 'anywhere' }}>
+                    <span style={{ display: 'block', fontSize: fs(12), overflowWrap: 'anywhere' }}>
                       {option.label ?? option.value}
                     </span>
                     {option.hint !== undefined && option.hint.length > 0 && (
@@ -139,7 +139,7 @@ export function SearchableSelect(props: SearchableSelectProps): ReactElement {
                         style={{
                           display: 'block',
                           color: colors.muted,
-                          fontSize: 11,
+                          fontSize: fs(11),
                           overflowWrap: 'anywhere',
                         }}
                       >

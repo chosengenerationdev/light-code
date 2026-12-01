@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 
 import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
-import { colors, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { Panel } from './Panel.js'
 
@@ -35,25 +35,25 @@ export function MemorySection(props: { transport: Transport }): ReactElement | n
   return (
     <div style={{ padding: '0 12px 12px' }}>
       <Panel id="project.memory" title="Memory" summary={`${String(state.entries.length)} remembered${state.enabled ? '' : ' (off)'}`}>
-        <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 8px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>
           Short corrections and guidance you gave the agent, kept for this codebase so they apply in every later chat. The Anti Hallucinator adds
           them as you work, and reminds the agent when it is about to go against one. Kept on this computer, outside the repository.
         </p>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12, marginBottom: 8 }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: fs(12), marginBottom: 8 }}>
           <input type="checkbox" checked={state.enabled} onChange={(event) => post({ type: 'setCodebaseMemoryEnabled', value: event.target.checked })} />
           Use the memory: give it to the agent, and let the Anti Hallucinator add to it
         </label>
         {state.enabled && !state.guardOn && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             The Anti Hallucinator is off (above), so nothing is added by itself - what is here, and what you add, is still given to the agent.
           </p>
         )}
         {state.entries.length === 0 ? (
-          <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 8px' }}>Nothing remembered yet.</p>
+          <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>Nothing remembered yet.</p>
         ) : (
           <div data-testid="memory-list" style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
             {state.entries.map((entry) => (
-              <div key={entry.id} style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 6, fontSize: 12 }}>
+              <div key={entry.id} style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 6, fontSize: fs(12) }}>
                 {editing?.id === entry.id ? (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <input value={editing.text} onChange={(event) => setEditing({ id: entry.id, text: event.target.value })} style={{ ...textFieldStyle(), flex: 1 }} />
@@ -83,7 +83,7 @@ export function MemorySection(props: { transport: Transport }): ReactElement | n
                     </button>
                   </div>
                 )}
-                <div style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+                <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
                   {entry.by === 'you' ? 'Added by you' : 'Kept by the Anti Hallucinator'} on {when(entry.at)}
                   {entry.uses > 0 ? ` · redirected the agent ${String(entry.uses)} time${entry.uses === 1 ? '' : 's'}` : ''}
                   {entry.from !== undefined ? ` · from: "${entry.from.length > 120 ? `${entry.from.slice(0, 120)}…` : entry.from}"` : ''}

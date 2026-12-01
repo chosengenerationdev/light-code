@@ -9,6 +9,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { aliasProblem, formatAliases, parseAliases } from '@light-code/core/browser'
 
@@ -50,7 +51,7 @@ const SCOPE_OPTIONS = [
   { value: 'all', label: 'Everything', detail: 'Every project and every author' },
 ] as const
 
-const hintStyle = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hintStyle = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 const listStyle = {
   margin: '6px 0',
   padding: 8,
@@ -59,7 +60,7 @@ const listStyle = {
   border: `1px solid ${colors.border}`,
   borderRadius: 4,
   fontFamily: monospaceFamily,
-  fontSize: 11,
+  fontSize: fs(11),
   lineHeight: 1.6,
 } as const
 
@@ -99,7 +100,7 @@ export function ProjectTab(props: ProjectTabProps): ReactElement {
           tools are labelled with it, and index names start with it. Leave it blank to use the
           folder name, which labels skills and tools but leaves index names as they are.
         </span>
-        <div style={{ fontSize: 12, lineHeight: 1.7 }}>
+        <div style={{ fontSize: fs(12), lineHeight: 1.7 }}>
           <div>
             Author: <strong>{project?.author ?? 'unknown'}</strong>{' '}
             <span style={{ color: colors.muted }}>(identity.owner, or your login name)</span>
@@ -375,12 +376,12 @@ function StampPanel(props: {
   const withSuggestion = entries.filter((entry) => entry.suggestion !== undefined)
   const bucketCount = entries.filter((entry) => entry.location === 'bucket').length
 
-  const rowStyle = { borderTop: `1px solid ${colors.border}`, padding: '6px 0', fontSize: 12 } as const
-  const smallInput = { ...textFieldStyle(), padding: '2px 6px', fontSize: 11, width: 140 } as const
+  const rowStyle = { borderTop: `1px solid ${colors.border}`, padding: '6px 0', fontSize: fs(12) } as const
+  const smallInput = { ...textFieldStyle(), padding: '2px 6px', fontSize: fs(11), width: 140 } as const
 
   return (
     <Panel id="project.stamp" title="Label existing skills and tools" forceOpen={stamp?.running === true || entries.length > 0}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         Adds version and last-changed time on its own — those are facts. <strong>Author and project
         are only added where you tick a row</strong>, because files here may be colleagues&apos;,
         copied in or synced from the team bucket, and a wrong label is worse than none. An unlabelled
@@ -467,12 +468,12 @@ function StampPanel(props: {
                       {entry.kind === 'skill' ? 'skill' : 'tool'} {entry.name}
                     </span>
                     {entry.location === 'bucket' && (
-                      <span style={{ fontSize: 10, color: colors.muted, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '0 4px' }}>
+                      <span style={{ fontSize: fs(10), color: colors.muted, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '0 4px' }}>
                         bucket — untouched unless ticked
                       </span>
                     )}
                   </label>
-                  <div style={{ color: colors.muted, fontSize: 11, marginLeft: 22 }}>
+                  <div style={{ color: colors.muted, fontSize: fs(11), marginLeft: 22 }}>
                     {[
                       entry.current.author !== undefined ? `author ${entry.current.author}` : undefined,
                       entry.current.project !== undefined ? `project ${entry.current.project}` : undefined,
@@ -561,7 +562,7 @@ function RenamesPanel(props: {
   const plans = renames?.plans ?? []
   return (
     <Panel id="project.renames" title="Move indexes to the project's names" forceOpen={renames?.running === true || plans.length > 0}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         Once a project name is set, index names start with it. Indexes you already have are copied
         to the new names in the cluster — nothing is embedded again — and each document is labelled
         with the project on the way. The old indexes are left where they are, so nothing is lost;

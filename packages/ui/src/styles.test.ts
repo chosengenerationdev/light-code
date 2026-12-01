@@ -126,6 +126,10 @@ describe('the stylesheet', () => {
       '--lc-accent-a12',
       '--lc-accent-a20',
       '--lc-accent-a35',
+      // Set by applyFont() when a font or text size is chosen; every read has a fallback.
+      '--lc-font-family',
+      '--lc-code-font-family',
+      '--lc-font-scale',
     ])
     const declared = new Set([...STYLESHEET.matchAll(/(--lc-[a-z0-9-]+)\s*:/g)].map((match) => match[1]))
     const read = [...STYLESHEET.matchAll(/var\((--lc-[a-z0-9-]+)/g)].map((match) => match[1])

@@ -12,7 +12,9 @@ import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
  *   `{ results: [{ index, relevance_score }] }`.
  * - `/rerank` (Hugging Face TEI): `{ query, texts }` → `[{ index, score }]`.
  * - `/v1/score` (vLLM): `{ model, text_1: query, text_2: [texts] }` → `{ data: [{ index, score }] }`.
- * A path in config (`reranker.endpoint`) is used alone, in whichever body shape it accepts.
+ * A path in config (`reranker.endpoint`) is used alone, in whichever body shape it accepts; with `reranker.exactUrl` the
+ * base URL itself is used, with nothing added. Automatic also tries the usual paths on the base URL as typed, and then
+ * the base URL itself, last.
  *
  * Never throws and never blocks a search for long: on any failure the caller keeps its own order and says so.
  */
@@ -23,6 +25,11 @@ export interface RerankerModel {
   auth: AuthStrategy
   /** A path on the profile's base URL; undefined tries the usual ones. */
   endpoint?: string | undefined
+  /**
+   * The base URL is the reranker's whole address: nothing is added to it (asked for: a gateway that gives the reranker
+   * an address of its own answered 404 on every path that was added). Wins over `endpoint`.
+   */
+  exactUrl?: boolean | undefined
 }
 
 export interface RerankResult {
@@ -41,7 +48,48 @@ export const RERANK_TEXT_LIMIT = 2000
 const BATCH = 64
 
 type Shape = 'documents' | 'texts' | 'score'
-const WORKED = new Map<string, { path: string; shape: Shape }>()
+/** One address and body shape to try. `label` is what Test reranker shows: the path, or "the base URL". */
+export interface RerankAttempt {
+  url: string
+  shape: Shape
+  label: string
+}
+const WORKED = new Map<string, RerankAttempt>()
+const SHAPES: readonly Shape[] = ['documents', 'texts', 'score']
+
+/** Every address and body to try, in order, none twice. */
+export function rerankAttempts(baseUrl: string, endpoint: string | undefined, exactUrl: boolean | undefined): RerankAttempt[] {
+  const base = baseUrl.replace(/\/+$/, '')
+  const configured = endpoint?.trim()
+  if (exactUrl === true) return SHAPES.map((shape) => ({ url: base, shape, label: 'the base URL' }))
+  if (configured !== undefined && configured !== '') return SHAPES.map((shape) => ({ url: `${base}${configured}`, shape, label: configured }))
+  /*
+   * The usual paths are the server's own, from its root: an OpenAI-compatible base URL usually ends in /v1, and
+   * /v1 + /v1/rerank is nothing (found by the end-to-end test). Then the same paths on the base URL as typed (a gateway
+   * whose prefix happens to end in /v1), then the base URL itself (a gateway that gives the reranker an address of its
+   * own - reported: every added path answered 404).
+   */
+  const root = base.replace(/\/v1$/, '')
+  const usual: { path: string; shape: Shape }[] = [
+    { path: '/v1/rerank', shape: 'documents' },
+    { path: '/rerank', shape: 'documents' },
+    { path: '/rerank', shape: 'texts' },
+    { path: '/v1/score', shape: 'score' },
+    { path: '/score', shape: 'score' },
+  ]
+  const all: RerankAttempt[] = [
+    ...usual.map(({ path, shape }) => ({ url: `${root}${path}`, shape, label: path })),
+    ...usual.map(({ path, shape }) => ({ url: `${base}${path}`, shape, label: `${base === root ? '' : '/v1'}${path}` })),
+    ...SHAPES.map((shape) => ({ url: base, shape, label: 'the base URL' })),
+  ]
+  const seen = new Set<string>()
+  return all.filter((attempt) => {
+    const key = `${attempt.url}|${attempt.shape}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
 
 /** Why an endpoint setting cannot be used, or undefined: a path on the profile's own base URL. */
 export function rerankEndpointProblem(endpoint: string | undefined): string | undefined {
@@ -93,13 +141,7 @@ export async function rerank(
 ): Promise<RerankResult> {
   const started = Date.now()
   const base = model.profile.baseUrl.replace(/\/+$/, '')
-  /*
-   * The automatic paths are the server's own, from its root: an OpenAI-compatible base URL usually ends in /v1, and
-   * /v1 + /v1/rerank is nothing (found by the end-to-end test). A configured path is added to the base URL as typed.
-   */
-  const root = base.replace(/\/v1$/, '')
-  const configured = model.endpoint?.trim()
-  const target = configured !== undefined && configured !== '' ? base : root
+  const configured = model.exactUrl === true ? undefined : model.endpoint?.trim()
   const problem = rerankEndpointProblem(configured)
   if (problem !== undefined) return { ok: false, error: problem, ms: 0 }
   if (texts.length === 0) return { ok: true, scores: [], ms: 0 }
@@ -110,11 +152,11 @@ export async function rerank(
   options.signal?.addEventListener('abort', onAbort)
   const clipped = texts.map((text) => (text.length > RERANK_TEXT_LIMIT ? text.slice(0, RERANK_TEXT_LIMIT) : text))
 
-  const send = async (path: string, shape: Shape, batch: string[]): Promise<{ status: number; scores?: number[]; text: string }> => {
+  const send = async (url: string, shape: Shape, batch: string[]): Promise<{ status: number; scores?: number[]; text: string }> => {
     const post = async (): Promise<{ status: number; text: string }> => {
       const headers = await model.auth.resolveHeaders()
       const tls = await model.auth.tls?.()
-      const response = await model.http.request(`${target}${path}`, {
+      const response = await model.http.request(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers, ...model.profile.headers },
         body: JSON.stringify(bodyFor(shape, model.profile.model, query, batch)),
@@ -132,50 +174,46 @@ export async function rerank(
   try {
     // Find a path and body that answer, with the first batch.
     const first = clipped.slice(0, BATCH)
-    const remembered = WORKED.get(`${base}|${configured ?? ''}`)
-    const tries: { path: string; shape: Shape }[] = remembered !== undefined
-      ? [remembered]
-      : configured !== undefined && configured !== ''
-        ? [{ path: configured, shape: 'documents' }, { path: configured, shape: 'texts' }, { path: configured, shape: 'score' }]
-        : [
-            { path: '/v1/rerank', shape: 'documents' },
-            { path: '/rerank', shape: 'documents' },
-            { path: '/rerank', shape: 'texts' },
-            { path: '/v1/score', shape: 'score' },
-          ]
-    let chosen: { path: string; shape: Shape } | undefined
+    const workedKey = `${base}|${configured ?? ''}|${model.exactUrl === true ? 'exact' : ''}`
+    const remembered = WORKED.get(workedKey)
+    const tries = remembered !== undefined ? [remembered] : rerankAttempts(base, configured, model.exactUrl)
+    let chosen: RerankAttempt | undefined
     let firstScores: number[] | undefined
     const failures: string[] = []
     for (const attempt of tries) {
-      const answer = await send(attempt.path, attempt.shape, first)
+      const answer = await send(attempt.url, attempt.shape, first)
       if (answer.scores !== undefined) {
         chosen = attempt
         firstScores = answer.scores
         break
       }
-      failures.push(`${attempt.path} answered ${answer.status < 300 ? 'in a shape that is not a reranker\'s' : `HTTP ${String(answer.status)}`}`)
+      failures.push(`${attempt.url} (${attempt.shape}) answered ${answer.status < 300 ? 'in a shape that is not a reranker\'s' : `HTTP ${String(answer.status)}`}`)
       if (answer.status === 401 || answer.status === 403) break
     }
     if (chosen === undefined || firstScores === undefined) {
-      WORKED.delete(`${base}|${configured ?? ''}`)
-      return { ok: false, error: `No reranker answered at ${target}: ${failures.join('; ')}.`, ms: Date.now() - started }
+      WORKED.delete(workedKey)
+      const hint =
+        model.exactUrl === true
+          ? ''
+          : ' If your gateway gives the reranker an address of its own, make that whole address the profile\'s base URL and choose "The base URL itself" under Address.'
+      return { ok: false, error: `No reranker answered: ${failures.join('; ')}.${hint}`, ms: Date.now() - started }
     }
-    WORKED.set(`${base}|${configured ?? ''}`, chosen)
+    WORKED.set(workedKey, chosen)
 
     const scores = [...firstScores]
     const rest: { at: number; batch: string[] }[] = []
     for (let at = BATCH; at < clipped.length; at += BATCH) rest.push({ at, batch: clipped.slice(at, at + BATCH) })
     for (let i = 0; i < rest.length; i += 4) {
       const group = rest.slice(i, i + 4)
-      const answers = await Promise.all(group.map((part) => send(chosen.path, chosen.shape, part.batch)))
+      const answers = await Promise.all(group.map((part) => send(chosen.url, chosen.shape, part.batch)))
       answers.forEach((answer, n) => {
         const part = group[n]
         if (part === undefined) return
-        if (answer.scores === undefined) throw new Error(`${chosen.path} answered HTTP ${String(answer.status)} for texts ${String(part.at + 1)}-${String(part.at + part.batch.length)}`)
+        if (answer.scores === undefined) throw new Error(`${chosen.url} answered HTTP ${String(answer.status)} for texts ${String(part.at + 1)}-${String(part.at + part.batch.length)}`)
         scores.push(...answer.scores)
       })
     }
-    return { ok: true, scores, endpoint: `${chosen.path} (${chosen.shape})`, ms: Date.now() - started }
+    return { ok: true, scores, endpoint: `${chosen.label} (${chosen.shape})`, ms: Date.now() - started }
   } catch (error) {
     const aborted = controller.signal.aborted && options.signal?.aborted !== true
     return { ok: false, error: aborted ? `The reranker took longer than ${String(Math.round((options.timeoutMs ?? 5_000) / 1000))} seconds.` : error instanceof Error ? error.message : String(error), ms: Date.now() - started }

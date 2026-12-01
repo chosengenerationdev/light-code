@@ -173,7 +173,7 @@ export type { Schedule, ScheduleTrigger, Schedules, ScheduleRun } from './schedu
 export { riskyGroupsIn } from './schedule/types.js'
 export { describeTrigger, describeNextRun, nextFireTime, isDue } from './schedule/timing.js'
 export type { AddonPageView, AddonView } from './agent/protocol.js'
-export type { DecisionModelSettings, DecisionTestResult, RerankerSettings, RerankerTestResult, WebChatTestResult } from './agent/protocol.js'
+export type { DecisionModelSettings, DecisionTestResult, VisionModelSettings, VisionTestResult, RerankerSettings, RerankerTestResult, DocsIndexHealthInfo, FontSettings, WebChatTestResult } from './agent/protocol.js'
 export type { AddonField, AddonPage } from './addons/page.js'
 export { cleanAddonValues, isShown } from './addons/page.js'
 export type { ScheduleToolInfo, SchedulerStatus } from './agent/protocol.js'
@@ -245,3 +245,5 @@ export { declaredCredentials, declaredToolCalls, declaresAlwaysAsk } from './pyt
 
 // The Markdown the chat renders, shared with Confluence pages (markdown/confluence.ts).
 export { isSafeHref, looksLikeMarkdown, parseInline, parseMarkdown, type Align, type Block, type Inline } from './markdown/parse.js'
+// The Thinking slider beside the model picker: which models have adjustable thinking, and the steps it offers.
+export { thinkingControlFor, thinkingSteps, type ThinkingControl } from './providers/thinkingControl.js'

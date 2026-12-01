@@ -1,7 +1,7 @@
 import { createContext, useContext, type CSSProperties, type ReactElement } from 'react'
 import { credentialChoices, describePointer, isCredentialPointer, type CredentialSummary } from '@light-code/core/browser'
 import { Select } from '../Select.js'
-import { colors, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 
 /**
  * Saved credentials, where the host has them (Fire Code). `undefined` everywhere else - the VS
@@ -27,7 +27,7 @@ export function CredentialPicker(props: {
   if (credentials.length === 0) {
     if (props.quiet === true) return null
     return (
-      <span style={{ display: 'block', marginTop: 4, color: colors.muted, fontSize: 11 }}>
+      <span style={{ display: 'block', marginTop: 4, color: colors.muted, fontSize: fs(11) }}>
         No saved credentials yet — add them in Fire Code&rsquo;s Credentials to pick one here.
       </span>
     )
@@ -63,7 +63,7 @@ export function CredentialInUse(props: { pointer: string; onClear: () => void })
           borderRadius: 999,
           border: `1px solid ${colors.accent}`,
           color: colors.foreground,
-          fontSize: 12,
+          fontSize: fs(12),
         }}
       >
         🔑 {label ?? 'A saved credential that no longer exists'}

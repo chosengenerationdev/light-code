@@ -875,3 +875,5 @@ export {
 export { branchLabel } from './git/branchLabel.js'
 // Fire Code's monitoring, as a host sees it: the control channel's two roles.
 export { monitorToolRefusal, type MonitoringChannel, type MonitorExecutorChannel, type MonitorRequest, type MonitorAnswer } from './monitoring/channel.js'
+// The vision model's plain test picture (vision/vision.ts), for hosts' tests.
+export { solidColourPng } from './vision/vision.js'

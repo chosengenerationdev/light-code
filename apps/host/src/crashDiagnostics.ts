@@ -33,7 +33,7 @@ export function installCrashDiagnostics(dataDir: string, write: (line: string) =
   }
 
   const limitMb = Math.round(v8.getHeapStatistics().heap_size_limit / 1048576)
-  write(`[diagnostics] node ${process.version}, pid ${String(process.pid)}, heap limit ${String(limitMb)} MB, crash reports in ${reports}\n`)
+  write(`[diagnostics] node ${process.version} at ${process.execPath}, pid ${String(process.pid)}, heap limit ${String(limitMb)} MB, crash reports in ${reports}\n`)
 
   process.on('exit', (code) => {
     // Synchronous on purpose: nothing asynchronous runs after 'exit'.

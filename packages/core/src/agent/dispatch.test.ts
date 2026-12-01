@@ -154,6 +154,25 @@ describe('call_tool unwrapping', () => {
     expect(results[0]?.content).toBe('s3__get_object executed')
   })
 
+  it('accepts the arguments as JSON text, as open models often send them', async () => {
+    const hidden = spyTool('py__price_trade', 'read')
+    const { events } = recordingEvents()
+    await runAgentTurn(
+      new ScriptedProvider([
+        [{ type: 'toolCall', toolCall: { id: 'call_1', name: 'call_tool', arguments: JSON.stringify({ name: 'py__price_trade', arguments: '{"target": "T-1"}' }) } }, { type: 'done' }],
+        [{ type: 'text', text: 'Done.' }, { type: 'done' }],
+      ]),
+      new Conversation(),
+      'price it',
+      registryWith(hidden),
+      toolContext(),
+      events,
+      { approvalGate: new FixedGate('approve') },
+    )
+    expect(hidden.ran).toBe(true)
+    expect(hidden.sawParams).toMatchObject({ target: 'T-1' })
+  })
+
   /**
    * **The property this whole design turns on.** The gate must be asked about the tool that
    * will actually run, never about `call_tool` — otherwise approving the dispatcher once, or

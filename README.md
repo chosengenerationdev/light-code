@@ -137,6 +137,12 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
   request needs — with calibrated probabilities, never granting anything.
 - **A reranker** (such as BGE) sharpens finding tools, skills, team skills and code — and, with a
   decision model, narrows the choice to the best ten before it decides.
+- **A vision model** (such as Qwen VL) reads images for a chat model that cannot (such as GLM): attach a
+  screenshot and the chat model asks it questions with `look_at_image`, and the Anti Hallucinator checks a
+  reading against the picture before the agent acts on its text or numbers. Specialists can read images too.
+- **Tuned for self-hosted GLM, Kimi and Qwen** (vLLM or SGLang): their windows and image support are known, tool
+  calls a misconfigured server leaves in the reply as text are still run, thinking is switched in each model's own
+  way, and GLM and Kimi get their reasoning back between tool calls.
 
 ### Your organisation's tools
 
@@ -229,7 +235,7 @@ Read this before using it anywhere sensitive.
 > contacts are the model gateway, the MCP servers, and — if you enable indexing — the vector
 > store and embedding endpoint named in your config. Each other integration you switch on (S3,
 > Confluence, Jira, Bitbucket, Jenkins, AutoSys, the usage dashboard's shared store, a JupyterHub codebase in Fire Code,
-> the decision model, the reranker, the Auditor's and Anti Hallucinator's models, your organisation's web chat) contacts
+> the decision model, the reranker, the vision model, the Auditor's and Anti Hallucinator's models, your organisation's web chat) contacts
 > only the address you gave it — the web chat only the backend address you approved. Through `http_request`, the agent
 > can reach only hosts you name in the chat, and every request asks first.
 

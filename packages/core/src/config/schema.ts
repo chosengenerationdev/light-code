@@ -1585,6 +1585,21 @@ export const configSchema = z
       })
       .optional(),
     /**
+     * The vision model (vision/vision.ts): a provider profile that reads images for a chat model that cannot. Nothing
+     * here does anything until `profileId` names a profile. When the chat model does not accept images, attached and
+     * tool-fetched images are saved and the chat model asks this one about them with `look_at_image`. `observerCheck`
+     * (on unless false): the Anti Hallucinator checks an answer it will act on against the picture, at most
+     * `checksPerTurn` (3) a turn. User-scope only: it is sent every image the user attaches.
+     */
+    visionModel: z
+      .object({
+        profileId: z.string().min(1).optional(),
+        model: z.string().min(1).max(200).optional(),
+        observerCheck: z.boolean().optional(),
+        checksPerTurn: z.number().int().min(1).max(20).optional(),
+      })
+      .optional(),
+    /**
      * The reranker (a cross-encoder such as bge-reranker-v2-m3, rerank/rerank.ts): a provider profile whose server answers
      * `/v1/rerank`, `/rerank` or `/v1/score`. Nothing here does anything until `profileId` names a profile. It reorders
      * what a search found and drops what scores below `minScore` (0.05). `candidates`: how many it is given to reorder
@@ -1598,6 +1613,8 @@ export const configSchema = z
         /** A model from that profile's provider, when not the profile's own (providers/seat.ts). */
         model: z.string().min(1).max(200).optional(),
         endpoint: z.string().max(200).optional(),
+        /** The profile's base URL is the reranker's whole address; nothing is added to it. Wins over `endpoint`. */
+        exactUrl: z.boolean().optional(),
         minScore: z.number().min(0).max(0.95).optional(),
         candidates: z.number().int().min(5).max(200).optional(),
         docs: z.boolean().optional(),
@@ -1651,6 +1668,15 @@ export const configSchema = z
          * get a dark UI and no clue why. Reported from exactly that situation.
          */
         theme: z.enum(['system', 'light', 'dark']),
+        /**
+         * The chat's font and the code font, by family name - one the system has (Settings -> Appearance lists them) or
+         * typed - and the text size in pixels (13 is the default; everything in the panel scales with it). Asked for:
+         * "provide a way to increase or set font size, along to choose custom font based on available fonts in the
+         * system". Absent: the editor's own. In Fire Code these are Fire Code's, for every chat.
+         */
+        fontFamily: z.string().min(1).max(100).regex(/^[^"\\;{}<>]+$/, 'A font family name, without quotes or ; { } < >'),
+        codeFontFamily: z.string().min(1).max(100).regex(/^[^"\\;{}<>]+$/, 'A font family name, without quotes or ; { } < >'),
+        fontSize: z.number().min(9).max(24),
       })
       .partial(),
     /**

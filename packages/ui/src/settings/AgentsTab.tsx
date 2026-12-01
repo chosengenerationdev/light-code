@@ -10,12 +10,13 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { ScopeBadge } from './ScopeBadge.js'
 import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /** The sentinel for "nobody", kept out of the profile id space. */
 const NOBODY = '__none__'
@@ -142,14 +143,14 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
 
   return (
     <div
-      style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}
+      style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <h3 style={{ margin: 0 }}>Agents</h3>
         <ScopeBadge scope="user" />
       </div>
 
-      <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 12px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 12px', lineHeight: 1.5 }}>
         Specialists your assistant can consult while it works — to plan something hard, review what
         it just wrote, or say what would break it. Assign a model to a role and it becomes
         available; leave one as Nobody and it is simply not offered.
@@ -162,20 +163,20 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
         defaultOpen
       >
       {props.cliAvailable ? (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 12px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 12px' }}>
           Claude was found on this machine and is the default expert. You can put any model in that
           seat instead.
         </p>
       ) : (
         props.cliReason !== undefined && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 12px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 12px' }}>
             Claude was not found ({props.cliReason}) — any configured provider can take these roles.
           </p>
         )
       )}
 
       {props.profiles.length === 0 && (
-        <p style={{ color: colors.error, fontSize: 11, margin: '0 0 12px' }}>
+        <p style={{ color: colors.error, fontSize: fs(11), margin: '0 0 12px' }}>
           No providers are configured yet. Add one in the Providers tab and it can take a role here.
         </p>
       )}
@@ -212,7 +213,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               checked={role.enabled}
               onChange={(event) => props.onSetRoleEnabled(role.role, event.target.checked)}
             />
-            <strong style={{ fontSize: 12, ...(role.enabled ? {} : { color: colors.muted }) }}>
+            <strong style={{ fontSize: fs(12), ...(role.enabled ? {} : { color: colors.muted }) }}>
               {role.name}
             </strong>
             {/*
@@ -230,14 +231,14 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
                   border: `1px solid ${colors.border}`,
                   borderRadius: 999,
                   padding: '0 6px',
-                  fontSize: 10,
+                  fontSize: fs(10),
                   lineHeight: '15px',
                 }}
               >
                 off
               </span>
             )}
-            <span style={{ color: colors.muted, fontSize: 11, flex: 1 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), flex: 1 }}>
               {role.summary}
               {!role.promptIsDefault && ' · prompt edited'}
             </span>
@@ -348,7 +349,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               alignItems: 'center',
               gap: 6,
               marginTop: 6,
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
             }}
           >
@@ -378,7 +379,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               alignItems: 'center',
               gap: 6,
               marginTop: 4,
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
             }}
           >
@@ -397,7 +398,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             error in the middle of a turn.
           */}
           {role.kind !== undefined && !role.available && (
-            <p style={{ color: colors.error, fontSize: 11, margin: '6px 0 0' }}>
+            <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>
               {role.reason ?? 'This specialist cannot be reached.'}
             </p>
           )}
@@ -418,7 +419,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
                 }}
               />
               <p
-                style={{ color: colors.muted, fontSize: 11, margin: '4px 0 6px', lineHeight: 1.5 }}
+                style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 6px', lineHeight: 1.5 }}
               >
                 A role is mostly its prompt — the difference between a useful reviewer and a
                 flattering one is a few sentences about what to look for. Edit it to suit this
@@ -506,7 +507,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             style={{ ...textFieldStyle(), width: '100%' }}
             onChange={(event) => setNewRole((current) => ({ ...current, id: event.target.value }))}
           />
-          <p style={{ color: colors.muted, fontSize: 11, margin: '2px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '2px 0 0' }}>
             What the assistant types to reach it (<code>ask_agent {newRole.id || 'security'}</code>
             ). Lowercase letters, digits and hyphens. It cannot be changed later.
           </p>
@@ -520,7 +521,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               setNewRole((current) => ({ ...current, summary: event.target.value }))
             }
           />
-          <p style={{ color: colors.muted, fontSize: 11, margin: '2px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '2px 0 0' }}>
             One line. Every specialist sees it on the roster, and it is what the expert allocates
             from when it writes a plan.
           </p>
@@ -539,7 +540,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               setNewRole((current) => ({ ...current, prompt: event.target.value }))
             }
           />
-          <p style={{ color: colors.muted, fontSize: 11, margin: '2px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '2px 0 0' }}>
             Its system prompt. What it may and may not do is added automatically, so it cannot be
             left out by accident.
           </p>
@@ -550,7 +551,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               alignItems: 'center',
               gap: 6,
               marginTop: 6,
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
             }}
           >
@@ -570,7 +571,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               alignItems: 'center',
               gap: 6,
               marginTop: 4,
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
             }}
           >
@@ -607,7 +608,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             <button type="button" style={secondaryButtonStyle()} onClick={() => setAdding(false)}>
               Cancel
             </button>
-            <span style={{ color: colors.muted, fontSize: 11 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>
               Assign a model to it once it exists.
             </span>
           </div>
@@ -669,9 +670,9 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               checked={props.budgetMatters}
               onChange={(event) => props.onSetBudget(event.target.checked)}
             />
-            <span style={{ fontSize: 12 }}>What consultations cost is worth managing</span>
+            <span style={{ fontSize: fs(12) }}>What consultations cost is worth managing</span>
           </label>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '-6px 0 12px', lineHeight: 1.5 }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '-6px 0 12px', lineHeight: 1.5 }}>
             Only a Claude consultation reports a price. A gateway bills somewhere this cannot see,
             so with this off there is no budget to show — a cap over something nobody is counting
             would look like protection without being any.
@@ -688,8 +689,8 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
       >
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <strong style={{ fontSize: 12 }}>When to consult</strong>
-          <span style={{ color: colors.muted, fontSize: 11, flex: 1 }}>
+          <strong style={{ fontSize: fs(12) }}>When to consult</strong>
+          <span style={{ color: colors.muted, fontSize: fs(11), flex: 1 }}>
             Used in Agent team mode{props.teamGuidanceIsDefault ? '' : ' · edited'}
           </span>
           <button
@@ -700,7 +701,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             {showGuidance ? 'Hide' : 'Edit'}
           </button>
         </div>
-        <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0', lineHeight: 1.5 }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0', lineHeight: 1.5 }}>
           The assistant consults specialists on its own, without being asked. This is the judgement
           it uses about when that is worth a round trip — which differs between a prototype and a
           payments system, so it is yours to change. The list of who exists is added automatically;
@@ -748,7 +749,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
       </Panel>
 
       {assignedCount === 0 && (
-        <p style={{ color: colors.muted, fontSize: 11, marginTop: 12, lineHeight: 1.5 }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 12, lineHeight: 1.5 }}>
           Nobody is assigned, so Agent team mode has nobody to consult and behaves like Code. Give
           at least one role a model above.
         </p>

@@ -2,7 +2,7 @@ import { useState, type ReactElement } from 'react'
 
 import { declaredCredentials, declaredToolCalls, declaresAlwaysAsk } from '@light-code/core/browser'
 import { tokenize, TOKEN_COLORS } from './highlight.js'
-import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle } from './theme.js'
+import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, fs } from './theme.js'
 
 /**
  * Python tools waiting to be read, shown in the chat until somebody deals with them.
@@ -95,7 +95,7 @@ function ApprovalProgress(props: { done: number; total: number; current: string 
   const fraction = props.total === 0 ? 0 : props.done / props.total
   return (
     <div style={{ marginTop: 8 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }} role="status">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(11) }} role="status">
         <Spinner />
         <span>
           Checking {Math.min(props.done + 1, props.total)} of {props.total}
@@ -174,10 +174,10 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
         background: colors.inputBackground,
       }}
     >
-      <div style={{ fontWeight: 600, fontSize: 13 }}>
+      <div style={{ fontWeight: 600, fontSize: fs(13) }}>
         {props.tools.length} Python tool{props.tools.length === 1 ? '' : 's'} waiting for you
       </div>
-      <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+      <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>
         {/*
           The two kinds need different words. "New" and "changed since you approved it" are not the
           same news, and the second is the one worth reading carefully.
@@ -187,7 +187,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
           : `${String(changed)} changed after you approved ${changed === 1 ? 'it' : 'them'} — read what changed.`}
       </div>
       {props.install !== undefined && props.install.running !== true && (
-        <div role="status" style={{ fontSize: 11, marginTop: 6, color: props.install.error !== undefined ? colors.error : colors.muted }}>
+        <div role="status" style={{ fontSize: fs(11), marginTop: 6, color: props.install.error !== undefined ? colors.error : colors.muted }}>
           {props.install.error !== undefined
             ? `Could not install ${props.install.packages.join(', ')}: ${props.install.error}`
             : `Installed ${(props.install.installed ?? props.install.packages).join(', ')}.`}
@@ -216,9 +216,9 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
               style={{ borderTop: `1px solid ${colors.border}`, paddingTop: 6 }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontFamily: monospace, fontSize: 12 }}>py__{tool.name}</span>
+                <span style={{ fontFamily: monospace, fontSize: fs(12) }}>py__{tool.name}</span>
                 {tool.kind === 'hash-mismatch' && (
-                  <span style={{ color: colors.error, fontSize: 10 }}>changed</span>
+                  <span style={{ color: colors.error, fontSize: fs(10) }}>changed</span>
                 )}
                 {approving.has(tool.name) ? (
                   <span
@@ -228,7 +228,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                       alignItems: 'center',
                       gap: 5,
                       color: colors.muted,
-                      fontSize: 11,
+                      fontSize: fs(11),
                     }}
                   >
                     {tool.name === current ? (
@@ -244,7 +244,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                   <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
                     <button
                       type="button"
-                      style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                      style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                       onClick={() =>
                         expanded
                           ? setOpen((current) => current.filter((entry) => entry !== tool.name))
@@ -255,14 +255,14 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                     </button>
                     <button
                       type="button"
-                      style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                      style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                       onClick={() => props.onApprove([tool.name])}
                     >
                       Approve
                     </button>
                     <button
                       type="button"
-                      style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                      style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                       title="Hide it. The file stays, and Settings → Python can restore it."
                       onClick={() => props.onDecline([tool.name])}
                     >
@@ -272,31 +272,31 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                 )}
               </div>
               <div
-                style={{ color: colors.muted, fontSize: 10, fontFamily: monospace, marginTop: 2 }}
+                style={{ color: colors.muted, fontSize: fs(10), fontFamily: monospace, marginTop: 2 }}
               >
                 {tool.filePath}
               </div>
               {fetched?.source !== undefined && declaredCredentials(fetched.source).length > 0 && (
                 // Said in words as well as being in the source: a tool that reads passwords is the one
                 // part of a review nobody should have to find by reading every line.
-                <div style={{ fontSize: 11, marginTop: 4 }} role="note">
+                <div style={{ fontSize: fs(11), marginTop: 4 }} role="note">
                   🔑 Reads saved credentials:{' '}
                   <b>{declaredCredentials(fetched.source).join(', ')}</b> — given only to this tool, never shown to the model.
                 </div>
               )}
               {fetched?.source !== undefined && declaredToolCalls(fetched.source).length > 0 && (
                 // Approving the tool approves these calls: in a monitor's check they run without a prompt.
-                <div style={{ fontSize: 11, marginTop: 4 }} role="note">
+                <div style={{ fontSize: fs(11), marginTop: 4 }} role="note">
                   🧩 Calls tools: <b>{declaredToolCalls(fetched.source).join(', ')}</b> — in a Fire Code monitor these run without asking.
                 </div>
               )}
               {fetched?.source !== undefined && declaresAlwaysAsk(fetched.source) && (
-                <div style={{ fontSize: 11, marginTop: 4 }} role="note">
+                <div style={{ fontSize: fs(11), marginTop: 4 }} role="note">
                   🔒 Always asks before every run (<code style={{ fontFamily: monospace }}>__always_ask__ = True</code>) - &quot;Always allow&quot; is never offered for it.
                 </div>
               )}
               {(props.missingPackages?.[tool.name]?.length ?? 0) > 0 && (
-                <div style={{ fontSize: 11, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ fontSize: fs(11), marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span>
                     Needs <code style={{ fontFamily: monospace }}>{props.missingPackages?.[tool.name]?.join(', ')}</code>,
                     not installed in the tools&apos; Python environment.
@@ -309,7 +309,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                     ) : (
                       <button
                         type="button"
-                        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                         title="Installs into the environment Python tools run in, from the configured package index"
                         onClick={() => props.onInstall?.([...(props.missingPackages?.[tool.name] ?? [])])}
                       >
@@ -322,7 +322,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                 </div>
               )}
               {props.problems?.[tool.name] !== undefined && (
-                <div style={{ color: colors.error, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
+                <div style={{ color: colors.error, fontSize: fs(11), marginTop: 4, lineHeight: 1.5 }}>
                   Could not be approved: {props.problems[tool.name]}. Approving again will not help
                   &mdash; fix the file, or Decline to hide it.
                 </div>
@@ -338,7 +338,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
                     border: `1px solid ${colors.border}`,
                     borderRadius: 4,
                     fontFamily: monospace,
-                    fontSize: 11,
+                    fontSize: fs(11),
                     whiteSpace: 'pre',
                   }}
                 >
@@ -376,7 +376,7 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
           >
             Decline all
           </button>
-          <span style={{ color: colors.muted, fontSize: 10 }}>
+          <span style={{ color: colors.muted, fontSize: fs(10) }}>
             {reviewingAll ? 'Sources are shown above.' : 'Shows every source, then offers to approve.'}
           </span>
         </div>
@@ -385,4 +385,4 @@ export function PendingToolApprovals(props: PendingToolApprovalsProps): ReactEle
   )
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'

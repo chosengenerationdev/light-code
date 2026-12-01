@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import { chartTotals, displayMaxWidth, type ChartSpec, type ChartSeries } from '@light-code/core/browser'
 
-import { colors } from '../theme.js'
+import { colors, fs } from '../theme.js'
 
 /**
  * A chart, drawn as SVG with no library.
@@ -158,13 +158,13 @@ export function Chart(props: ChartProps): ReactElement {
       }}
     >
       {chart.title !== undefined && (
-        <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>{chart.title}</div>
+        <div style={{ fontSize: fs(13), fontWeight: 600, marginBottom: 2 }}>{chart.title}</div>
       )}
 
       {chart.series.length > 1 && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '4px 0 6px' }}>
           {chart.series.map((series, index) => (
-            <span key={series.name} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
+            <span key={series.name} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: fs(11) }}>
               <span
                 style={{
                   width: 9,
@@ -279,7 +279,7 @@ export function Chart(props: ChartProps): ReactElement {
             padding: 8,
             border: `1px solid ${colors.border}`,
             borderRadius: 4,
-            fontSize: 11,
+            fontSize: fs(11),
           }}
         >
           <div style={{ fontWeight: 600 }}>
@@ -310,13 +310,13 @@ export function Chart(props: ChartProps): ReactElement {
             color: colors.accent,
             cursor: 'pointer',
             padding: 0,
-            fontSize: 11,
+            fontSize: fs(11),
           }}
           onClick={() => setShowNumbers((current) => !current)}
         >
           {showNumbers ? 'Hide numbers' : 'Show numbers'}
         </button>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {chart.series.length === 1
             ? `Total ${formatNumber(totals.grand)}`
             : totals.series.map((entry) => `${entry.name} ${formatNumber(entry.total)}`).join(' · ')}
@@ -325,7 +325,7 @@ export function Chart(props: ChartProps): ReactElement {
 
       {showNumbers && (
         <div className="lc-scroll" style={{ overflowX: 'auto', marginTop: 6 }}>
-          <table style={{ borderCollapse: 'collapse', fontSize: 11 }}>
+          <table style={{ borderCollapse: 'collapse', fontSize: fs(11) }}>
             <thead>
               <tr>
                 <th style={cellStyle(true)}>{chart.xLabel ?? ''}</th>
@@ -353,7 +353,7 @@ export function Chart(props: ChartProps): ReactElement {
       )}
 
       {chart.note !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 6 }}>{chart.note}</div>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 6 }}>{chart.note}</div>
       )}
     </div>
   )

@@ -80,7 +80,21 @@ export const colors = {
     'linear-gradient(135deg, var(--lc-expert-deep, #86492F), var(--lc-expert, #D97757))',
 } as const
 
-export const fontFamily = 'var(--vscode-font-family, sans-serif)'
+/**
+ * The chat font: the one chosen in Settings -> Appearance (`--lc-font-family`, written by `applyFont`), else the
+ * editor's. Asked for: "provide a way to increase or set font size, along to choose custom font based on available
+ * fonts in the system".
+ */
+export const fontFamily = 'var(--lc-font-family, var(--vscode-font-family, sans-serif))'
+
+/**
+ * A font size, scaled by the size chosen in Settings -> Appearance. Every size in the panel goes through this: they are
+ * written in pixels for the default size (13), and `--lc-font-scale` (written by `applyFont`) is the chosen size over
+ * 13. One variable, so a change applies to the whole panel at once without re-rendering it.
+ */
+export function fs(px: number): string {
+  return `calc(${String(px)}px * var(--lc-font-scale, 1))`
+}
 
 /**
  * Classes from `styles.ts`, applied alongside inline styles.
@@ -189,7 +203,7 @@ export function textFieldStyle(): CSSProperties {
     borderRadius: 6,
     padding: '6px 8px',
     fontFamily,
-    fontSize: 13,
+    fontSize: fs(13),
     width: '100%',
     boxSizing: 'border-box',
   }
@@ -220,7 +234,7 @@ export function selectStyle(compact = false): CSSProperties {
     borderRadius: 6,
     padding: compact ? '2px 6px' : '6px 8px',
     fontFamily,
-    fontSize: compact ? 11 : 13,
+    fontSize: fs(compact ? 11 : 13),
     cursor: 'pointer',
   }
 }
@@ -232,7 +246,7 @@ export function optionStyle(): CSSProperties {
 export function labelStyle(): CSSProperties {
   return {
     color: colors.muted,
-    fontSize: 12,
+    fontSize: fs(12),
     display: 'block',
     marginBottom: 4,
   }
@@ -247,14 +261,14 @@ export function secondaryButtonStyle(): CSSProperties {
     padding: '4px 10px',
     cursor: 'pointer',
     fontFamily,
-    fontSize: 12,
+    fontSize: fs(12),
   }
 }
 
 export function fieldErrorStyle(): CSSProperties {
   return {
     color: colors.error,
-    fontSize: 11,
+    fontSize: fs(11),
     display: 'block',
     marginTop: 2,
   }
@@ -263,7 +277,7 @@ export function fieldErrorStyle(): CSSProperties {
 export function badgeStyle(kind: 'neutral' | 'warning' = 'neutral'): CSSProperties {
   return {
     display: 'inline-block',
-    fontSize: 10,
+    fontSize: fs(10),
     padding: '1px 6px',
     borderRadius: 8,
     border: `1px solid ${colors.border}`,
@@ -285,7 +299,7 @@ export function badgeStyle(kind: 'neutral' | 'warning' = 'neutral'): CSSProperti
 export function sectionHeadingStyle(): CSSProperties {
   return {
     margin: '0 0 2px',
-    fontSize: 11,
+    fontSize: fs(11),
     fontWeight: 600,
     letterSpacing: 0.6,
     textTransform: 'uppercase',
@@ -299,4 +313,4 @@ export function sectionHeadingStyle(): CSSProperties {
  * Named once here because it was written out inline in half a dozen components, each spelling the
  * fallback slightly differently.
  */
-export const monospaceFamily = 'var(--vscode-editor-font-family, monospace)'
+export const monospaceFamily = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'

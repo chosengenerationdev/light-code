@@ -14,6 +14,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { PathField, type BrowseRequest } from './PathField.js'
 import { ScopeBadge } from './ScopeBadge.js'
@@ -143,7 +144,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         <ScopeBadge scope="user" />
       </div>
 
-      <p style={{ color: colors.muted, fontSize: 12, fontFamily, margin: '0 0 12px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(12), fontFamily, margin: '0 0 12px' }}>
         Lets your everyday model consult Claude on hard problems — planning a change across several
         files, diagnosing a bug it has already failed to fix, or weighing two designs. It decides
         when the question is worth it, and each consultation appears in the transcript with what it
@@ -159,7 +160,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ fontSize: 12, color: detected ? colors.foreground : colors.error }}>
+          <div style={{ fontSize: fs(12), color: detected ? colors.foreground : colors.error }}>
             {props.expert === undefined
               ? 'Checking…'
               : detected
@@ -175,7 +176,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
             type="button"
             style={{
               ...secondaryButtonStyle(),
-              fontSize: 10,
+              fontSize: fs(10),
               padding: '1px 6px',
               marginLeft: 'auto',
             }}
@@ -186,7 +187,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
           </button>
         </div>
         {props.expert !== undefined && !detected && (
-          <div style={{ fontSize: 11, color: colors.muted, marginTop: 4 }}>
+          <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 4 }}>
             {props.expert.reason ?? 'Install it with: npm install -g @anthropic-ai/claude-code'}
           </div>
         )}
@@ -199,7 +200,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
           alignItems: 'flex-start',
           gap: 6,
           marginBottom: 12,
-          fontSize: 12,
+          fontSize: fs(12),
         }}
       >
         <input
@@ -210,7 +211,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         />
         <span style={{ color: colors.foreground }}>
           Enable Claude as the expert
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 2 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 2 }}>
             Consultations are billed to your Claude account at its usual rates. Off by default;
             nothing runs and nothing is spent until you turn this on.
           </span>
@@ -262,7 +263,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
             style={textFieldStyle()}
           />
         )}
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           Aliases track the newest release of that tier. A smaller model makes consultations
           cheaper, at some cost to their quality.
         </span>
@@ -278,7 +279,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 16 }}>
         <label style={labelStyle()}>Budget per task</label>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ color: colors.muted, fontSize: 11 }}>Stop after</span>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>Stop after</span>
           <input
             type="number"
             min="0"
@@ -288,7 +289,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
             aria-label="Maximum spend per task in dollars"
             style={{ ...textFieldStyle(), width: 90 }}
           />
-          <span style={{ color: colors.muted, fontSize: 11 }}>dollars, or</span>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>dollars, or</span>
           <input
             type="number"
             min="0"
@@ -298,7 +299,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
             aria-label="Maximum consultations per task"
             style={{ ...textFieldStyle(), width: 70 }}
           />
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
             consultations — whichever comes first.
           </span>
         </div>
@@ -338,7 +339,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         </div>
 
         {props.expert?.measuringStep !== undefined && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
             {props.expert.measuringStep}
           </p>
         )}
@@ -350,7 +351,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
           matters.
         */}
         {props.expert?.measuringStep === undefined && props.expert?.pricing === undefined && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
             This makes <strong>two real consultations</strong> — one cold, one resumed — and costs
             what they cost. It is the only way to learn the price here, and the ratio between the
             two is what the budget advice depends on.
@@ -358,7 +359,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         )}
 
         {props.expert?.pricing !== undefined && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
             {describePricing(props.expert.pricing)}{' '}
             <span style={{ opacity: 0.75 }}>
               Measured {new Date(props.expert.pricing.measuredAt).toLocaleDateString()}. The expert
@@ -397,10 +398,10 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
             style={{ marginTop: 2 }}
           />
           <span>
-            <span style={{ display: 'block', fontSize: 13 }}>
+            <span style={{ display: 'block', fontSize: fs(13) }}>
               Keep the session warm during a task
             </span>
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
               The expert&rsquo;s cache lasts an hour, so a long break means the next consultation
               pays full price again. This sends one trivial consultation every fifty minutes while a
               task has a session open — roughly a fiftieth of the cold start it avoids.{' '}
@@ -412,19 +413,19 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
         </label>
 
         {props.expert?.reportsCost === false && (
-          <p style={{ color: colors.error, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>
             <strong>Your plan does not report a cost per consultation</strong>, so the spending
             limit above can never be reached — the running total stays at zero. Use the consultation
             limit instead; it is checked first and works on any plan.
           </p>
         )}
         {props.expert !== undefined && props.expert.reportsCost === undefined && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
             Whether the spending limit can apply depends on your plan reporting a cost. That is
             settled by the first consultation, and this will say so once it has.
           </p>
         )}
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           0 means no limit. When a limit is reached the expert stops being offered for that task and
           the assistant carries on alone; starting a new task resets it. A count limit is worth
           setting even if you set a spend limit, because the CLI does not always report a price and
@@ -440,7 +441,7 @@ export function ExpertTab(props: ExpertTabProps): ReactElement {
           borderRadius: 3,
           border: `1px solid ${colors.border}`,
           color: colors.muted,
-          fontSize: 11,
+          fontSize: fs(11),
         }}
       >
         <strong style={{ color: colors.foreground }}>What the expert may do:</strong> read and

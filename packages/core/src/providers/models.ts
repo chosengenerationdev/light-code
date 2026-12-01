@@ -55,8 +55,24 @@ const MODEL_TABLE: Record<string, Omit<ModelCapabilities, 'known'>> = {
   'deepseek-v3': { contextWindow: 131_072, supportsVision: false, supportsTools: true },
   'deepseek-r1': { contextWindow: 131_072, supportsVision: false, supportsTools: true },
   deepseek: { contextWindow: 65_536, supportsVision: false, supportsTools: true },
+  /*
+   * Kimi and GLM, self-hosted at the office beside Qwen. The windows are the models' published maximums; a server
+   * started lower reports its own (`max_model_len`, learned from /models) and that wins. Vision follows the published
+   * models: Kimi K2.5 reads images, K2 and K2-thinking do not; GLM's "V" models read images, GLM 4.x and 5.x do not.
+   * The profile's "Supports images" box corrects any of these for a particular deployment.
+   */
+  'kimi-k2.5': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'kimi-k2-5': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'kimi-k2-thinking': { contextWindow: 262_144, supportsVision: false, supportsTools: true },
   'kimi-k2': { contextWindow: 262_144, supportsVision: false, supportsTools: true },
+  kimi: { contextWindow: 131_072, supportsVision: false, supportsTools: true },
+  'glm-5': { contextWindow: 202_752, supportsVision: false, supportsTools: true },
+  'glm-4.6v': { contextWindow: 131_072, supportsVision: true, supportsTools: true },
+  'glm-4.5v': { contextWindow: 65_536, supportsVision: true, supportsTools: true },
+  'glm-4.6': { contextWindow: 202_752, supportsVision: false, supportsTools: true },
+  'glm-4.7': { contextWindow: 202_752, supportsVision: false, supportsTools: true },
   'glm-4': { contextWindow: 131_072, supportsVision: false, supportsTools: true },
+  glm: { contextWindow: 131_072, supportsVision: false, supportsTools: true },
   'llama-4': { contextWindow: 1_000_000, supportsVision: true, supportsTools: true },
   'deepseek-reasoner': { contextWindow: 65_536, supportsVision: false, supportsTools: false },
   'deepseek-chat': { contextWindow: 65_536, supportsVision: false, supportsTools: true },
@@ -73,6 +89,12 @@ const MODEL_TABLE: Record<string, Omit<ModelCapabilities, 'known'>> = {
   'qwen2.5': { contextWindow: 131_072, supportsVision: false, supportsTools: true },
   'qwen3-coder': { contextWindow: 262_144, supportsVision: false, supportsTools: true },
   'qwen3-vl': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  // Qwen 3.5 and later read images natively (the office's Qwen 3.8 does); a text-only deployment unticks "Supports images".
+  'qwen3.5': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'qwen3.6': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'qwen3.7': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'qwen3.8': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
+  'qwen3.9': { contextWindow: 262_144, supportsVision: true, supportsTools: true },
   qwen3: { contextWindow: 131_072, supportsVision: false, supportsTools: true },
   'qwen-vl': { contextWindow: 131_072, supportsVision: true, supportsTools: true },
   'qwen-max': { contextWindow: 131_072, supportsVision: false, supportsTools: true },

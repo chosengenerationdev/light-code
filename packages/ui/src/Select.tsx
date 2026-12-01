@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronIcon } from './icons.js'
-import { colors, fontFamily, selectStyle } from './theme.js'
+import { colors, fontFamily, selectStyle, fs } from './theme.js'
 
 /**
  * A dropdown that actually obeys the theme.
@@ -309,7 +309,7 @@ export function Select(props: SelectProps): ReactElement {
             }}
           >
             {props.options.length === 0 && (
-              <div style={{ padding: '6px 8px', color: colors.muted, fontSize: 12 }}>
+              <div style={{ padding: '6px 8px', color: colors.muted, fontSize: fs(12) }}>
                 Nothing to choose from
               </div>
             )}
@@ -343,7 +343,7 @@ export function Select(props: SelectProps): ReactElement {
                     // rather than the platform's blue.
                     background: isHighlighted ? colors.accent : 'transparent',
                     color: isHighlighted ? colors.accentContrast : colors.inputForeground,
-                    fontSize: props.compact === true ? 11 : 13,
+                    fontSize: fs(props.compact === true ? 11 : 13),
                   }}
                 >
                   <span

@@ -2,7 +2,7 @@ import type { HostToUiMessage, TeamRepoSettings, TeamRepoStatus, Transport, UiTo
 import { useEffect, useState, type ReactElement } from 'react'
 
 import { disabledWhen } from '../disabledWhen.js'
-import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 
 /**
@@ -15,7 +15,7 @@ import { Panel } from './Panel.js'
 
 type Message = Extract<HostToUiMessage, { type: 'teamRepo' }>
 
-const hintStyle = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hintStyle = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 
 function field(id: string, label: string, value: string, onChange: (value: string) => void, placeholder: string, hint?: string): ReactElement {
   return (
@@ -37,7 +37,7 @@ function StatusView(props: { status: TeamRepoStatus }): ReactElement {
   const { status } = props
   if (status.error !== undefined) {
     return (
-      <div role="alert" style={{ color: colors.error, fontSize: 12, marginTop: 8 }}>
+      <div role="alert" style={{ color: colors.error, fontSize: fs(12), marginTop: 8 }}>
         Last sync, {when(status.at)}: failed - {status.error}
       </div>
     )
@@ -45,10 +45,10 @@ function StatusView(props: { status: TeamRepoStatus }): ReactElement {
   const list = (title: string, items: readonly string[], colour?: string): ReactElement | null =>
     items.length === 0 ? null : (
       <details style={{ marginTop: 4 }}>
-        <summary style={{ cursor: 'pointer', fontSize: 12, color: colour }}>
+        <summary style={{ cursor: 'pointer', fontSize: fs(12), color: colour }}>
           {title} ({items.length})
         </summary>
-        <ul style={{ margin: '4px 0', paddingLeft: 18, fontFamily: monospaceFamily, fontSize: 11 }}>
+        <ul style={{ margin: '4px 0', paddingLeft: 18, fontFamily: monospaceFamily, fontSize: fs(11) }}>
           {items.map((item) => (
             <li key={item}>{item}</li>
           ))}
@@ -56,7 +56,7 @@ function StatusView(props: { status: TeamRepoStatus }): ReactElement {
       </details>
     )
   return (
-    <div style={{ marginTop: 8, fontSize: 12 }}>
+    <div style={{ marginTop: 8, fontSize: fs(12) }}>
       <div style={{ color: colors.muted }}>
         Last sync {when(status.at)}
         {status.branch !== undefined ? ` on ${status.branch}` : ''}: {status.pushed.length} committed, {status.pulled.length} brought in
@@ -65,8 +65,8 @@ function StatusView(props: { status: TeamRepoStatus }): ReactElement {
       </div>
       {status.conflicts.length > 0 && (
         <details open style={{ marginTop: 4 }}>
-          <summary style={{ cursor: 'pointer', fontSize: 12, color: colors.error }}>Not synced - nothing was overwritten ({status.conflicts.length})</summary>
-          <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: 11 }}>
+          <summary style={{ cursor: 'pointer', fontSize: fs(12), color: colors.error }}>Not synced - nothing was overwritten ({status.conflicts.length})</summary>
+          <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: fs(11) }}>
             {status.conflicts.map((conflict) => (
               <li key={conflict.path}>
                 <code style={{ fontFamily: monospaceFamily }}>{conflict.path}</code> - {conflict.reason}
@@ -98,12 +98,12 @@ function RetireBuckets(props: { message: Message; transport: Transport }): React
   const post = (confirm: boolean): void => props.transport.post({ type: 'retireS3Buckets', confirm } satisfies UiToHostMessage)
   return (
     <div style={{ marginTop: 14, paddingTop: 10, borderTop: `1px solid ${colors.border}` }}>
-      <div style={{ fontWeight: 600, fontSize: 12, marginBottom: 4 }}>Use the repository instead of the S3 bucket</div>
+      <div style={{ fontWeight: 600, fontSize: fs(12), marginBottom: 4 }}>Use the repository instead of the S3 bucket</div>
       {retire?.done !== undefined ? (
-        <div role="status" style={{ fontSize: 12 }}>{retire.done}</div>
+        <div role="status" style={{ fontSize: fs(12) }}>{retire.done}</div>
       ) : (
         <>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             {noBuckets
               ? 'No S3 bucket folders are syncing skills or tools, so there is nothing to switch off.'
               : `Switches the skills and tools bucket folders off together once every file in them is in the repository: ${folders.join('; ')}. Nothing is deleted, and ticking them again in Settings → S3 undoes it. New skills and tools are then saved in this project's folders and committed to the repository. Colleagues who still rely on the bucket alone will stop receiving yours, so switch over together.`}
@@ -132,14 +132,14 @@ function RetireBuckets(props: { message: Message; transport: Transport }): React
             </button>
           </div>
           {retire !== undefined && retire.checking !== true && retire.ready && (
-            <div role="status" style={{ fontSize: 12, marginTop: 6 }}>
+            <div role="status" style={{ fontSize: fs(12), marginTop: 6 }}>
               Ready: {retire.covered.skills} skill file(s) and {retire.covered.tools} tool(s) from the bucket are in the repository.
             </div>
           )}
           {retire !== undefined && retire.checking !== true && !retire.ready && retire.problems.length > 0 && (
             <details open style={{ marginTop: 6 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 12, color: colors.error }}>Not yet - {retire.problems.length} to sort out first</summary>
-              <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: 11 }}>
+              <summary style={{ cursor: 'pointer', fontSize: fs(12), color: colors.error }}>Not yet - {retire.problems.length} to sort out first</summary>
+              <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: fs(11) }}>
                 {retire.problems.slice(0, 50).map((problem) => (
                   <li key={problem} style={{ fontFamily: monospaceFamily }}>{problem}</li>
                 ))}
@@ -173,7 +173,7 @@ export function TeamRepoPanel(props: { transport: Transport }): ReactElement {
   if (state === undefined || draft === undefined) {
     return (
       <Panel id="atlassian.teamRepo" title="Team repository for skills and tools" summary="Loading…">
-        <span style={{ color: colors.muted, fontSize: 12 }}>Loading…</span>
+        <span style={{ color: colors.muted, fontSize: fs(12) }}>Loading…</span>
       </Panel>
     )
   }
@@ -187,7 +187,7 @@ export function TeamRepoPanel(props: { transport: Transport }): ReactElement {
 
   return (
     <Panel id="atlassian.teamRepo" title="Team repository for skills and tools" summary={summary}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
         A Bitbucket repository - not your working folder&apos;s - where everyone&apos;s skills and Python tools are kept. Everything
         your skills and tools load from - your folders and S3 bucket folders - is committed there as it is written and
         changed, and your colleagues&apos; are brought back to you, every few minutes.
@@ -196,7 +196,7 @@ export function TeamRepoPanel(props: { transport: Transport }): ReactElement {
         repository until someone removes it there.
       </p>
       {!state.available && (
-        <div role="note" style={{ fontSize: 12, marginBottom: 8 }}>
+        <div role="note" style={{ fontSize: fs(12), marginBottom: 8 }}>
           {state.reason ?? 'Set up Bitbucket above first.'}
         </div>
       )}
@@ -245,12 +245,12 @@ export function TeamRepoPanel(props: { transport: Transport }): ReactElement {
         </button>
       </div>
       {state.saveError !== undefined && (
-        <div role="alert" style={{ color: colors.error, fontSize: 12, marginTop: 6 }}>
+        <div role="alert" style={{ color: colors.error, fontSize: fs(12), marginTop: 6 }}>
           Not saved: {state.saveError}
         </div>
       )}
       {state.savedIn !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 8 }}>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 8 }}>
           New skills are saved in <code style={{ fontFamily: monospaceFamily }}>{state.savedIn.skills ?? '-'}</code> and new Python tools in{' '}
           <code style={{ fontFamily: monospaceFamily }}>{state.savedIn.tools ?? '-'}</code> - outside the project, so they never land in its git. Choose another in
           Settings → Skills and Settings → Python.

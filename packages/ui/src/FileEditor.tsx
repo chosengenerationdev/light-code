@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { disabledWhen } from './disabledWhen.js'
 import { MarkdownView } from './MarkdownView.js'
-import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle } from './theme.js'
+import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, fs } from './theme.js'
 
 /**
  * The panel's own editor, for a skill, a Python tool or the standing instructions - in a host that has
@@ -27,7 +27,7 @@ export interface FileEditorProps {
   onClose: () => void
 }
 
-const monospace = 'var(--vscode-editor-font-family, Consolas, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, Consolas, monospace))'
 
 export function FileEditor(props: FileEditorProps): ReactElement {
   const [text, setText] = useState(props.file.content)
@@ -84,11 +84,11 @@ export function FileEditor(props: FileEditorProps): ReactElement {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: `1px solid ${colors.border}` }}>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontWeight: 600, fontSize: 13 }}>
+          <div style={{ fontWeight: 600, fontSize: fs(13) }}>
             {props.file.name}
             {dirty && <span style={{ color: colors.muted, fontWeight: 400 }}> — unsaved</span>}
           </div>
-          <div title={props.file.path} style={{ color: colors.muted, fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div title={props.file.path} style={{ color: colors.muted, fontSize: fs(11), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {props.file.path}
           </div>
         </div>
@@ -110,7 +110,7 @@ export function FileEditor(props: FileEditorProps): ReactElement {
         </button>
       </div>
       {props.saved !== undefined && !props.saved.ok && (
-        <div role="alert" style={{ padding: '6px 12px', color: colors.error, fontSize: 12, borderBottom: `1px solid ${colors.border}` }}>
+        <div role="alert" style={{ padding: '6px 12px', color: colors.error, fontSize: fs(12), borderBottom: `1px solid ${colors.border}` }}>
           {props.saved.message ?? 'Could not save.'}
         </div>
       )}
@@ -145,7 +145,7 @@ export function FileEditor(props: FileEditorProps): ReactElement {
             background: colors.inputBackground,
             color: colors.inputForeground,
             fontFamily: monospace,
-            fontSize: 12.5,
+            fontSize: fs(12.5),
             lineHeight: 1.5,
             tabSize: 2,
           }}

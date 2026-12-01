@@ -46,6 +46,14 @@ export function withHeadersDeadline(inner: HttpClient, budgetMs = HEADERS_DEADLI
      * field by field. A WebSocket has its own open handshake and no headers deadline is needed.
      */
     ...(inner.openWebSocket !== undefined ? { openWebSocket: inner.openWebSocket.bind(inner) } : {}),
+    /*
+     * The same mistake a second time: `fetchFunction` was dropped too, so in Fire Code and the Node host the MCP SDK's
+     * HTTP transports fell back to Node's bare global fetch - no Windows certificate store, no proxy, no certificates
+     * from Settings -> Network - and an HTTP MCP server that worked in VS Code failed with "fetch failed". No headers
+     * deadline either: an MCP event stream stays open for as long as the server is connected.
+     * httpDeadline.test.ts reads the HttpClient interface and fails if any optional method is not forwarded here.
+     */
+    ...(inner.fetchFunction !== undefined ? { fetchFunction: inner.fetchFunction.bind(inner) } : {}),
     async request(url: string, options: HttpRequestOptions = {}): Promise<HttpResponse> {
       const deadline = new AbortController()
       const expire = setTimeout(() => deadline.abort(), budgetMs)

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
 import { Select } from '../Select.js'
-import { colors, labelStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, textFieldStyle, fs } from '../theme.js'
 
 /**
  * The model for a seat (a specialist role, the decision model, the reranker, the Auditor, the Anti Hallucinator,
@@ -64,7 +64,7 @@ export function SeatModelPicker(props: {
         }}
         style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
       />
-      {current?.warning !== undefined && models.length === 0 ? <span style={{ color: colors.muted, fontSize: 11 }}>{current.warning} - type the model name instead.</span> : null}
+      {current?.warning !== undefined && models.length === 0 ? <span style={{ color: colors.muted, fontSize: fs(11) }}>{current.warning} - type the model name instead.</span> : null}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { UserIcon } from './icons.js'
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 export interface PinnedPromptProps {
   text: string
@@ -45,7 +45,7 @@ export function PinnedPrompt(props: PinnedPromptProps): ReactElement {
         color: colors.muted,
         cursor: 'pointer',
         fontFamily,
-        fontSize: 11,
+        fontSize: fs(11),
         flexShrink: 0,
       }}
     >

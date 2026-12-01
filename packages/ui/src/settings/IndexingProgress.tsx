@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { IndexingKind } from '@light-code/core/browser'
-import { colors, secondaryButtonStyle } from '../theme.js'
+import { colors, secondaryButtonStyle, fs } from '../theme.js'
 
 export interface IndexingProgressState {
   kind: IndexingKind
@@ -37,7 +37,7 @@ export function IndexingProgress(props: IndexingProgressProps): ReactElement | n
   return (
     <div style={{ marginTop: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span style={{ fontSize: 11, color: colors.muted, flex: 1, minWidth: 0 }}>
+        <span style={{ fontSize: fs(11), color: colors.muted, flex: 1, minWidth: 0 }}>
           {progress.phase}
           {determinate && ` — ${String(progress.done ?? 0)} of ${String(progress.total ?? 0)}`}
           {progress.detail !== undefined && ` · ${progress.detail}`}

@@ -1,6 +1,6 @@
 import type { CheckpointView } from '@light-code/core/browser'
 import type { ReactElement } from 'react'
-import { agentColors, colors } from './theme.js'
+import { agentColors, colors, fs } from './theme.js'
 
 /**
  * The plan, as progress through it.
@@ -104,7 +104,7 @@ function RoleChip({ role, planned }: { role: string; planned?: boolean }): React
         opacity: planned === true ? 0.75 : 1,
         borderRadius: 999,
         padding: '0 6px',
-        fontSize: 10,
+        fontSize: fs(10),
         lineHeight: '15px',
         whiteSpace: 'nowrap',
       }}
@@ -135,8 +135,8 @@ export function PlanProgress(props: PlanProgressProps): ReactElement {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-        <strong style={{ fontSize: 12 }}>Progress</strong>
-        <span style={{ color: colors.muted, fontSize: 11, flex: 1 }}>
+        <strong style={{ fontSize: fs(12) }}>Progress</strong>
+        <span style={{ color: colors.muted, fontSize: fs(11), flex: 1 }}>
           {props.checkpoints.length > 0
             ? `${String(done.length)} of ${String(props.checkpoints.length)} steps complete`
             : 'This plan has no steps to track'}
@@ -193,7 +193,7 @@ export function PlanProgress(props: PlanProgressProps): ReactElement {
         {props.checkpoints.map((checkpoint) => (
           <li
             key={checkpoint.id}
-            style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 12 }}
+            style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: fs(12) }}
           >
             <StatusMark status={checkpoint.status} />
             <div style={{ minWidth: 0, flex: 1 }}>
@@ -222,7 +222,7 @@ export function PlanProgress(props: PlanProgressProps): ReactElement {
                     alignItems: 'center',
                   }}
                 >
-                  <span style={{ color: colors.muted, fontSize: 10 }}>
+                  <span style={{ color: colors.muted, fontSize: fs(10) }}>
                     {STATUS_LABEL[checkpoint.status]}
                   </span>
                   {checkpoint.roles.map((role) => (
@@ -239,7 +239,7 @@ export function PlanProgress(props: PlanProgressProps): ReactElement {
                       <>
                         {/* Says outright what the dashed chips mean, so nothing has to be
                               inferred from how they are drawn. */}
-                        <span style={{ color: colors.muted, fontSize: 10 }}>plan:</span>
+                        <span style={{ color: colors.muted, fontSize: fs(10) }}>plan:</span>
                         {pending.map((role) => (
                           <RoleChip key={`planned-${role}`} role={role} planned />
                         ))}
@@ -262,7 +262,7 @@ function linkButton(): React.CSSProperties {
     border: 'none',
     color: colors.muted,
     cursor: 'pointer',
-    fontSize: 11,
+    fontSize: fs(11),
     padding: '0 2px',
   }
 }

@@ -9,6 +9,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { Select } from '../Select.js'
 import { PathField, type BrowseRequest } from './PathField.js'
@@ -19,7 +20,7 @@ import type { Transport } from '@light-code/core/browser'
 import { Panel } from './Panel.js'
 import { SecretInput } from './CredentialPicker.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface PythonTabProps {
   /** Reads the same connections the Skills tab manages; no editing here on purpose. */
@@ -163,10 +164,10 @@ export function PythonTab(props: PythonTabProps): ReactElement {
 
   return (
     <div
-      style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}
+      style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}
     >
       <h3 style={{ margin: '0 0 4px' }}>Python tools</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Lets the model write small Python tools and call them in the same conversation — useful for
         parsing, data wrangling, or anything needing a library that a shell command handles badly.
       </p>
@@ -210,7 +211,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
       */}
       <div
         style={{
-          fontSize: 11,
+          fontSize: fs(11),
           color: colors.muted,
           border: `1px solid ${colors.border}`,
           borderRadius: 3,
@@ -319,7 +320,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
               onChange={(event) => setLibraryFolders(event.target.value)}
               style={{ ...textFieldStyle(), width: '100%', fontFamily: monospace, resize: 'vertical' }}
             />
-            <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>
               Folders holding your own Python libraries and the DLLs behind them (pricing libraries, say). The assistant
               uses them with <code>python_library</code> when you do not name a folder: added to the module path and the
               DLL search path, and every call still asks first. Works in Fire Code, and in VS Code when Fire Code is installed.
@@ -338,7 +339,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
               onChange={(event) => setBannedCalls(event.target.value)}
               style={{ ...textFieldStyle(), width: '100%', fontFamily: monospace, resize: 'vertical' }}
             />
-            <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>
               Functions no Python tool may use - <code>module.function</code>, or a whole module. A tool that uses one is refused
               when it is created, changed, synced or loaded, with the line named. Aliases are followed (
               <code>import certainLib as c</code> then <code>c.certainFunction()</code>), and comments and strings do not count.
@@ -363,7 +364,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
                   })),
                 ]}
               />
-              <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 0' }}>
+              <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 0' }}>
                 {props.programming.selectedId === undefined ||
                 props.programming.selectedId === '' ? (
                   <>
@@ -394,7 +395,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
               onChange={(event) => setIndexUrl(event.target.value)}
               style={{ ...textFieldStyle(), fontFamily: monospace }}
             />
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
               Where a tool&apos;s declared dependencies are fetched from. Point this at your
               internal mirror to make company packages installable — and to avoid reaching public
               PyPI at all.
@@ -415,7 +416,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
               checked={offline}
               onChange={(event) => setOffline(event.target.checked)}
             />
-            <span style={{ fontSize: 12 }}>
+            <span style={{ fontSize: fs(12) }}>
               Offline — never fetch a package, use only what is already installed
             </span>
           </label>
@@ -433,7 +434,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
               onChange={(event) => setTimeoutSeconds(event.target.value)}
               style={{ ...textFieldStyle(), width: 120 }}
             />
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
               A tool that exceeds this is stopped and its whole process tree killed, so a hang
               cannot hold up the conversation.
             </span>
@@ -441,7 +442,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
 
           <div style={{ marginBottom: 12 }}>
             <span style={labelStyle()}>Environment variables</span>
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 6 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 6 }}>
               Set for every tool, every time one runs — the worker, and the commands that build the
               environment. Use them for the host, account or token a tool needs to reach an internal
               system, instead of writing those into the tool&apos;s source where they get committed
@@ -450,7 +451,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
 
             {envVars.length === 0 && (
               <span
-                style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 6 }}
+                style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 6 }}
               >
                 None. Tools run with a minimal environment: no API keys, and nothing inherited that
                 is not needed to start Python.
@@ -543,7 +544,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
                         )
                       }
                     />
-                    <span style={{ fontSize: 11, color: colors.muted }}>
+                    <span style={{ fontSize: fs(11), color: colors.muted }}>
                       Secret — keep the value in secret storage, never in the config file
                     </span>
                   </label>
@@ -580,7 +581,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
             {status !== undefined &&
               status.missingEnv !== undefined &&
               status.missingEnv.length > 0 && (
-                <p style={{ color: colors.error, fontSize: 11, margin: '8px 0 0' }}>
+                <p style={{ color: colors.error, fontSize: fs(11), margin: '8px 0 0' }}>
                   No value is stored for {status.missingEnv.join(', ')}. Tools run without{' '}
                   {status.missingEnv.length > 1 ? 'those variables' : 'that variable'} until one is
                   set.
@@ -627,7 +628,7 @@ export function PythonTab(props: PythonTabProps): ReactElement {
         >
           Save
         </button>
-        {saved && <span style={{ fontSize: 11, color: colors.muted }}>Saved.</span>}
+        {saved && <span style={{ fontSize: fs(11), color: colors.muted }}>Saved.</span>}
       </div>
       </Panel>
     </div>
@@ -648,10 +649,10 @@ function ToolsStatus(
   const { status, confirming, setConfirming } = props
   return (
         <div>
-          <strong style={{ fontSize: 12 }}>Status</strong>
+          <strong style={{ fontSize: fs(12) }}>Status</strong>
           <div
             style={{
-              fontSize: 11,
+              fontSize: fs(11),
               marginTop: 4,
               color: status.ready || status.starting === true ? colors.muted : status.enabled ? colors.error : colors.muted,
             }}
@@ -662,7 +663,7 @@ function ToolsStatus(
           {status.enabled && props.transport !== undefined && <CheckTeamTools transport={props.transport} />}
 
           {status.enabled && (
-            <div style={{ fontSize: 11, color: colors.muted, marginTop: 6, fontFamily: monospace }}>
+            <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 6, fontFamily: monospace }}>
               <div>tools: {status.toolsDir || '—'}</div>
               <div>
                 venv: {status.venvPath || '—'}{' '}
@@ -686,7 +687,7 @@ function ToolsStatus(
             <div style={{ marginTop: 10 }}>
               <strong
                 style={{
-                  fontSize: 12,
+                  fontSize: fs(12),
                   // Red only when something here actually needs attention.
                   color: status.issues.some((issue) => !INFORMATIONAL.has(issue.kind)) ? colors.error : colors.muted,
                 }}
@@ -708,13 +709,13 @@ function ToolsStatus(
                     running, or you chose to hide it. Painting those red is what turned a folder of
                     published tools into "a lot of red lines" with nothing actually wrong.
                   */}
-                  <div style={{ fontSize: 11, color: informational ? colors.muted : colors.error }}>
+                  <div style={{ fontSize: fs(11), color: informational ? colors.muted : colors.error }}>
                     {informational ? 'ⓘ' : '⚠'} {issue.detail}
                   </div>
                   <div style={{ display: 'flex', gap: 6, marginTop: 3, flexWrap: 'wrap', alignItems: 'center' }}>
                     <button
                       type="button"
-                      style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                      style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                       onClick={() => props.onOpenFile(issue.filePath)}
                     >
                       Open
@@ -727,7 +728,7 @@ function ToolsStatus(
                     {issue.recoverable && (
                       <button
                         type="button"
-                        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                         title="Trust this file as it stands now. Read it first — a change you did not make is exactly what the check is for."
                         onClick={() => props.onApproveTool(issue.name)}
                       >
@@ -744,7 +745,7 @@ function ToolsStatus(
                     {issue.kind === 'declined' && props.onRestoreTool !== undefined && (
                       <button
                         type="button"
-                        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                         title="Put it back on the list to be reviewed. Nothing was deleted."
                         onClick={() => props.onRestoreTool?.(issue.name)}
                       >
@@ -762,7 +763,7 @@ function ToolsStatus(
                     {deletable && (
                       <button
                         type="button"
-                        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                         onClick={() => setConfirming(issue.filePath)}
                       >
                         Delete
@@ -773,7 +774,7 @@ function ToolsStatus(
                       props.onDeclineTool !== undefined && (
                         <button
                           type="button"
-                          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                           title="Hide this version. Nothing is deleted, and a newer version published later comes back for review."
                           onClick={() => props.onDeclineTool?.(issue.name)}
                         >
@@ -781,13 +782,13 @@ function ToolsStatus(
                         </button>
                       )}
                     {!deletable && issue.kind !== 'declined' && (
-                      <span style={{ color: colors.muted, fontSize: 10 }}>
+                      <span style={{ color: colors.muted, fontSize: fs(10) }}>
                         from a shared folder — the next sync would bring a deleted copy back
                       </span>
                     )}
                   </div>
                   {confirming === issue.filePath && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: fs(12) }}>
                       <span>Delete this file?</span>
                       <button
                         type="button"
@@ -811,9 +812,9 @@ function ToolsStatus(
           )}
 
           <div style={{ marginTop: 10 }}>
-            <strong style={{ fontSize: 12 }}>Registered tools</strong>
+            <strong style={{ fontSize: fs(12) }}>Registered tools</strong>
             {status.tools.length === 0 ? (
-              <p style={{ fontSize: 11, color: colors.muted, margin: '4px 0 0' }}>
+              <p style={{ fontSize: fs(11), color: colors.muted, margin: '4px 0 0' }}>
                 {status.ready
                   ? 'None yet. Ask the model to write one — it will show you the source before anything is saved.'
                   : 'None.'}
@@ -825,7 +826,7 @@ function ToolsStatus(
                   style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}` }}
                 >
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                    <span style={{ fontFamily: monospace, fontSize: 12 }}>py__{tool.name}</span>
+                    <span style={{ fontFamily: monospace, fontSize: fs(12) }}>py__{tool.name}</span>
                     <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
                       {/*
                         Opens the real file, not a copy: editing has to write back. A hand-edit
@@ -834,7 +835,7 @@ function ToolsStatus(
                       */}
                       <button
                         type="button"
-                        style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                        style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                         title="Open the source in an editor tab"
                         onClick={() => props.onOpenFile(tool.filePath)}
                       >
@@ -848,18 +849,18 @@ function ToolsStatus(
                       {tool.sourceDir === status.toolsDir ? (
                         <button
                           type="button"
-                          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+                          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
                           onClick={() => setConfirming(tool.filePath)}
                         >
                           Delete
                         </button>
                       ) : (
-                        <span style={{ color: colors.muted, fontSize: 10 }}>shared</span>
+                        <span style={{ color: colors.muted, fontSize: fs(10) }}>shared</span>
                       )}
                     </span>
                   </div>
                   {tool.description.length > 0 && (
-                    <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+                    <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
                       {tool.description}
                     </span>
                   )}
@@ -869,7 +870,7 @@ function ToolsStatus(
                     </div>
                   )}
                   {(tool.author !== undefined || tool.project !== undefined || tool.version !== undefined) && (
-                    <span style={{ display: 'block', color: colors.muted, fontSize: 10 }}>
+                    <span style={{ display: 'block', color: colors.muted, fontSize: fs(10) }}>
                       {[
                         tool.project !== undefined ? `project ${tool.project}` : undefined,
                         tool.author !== undefined ? `by ${tool.author}` : undefined,
@@ -881,7 +882,7 @@ function ToolsStatus(
                     </span>
                   )}
                   {(status.missingPackages?.[tool.name]?.length ?? 0) > 0 && (
-                    <span style={{ display: 'block', color: colors.error, fontSize: 11 }}>
+                    <span style={{ display: 'block', color: colors.error, fontSize: fs(11) }}>
                       Needs {status.missingPackages?.[tool.name]?.join(', ')}, not installed in this environment.
                       The assistant will offer to install them when the tool is wanted.
                     </span>
@@ -890,7 +891,7 @@ function ToolsStatus(
                     style={{
                       display: 'block',
                       color: colors.muted,
-                      fontSize: 10,
+                      fontSize: fs(10),
                       fontFamily: monospace,
                     }}
                   >
@@ -904,7 +905,7 @@ function ToolsStatus(
                         alignItems: 'center',
                         gap: 8,
                         marginTop: 6,
-                        fontSize: 12,
+                        fontSize: fs(12),
                       }}
                     >
                       <span>Delete this tool and its approval?</span>

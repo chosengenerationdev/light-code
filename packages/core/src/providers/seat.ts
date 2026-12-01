@@ -11,9 +11,80 @@ import type { ProviderProfile } from './types.js'
 export function seatProfile(profile: ProviderProfile, model: string | undefined): ProviderProfile {
   const chosen = model?.trim()
   if (chosen === undefined || chosen === '' || chosen === profile.model) return profile
-  const { modelCapabilities: _own, ...rest } = profile
+  return withProfileModel(profile, chosen)
+}
+
+/**
+ * The profile with another model, carrying the capability corrections per model: the current model's are filed
+ * under it in `modelOverrides`, and the new model's (if the user ever corrected it) become `modelCapabilities`.
+ * Used for a seat's model and when the user picks a model beside the message box, so every reader of
+ * `modelCapabilities` sees the right model's.
+ */
+export function withProfileModel(profile: ProviderProfile, model: string): ProviderProfile {
+  if (model === profile.model) return profile
+  const overrides = { ...(profile.modelOverrides ?? {}) }
+  if (profile.modelCapabilities !== undefined && Object.keys(profile.modelCapabilities).length > 0) overrides[profile.model] = profile.modelCapabilities
+  const thinkingByModel = { ...(profile.modelThinking ?? {}) }
+  if (profile.thinking !== undefined) thinkingByModel[profile.model] = profile.thinking
+  const { modelCapabilities: _own, thinking: _thinking, modelThinking: _map, ...rest } = profile
   void _own
-  return { ...rest, model: chosen }
+  void _thinking
+  void _map
+  const next = overrides[model]
+  // A model with no level of its own keeps the one in use, as every model on the profile did before.
+  const thinking = thinkingByModel[model] ?? profile.thinking
+  return {
+    ...rest,
+    model,
+    ...(Object.keys(overrides).length > 0 ? { modelOverrides: overrides } : {}),
+    ...(next !== undefined ? { modelCapabilities: next } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(Object.keys(thinkingByModel).length > 0 ? { modelThinking: thinkingByModel } : {}),
+  }
+}
+
+/**
+ * Sets the current model's thinking level (the slider), or `undefined` to send nothing for it. Keeps the parameter
+ * style already chosen; with none, the model family's own switch is used (`thinking.ts`).
+ */
+export function withThinkingLevel(profile: ProviderProfile, level: 'off' | 'low' | 'medium' | 'high' | undefined): ProviderProfile {
+  const byModel = { ...(profile.modelThinking ?? {}) }
+  const { thinking: _old, modelThinking: _map, ...rest } = profile
+  void _old
+  void _map
+  if (level === undefined) {
+    delete byModel[profile.model]
+    return { ...rest, ...(Object.keys(byModel).length > 0 ? { modelThinking: byModel } : {}) }
+  }
+  const thinking = { level, ...(profile.thinking?.style !== undefined ? { style: profile.thinking.style } : {}) }
+  byModel[profile.model] = thinking
+  return { ...rest, thinking, modelThinking: byModel }
+}
+
+/**
+ * Sets one capability correction for the profile's current model, or clears it when it matches what the capability
+ * table already says (`known`) - so only real corrections are stored.
+ */
+export function withCapability(
+  profile: ProviderProfile,
+  key: 'supportsVision' | 'supportsTools',
+  value: boolean,
+  known: boolean,
+): ProviderProfile {
+  const current = { ...(profile.modelCapabilities ?? {}) }
+  if (value === known) delete current[key]
+  else current[key] = value
+  const overrides = { ...(profile.modelOverrides ?? {}) }
+  if (Object.keys(current).length > 0) overrides[profile.model] = current
+  else delete overrides[profile.model]
+  const { modelCapabilities: _old, modelOverrides: _map, ...rest } = profile
+  void _old
+  void _map
+  return {
+    ...rest,
+    ...(Object.keys(current).length > 0 ? { modelCapabilities: current } : {}),
+    ...(Object.keys(overrides).length > 0 ? { modelOverrides: overrides } : {}),
+  }
 }
 
 /** How a seat is named on screen: the profile, and the model when it is not the profile's own. */

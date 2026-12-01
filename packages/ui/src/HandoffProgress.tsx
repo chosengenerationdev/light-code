@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react'
-import { colors, fontFamily, secondaryButtonStyle } from './theme.js'
+import { colors, fontFamily, secondaryButtonStyle, fs } from './theme.js'
 
 /**
  * While a handoff is written: what is happening, how much of the note exists, and a way out.
@@ -34,7 +34,7 @@ export function HandoffProgress(props: {
         border: `1px solid ${props.phase === 'failed' ? colors.error : colors.border}`,
         borderRadius: 8,
         fontFamily,
-        fontSize: 12,
+        fontSize: fs(12),
         background: colors.inputBackground,
       }}
     >

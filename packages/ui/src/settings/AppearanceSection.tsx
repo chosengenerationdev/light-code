@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 import { ACCENT_PRESETS, DEFAULT_ACCENT, DEFAULT_EXPERT, EXPERT_PRESETS, contrastFor, defaultAgentColor, isValidAccent, type AccentPreset } from '../styles.js'
 import { CheckIcon, ExpertIcon } from '../icons.js'
-import { colors, fontFamily, labelStyle, textFieldStyle } from '../theme.js'
+import { colors, fontFamily, labelStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 
 export interface AppearanceSectionProps {
@@ -80,7 +80,7 @@ function ColourPicker(props: ColourPickerProps): ReactElement {
   return (
     <div style={{ marginBottom: 22 }}>
       <span style={labelStyle()}>{props.label}</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>{props.description}</p>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>{props.description}</p>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
         {props.presets.map((preset) => {
@@ -130,7 +130,7 @@ function ColourPicker(props: ColourPickerProps): ReactElement {
           style={{
             ...textFieldStyle(),
             width: 130,
-            fontFamily: 'var(--vscode-editor-font-family, monospace)',
+            fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))',
           }}
         />
         <span
@@ -145,7 +145,7 @@ function ColourPicker(props: ColourPickerProps): ReactElement {
           }}
         />
         {!isValidAccent(custom) && (
-          <span style={{ color: colors.error, fontSize: 11, fontFamily }}>
+          <span style={{ color: colors.error, fontSize: fs(11), fontFamily }}>
             Needs a hex colour, e.g. {props.fallback}
           </span>
         )}
@@ -185,7 +185,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
               )
             })}
           </div>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             <strong>System</strong> follows your browser&rsquo;s appearance setting — which is the
             browser&rsquo;s own, not Windows&rsquo;. If your browser is pinned to light by policy,
             choose Dark here instead.
@@ -196,7 +196,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
       <Panel id="appearance.colours" title="Colours" defaultOpen>
 
       {props.appearanceFrom !== undefined && (
-        <p style={{ margin: '0 0 12px', color: colors.muted, fontSize: 12 }}>
+        <p style={{ margin: '0 0 12px', color: colors.muted, fontSize: fs(12) }}>
           {props.accentInherited === true ? (
             <>
               Theme and accent follow <strong>{props.appearanceFrom}</strong>. Pick an accent below to give
@@ -270,7 +270,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
        * them — so this states the consequence and leaves the choice alone.
        */}
       {clash && (
-        <p style={{ color: colors.error, fontSize: 11, margin: '0 0 14px' }}>
+        <p style={{ color: colors.error, fontSize: fs(11), margin: '0 0 14px' }}>
           These are the same colour, so expert answers will not stand out. Only the expert mark will
           tell them apart.
         </p>
@@ -327,7 +327,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
                 borderRadius: '14px 14px 4px 14px',
                 background: `linear-gradient(135deg, ${props.accentColor}, ${props.accentColor})`,
                 color: contrastFor(props.accentColor),
-                fontSize: 12,
+                fontSize: fs(12),
                 fontFamily,
               }}
             >
@@ -341,7 +341,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
                 borderRadius: '14px 14px 14px 4px',
                 background: colors.assistantBubble,
                 color: colors.foreground,
-                fontSize: 12,
+                fontSize: fs(12),
                 fontFamily,
               }}
             >
@@ -359,7 +359,7 @@ export function AppearanceSection(props: AppearanceSectionProps): ReactElement {
               border: `1px solid ${props.expertColor}`,
               background: colors.expertSoft,
               color: props.expertColor,
-              fontSize: 12,
+              fontSize: fs(12),
               fontFamily,
             }}
           >

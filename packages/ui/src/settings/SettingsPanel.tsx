@@ -10,12 +10,14 @@ import type {
   WorkspaceApprovals,
   HostToUiMessage,
   UiToHostMessage,
+  FontSettings,
 } from '@light-code/core/browser'
 import { useEffect, useState, type ReactElement } from 'react'
-import { colors, fontFamily } from '../theme.js'
+import { colors, fontFamily, fs } from '../theme.js'
 import { ApprovalsTab, Toggle } from './ApprovalsTab.js'
 import { Panel } from './Panel.js'
 import { DecisionModelSection } from './DecisionModelSection.js'
+import { VisionModelSection } from './VisionModelSection.js'
 import { RerankerSection } from './RerankerSection.js'
 import { MemorySection } from './MemorySection.js'
 import { SuggestionModel } from './SuggestionModel.js'
@@ -38,6 +40,8 @@ import { SchedulesTab, type SchedulesTabProps } from './SchedulesTab.js'
 import type { BrowseRequest } from './PathField.js'
 import { ProvidersTab, type ProvidersTabProps } from './ProvidersTab.js'
 import { AppearanceSection } from './AppearanceSection.js'
+import { FontSection } from './FontSection.js'
+import { DocsIndexStatus } from './DocsIndexStatus.js'
 import {
   BookIcon,
   MailIcon,
@@ -101,6 +105,8 @@ export interface SettingsPanelProps extends ProvidersTabProps {
   choosesTheme?: boolean
   /** The app that sets the theme and accent instead of this panel — see `AppearanceSectionProps`. */
   appearanceFrom?: string
+  /** The chosen fonts and text size (Settings -> Appearance -> Text). */
+  font?: FontSettings | undefined
   accentInherited?: boolean
   onInheritAccent?: () => void
   /** False where this host has no Excel, Outlook or mail index — the tab is then not listed. */
@@ -377,7 +383,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
                 gap: 5,
                 padding: selected ? '8px 10px' : '8px 8px',
                 fontFamily,
-                fontSize: 12,
+                fontSize: fs(12),
                 background: 'transparent',
                 color: selected ? colors.accent : colors.muted,
                 border: 'none',
@@ -408,6 +414,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           <VariablesTab {...props.variables} />
         ) : shown === 'appearance' ? (
           <div style={{ padding: 12 }}>
+            {transport !== undefined && <FontSection transport={transport} font={props.font} appearanceFrom={props.appearanceFrom} />}
             <AppearanceSection
               accentColor={props.accentColor}
               onChangeAccent={props.onSetAccentColor}
@@ -481,6 +488,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           />
         ) : shown === 'search' ? (
           <>
+            {props.transport !== undefined && <DocsIndexStatus transport={props.transport} />}
             <SearchTab {...props.search} />
             {props.transport !== undefined && <RerankerSection transport={props.transport} />}
           </>
@@ -571,6 +579,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
             }
           />
           {transport !== undefined && <DecisionModelSection transport={transport} />}
+          {transport !== undefined && <VisionModelSection transport={transport} />}
           {transport !== undefined && <WebChatSection transport={transport} />}
           </>
         ) : (

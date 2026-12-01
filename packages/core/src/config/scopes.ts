@@ -26,6 +26,8 @@ export const USER_SCOPE_ONLY_KEYS = [
   'decisionModel',
   // Is sent every search's query and the texts searched (skill descriptions, code): a repository must not choose where.
   'reranker',
+  // Is sent every image the user attaches: a repository must not choose where.
+  'visionModel',
   // Reads the user's mail and their open workbooks. A repository must never switch it on.
   'office',
   // Names language-server programs to run when a file is edited.

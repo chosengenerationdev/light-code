@@ -6,7 +6,7 @@ import { displayMaxWidth,
   type DiagramPalette,
   type DiagramSpec,
 } from '@light-code/core/browser'
-import { colors, secondaryButtonStyle } from '../theme.js'
+import { colors, secondaryButtonStyle, fs } from '../theme.js'
 import { SaveFileContext, type SaveOutcome } from './saveFile.js'
 
 /**
@@ -107,14 +107,14 @@ export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
         }}
       />
       {props.diagram.note !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 4, lineHeight: 1.5 }}>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4, lineHeight: 1.5 }}>
           {props.diagram.note}
         </div>
       )}
       <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
         <button
           type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
           title="Copy the SVG markup, to paste into a document or an editor"
           onClick={() => {
             void navigator.clipboard?.writeText(svg).then(
@@ -130,7 +130,7 @@ export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
         </button>
         <button
           type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
           title="Save as SVG — vector, so it stays sharp at any size"
           disabled={saving !== undefined}
           onClick={() => save('svg', async () => new Blob([svg], { type: 'image/svg+xml' }))}
@@ -139,7 +139,7 @@ export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
         </button>
         <button
           type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px' }}
+          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
           title="Save as PNG, at twice the drawn size, for somewhere that cannot take an SVG"
           disabled={saving !== undefined}
           onClick={() => save('png', () => toPng(uri, width, height))}
@@ -148,10 +148,10 @@ export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
         </button>
       </div>
       {saveError !== undefined && (
-        <div role="alert" style={{ color: colors.error, fontSize: 11, marginTop: 4 }}>{saveError}</div>
+        <div role="alert" style={{ color: colors.error, fontSize: fs(11), marginTop: 4 }}>{saveError}</div>
       )}
       {saved !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 4, overflowWrap: 'anywhere' }}>{saved}</div>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4, overflowWrap: 'anywhere' }}>{saved}</div>
       )}
     </div>
   )

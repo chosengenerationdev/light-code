@@ -1,5 +1,8 @@
 import type { ChatMessage, ImageAttachment, ToolCall } from '../providers/types.js'
 
+/** The most of a call's thinking kept with it (the end, which is nearest the decision). */
+const MAX_KEPT_REASONING = 12_000
+
 export class Conversation {
   private messages: ChatMessage[] = []
   /**
@@ -62,12 +65,14 @@ export class Conversation {
     this.messages.push(images !== undefined && images.length > 0 ? { role: 'user', content, images } : { role: 'user', content })
   }
 
-  addAssistantMessage(content: string, toolCalls?: ToolCall[]): void {
-    this.messages.push(
-      toolCalls !== undefined && toolCalls.length > 0
-        ? { role: 'assistant', content, toolCalls }
-        : { role: 'assistant', content },
-    )
+  addAssistantMessage(content: string, toolCalls?: ToolCall[], reasoning?: string): void {
+    if (toolCalls === undefined || toolCalls.length === 0) {
+      this.messages.push({ role: 'assistant', content })
+      return
+    }
+    // The thinking behind a call, capped: sent back only to models that want it, and only within the turn.
+    const kept = reasoning !== undefined && reasoning.trim().length > 0 ? reasoning.slice(-MAX_KEPT_REASONING) : undefined
+    this.messages.push(kept !== undefined ? { role: 'assistant', content, toolCalls, reasoning: kept } : { role: 'assistant', content, toolCalls })
   }
 
   addToolResultMessage(toolCallId: string, content: string): void {

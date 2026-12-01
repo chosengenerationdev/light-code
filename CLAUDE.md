@@ -4392,7 +4392,155 @@ Reported and asked for together.
   The provider form fetches its list on its own (700 ms after the address/key/auth/wire settle, so on open too), and
   `ModelSelect` always shows the dropdown. **Fixed with it**: the observers panel rebuilt `antiHallucination` from
   the fields it edits, dropping `memory`; it now spreads the stored block first.
+- **HTTP MCP still failed in Fire Code after the fix above** (VS Code 0.237.0, host 0.213.0, Fire Code 0.111.0, reported: "Streamable HTTP failed: fetch failed" in Fire Code, fine in VS Code). `withHeadersDeadline` (apps/host) forwarded `openWebSocket` and **dropped `fetchFunction`** - the same field-by-field rebuild as §12ae - so on the Node host the bridge's `fetchFor` returned undefined and the SDK used Node's global fetch (no Windows store, no Settings → Network certificates, no proxy). Forwarded now; `httpDeadline.test.ts` reads the `HttpClient` interface and fails if any optional method is dropped. `describeError` (mcp/client.ts) walks `.cause` with error codes, so "fetch failed" names the reason. **Reranker addresses** (reported: every added path 404): `reranker.exactUrl` sends to the base URL with nothing added (Settings → Search → Reranker → Address); automatic (`rerankAttempts`) tries the usual paths from the root, then on the base URL as typed, then the base URL itself, never one address and body twice, and a failure lists every full URL and its status.
 - **Fire Code crashes**: the cause still needs the office's crash logs (`crashes/host-*.log` beside each chat's log).
+
+## 12bg. The index kept current and visible, fonts, the model under the message box (VS Code 0.238.0, host 0.214.0, Fire Code 0.112.0)
+
+Asked for together.
+
+- **The tool and skill index, "sometimes" not updated** (reported: "some times skills, tools, new mcp tools are
+  automatically indexed ... if its broken behind, user should know about it"). Three causes, all in `bridge.ts`:
+  - **The skill folders were watched only once the Skills tab was opened** (`postSkills` arms `watchSkillFolders`), so
+    in Fire Code a skill added by hand, synced in, or written by another chat reached the index only when something
+    else triggered it. Armed at bridge construction now. `apps/host/src/docsIndexHealth.test.ts` failed on exactly this
+    before the fix.
+  - **Every change embedded the whole catalogue** - one new MCP tool, hundreds of embeddings, on every window - slow
+    enough to fail on a busy endpoint. `indexDocs` now embeds only entries new, changed (sha256 of the text, in
+    `<index>@<store>.docs.entries.json` under `manifestsRoot`) or missing from the store (its own `listPaths` decides,
+    so a cleared index is refilled whatever the file says); `force` (the buttons) and a changed embedding model embed
+    all. A partial (`kind`) run keeps the other kind's hashes.
+  - **Windows and Fire Code chats on one codebase all ran at once**: a `wx` lock (`claimDocsLock`, taken over after
+    15 minutes); a busy run returns `busy` and the automatic path checks again in 45 s.
+  - **Failures were only logged.** `noteDocsOutcome` records `docs-index-health.json` (shared through `manifestsRoot`,
+    kept across restarts), posts `docsIndexHealth`, notes a dashboard problem, and retries by itself after 1, 5, 15
+    minutes then hourly. Not set up (`notConfigured`) is not a failure. UI: `IndexHealthNotice` above the message box
+    (Try now, Settings, Hide), `DocsIndexStatus` at the top of Settings → Search, and `search_docs` appends
+    `docsIndexNotice()` while it lasts. Every button path records too.
+- **Fonts** (asked for: size, a custom font from the system's, and in Fire Code "set for one chat, reflecting in all").
+  `ui.fontFamily`, `ui.codeFontFamily`, `ui.fontSize` (9-24, default 13). **Every `fontSize` in packages/ui goes through
+  `fs(px)`** (`calc(px * var(--lc-font-scale, 1))`) - 850 sizes were fixed pixel numbers; a new one written as a bare
+  number will not scale. `fontFamily`/`monospaceFamily` and every inline editor-font fallback read `--lc-font-family` /
+  `--lc-code-font-family` first; `applyFont` (styles.ts) writes the three variables, names quoted and stripped of
+  `" \ ; { } < >` (`cssFontFamily`). The three `ui` save handlers rebuilt the block from the colours and would have
+  erased the fonts: `uiBlock()` carries every key now. The font list: `platform/node/systemFonts.ts` reads each font
+  file's `name` table (typographic family, English Windows record first) - no process start (managed-machine alerts)
+  and no `queryLocalFonts()` (refused in VS Code's webview, a permission prompt in WebView2); about 150 ms for a
+  Windows font folder, kept ten minutes. **Fire Code**: the pane's `setFont` goes to the shell (`main.tsx` outgoing
+  filter, never the config, which may be VS Code's), into `Settings.font` (`FontChoice::sanitized`), and back to every
+  pane with the appearance.
+- **Model under the message box**: beside the provider, the active profile's models (`requestProfileModels`); choosing
+  one sends `setProfileModel`, which changes the profile's model exactly as Settings → Providers does (personal on a
+  shared server, like `saveProfile`). A provider that lists none shows its current model, disabled.
+
+## 12bh. A vision model for a chat model that cannot see images (VS Code 0.239.0, host 0.216.0, Fire Code 0.114.0)
+
+Asked for: GLM (the better programmer at the office) sees no images and Qwen does; GLM should act on an image the user
+attaches, and the Auditor and Anti Hallucinator should use the vision model too. `packages/core/src/vision/vision.ts`.
+
+- **Config `visionModel`** (profileId, model, observerCheck on unless false, checksPerTurn 3): user-scope only (it is sent
+  every attached image), shared with the Agents section. Nothing changes until a profile is chosen. Settings → Agents →
+  Vision model (`VisionModelSection.tsx`), with **Test vision model** (a PNG square drawn in code, `solidColourPng`, in a
+  random colour; `sawIt` when the answer names it).
+- **Saved, never sent to the chat model.** With a vision model set and a chat model whose capabilities say no images,
+  attached images (main path: `stashForVision`; queued mid-turn: `saveImagesNow`, synchronous) go to
+  `<drops dir>/images` (a read root, never the workspace) and the message gains `savedImagesNote` (paths + look_at_image).
+  Tool-returned pictures go the same way through `RunAgentTurnOptions.stashImages` instead of "fetched but not shown".
+  `capabilities.supportsVision` is reported true then, so the composer offers attaching.
+- **`look_at_image(path, question)`**: `read` group (ordinary read approval), path through `resolveToolPath` (deny list,
+  confinement), PNG/JPEG/GIF/WebP/BMP up to 15 MB, one question per call through the vision profile's own provider
+  adapter (any wire format) with `observerStrategy` auth (the chat's one-slot token cache untouched). Registered only while
+  `cachedVisionTool` (set in `loadSettings`): a vision model and a text-only chat model - fixed for a turn, so the tool
+  block stays stable (section 12).
+- **Anti Hallucinator check** (`afterVisionAnswer`, host-side, not in the Rust observer): only with the Anti Hallucinator
+  on, `observerCheck` not false, under `checksPerTurn` (reset each turn), and when `worthChecking` (text, numbers, codes).
+  `checkImageAnswer` asks for CORRECT / WRONG + details, using the guard's own model when it can see images, else the
+  vision model. WRONG becomes `ObserverHub.addNote` (the same path as the guard's own notes, only while it is on).
+- **Audit**: `behind` events (area `vision`) for saving, each reading and each check; `turnParticipants` names the vision model.
+- Tests: `vision/vision.test.ts`; `apps/host/src/visionModel.test.ts` runs a text-only "glm-5.3" and a "qwen-vl" on one
+  loopback stand-in: the picture never reaches GLM, look_at_image is offered and approved, Qwen gets the image and the
+  question, GLM gets Qwen's words. **The Anti Hallucinator check is covered by unit tests only** (a host test would need the
+  Rust observer running). **Verified in real use (2026-12-01): GLM as the chat model reading images through Qwen
+  worked.** The Anti Hallucinator's image check and specialists reading images have not been tried there yet.
+
+## 12bi. Specialists read images; GLM, Kimi and Qwen tuned (VS Code 0.240.0, host 0.217.0, Fire Code 0.115.0)
+
+**Specialists and images** (asked: "close the gap"). A specialist is never given a picture, only text. With a vision
+model set (`cachedVisionSet`): every consultation's tools gain `look_at_image` when missing; a role without tools
+(programmer, tester by default) gets it alone when the question names an image file (`IMAGE_PATH`), with a line in the
+question saying so (its preamble says it has none). The main model is told to put the path in its question
+(`savedImagesNote(..., specialists)`); when it sees images itself, attached images are saved anyway while any specialist
+is available (`hasSpecialists`, `pathsForSpecialistsNote`). Tool-returned pictures for a vision-capable main model are
+**not** saved - a known gap. The Rust specialist process still gets only paths.
+
+**GLM, Kimi and Qwen** (asked: "optimize so GLM 5.3, Kimi and Qwen can make better use of it"). `providers/families.ts`
+`openModelFamily` drives it - **by how the name starts, case-insensitive** (`glm`, `kim`, `qwen`; asked for in those
+words, VS Code 0.241.0), the name being the part after the last `/` or `:`. A name that merely contains one
+(`office-qwen`) is not matched. The capability table (`models.ts`) still matches substrings, as it does for every model:
+- `providers/textToolCalls.ts`: `withTextToolCalls` around the OpenAI stream - when a stream ends with text and no
+  function call, Hermes/Qwen `<tool_call>{json}</tool_call>`, GLM `<tool_call>name<arg_key>..<arg_value>..` and Kimi
+  `<|tool_call_begin|>functions.x:0<|tool_call_argument_begin|>{..}<|tool_call_end|>` are turned into calls, **only for
+  tools offered on that request** - or, when the name is not offered but `call_tool` is (an MCP or Python tool hidden
+  by the dispatcher), wrapped in `call_tool` so the loop unwraps it into that tool's own approval (VS Code 0.242.0) -
+  logged as a probable missing `--tool-call-parser`. The loop also reads `call_tool`'s `arguments` given as JSON text. For every model on the OpenAI wire
+  - harmless where no markup appears. Reasoning (`<think>`) is never searched.
+- `thinking.ts`: no style chosen -> GLM/Qwen `chat_template_kwargs.enable_thinking`, Kimi `chat_template_kwargs.thinking`
+  (vLLM ignores `reasoning_effort` for them). An explicit style wins. **Kimi's key is from its model card, not verified.**
+- Interleaved reasoning: assistant messages that made a call keep `reasoning` (last 12,000 chars,
+  `Conversation.addAssistantMessage`); `openai.ts` sends it as `reasoning_content` for GLM and Kimi only, only for
+  messages after the last user message, **only with Thinking set and not off** (0.243.0, reported: GLM answered HTTP 400
+  while Qwen worked; unset Thinking had counted as on). A 4xx while `reasoning_content` was sent is asked again without
+  it, and then without an automatically chosen `chat_template_kwargs`, each remembered per base URL and model for the
+  session (`NO_REASONING_BACK`, `NO_TEMPLATE_SWITCH`) and logged with the server's text. Qwen's request unchanged.
+- `models.ts`: GLM 4.6/4.7/5, GLM-4.5V/4.6V, Kimi K2/K2-thinking/K2.5, Qwen 3.5-3.9 (vision true), `glm`/`kimi`
+  catch-alls. **Qwen 3.5+ and Kimi K2.5 marked as reading images** - a text-only deployment unticks it on the profile.
+- `agent/modelGuidance.ts`: a short section per family (tool markup in text, one call, act in the same message,
+  exact apply_diff, short thinking). This changes Qwen's prompt, deliberately (asked for now).
+- Tests: `providers/openModels.test.ts`; `apps/host/src/visionModel.test.ts` adds a vision-capable main model handing a
+  path to a GLM tester (no tools by default) who reads it through Qwen. **Not verified against the office's servers.**
+
+## 12bj. Image support per model (VS Code 0.243.0, host 0.220.0, Fire Code 0.118.0)
+
+Asked for: "some models under same providers may not support images" - a checkbox beside the model picker. Capability
+corrections (`modelCapabilities`) were per profile, so a correction for one model applied to every model chosen on it.
+Now `ProviderProfile.modelOverrides` keeps them **by model id**, and `modelCapabilities` always means the profile's
+**current** model's: `withProfileModel` (providers/seat.ts) files the current model's under it and takes the new one's,
+used by `seatProfile` (a seat on another model gets that model's corrections, where it used to get none) and by
+`handleSetProfileModel` (the picker under the message box). So every existing reader of `modelCapabilities` is right
+without change. `withCapability` stores a correction only when it differs from the table, so ticking back clears it.
+The composer's **Images** box (`setModelImages`, personal on a shared server) shows `modelSeesImages` / `imagesSetHere`
+from the `capabilities` message - separate from `supportsVision`, which also counts a vision model. The provider form
+keeps a per-model map (`perModel`) and sends `modelOverrides`. Tests: `seat.test.ts`, `apps/host/src/profileModel.test.ts`.
+
+## 12bk. A Thinking slider per model (VS Code 0.244.0, host 0.221.0, Fire Code 0.119.0)
+
+Asked for: a vertical slider, opened by a button beside the model picker, for the model's thinking effort, hidden
+automatically for models that cannot be adjusted. `providers/thinkingControl.ts` `thinkingControlFor(model, wire,
+override)` -> `levels` (OpenAI reasoning models, gpt-oss, Claude 3.7+, Gemini 2.5+), `onoff` (Qwen 3+ except coder/
+instruct, GLM 4.5+, Kimi K2.5+), `none` (always-thinking models, everything else, unknown ids - a thinking field a
+server does not expect can be refused). By family, not version lists. `modelCapabilities.thinking` corrects it per model
+(Settings → Providers, "Thinking can be adjusted", via `modelOverrides`). **The level is per model** like images:
+`ProviderProfile.modelThinking`, `thinking` always the current model's; `withProfileModel` files it and takes the new
+model's, **carrying the current level to a model with none of its own** (so seats and old profiles behave as before);
+`withThinkingLevel` sets or clears it (Model default = undefined, sends nothing). `capabilities` carries
+`thinkingControl`/`thinkingLevel`; `setModelThinking` (personal on a shared server). UI `ThinkingSlider.tsx`: button,
+popover with `writing-mode: vertical-lr` range, Esc/outside click closes, prop `busy` (not `disabled` - the
+disabled-reasons test reads every `disabled=` prop). **Found while doing it: the Providers form always saved
+`style: 'effort'`** for OpenAI-wire thinking, so §12bi's family switch never applied to a level set there; the form now
+offers **Automatic, by model** (no style), the default for a profile without one. Tests: `thinkingControl.test.ts`,
+`ThinkingSlider.test.tsx`, `apps/host/src/profileModel.test.ts`. **Not seen in a real webview.**
+
+## 12bl. Team skills: only new and changed are sent (VS Code 0.245.0, host 0.222.0, Fire Code 0.120.0)
+
+Asked: "why does it always send all the skills to team? it should send only new or updated". `handlePublishTeamSkills`
+scans the own collection (`writer.scan`) and keeps only skills whose `teamSkillText(skill, body)` differs from the stored
+text - the status check's comparison, so the pool's copy is the record (a send from another of the person's machines, or
+one that stopped half-way, is judged by what is really there). A pool that cannot be read sends everything, as before.
+Everything also goes with `publishTeamSkills.all` (the **Send all again** button) or when the embedding model changed
+since the last send from here (`<manifestsRoot>/<collection>@<store>.team-skills.json`). Result gains `unchanged` and
+`modelChanged`. Tools are not part of this: buckets (`.lightcode-sync.json`) and the team repository (`contentHash`)
+already move only changes, and the docs index embeds only changed entries (§12bg). Test:
+`apps/host/src/teamSkillsSend.test.ts` (stand-in Qdrant: second send embeds nothing).
 
 ## 13. Python interop and skills (phase 9)
 
@@ -5117,6 +5265,7 @@ contained. The pane is the host's ordinary browser UI in an iframe, kept mounted
   with code N" - its absence means a native crash or a kill. `crashDiagnostics.test.ts` runs a real OOM.
   Skill issues are logged only when the list changes (a bucket sync reloaded and re-logged them every time).
   **The office crash's cause is still unknown**; this exists so the next one names it.
+- **Two Fire Code-only ways an agent died or froze** (Fire Code 0.113.0, host 0.215.0, asked: "why is Light Code stable in VS Code and the agent keeps crashing in Fire Code"). (1) `host.rs` read the host's output with `lines().map_while(Result::ok)`, which ends the reader thread at the first line that is not UTF-8; nothing read the pipe again, so the host's writes blocked or failed. `lossy_lines` reads bytes and decodes lossily (`reader_tests` shows the old reader stopping). (2) `Command::new("node.exe")` with PATH set on the command is looked up on the **child's** PATH on Windows, so a Settings -> Environment folder or a startup script carrying its own node.exe changed which Node ran the agent; `resolve_node` resolves on Fire Code's own PATH first. The host's `[diagnostics] node` line now names `process.execPath`, and the tail keeps it pinned for the stop message. **The office crashes' cause is still not known** - neither of these is proven to be it; the kept `crashes/host-*.log` and the stop message are what to ask for. In VS Code the agent runs in VS Code's extension host on its built-in Node, which nothing else stops; in Fire Code each chat is a separate `node.exe` from PATH.
 - Fire Code's version lives in `npm/package.json` and `native/Cargo.toml`; `build.mjs` refuses a mismatch
   (and 66).
 

@@ -143,6 +143,20 @@ export const authSchema = z.discriminatedUnion('type', [
 ])
 export type Auth = z.infer<typeof authSchema>
 
+const modelCapabilitiesSchema = z.object({
+  contextWindow: z.number().int().positive().optional(),
+  supportsVision: z.boolean().optional(),
+  supportsTools: z.boolean().optional(),
+  /** How this model's thinking can be adjusted, when the built-in rule is wrong (providers/thinkingControl.ts). */
+  thinking: z.enum(['levels', 'onoff', 'none']).optional(),
+})
+
+const thinkingSettingsSchema = z.object({
+  level: z.enum(['off', 'low', 'medium', 'high']),
+  /** Only consulted for the OpenAI wire format, where the parameter is genuinely ambiguous. */
+  style: z.enum(['effort', 'qwen']).optional(),
+})
+
 export const providerProfileSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1, 'Label is required'),
@@ -190,24 +204,25 @@ export const providerProfileSchema = z.object({
    * Absent sends nothing, which is what every request did before this existed and the only
    * setting that cannot break a gateway nobody has tested against.
    */
-  thinking: z
-    .object({
-      level: z.enum(['off', 'low', 'medium', 'high']),
-      /** Only consulted for the OpenAI wire format, where the parameter is genuinely ambiguous. */
-      style: z.enum(['effort', 'qwen']).optional(),
-    })
-    .optional(),
+  thinking: thinkingSettingsSchema.optional(),
   /**
-   * Per-profile corrections to the local capability table (§9). Needed because gateway
-   * aliases hide the underlying model, so the table cannot recognise them.
+   * The thinking level per model id (the Thinking slider beside the model picker). `thinking` is always the current
+   * model's: `withProfileModel` files it here under the old model and takes the new model's, carrying the current
+   * setting over to a model that has none of its own.
    */
-  modelCapabilities: z
-    .object({
-      contextWindow: z.number().int().positive().optional(),
-      supportsVision: z.boolean().optional(),
-      supportsTools: z.boolean().optional(),
-    })
-    .optional(),
+  modelThinking: z.record(z.string(), thinkingSettingsSchema).optional(),
+  /**
+   * Corrections to the local capability table (§9) **for the profile's current model**. Needed because gateway
+   * aliases hide the underlying model, so the table cannot recognise them. Every reader uses this one; when the model
+   * changes, `withProfileModel` (providers/seat.ts) files it under the old model and takes the new model's from
+   * `modelOverrides`, so a correction made for one model never applies to another.
+   */
+  modelCapabilities: modelCapabilitiesSchema.optional(),
+  /**
+   * The corrections per model id (asked for: "some models under same providers may not support images"). Kept for
+   * every model the user corrected on this profile, so switching back finds them again.
+   */
+  modelOverrides: z.record(z.string(), modelCapabilitiesSchema).optional(),
 })
 export type ProviderProfile = z.infer<typeof providerProfileSchema>
 
@@ -272,7 +287,11 @@ export interface ImageAttachment {
 export type ChatMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string; images?: ImageAttachment[] }
-  | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
+  /**
+   * `reasoning`: the model's thinking before a tool call, kept so GLM and Kimi in thinking mode get it back while the
+   * turn goes on (`providers/openai.ts`). Only on messages that made a call; every other adapter ignores it.
+   */
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; reasoning?: string }
   | { role: 'tool'; toolCallId: string; content: string }
 
 export type StreamChunk =

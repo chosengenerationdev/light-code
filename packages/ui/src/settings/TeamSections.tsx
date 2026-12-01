@@ -4,7 +4,7 @@ import type { HostToUiMessage, TeamMessage, TeamReviewView, Transport, UiToHostM
 
 import { DiffView } from '../approval/DiffView.js'
 import { disabledWhen } from '../disabledWhen.js'
-import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 
 /**
@@ -37,7 +37,7 @@ export function waitedFor(since: number, now = Date.now()): string {
   return `${String(days)} day${days === 1 ? '' : 's'}${hours % 24 > 0 ? ` ${String(hours % 24)} hour${hours % 24 === 1 ? '' : 's'}` : ''}`
 }
 
-const hint = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hint = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 
 export function TeamAdminsSection(props: { transport: Transport }): ReactElement {
   const { team, result } = useTeam(props.transport)
@@ -57,7 +57,7 @@ export function TeamAdminsSection(props: { transport: Transport }): ReactElement
         same admins. Until a list exists, nothing needs approval.
       </span>
       {!team.available ? (
-        <div style={{ color: colors.warning, fontSize: 12 }}>{team.problem}</div>
+        <div style={{ color: colors.warning, fontSize: fs(12) }}>{team.problem}</div>
       ) : (
         <>
           <label htmlFor="team-admins" style={labelStyle()}>
@@ -80,10 +80,10 @@ export function TeamAdminsSection(props: { transport: Transport }): ReactElement
             {team.index !== undefined ? ` · index ${team.index}` : ''}
           </span>
           {!readOnly && withoutMe && typed.length > 0 ? (
-            <div style={{ color: colors.warning, fontSize: 12, marginBottom: 6 }}>Your own id is not in the list: once saved, you will not be able to change it.</div>
+            <div style={{ color: colors.warning, fontSize: fs(12), marginBottom: 6 }}>Your own id is not in the list: once saved, you will not be able to change it.</div>
           ) : null}
           {readOnly ? (
-            <div style={{ fontSize: 12, color: colors.muted }}>Read-only: only an admin can change the team&apos;s admins.</div>
+            <div style={{ fontSize: fs(12), color: colors.muted }}>Read-only: only an admin can change the team&apos;s admins.</div>
           ) : (
             <button
               type="button"
@@ -94,7 +94,7 @@ export function TeamAdminsSection(props: { transport: Transport }): ReactElement
               Save admins
             </button>
           )}
-          {result !== undefined ? <div style={{ color: result.ok ? colors.foreground : colors.error, fontSize: 12, marginTop: 6 }}>{result.message}</div> : null}
+          {result !== undefined ? <div style={{ color: result.ok ? colors.foreground : colors.error, fontSize: fs(12), marginTop: 6 }}>{result.message}</div> : null}
         </>
       )}
     </Panel>
@@ -133,7 +133,7 @@ function ReviewCard(props: { review: TeamReviewView; transport: Transport; now: 
           </span>
         )}
       </div>
-      <div style={{ fontSize: 12, color: colors.muted, marginTop: 2 }}>
+      <div style={{ fontSize: fs(12), color: colors.muted, marginTop: 2 }}>
         Changed by {review.by} · owner {review.owner || 'nobody recorded (admins decide)'} · sent {new Date(review.at).toLocaleString()}
         {review.reason !== undefined ? ` · ${review.reason}` : ''}
       </div>
@@ -167,7 +167,7 @@ function ReviewCard(props: { review: TeamReviewView; transport: Transport; now: 
           </button>
         </div>
       ) : pending ? (
-        <div style={{ fontSize: 12, color: colors.muted, marginTop: 6 }}>Waiting for {review.owner || 'a team admin'}.</div>
+        <div style={{ fontSize: fs(12), color: colors.muted, marginTop: 6 }}>Waiting for {review.owner || 'a team admin'}.</div>
       ) : null}
     </div>
   )
@@ -191,7 +191,7 @@ export function TeamReviewsTab(props: { transport: Transport }): ReactElement {
         <strong>
           {String(pending.length)} change{pending.length === 1 ? '' : 's'} waiting
         </strong>
-        {oldest !== undefined ? <span style={{ color: colors.muted, fontSize: 12 }}>oldest waiting {waitedFor(oldest, now)}</span> : null}
+        {oldest !== undefined ? <span style={{ color: colors.muted, fontSize: fs(12) }}>oldest waiting {waitedFor(oldest, now)}</span> : null}
         <span style={{ flex: 1 }} />
         <button type="button" style={secondaryButtonStyle()} onClick={() => props.transport.post({ type: 'requestTeam' } satisfies UiToHostMessage)}>
           Refresh
@@ -201,7 +201,7 @@ export function TeamReviewsTab(props: { transport: Transport }): ReactElement {
         {team.isAdmin ? 'As an admin you see every change to the team\'s skills and tools.' : 'Changes to skills and tools you own.'} An approved change is published where
         the team keeps it and reaches everyone at their next sync; a tool&apos;s code is still approved once on each computer.
       </span>
-      {result !== undefined ? <div style={{ color: result.ok ? colors.foreground : colors.error, fontSize: 12, margin: '6px 0' }}>{result.message}</div> : null}
+      {result !== undefined ? <div style={{ color: result.ok ? colors.foreground : colors.error, fontSize: fs(12), margin: '6px 0' }}>{result.message}</div> : null}
       {pending.map((review) => (
         <ReviewCard key={review.id} review={review} transport={props.transport} now={now} />
       ))}

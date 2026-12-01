@@ -1,7 +1,7 @@
 import type { ApigeeSummary, CertSummary, ConnectionTlsInput } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
 import { Select } from '../Select.js'
-import { colors, fontFamily, labelStyle, textFieldStyle } from '../theme.js'
+import { colors, fontFamily, labelStyle, textFieldStyle, fs } from '../theme.js'
 import { SecretField } from './SecretField.js'
 
 /**
@@ -57,7 +57,7 @@ function TextRow(props: {
         style={textFieldStyle()}
       />
       {props.hint !== undefined && (
-        <span style={{ color: colors.muted, fontSize: 11, display: 'block', marginTop: 2 }}>{props.hint}</span>
+        <span style={{ color: colors.muted, fontSize: fs(11), display: 'block', marginTop: 2 }}>{props.hint}</span>
       )}
     </div>
   )
@@ -102,7 +102,7 @@ function Disclosure(props: { title: string; children: ReactElement | ReactElemen
           border: 'none',
           color: colors.foreground,
           fontFamily,
-          fontSize: 12,
+          fontSize: fs(12),
           padding: 0,
           cursor: 'pointer',
         }}
@@ -149,8 +149,8 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
       {props.authType === 'apigeeMtls' && (
         <>
           <div style={{ marginBottom: 12 }}>
-            <strong style={{ fontSize: 12, color: colors.foreground }}>Client certificate</strong>
-            <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 8px' }}>
+            <strong style={{ fontSize: fs(12), color: colors.foreground }}>Client certificate</strong>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 8px' }}>
               Must live outside the workspace — a repository must not be able to read or replace your key material.
               Filenames resolve against the directory; absolute paths override it.
             </p>
@@ -204,7 +204,7 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
           />
 
           <div style={{ marginBottom: 12 }}>
-            <strong style={{ fontSize: 12, color: colors.foreground }}>Token endpoint</strong>
+            <strong style={{ fontSize: fs(12), color: colors.foreground }}>Token endpoint</strong>
           </div>
 
           <TextRow
@@ -297,8 +297,8 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
           no image attachment. They are now inline under the model field. */}
 
       <div style={{ marginBottom: 12, paddingTop: 12, borderTop: `1px solid ${colors.border}` }}>
-        <strong style={{ fontSize: 12, color: colors.foreground }}>Connection security</strong>
-        <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 8px' }}>
+        <strong style={{ fontSize: fs(12), color: colors.foreground }}>Connection security</strong>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 8px' }}>
           Needed when your network intercepts TLS, which is common on a corporate gateway.
           This is separate from the client certificate above: it decides whether you trust
           the server, not how the server identifies you.
@@ -314,7 +314,7 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
         onChange={(value) => props.onConnectionTlsChange({ ...props.connectionTls, caFile: value })}
       />
 
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6, fontSize: 12 }}>
+      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6, fontSize: fs(12) }}>
         <input
           type="checkbox"
           style={{ marginTop: 2 }}
@@ -331,7 +331,7 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
       </label>
 
       {props.connectionTls.rejectUnauthorized === false && (
-        <p style={{ color: colors.error, fontSize: 11, margin: '0 0 12px', paddingLeft: 22 }}>
+        <p style={{ color: colors.error, fontSize: fs(11), margin: '0 0 12px', paddingLeft: 22 }}>
           Anyone able to intercept this connection can now read and modify it, including your
           API key, and nothing will detect it. Supplying the CA file above is the safe fix and
           solves the same problem.

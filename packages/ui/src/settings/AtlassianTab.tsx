@@ -12,7 +12,7 @@ import {
 import { AutosysGatewaySection, gatewayDraftFrom } from './AutosysGateway.js'
 import { useEffect, useState, type ReactElement } from 'react'
 
-import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { TeamRepoPanel } from './TeamRepoPanel.js'
 import { SecretInput } from './CredentialPicker.js'
@@ -58,7 +58,7 @@ export interface GatewaySave {
 export function AtlassianTab(props: AtlassianTabProps): ReactElement {
   return (
     <div>
-      <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 12px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 12px' }}>
         Confluence, Jira and Bitbucket (Data Center and Server), Jenkins and AutoSys, each with your own
         credential. Everything the assistant writes, and every build it starts, is shown to you first and
         happens as you. A site stays off, and is never contacted, until you switch it on.
@@ -68,7 +68,7 @@ export function AtlassianTab(props: AtlassianTabProps): ReactElement {
         if (status === undefined) {
           return (
             <Panel key={info.id} id={`atlassian.${info.id}`} title={info.label} summary="Loading…">
-              <span style={{ color: colors.muted, fontSize: 12 }}>Loading…</span>
+              <span style={{ color: colors.muted, fontSize: fs(12) }}>Loading…</span>
             </Panel>
           )
         }
@@ -110,7 +110,7 @@ export interface AtlassianSectionProps {
   onClearGatewaySecret?: ((which: AutosysGatewaySecret) => void) | undefined
 }
 
-const hintStyle = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hintStyle = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 
 export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
   const { info } = props
@@ -206,7 +206,7 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
 
   return (
     <Panel id={`atlassian.${info.id}`} title={info.label} summary={summary}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
         Lets the assistant {info.does}.
       </p>
 
@@ -291,7 +291,7 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
         <span>Skip certificate verification</span>
       </label>
       {!draft.rejectUnauthorized && (
-        <span role="alert" style={{ display: 'block', color: colors.error, fontSize: 11, marginBottom: 6 }}>
+        <span role="alert" style={{ display: 'block', color: colors.error, fontSize: fs(11), marginBottom: 6 }}>
           Anything between you and the site could read and change the traffic — including your
           token — without you knowing. Use the CA certificate field instead if you can.
         </span>
@@ -368,12 +368,12 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
         unticked gateway or an unsaved form sent somebody round in circles.
       */}
       {testBlocked !== undefined && !props.testing && (
-        <span style={{ display: 'block', marginTop: 6, fontSize: 11, color: colors.muted }}>{testBlocked}</span>
+        <span style={{ display: 'block', marginTop: 6, fontSize: fs(11), color: colors.muted }}>{testBlocked}</span>
       )}
       {props.test !== undefined && (
         <span
           role="status"
-          style={{ display: 'block', marginTop: 8, fontSize: 12, color: props.test.ok ? colors.accent : colors.error }}
+          style={{ display: 'block', marginTop: 8, fontSize: fs(12), color: props.test.ok ? colors.accent : colors.error }}
         >
           {props.test.ok ? '✓ ' : '✗ '}
           {props.test.detail}
@@ -394,7 +394,7 @@ function TestDetails(props: { text: string; failed: boolean }): ReactElement {
   const [copied, setCopied] = useState(false)
   return (
     <details open={props.failed} style={{ marginTop: 6 }}>
-      <summary style={{ cursor: 'pointer', fontSize: 12 }}>Details - every request and what came back</summary>
+      <summary style={{ cursor: 'pointer', fontSize: fs(12) }}>Details - every request and what came back</summary>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '6px 0' }}>
         <button
           type="button"
@@ -411,7 +411,7 @@ function TestDetails(props: { text: string; failed: boolean }): ReactElement {
         >
           {copied ? 'Copied' : 'Copy details'}
         </button>
-        <span style={{ color: colors.muted, fontSize: 11 }}>Passwords, tokens and secrets are masked.</span>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>Passwords, tokens and secrets are masked.</span>
       </div>
       <pre
         style={{
@@ -421,8 +421,8 @@ function TestDetails(props: { text: string; failed: boolean }): ReactElement {
           overflow: 'auto',
           whiteSpace: 'pre-wrap',
           overflowWrap: 'anywhere',
-          fontSize: 11,
-          fontFamily: 'var(--vscode-editor-font-family, monospace)',
+          fontSize: fs(11),
+          fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))',
           background: colors.inputBackground,
           border: `1px solid ${colors.border}`,
           borderRadius: 4,

@@ -361,8 +361,22 @@ function renderToolResult(result: Awaited<ReturnType<Client['callTool']>>): stri
 }
 
 /** A one-line reason, for the server's own log in the MCP tab. Never carries a header value. */
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+/**
+ * The message, with what undici hid on `.cause`: a failed fetch says only "fetch failed", and the reason - a certificate
+ * the machine does not trust, a refused or reset connection, a name that does not resolve - is one or two causes down.
+ * Reported as "Streamable HTTP failed: fetch failed, SSE also failed", which named nothing to fix.
+ */
+export function describeError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  const parts: string[] = []
+  let current: unknown = error
+  for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
+    const code = (current as { code?: unknown }).code
+    const text = `${current.message}${typeof code === 'string' && !current.message.includes(code) ? ` [${code}]` : ''}`
+    if (text.length > 0 && !parts.includes(text)) parts.push(text)
+    current = (current as { cause?: unknown }).cause
+  }
+  return parts.join(': ') || error.name
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from 'react'
 
 import { disabledWhen } from '../disabledWhen.js'
-import { colors, monospaceFamily as monospace, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, monospaceFamily as monospace, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 
 /**
  * This user's answers to one skill's placeholders, so the assistant fills them in instead of
@@ -31,25 +31,25 @@ export function SkillDefaultsEditor(props: {
 
   return (
     <details style={{ marginTop: 6 }}>
-      <summary style={{ cursor: 'pointer', fontSize: 11, color: colors.muted }}>
+      <summary style={{ cursor: 'pointer', fontSize: fs(11), color: colors.muted }}>
         {stored > 0
           ? `Your defaults (${String(stored)})`
           : props.placeholders.length > 0
             ? `Defaults for its ${String(props.placeholders.length)} input${props.placeholders.length === 1 ? '' : 's'}`
             : 'Defaults for its inputs'}
       </summary>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 6px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 6px' }}>
         Answers the assistant uses when this skill asks for an input, instead of waiting for you. Kept in
         your own settings, not in the skill. Leave a box empty to be asked; what you say in a chat still wins.
       </p>
       {names.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 6px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 6px' }}>
           No placeholders found in its text (written as {'{{name}}'} or &lt;NAME&gt;). Add the input by name below.
         </p>
       )}
       {names.map((name) => (
         <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-          <label htmlFor={id(name)} style={{ fontFamily: monospace, fontSize: 11, minWidth: 110, overflowWrap: 'anywhere' }}>
+          <label htmlFor={id(name)} style={{ fontFamily: monospace, fontSize: fs(11), minWidth: 110, overflowWrap: 'anywhere' }}>
             {name}
           </label>
           <input

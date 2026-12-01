@@ -1,10 +1,10 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import type { TokenCommandInput } from '@light-code/core/browser'
 
-import { colors, labelStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, textFieldStyle, fs } from '../theme.js'
 import { PathField, type BrowseRequest } from './PathField.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export const TOKEN_SCRIPT_PURPOSE = 'tokenScript'
 
@@ -86,7 +86,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
 
   return (
     <div style={{ marginBottom: 16 }}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
         Light Code runs this and uses what it prints as the token, fetching a new one before the old
         one expires. Useful when something else already does your gateway&rsquo;s authentication
         &mdash; the credential logic stays where it is, and Light Code never learns how it works.
@@ -117,7 +117,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
             onChange={(event) => setScriptParts({ interpreter: event.target.value })}
             style={{ ...textFieldStyle(), fontFamily: monospace }}
           />
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
             Resolved on the PATH Light Code was started with. Give a full path if the one holding
             your library is not the first on it &mdash; in Python, <code style={{ fontFamily: monospace }}>sys.executable</code>{' '}
             is that path.
@@ -134,7 +134,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
             onChange={(event) => setScriptParts({ args: event.target.value.split('\n') })}
             style={{ ...textFieldStyle(), fontFamily: monospace, resize: 'vertical' }}
           />
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
             One per line, because nothing is parsed by a shell &mdash; an argument containing a
             space stays one argument.
           </span>
@@ -152,7 +152,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
             onChange={(event) => set('command', event.target.value.split('\n'))}
             style={{ ...textFieldStyle(), fontFamily: monospace, resize: 'vertical' }}
           />
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
             The program first, then each argument on its own line. Spawned directly, so there are no
             pipes, no redirection and no <code style={{ fontFamily: monospace }}>&amp;&amp;</code>{' '}
             &mdash; put shell logic in a script instead.
@@ -162,7 +162,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
 
       <button
         type="button"
-        style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+        style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
         onClick={() => setRaw((current) => !current)}
       >
         {scriptMode ? 'Enter a command instead' : 'It is a Python script'}
@@ -171,7 +171,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
       <div style={{ marginTop: 10 }}>
         <button
           type="button"
-          style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+          style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
           onClick={() => setAdvanced((current) => !current)}
         >
           {advanced ? 'Hide advanced' : 'Advanced — JSON output, expiry, headers'}
@@ -180,7 +180,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
 
       {advanced && (
         <div style={{ marginTop: 10, paddingLeft: 10, borderLeft: `2px solid ${colors.border}` }}>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
             Leave these empty if the script prints a bare token. Fill the two paths in if it prints
             the gateway&rsquo;s JSON instead &mdash; then it refreshes on the real expiry rather
             than an assumed hour.
@@ -305,7 +305,7 @@ export function TokenCommandFields(props: TokenCommandFieldsProps): ReactElement
               />
             </div>
           </div>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
             Left empty, these follow the wire format &mdash; <code style={{ fontFamily: monospace }}>Authorization: Bearer</code>{' '}
             for OpenAI, <code style={{ fontFamily: monospace }}>x-api-key</code> for Anthropic.
           </span>

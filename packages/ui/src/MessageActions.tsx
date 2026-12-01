@@ -1,7 +1,7 @@
 import { clipQuote, reactionLabel, type MessageQuote, type Reaction } from '@light-code/core/browser'
 import { useState, type ReactElement, type RefObject } from 'react'
 import { copyRich } from './richCopy.js'
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 /**
  * Replying to, and reacting to, something the assistant said.
@@ -51,7 +51,7 @@ const actionStyle = (active: boolean): React.CSSProperties => ({
   color: colors.muted,
   cursor: 'pointer',
   fontFamily,
-  fontSize: 11,
+  fontSize: fs(11),
   lineHeight: 1,
   padding: '3px 6px',
 })
@@ -157,7 +157,7 @@ export function FeedbackBanner(props: {
 }): ReactElement | null {
   if (props.replyTo === undefined && props.pendingCount === 0) return null
   return (
-    <div style={{ padding: '6px 10px 0', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11 }}>
+    <div style={{ padding: '6px 10px 0', display: 'flex', flexDirection: 'column', gap: 4, fontSize: fs(11) }}>
       {props.replyTo !== undefined && (
         <div
           style={{

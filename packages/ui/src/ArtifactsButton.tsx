@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactElement } f
 import type { ArtifactEntry, ArtifactInfo, ArtifactKind, ArtifactList, HostToUiMessage, UiToHostMessage } from '@light-code/core/browser'
 
 import { FilesIcon } from './icons.js'
-import { badgeStyle, colors, fontFamily, iconButtonStyle, monospaceFamily, secondaryButtonStyle, textFieldStyle } from './theme.js'
+import { badgeStyle, colors, fontFamily, iconButtonStyle, monospaceFamily, secondaryButtonStyle, textFieldStyle, fs } from './theme.js'
 import type { Transport } from '@light-code/core/browser'
 
 /**
@@ -169,7 +169,7 @@ export function ArtifactsPanel(props: { transport: Transport; onClose: () => voi
       style={{
         ...secondaryButtonStyle(),
         padding: '2px 10px',
-        fontSize: 12,
+        fontSize: fs(12),
         borderRadius: 12,
         ...(effective === value ? { background: colors.buttonBackground, color: colors.buttonForeground } : {}),
       }}
@@ -179,7 +179,7 @@ export function ArtifactsPanel(props: { transport: Transport; onClose: () => voi
   )
 
   const overlay: CSSProperties = { position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.45)', display: 'flex', padding: 12, fontFamily }
-  const sheet: CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, background: colors.background, color: colors.foreground, border: `1px solid ${colors.border}`, borderRadius: 8, overflow: 'hidden', fontSize: 13 }
+  const sheet: CSSProperties = { flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, background: colors.background, color: colors.foreground, border: `1px solid ${colors.border}`, borderRadius: 8, overflow: 'hidden', fontSize: fs(13) }
 
   return (
     <div style={overlay} role="dialog" aria-label="Files" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
@@ -189,7 +189,7 @@ export function ArtifactsPanel(props: { transport: Transport; onClose: () => voi
           <strong style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={list?.root}>
             Files{list !== undefined ? ` in ${list.root.split(/[\\/]/).filter((part) => part !== '').pop() ?? list.root}` : ''}
           </strong>
-          <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 8px', fontSize: 12 }} onClick={refresh} disabled={loading} title="Look at the folder again">
+          <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 8px', fontSize: fs(12) }} onClick={refresh} disabled={loading} title="Look at the folder again">
             {loading ? 'Reading…' : 'Refresh'}
           </button>
           <button type="button" aria-label="Close" title="Close (Esc)" style={iconButtonStyle('ghost')} onClick={props.onClose}>
@@ -241,7 +241,7 @@ export function ArtifactsPanel(props: { transport: Transport; onClose: () => voi
         </div>
 
         {list !== undefined ? (
-          <div style={{ padding: '6px 12px', borderTop: `1px solid ${colors.border}`, fontSize: 11, color: colors.muted }}>
+          <div style={{ padding: '6px 12px', borderTop: `1px solid ${colors.border}`, fontSize: fs(11), color: colors.muted }}>
             {list.truncated
               ? `The folder has more files than were looked at (${String(list.scanned)} read); the newest are shown.`
               : `${String(list.scanned)} file(s) in the folder${files.length < list.scanned ? `, the newest ${String(files.length)} shown` : ''}.`}{' '}
@@ -277,39 +277,39 @@ function ArtifactRow(props: {
       >
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
           <span style={{ fontWeight: 600, wordBreak: 'break-all' }}>{entry.name}</span>
-          {folder !== '' ? <span style={{ fontSize: 11, color: colors.muted, wordBreak: 'break-all' }}>{folder}/</span> : null}
+          {folder !== '' ? <span style={{ fontSize: fs(11), color: colors.muted, wordBreak: 'break-all' }}>{folder}/</span> : null}
           {badges.map((badge) => (
-            <span key={badge} style={{ ...badgeStyle(), fontSize: 10, color: colors.accent, borderColor: colors.accent }}>
+            <span key={badge} style={{ ...badgeStyle(), fontSize: fs(10), color: colors.accent, borderColor: colors.accent }}>
               {badge}
             </span>
           ))}
         </div>
-        <div style={{ fontSize: 11, color: colors.muted, marginTop: 2 }}>
+        <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 2 }}>
           {KIND_LABEL[entry.kind]} · {formatSize(entry.size)} · changed {formatWhen(entry.modified, props.now)}
           {lastWrite !== undefined ? ` · by ${lastWrite.tool}` : ''}
         </div>
-        {entry.summary !== undefined ? <div style={{ fontSize: 12, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.summary}</div> : null}
-        {lastWrite?.why !== undefined ? <div style={{ fontSize: 12, marginTop: 2, fontStyle: 'italic', color: colors.muted }}>“{lastWrite.why}”</div> : null}
+        {entry.summary !== undefined ? <div style={{ fontSize: fs(12), marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{entry.summary}</div> : null}
+        {lastWrite?.why !== undefined ? <div style={{ fontSize: fs(12), marginTop: 2, fontStyle: 'italic', color: colors.muted }}>“{lastWrite.why}”</div> : null}
       </button>
 
       {props.open ? (
         <div style={{ padding: '4px 12px 10px 24px' }}>
-          {props.detail === undefined ? <div style={{ color: colors.muted, fontSize: 12 }}>Reading…</div> : null}
-          {props.detail?.error !== undefined ? <div style={{ color: colors.error, fontSize: 12 }}>{props.detail.error}</div> : null}
+          {props.detail === undefined ? <div style={{ color: colors.muted, fontSize: fs(12) }}>Reading…</div> : null}
+          {props.detail?.error !== undefined ? <div style={{ color: colors.error, fontSize: fs(12) }}>{props.detail.error}</div> : null}
           {props.detail?.info !== undefined ? <ArtifactDetails info={props.detail.info} now={props.now} /> : null}
           <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
             {props.opens.open ? (
-              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: 12 }} onClick={() => props.onOpen('open')}>
+              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: fs(12) }} onClick={() => props.onOpen('open')}>
                 Open
               </button>
             ) : null}
             {props.opens.reveal ? (
-              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: 12 }} onClick={() => props.onOpen('reveal')}>
+              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: fs(12) }} onClick={() => props.onOpen('reveal')}>
                 Show in folder
               </button>
             ) : null}
             {props.onMention !== undefined ? (
-              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: 12 }} onClick={props.onMention} title="Put @path in the message box, so the agent reads this file">
+              <button type="button" style={{ ...secondaryButtonStyle(), padding: '2px 10px', fontSize: fs(12) }} onClick={props.onMention} title="Put @path in the message box, so the agent reads this file">
                 Mention in message
               </button>
             ) : null}
@@ -323,7 +323,7 @@ function ArtifactRow(props: {
 function ArtifactDetails(props: { info: ArtifactInfo; now: number }): ReactElement {
   const { info } = props
   return (
-    <div style={{ fontSize: 12 }}>
+    <div style={{ fontSize: fs(12) }}>
       <div style={{ color: colors.muted }}>
         {info.path} · {formatSize(info.size)} · created {new Date(info.created).toLocaleString()} · changed {new Date(info.modified).toLocaleString()}
       </div>
@@ -342,7 +342,7 @@ function ArtifactDetails(props: { info: ArtifactInfo; now: number }): ReactEleme
         </div>
       ) : null}
       {info.preview !== undefined ? (
-        <pre style={{ marginTop: 6, maxHeight: 220, overflow: 'auto', padding: 8, background: colors.codeBlockBackground, borderRadius: 4, fontFamily: monospaceFamily, fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+        <pre style={{ marginTop: 6, maxHeight: 220, overflow: 'auto', padding: 8, background: colors.codeBlockBackground, borderRadius: 4, fontFamily: monospaceFamily, fontSize: fs(11), whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
           {info.preview}
         </pre>
       ) : null}

@@ -1,7 +1,7 @@
 import type { AutosysGatewaySecret, AutosysGatewaySettings, AutosysGatewayView } from '@light-code/core/browser'
 import type { ReactElement } from 'react'
 
-import { colors, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { SecretInput } from './CredentialPicker.js'
 
 /**
@@ -13,7 +13,7 @@ import { SecretInput } from './CredentialPicker.js'
  * one is stored, and blank on save means "keep it".
  */
 
-const hintStyle = { display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 10px' } as const
+const hintStyle = { display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' } as const
 
 export function gatewayDraftFrom(view: AutosysGatewayView): AutosysGatewaySettings {
   const { hasClientSecret: _secret, hasPassphrase: _passphrase, hasBasicValue: _basic, ...settings } = view
@@ -82,7 +82,7 @@ export function AutosysGatewaySection(props: {
     <fieldset
       style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: '8px 10px', margin: '12px 0' }}
     >
-      <legend style={{ padding: '0 4px', fontSize: 12 }}>API gateway (Apigee)</legend>
+      <legend style={{ padding: '0 4px', fontSize: fs(12) }}>API gateway (Apigee)</legend>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, cursor: 'pointer' }}>
         <input type="checkbox" checked={draft.enabled} onChange={(event) => set({ enabled: event.target.checked })} />
         <span>Sign in through the API gateway</span>
@@ -110,7 +110,7 @@ export function AutosysGatewaySection(props: {
       {field('scope', 'Scope (optional)', 'Only if the gateway asks for one')}
 
       <span style={labelStyle()}>How the consumer key and secret are sent for the token</span>
-      <div style={{ display: 'flex', gap: 14, margin: '4px 0 4px', fontSize: 12 }}>
+      <div style={{ display: 'flex', gap: 14, margin: '4px 0 4px', fontSize: fs(12) }}>
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
           <input
             type="radio"
@@ -165,7 +165,7 @@ export function AutosysGatewaySection(props: {
           )}
           {/* Said before saving, where it can still be fixed, rather than as a refusal afterwards. */}
           {(draft.basicHeaderName.trim() || 'Authorization').toLowerCase() === (draft.tokenHeaderName.trim() || 'Authorization').toLowerCase() && (
-            <span role="alert" style={{ display: 'block', color: colors.error, fontSize: 11, margin: '-4px 0 10px' }}>
+            <span role="alert" style={{ display: 'block', color: colors.error, fontSize: fs(11), margin: '-4px 0 10px' }}>
               The token and the username and password would both go in the {draft.basicHeaderName.trim() || 'Authorization'} header.
               Set the token&apos;s header under Advanced (for example x-apigee-token), or a different header here — your
               gateway team knows which the gateway expects.
@@ -175,7 +175,7 @@ export function AutosysGatewaySection(props: {
       )}
 
       <details style={{ margin: '4px 0 10px' }}>
-        <summary style={{ cursor: 'pointer', fontSize: 12 }}>Client certificate</summary>
+        <summary style={{ cursor: 'pointer', fontSize: fs(12) }}>Client certificate</summary>
         <span style={hintStyle}>
           Leave empty to use the certificate in Settings → Network, as every other connection does. Name one
           here only if this gateway needs a different one. Paths are relative to the certificate folder in
@@ -207,7 +207,7 @@ export function AutosysGatewaySection(props: {
       </details>
 
       <details style={{ margin: '4px 0 10px' }}>
-        <summary style={{ cursor: 'pointer', fontSize: 12 }}>Advanced — how the token is requested and sent</summary>
+        <summary style={{ cursor: 'pointer', fontSize: fs(12) }}>Advanced — how the token is requested and sent</summary>
         <span style={hintStyle}>Leave blank for the usual defaults, which suit most gateways.</span>
         {field('grantType', 'Grant type', 'client_credentials')}
         {field('tokenPath', 'Token field in the response', 'access_token')}
@@ -224,7 +224,7 @@ export function AutosysGatewaySection(props: {
           spellCheck={false}
           placeholder={'x-api-key: …\none per line, Name: value'}
           onChange={(event) => set({ extraHeaders: event.target.value })}
-          style={{ ...textFieldStyle(), fontFamily: 'var(--vscode-editor-font-family, monospace)' }}
+          style={{ ...textFieldStyle(), fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}
         />
         <label htmlFor="lc-autosys-gw-params" style={labelStyle()}>
           Extra token request parameters
@@ -236,7 +236,7 @@ export function AutosysGatewaySection(props: {
           spellCheck={false}
           placeholder={'audience=autosys\none per line, key=value'}
           onChange={(event) => set({ extraTokenParams: event.target.value })}
-          style={{ ...textFieldStyle(), fontFamily: 'var(--vscode-editor-font-family, monospace)' }}
+          style={{ ...textFieldStyle(), fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}
         />
       </details>
 

@@ -11,7 +11,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 
 import { disabledWhen } from '../disabledWhen.js'
 import { Select } from '../Select.js'
-import { colors, fieldErrorStyle, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, fieldErrorStyle, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { PathField, type BrowseRequest } from './PathField.js'
 
@@ -59,7 +59,7 @@ export function AddonPageTab(props: {
   }, [transport, props.package])
 
   if (view === undefined) {
-    return <div style={{ padding: 12, color: error !== undefined ? colors.error : colors.muted, fontSize: 12 }}>{error ?? 'Loading…'}</div>
+    return <div style={{ padding: 12, color: error !== undefined ? colors.error : colors.muted, fontSize: fs(12) }}>{error ?? 'Loading…'}</div>
   }
   const { page } = view
   const records = page.records
@@ -78,18 +78,18 @@ export function AddonPageTab(props: {
     <div style={{ padding: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
         {view.icon !== undefined && <img src={view.icon} alt="" width={22} height={22} />}
-        <strong style={{ fontSize: 14 }}>{page.title}</strong>
-        <span style={{ color: colors.muted, fontSize: 11 }}>from the {view.package} add-on</span>
+        <strong style={{ fontSize: fs(14) }}>{page.title}</strong>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>from the {view.package} add-on</span>
       </div>
-      {page.description !== undefined && <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 10px', whiteSpace: 'pre-wrap' }}>{page.description}</p>}
+      {page.description !== undefined && <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 10px', whiteSpace: 'pre-wrap' }}>{page.description}</p>}
       {view.state !== 'enabled' && (
-        <p role="status" style={{ fontSize: 12, margin: '0 0 10px', padding: '6px 8px', border: `1px solid ${colors.border}`, borderRadius: 3 }}>
+        <p role="status" style={{ fontSize: fs(12), margin: '0 0 10px', padding: '6px 8px', border: `1px solid ${colors.border}`, borderRadius: 3 }}>
           {view.state === 'updated' ? 'This add-on was updated and is off until you enable the new version' : 'This add-on is not enabled yet'} - its tools
           are off. Enable it on the <strong>Add-ons</strong> tab.
         </p>
       )}
       {error !== undefined && (
-        <p role="alert" style={{ ...fieldErrorStyle(), fontSize: 12, margin: '0 0 10px' }}>
+        <p role="alert" style={{ ...fieldErrorStyle(), fontSize: fs(12), margin: '0 0 10px' }}>
           {error}
         </p>
       )}
@@ -100,13 +100,13 @@ export function AddonPageTab(props: {
       */}
       <Panel id={`addon.${view.package}.tools`} title="Tools it gives the assistant" summary={view.tools.length > 0 ? String(view.tools.length) : 'Not running'}>
         {view.tools.length === 0 ? (
-          <p style={{ color: colors.muted, fontSize: 12, margin: 0 }}>
+          <p style={{ color: colors.muted, fontSize: fs(12), margin: 0 }}>
             {view.state === 'enabled' ? 'Starting, or it could not start - its state and log are on the Add-ons tab.' : 'Listed here once it is enabled and running.'}
           </p>
         ) : (
           <>
             {view.tools.map((tool) => (
-              <div key={tool.name} style={{ margin: '0 0 8px', fontSize: 12 }}>
+              <div key={tool.name} style={{ margin: '0 0 8px', fontSize: fs(12) }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <code style={{ fontFamily: monospaceFamily }}>{tool.tool}</code>
                   <span style={{ flex: 1 }} />
@@ -125,7 +125,7 @@ export function AddonPageTab(props: {
                     }
                   />
                 </div>
-                <div style={{ color: colors.muted, fontSize: 11 }}>{tool.description.length > 220 ? `${tool.description.slice(0, 220)}…` : tool.description}</div>
+                <div style={{ color: colors.muted, fontSize: fs(11) }}>{tool.description.length > 220 ? `${tool.description.slice(0, 220)}…` : tool.description}</div>
               </div>
             ))}
           </>
@@ -150,8 +150,8 @@ export function AddonPageTab(props: {
 
       {records !== undefined && (
         <Panel id={`addon.${view.package}.records`} title={records.title} summary={`${String(view.records.length)}`}>
-          {records.description !== undefined && <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px', whiteSpace: 'pre-wrap' }}>{records.description}</p>}
-          {view.records.length === 0 && editing !== '' && <p style={{ color: colors.muted, fontSize: 12 }}>No {records.noun}s yet.</p>}
+          {records.description !== undefined && <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px', whiteSpace: 'pre-wrap' }}>{records.description}</p>}
+          {view.records.length === 0 && editing !== '' && <p style={{ color: colors.muted, fontSize: fs(12) }}>No {records.noun}s yet.</p>}
           {view.records.map((record) => {
             const name = String(record.values[records.keyField] ?? '')
             if (editing === record.id) {
@@ -178,7 +178,7 @@ export function AddonPageTab(props: {
               <div key={record.id} style={{ border: `1px solid ${colors.border}`, borderRadius: 3, padding: '6px 8px', margin: '6px 0' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <strong style={{ fontFamily: monospaceFamily }}>{name}</strong>
-                  {records.summary !== undefined && <span style={{ color: colors.muted, fontSize: 11 }}>{fillSummary(records.summary, record.values)}</span>}
+                  {records.summary !== undefined && <span style={{ color: colors.muted, fontSize: fs(11) }}>{fillSummary(records.summary, record.values)}</span>}
                   <span style={{ flex: 1 }} />
                   {(records.actions ?? [])
                     .filter((action) => isShown(action, record.values))
@@ -214,7 +214,7 @@ export function AddonPageTab(props: {
                 {(records.actions ?? [])
                   .filter((action) => action.confirm !== undefined && confirmAction === `${record.id}:${action.tool}`)
                   .map((action) => (
-                    <div key={`confirm-${action.tool}`} role="alertdialog" style={{ margin: '6px 0 0', padding: '6px 8px', border: `1px solid ${colors.border}`, borderRadius: 3, fontSize: 12 }}>
+                    <div key={`confirm-${action.tool}`} role="alertdialog" style={{ margin: '6px 0 0', padding: '6px 8px', border: `1px solid ${colors.border}`, borderRadius: 3, fontSize: fs(12) }}>
                       <p style={{ margin: '0 0 6px', whiteSpace: 'pre-wrap' }}>{fillSummary(action.confirm ?? '', record.values)}</p>
                       <div style={{ display: 'flex', gap: 6 }}>
                         <button type="button" style={primaryButtonStyle(false)} onClick={() => runAction(record.id, action.tool)}>
@@ -232,7 +232,7 @@ export function AddonPageTab(props: {
                   return (
                     <pre
                       key={action.tool}
-                      style={{ fontFamily: monospaceFamily, fontSize: 11, whiteSpace: 'pre-wrap', margin: '6px 0 0', color: result.running === true ? colors.muted : result.ok ? colors.foreground : colors.error }}
+                      style={{ fontFamily: monospaceFamily, fontSize: fs(11), whiteSpace: 'pre-wrap', margin: '6px 0 0', color: result.running === true ? colors.muted : result.ok ? colors.foreground : colors.error }}
                     >
                       {result.text}
                     </pre>
@@ -325,7 +325,7 @@ function AddonForm(props: {
         const id = `${props.purposePrefix}-${field.key}`
         const text = values[field.key] === undefined ? '' : String(values[field.key])
         const label = `${field.label}${field.required === true ? ' *' : ''}`
-        const help = field.help !== undefined ? <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 2 }}>{field.help}</span> : null
+        const help = field.help !== undefined ? <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 2 }}>{field.help}</span> : null
         if (field.type === 'path') {
           return (
             <PathField
@@ -344,7 +344,7 @@ function AddonForm(props: {
         if (field.type === 'boolean') {
           return (
             <div key={field.key} style={{ marginBottom: 10 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12) }}>
                 <input type="checkbox" checked={values[field.key] === true} onChange={(event) => set(field.key, event.target.checked)} />
                 {field.label}
               </label>
@@ -380,7 +380,7 @@ function AddonForm(props: {
                   style={textFieldStyle()}
                 />
                 {props.secretsSet.includes(field.key) && (
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, whiteSpace: 'nowrap' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: fs(11), whiteSpace: 'nowrap' }}>
                     <input
                       type="checkbox"
                       checked={clear.includes(field.key)}
@@ -406,7 +406,7 @@ function AddonForm(props: {
           </div>
         )
       })}
-      {error !== undefined && <p style={{ ...fieldErrorStyle(), fontSize: 12 }}>{error}</p>}
+      {error !== undefined && <p style={{ ...fieldErrorStyle(), fontSize: fs(12) }}>{error}</p>}
       <div style={{ display: 'flex', gap: 6 }}>
         <button type="button" style={primaryButtonStyle(props.busy)} {...disabledWhen([props.busy, 'Wait for the last change to finish.'])} onClick={submit}>
           {props.submitLabel}

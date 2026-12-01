@@ -5,7 +5,7 @@ import { DEFAULT_LOOP_ROUNDS, groupKind, groupName, strategyOrder, type HostToUi
 import { MentionTextarea } from './MentionTextarea.js'
 import { Select } from './Select.js'
 import { disabledWhen } from './disabledWhen.js'
-import { colors, fontFamily, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from './theme.js'
+import { colors, fontFamily, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from './theme.js'
 
 /**
  * Agent team mode's Strategy window: a flow chart of which specialist does what, saved to a library and used per
@@ -417,7 +417,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
             }}
           />
           <span style={{ flex: 1 }} />
-          {active !== undefined ? <span style={{ fontSize: 12, color: colors.muted }}>In use in this chat: {active.name}</span> : <span style={{ fontSize: 12, color: colors.muted }}>No strategy in this chat</span>}
+          {active !== undefined ? <span style={{ fontSize: fs(12), color: colors.muted }}>In use in this chat: {active.name}</span> : <span style={{ fontSize: fs(12), color: colors.muted }}>No strategy in this chat</span>}
           <button type="button" style={secondaryButtonStyle()} {...disabledWhen([draft.nodes.length === 0, 'Add at least one role first.'])} onClick={() => save(false)}>
             Save
           </button>
@@ -459,18 +459,18 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                 style={{ ...secondaryButtonStyle(), display: 'block', width: '100%', textAlign: 'left', marginBottom: 4, opacity: role.assigned ? 1 : 0.6 }}
               >
                 {role.name}
-                <span style={{ display: 'block', fontSize: 10, color: colors.muted }}>{role.assigned ? (role.label ?? '') : 'not assigned'}</span>
+                <span style={{ display: 'block', fontSize: fs(10), color: colors.muted }}>{role.assigned ? (role.label ?? '') : 'not assigned'}</span>
               </button>
             ))}
             <button type="button" onClick={() => addGroup('parallel')} title="A box whose steps are consulted at the same time, each in its own process" style={{ ...secondaryButtonStyle(), display: 'block', width: '100%', textAlign: 'left', marginTop: 8 }}>
               ∥ Add a parallel box
-              <span style={{ display: 'block', fontSize: 10, color: colors.muted }}>steps dropped in run at once</span>
+              <span style={{ display: 'block', fontSize: fs(10), color: colors.muted }}>steps dropped in run at once</span>
             </button>
             <button type="button" onClick={() => addGroup('together')} title="A box of steps done as a group, in their own order; the flow goes on once all of them are done" style={{ ...secondaryButtonStyle(), display: 'block', width: '100%', textAlign: 'left', marginTop: 4 }}>
               ▭ Add a box
-              <span style={{ display: 'block', fontSize: 10, color: colors.muted }}>a group of steps; flows on when all are done</span>
+              <span style={{ display: 'block', fontSize: fs(10), color: colors.muted }}>a group of steps; flows on when all are done</span>
             </button>
-            <div style={{ fontSize: 11, color: colors.muted, marginTop: 10, lineHeight: 1.5 }}>
+            <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 10, lineHeight: 1.5 }}>
               Drag a step to move it. To connect two steps, select one and press Connect to… on the right, then click the other - or drag from its coloured dot onto the other. A box connects the same way, from its own dot or button: what leads out of a box follows once every step inside has answered. Connect two steps back the other way for a back-and-forth. Delete removes the selected item.
             </div>
           </div>
@@ -683,7 +683,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
           {/* What is selected */}
           <div style={{ ...side, borderRight: 'none', borderLeft: `1px solid ${colors.border}`, width: narrow ? 200 : 260 }}>
             {isActive ? (
-              <div style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, marginBottom: 12, fontSize: 12 }}>
+              <div style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, marginBottom: 12, fontSize: fs(12) }}>
                 <div style={{ ...labelStyle(), marginBottom: 4 }}>Now</div>
                 {currentStep !== undefined && current !== undefined ? (
                   <div>
@@ -723,17 +723,17 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   options={(message?.roles ?? []).map((r) => ({ value: r.id, label: r.name, detail: r.assigned ? (r.label ?? '') : 'not assigned' }))}
                   onChange={(value) => updateNode(selectedNode.id, { role: value })}
                 />
-                <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: 12 }}>
+                <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: fs(12) }}>
                   <input type="checkbox" checked={selectedNode.readOnly === true} onChange={(event) => updateNode(selectedNode.id, { readOnly: event.target.checked })} />
                   <span>
                     Read-only
-                    <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>It cannot change anything: it is given no tool that edits or runs commands, and recommends instead.</span>
+                    <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>It cannot change anything: it is given no tool that edits or runs commands, and recommends instead.</span>
                   </span>
                 </label>
                 {/* Only where a decision model is set up (Settings → Agents), or on a step that already is one. */}
                 {(message?.decisionModel === true || selectedNode.decides === true) && (
                   <>
-                    <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: 12 }}>
+                    <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: fs(12) }}>
                       <input
                         type="checkbox"
                         checked={selectedNode.decides === true}
@@ -741,7 +741,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                       />
                       <span>
                         The decision model picks the next step
-                        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+                        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
                           A decision step: once it answers, the decision model chooses which of its connectors to follow, by where they lead and their labels.
                           Needs two or more connectors out of it ({String(draft.edges.filter((edge) => edge.from === selectedNode.id && edge.twoWay !== true).length)} now). Not sure, or no decision model: the main agent chooses.
                         </span>
@@ -773,7 +773,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   placeholder="What is expected of it in this strategy, e.g. write a failing test first, following @docs/testing.md; never edit the code under test"
                   onChange={(value) => updateNode(selectedNode.id, value.length > 0 ? { instructions: value } : { instructions: undefined })}
                 />
-                <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 4 }}>
+                <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 4 }}>
                   Sent to it with every question it is asked under this strategy. Type <code style={{ fontFamily: monospaceFamily }}>@</code> to name a file or folder: its contents are attached each time, as in the chat. Leave empty and the main agent decides what to ask it, from its plan.
                 </span>
                 <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
@@ -815,7 +815,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   ]}
                   onChange={(value) => updateGroup(selectedGroup.id, { kind: value === 'together' ? 'together' : 'parallel' })}
                 />
-                <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 6 }}>
+                <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 6 }}>
                   {groupKind(selectedGroup) === 'parallel'
                     ? 'Steps dropped inside are consulted at the same time, each specialist in its own process. A role belongs in a parallel box once.'
                     : 'Steps dropped inside are done one after another - in the order of the connectors between them, else as drawn.'}{' '}
@@ -841,17 +841,17 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   {endName(selectedEdge.from)} {selectedEdge.twoWay === true ? '⇄' : '→'} {endName(selectedEdge.to)}
                 </strong>
                 {isGroupId(draft, selectedEdge.from) || isGroupId(draft, selectedEdge.to) ? (
-                  <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 6 }}>
+                  <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 6 }}>
                     {isGroupId(draft, selectedEdge.from) ? `Followed once every step in ${endName(selectedEdge.from)} has answered. ` : ''}
                     {isGroupId(draft, selectedEdge.to) ? `Every step in ${endName(selectedEdge.to)} starts from what arrives here. ` : ''}
                     A back-and-forth joins two steps, so it is not offered on a box.
                   </span>
                 ) : (
-                  <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: 12 }}>
+                  <label style={{ display: 'flex', gap: 6, marginTop: 10, alignItems: 'flex-start', fontSize: fs(12) }}>
                     <input type="checkbox" checked={selectedEdge.twoWay === true} onChange={(event) => updateEdge(selectedEdge.id, { twoWay: event.target.checked })} />
                     <span>
                       Back and forth
-                      <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+                      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
                         {endName(selectedEdge.from)} works, {endName(selectedEdge.to)} checks, and back again.
                       </span>
                     </span>
@@ -886,7 +886,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                       }}
                       style={{ ...textFieldStyle(), width: 80 }}
                     />
-                    <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 4 }}>
+                    <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 4 }}>
                       With a condition, it stops as soon as the condition is met - or at this many rounds, whichever comes first.
                     </span>
                   </>
@@ -917,7 +917,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   onChange={(event) => updateEdge(selectedEdge.id, event.target.value.length > 0 ? { contract: event.target.value } : { contract: undefined })}
                   style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
                 />
-                <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 4 }}>
+                <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 4 }}>
                   The first is told its answer must contain this; the second, that it will be given it - and to say what is missing.
                 </span>
                 <label style={{ ...labelStyle(), marginTop: 10 }} htmlFor="strategy-edge-requires">
@@ -935,7 +935,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   }}
                   style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box', fontFamily: monospaceFamily }}
                 />
-                <span style={{ display: 'block', fontSize: 11, color: colors.muted, marginTop: 4 }}>
+                <span style={{ display: 'block', fontSize: fs(11), color: colors.muted, marginTop: 4 }}>
                   {isGroupId(draft, selectedEdge.from)
                     ? 'Out of a box, these are told to every step inside as part of the contract; they are checked only on a connector leaving a single step.'
                     : 'After each answer Light Code checks every item is there, and asks the same specialist again for any it left out (twice at most) before it goes on.'}
@@ -950,7 +950,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                 </div>
               </>
             ) : (
-              <div style={{ fontSize: 12, color: colors.muted, lineHeight: 1.6 }}>
+              <div style={{ fontSize: fs(12), color: colors.muted, lineHeight: 1.6 }}>
                 {draft.edges.some((e) => (e.contract !== undefined && e.contract.trim().length > 0) || (e.requires ?? []).length > 0) ? (
                   <div style={{ marginBottom: 12, color: colors.foreground }}>
                     <div style={{ ...labelStyle(), marginBottom: 4 }}>Contracts - what passes between them</div>
@@ -982,14 +982,14 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
               </div>
             )}
             {problems.length > 0 ? (
-              <div style={{ marginTop: 14, fontSize: 12, color: colors.warning }}>
+              <div style={{ marginTop: 14, fontSize: fs(12), color: colors.warning }}>
                 {problems.map((p) => (
                   <div key={p}>• {p}</div>
                 ))}
               </div>
             ) : null}
             {isActive && (message?.processes.length ?? 0) > 0 ? (
-              <div style={{ marginTop: 14, fontSize: 11, color: colors.muted, fontFamily: monospaceFamily }}>
+              <div style={{ marginTop: 14, fontSize: fs(11), color: colors.muted, fontFamily: monospaceFamily }}>
                 {message?.processes.map((p) => (
                   <div key={p.role}>
                     {roleName(p.role)}: process {String(p.generation)}
@@ -1005,10 +1005,10 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                   What passed between them{selectedNode !== undefined || selectedEdge !== undefined ? ' (this selection)' : ''}
                 </div>
                 {exchanges.length === 0 ? (
-                  <div style={{ fontSize: 11, color: colors.muted }}>Nothing yet.</div>
+                  <div style={{ fontSize: fs(11), color: colors.muted }}>Nothing yet.</div>
                 ) : (
                   exchanges.slice(0, 30).map((e, i) => (
-                    <details key={`${String(e.at)}-${String(i)}`} style={{ fontSize: 11, borderTop: `1px solid ${colors.border}`, padding: '4px 0' }}>
+                    <details key={`${String(e.at)}-${String(i)}`} style={{ fontSize: fs(11), borderTop: `1px solid ${colors.border}`, padding: '4px 0' }}>
                       <summary style={{ cursor: 'pointer' }}>
                         {new Date(e.at).toLocaleTimeString()} <strong>{roleName(e.role)}</strong>
                         {e.parallel === true ? ' ∥' : ''}
@@ -1051,7 +1051,7 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
                 ) : null}
               </div>
             ) : null}
-            {result !== undefined ? <div style={{ marginTop: 10, fontSize: 12, color: result.ok ? colors.foreground : colors.error }}>{result.message}</div> : null}
+            {result !== undefined ? <div style={{ marginTop: 10, fontSize: fs(12), color: result.ok ? colors.foreground : colors.error }}>{result.message}</div> : null}
           </div>
         </div>
       </div>
@@ -1089,7 +1089,7 @@ export function StrategyButton(props: { transport: Transport; onAsk?: (text: str
     <>
       <button
         type="button"
-        style={{ ...secondaryButtonStyle(), padding: '2px 8px', fontSize: 12, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        style={{ ...secondaryButtonStyle(), padding: '2px 8px', fontSize: fs(12), maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         title={active !== undefined ? `This chat follows the strategy "${active}"${now !== undefined ? ` - ${now} is working now` : ''}. Click to see it or change it.` : 'Draw how the main agent should use its specialists.'}
         // In VS Code it opens as an editor tab, with room for the chart; elsewhere over the panel.
         onClick={() => (props.inEditor === true ? props.transport.post({ type: 'openStrategyWindow' } satisfies UiToHostMessage) : setOpen(true))}

@@ -185,7 +185,7 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
     id: 'agents',
     label: 'Agents and expert',
     description: 'Specialist roles and their prompts, and which model holds each seat.',
-    keys: ['agents', 'expert', 'decisionModel'],
+    keys: ['agents', 'expert', 'decisionModel', 'visionModel'],
   },
   {
     id: 'skills',

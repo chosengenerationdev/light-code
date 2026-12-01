@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react'
-import { colors, fieldErrorStyle, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, fieldErrorStyle, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /**
  * How a path field asks for a native picker.
@@ -75,7 +75,7 @@ export function PathField(props: PathFieldProps): ReactElement {
         <span style={fieldErrorStyle()}>{props.error}</span>
       ) : (
         props.hint !== undefined && (
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>{props.hint}</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>{props.hint}</span>
         )
       )}
     </div>

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
 import { Select } from '../Select.js'
-import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { Panel } from './Panel.js'
 
@@ -64,14 +64,14 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
   return (
     <div style={{ padding: '0 12px 12px' }}>
       <Panel id="agents.webchat" title="Web chat" summary={setup !== undefined ? (setup.modelOverride ?? setup.model ?? 'set up') : 'Not set up'}>
-        <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 8px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>
           Consult the model behind your organisation's internal web chat (such as Gemini) with <code style={{ fontFamily: monospaceFamily }}>ask_web_chat</code>. It
           goes through your own Chrome, signed in as you, to the web chat's own backend only - Light Code opens no connection and never sees your
           session. Every consultation shows you the exact text first.
         </p>
 
-        <strong style={{ fontSize: 12 }}>1. The Chrome DevTools MCP server for the web chat</strong>
-        <div style={{ fontSize: 12, margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <strong style={{ fontSize: fs(12) }}>1. The Chrome DevTools MCP server for the web chat</strong>
+        <div style={{ fontSize: fs(12), margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <span style={{ color: colors.muted }}>
             Give the web chat a Chrome DevTools MCP server of its own: only that one is used for it, and only that one is hidden from the
             assistant (its tools are replaced by <code style={{ fontFamily: monospaceFamily }}>ask_web_chat</code>, so the assistant is given fewer tools, not more). Any
@@ -145,13 +145,13 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             Allow it in Chrome at <code style={{ fontFamily: monospaceFamily }}>chrome://inspect/#remote-debugging</code>, then add an entry like this under its own
             name - installed once with <code style={{ fontFamily: monospaceFamily }}>npm i -g chrome-devtools-mcp</code>, or with npx and a pinned version when npm
             downloads from your organisation's registry. The two flags switch its reporting to Google off.
-            <pre style={{ fontFamily: monospaceFamily, fontSize: 11, background: colors.inputBackground, padding: 6, borderRadius: 4, whiteSpace: 'pre-wrap' }}>{SERVER_ENTRY}</pre>
+            <pre style={{ fontFamily: monospaceFamily, fontSize: fs(11), background: colors.inputBackground, padding: 6, borderRadius: 4, whiteSpace: 'pre-wrap' }}>{SERVER_ENTRY}</pre>
           </details>
         </div>
 
-        <strong style={{ fontSize: 12 }}>2. The web chat</strong>
+        <strong style={{ fontSize: fs(12) }}>2. The web chat</strong>
         {setup !== undefined && capture === undefined ? (
-          <div style={{ fontSize: 12, margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: fs(12), margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span>
               Page: <code style={{ fontFamily: monospaceFamily }}>{setup.pageUrl}</code>
             </span>
@@ -217,7 +217,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
                         </span>
                       )}
                       {result?.shape !== undefined && (
-                        <div style={{ color: colors.muted, fontSize: 11, fontFamily: monospaceFamily, userSelect: 'text' }} title="The reply's fields and sizes, without its text - send this if the answer looks wrong.">
+                        <div style={{ color: colors.muted, fontSize: fs(11), fontFamily: monospaceFamily, userSelect: 'text' }} title="The reply's fields and sizes, without its text - send this if the answer looks wrong.">
                           Reply: {result.shape}
                         </div>
                       )}
@@ -228,7 +228,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             )}
           </div>
         ) : (
-          <div style={{ fontSize: 12, margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: fs(12), margin: '4px 0 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
             <label style={labelStyle()} htmlFor="webchat-page">
               Web chat page address
             </label>
@@ -255,13 +255,13 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
         )}
 
         {capture !== undefined && (
-          <div data-testid="webchat-capture" style={{ fontSize: 12, border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div data-testid="webchat-capture" style={{ fontSize: fs(12), border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
             {capture.phase === 'waiting' && (
               <>
                 <span>
                   In the web chat tab Light Code selected, <strong>start a new chat, choose the model</strong> (e.g. Gemini), and send this message:
                 </span>
-                <code style={{ fontFamily: monospaceFamily, fontSize: 13, padding: 6, background: colors.inputBackground, borderRadius: 4, userSelect: 'all' }}>{capture.phrase}</code>
+                <code style={{ fontFamily: monospaceFamily, fontSize: fs(13), padding: 6, background: colors.inputBackground, borderRadius: 4, userSelect: 'all' }}>{capture.phrase}</code>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <button type="button" style={secondaryButtonStyle()} onClick={() => void navigator.clipboard?.writeText(capture.phrase ?? '')}>
                     Copy
@@ -322,7 +322,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             )}
           </div>
         )}
-        {state.message !== undefined && <p style={{ fontSize: 12, color: colors.muted, margin: '6px 0 0' }}>{state.message}</p>}
+        {state.message !== undefined && <p style={{ fontSize: fs(12), color: colors.muted, margin: '6px 0 0' }}>{state.message}</p>}
       </Panel>
     </div>
   )

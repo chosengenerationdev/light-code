@@ -1,5 +1,5 @@
 import { useMemo, type ReactElement } from 'react'
-import { colors } from '../theme.js'
+import { colors, fs } from '../theme.js'
 import { tokenize, TOKEN_COLORS } from '../highlight.js'
 import { collapseContext, diffLines } from './diff.js'
 
@@ -9,7 +9,7 @@ export interface DiffViewProps {
   after: string
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 const lineBackground: Record<string, string> = {
   added: 'var(--vscode-diffEditor-insertedTextBackground, rgba(0,160,0,0.18))',
@@ -60,7 +60,7 @@ export function DiffView(props: DiffViewProps): ReactElement {
 
   return (
     <div>
-      <div style={{ color: colors.muted, fontSize: 11, marginBottom: 4, fontFamily: monospace }}>
+      <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 4, fontFamily: monospace }}>
         {props.path}
         {isNewFile && <span style={{ marginLeft: 6 }}>(new file)</span>}
       </div>
@@ -71,7 +71,7 @@ export function DiffView(props: DiffViewProps): ReactElement {
           maxHeight: 320,
           overflow: 'auto',
           fontFamily: monospace,
-          fontSize: 12,
+          fontSize: fs(12),
         }}
       >
         {body !== undefined

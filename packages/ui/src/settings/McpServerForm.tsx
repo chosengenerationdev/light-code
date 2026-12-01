@@ -20,6 +20,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { PathField, type BrowseRequest } from './PathField.js'
 import { Select } from '../Select.js'
@@ -32,7 +33,7 @@ const TRANSPORTS = [
   { value: 'sse', label: 'SSE (older servers)' },
 ] as const
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface McpServerFormProps {
   /** Empty for a new server. */
@@ -123,7 +124,7 @@ function Field(props: {
         <span style={fieldErrorStyle()}>{props.error}</span>
       ) : (
         props.hint !== undefined && (
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>{props.hint}</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>{props.hint}</span>
         )
       )}
     </div>
@@ -183,7 +184,7 @@ function PairEditor(props: {
           </div>
           {/* Fire Code: pick a saved credential instead of typing a reference to one. */}
           {credentials !== undefined && credentialsMentioned(value, credentials).length > 0 && (
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11, margin: '2px 0 0 2px' }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), margin: '2px 0 0 2px' }}>
               🔑 Uses {credentialsMentioned(value, credentials).join(', ')}
             </span>
           )}
@@ -196,7 +197,7 @@ function PairEditor(props: {
       <button type="button" style={secondaryButtonStyle()} onClick={() => setRows([...rows, ['', '']])}>
         Add
       </button>
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>{props.hint}</span>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>{props.hint}</span>
     </div>
   )
 }
@@ -318,7 +319,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
               style={{
                 padding: '3px 10px',
                 fontFamily,
-                fontSize: 11,
+                fontSize: fs(11),
                 borderRadius: 3,
                 cursor: 'pointer',
                 background: selected ? colors.accent : 'transparent',
@@ -331,7 +332,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
           )
         })}
       </div>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 12px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 12px' }}>
         {selectedKind?.blurb}
       </p>
 
@@ -373,7 +374,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
           {props.probe !== undefined && (
             <div
               style={{
-                fontSize: 11,
+                fontSize: fs(11),
                 marginBottom: 8,
                 color: props.probe.interpreter !== undefined ? colors.muted : colors.error,
               }}
@@ -465,7 +466,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
             placeholder="C:\certs\internal-root.pem - trusted for this server as well"
             onChange={(caFile) => patch({ caFile })}
           />
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, margin: '-6px 0 8px' }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), margin: '-6px 0 8px' }}>
             The Windows certificate store and Settings → Network's certificate are already trusted; add a file here only for a
             certificate neither has.
           </span>
@@ -474,7 +475,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
             Don't verify this server's certificate
           </label>
           {form.skipVerify && (
-            <span data-testid="mcp-skip-verify" style={{ display: 'block', color: colors.error, fontSize: 11, marginBottom: 10 }}>
+            <span data-testid="mcp-skip-verify" style={{ display: 'block', color: colors.error, fontSize: fs(11), marginBottom: 10 }}>
               Anything between you and this server can read and change the traffic, tokens included, and nothing will show it.
               Use it only for an internal server whose certificate you cannot get; a CA file above is the proper fix.
             </span>
@@ -504,16 +505,16 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
                 borderRadius: 2,
                 padding: '6px 8px',
                 fontFamily: monospace,
-                fontSize: 12,
+                fontSize: fs(12),
                 resize: 'vertical',
               }}
             />
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
               One per line — not a command line, so nothing is split on spaces and quoting is never needed. A path
               containing a space goes on its own line as-is.
             </span>
             {form.args.some((line) => /^-\S*\s+-/.test(line.trim())) && (
-              <span data-testid="mcp-args-joined" style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+              <span data-testid="mcp-args-joined" style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
                 A line holds several options ({form.args.find((line) => /^-\S*\s+-/.test(line.trim()))?.trim()}): they are passed as
                 separate arguments, as if each were on its own line. A line with quotes or a backslash is passed exactly as typed.
               </span>
@@ -553,7 +554,7 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
         <div
           style={{
             fontFamily: monospace,
-            fontSize: 11,
+            fontSize: fs(11),
             color: colors.muted,
             background: colors.inputBackground,
             border: `1px solid ${colors.border}`,
@@ -585,8 +586,8 @@ export function McpServerForm(props: McpServerFormProps): ReactElement {
         <button type="button" style={secondaryButtonStyle()} onClick={props.onCancel}>
           Cancel
         </button>
-        {props.saving && <span style={{ fontSize: 11, color: colors.muted }}>Saving…</span>}
-        {submitted && invalid && <span style={{ fontSize: 11, color: colors.error }}>Fix the fields above.</span>}
+        {props.saving && <span style={{ fontSize: fs(11), color: colors.muted }}>Saving…</span>}
+        {submitted && invalid && <span style={{ fontSize: fs(11), color: colors.error }}>Fix the fields above.</span>}
       </div>
     </div>
   )
@@ -614,7 +615,7 @@ function TimeoutField(props: { value: string; error: string | undefined; onChang
         onChange={(event) => props.onChange(event.target.value)}
         style={{ ...textFieldStyle(), ...(props.error !== undefined ? { borderColor: colors.error } : {}) }}
       />
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
         Applies to each call, not to the session. Raise it for a server that queries something
         large; a call that exceeds it is cancelled and the error names this number.
       </span>

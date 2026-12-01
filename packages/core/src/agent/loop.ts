@@ -159,6 +159,11 @@ export interface RunAgentTurnOptions {
    */
   supportsVision?: boolean
   /**
+   * When the model does not accept images but a vision model is set (vision/vision.ts): saves images a tool returned
+   * and gives back a sentence naming the saved files and `look_at_image`, put in the result instead of "not shown".
+   */
+  stashImages?: (images: { mediaType: string; data: string; label: string }[], source: string) => Promise<string | undefined>
+  /**
    * Pulls anything the user typed while this turn was running.
    *
    * Called at a **turn boundary inside the loop** — after a tool result has been recorded
@@ -195,6 +200,8 @@ function stallDescription(seconds: number): string {
 
 interface StreamOutcome {
   text: string
+  /** The thinking that came with it, kept with a tool call (`Conversation.addAssistantMessage`). */
+  reasoning?: string
   /** The prompt's real size, when the provider said. */
   usage?: { inputTokens: number; outputTokens?: number; cachedTokens?: number }
   toolCall?: ToolCall
@@ -261,6 +268,7 @@ async function consumeStream(
         outcome.text += chunk.text
         events.onTextChunk(chunk.text)
       } else if (chunk.type === 'reasoning') {
+        outcome.reasoning = (outcome.reasoning ?? '') + chunk.text
         events.onReasoningChunk?.(chunk.text)
       } else if (chunk.type === 'toolCall') {
         // "One tool call per assistant message" (CLAUDE.md §5) — ignore extras defensively.
@@ -439,6 +447,19 @@ function unwrapDispatch(toolCall: ToolCall): { ok: true; call: ToolCall } | { ok
     }
   }
 
+  /*
+   * The other tool's arguments sent as JSON text instead of an object - common with open models (GLM, Kimi, Qwen),
+   * and what Gemini is told to send. Read as the object it spells, so an MCP or Python tool reached through the
+   * dispatcher is not refused over the shape of its wrapper.
+   */
+  if (typeof outer === 'object' && outer !== null && typeof (outer as { arguments?: unknown }).arguments === 'string') {
+    const text = ((outer as { arguments: string }).arguments).trim()
+    try {
+      outer = { ...outer, arguments: text.length === 0 ? {} : (JSON.parse(text) as unknown) }
+    } catch {
+      // Left as it was: the schema check below says what is wrong with it.
+    }
+  }
   const parsed = callToolParamsSchema.safeParse(outer)
   if (!parsed.success) {
     return {
@@ -911,7 +932,7 @@ The conversation is longer than this model accepts. Press **Compact now** under 
       return
     }
 
-    conversation.addAssistantMessage(assistantText, [toolCall])
+    conversation.addAssistantMessage(assistantText, [toolCall], outcome.reasoning)
     events.onToolCall(toolCall)
 
     /*
@@ -954,9 +975,15 @@ The conversation is longer than this model accepts. Press **Compact now** under 
      * Said in the result when the pictures cannot be shown, so the model does not describe an
      * image it never saw — the failure the queued-attachment gate exists for, from the other side.
      */
+    const stashed =
+      pictures.length > 0 && options.supportsVision !== true && options.stashImages !== undefined
+        ? await options.stashImages(pictures, toolCall.name).catch(() => undefined)
+        : undefined
     const shown =
       pictures.length > 0 && options.supportsVision !== true
-        ? `${capped}\n\n(${String(pictures.length)} image(s) were fetched but not shown: the current model does not accept images.)`
+        ? stashed !== undefined
+          ? `${capped}\n\n(${stashed})`
+          : `${capped}\n\n(${String(pictures.length)} image(s) were fetched but not shown: the current model does not accept images.)`
         : capped
     /*
      * Said, so a model that sent several calls at once (Gemini does) does not go on as if they all ran.

@@ -1,7 +1,7 @@
 import type { IndexProgress, IndexResult, ProfileSummary } from '@light-code/core/browser'
 import { useEffect, useState, type ReactElement } from 'react'
 import { Select } from '../Select.js'
-import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface EmbedderState {
@@ -114,8 +114,8 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
 
   return (
     <div style={{ paddingTop: 12, borderTop: `1px solid ${colors.border}`, marginTop: 12 }}>
-      <strong style={{ fontSize: 12, color: colors.foreground }}>Codebase indexing</strong>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 10px' }}>
+      <strong style={{ fontSize: fs(12), color: colors.foreground }}>Codebase indexing</strong>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 10px' }}>
         Lets the model search this workspace by meaning rather than by exact text — useful when you
         do not know what something is called. Optional, and off until you index.
       </p>
@@ -134,7 +134,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
             ...props.profiles.map((candidate) => ({ value: candidate.id, label: candidate.label })),
           ]}
         />
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
           Reuses an existing profile&apos;s URL, credentials and certificates — one place to get
           mutual TLS right instead of two.
           {profile !== undefined && ` Requests go to ${profile.baseUrl}.`}
@@ -173,7 +173,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
           onChange={(event) => setModel(event.target.value)}
           style={textFieldStyle()}
         />
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
           {profileId.length === 0
             ? 'Choose a provider above to see what it offers.'
             : props.modelsLoading
@@ -203,7 +203,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
             <option key={value} value={value} />
           ))}
         </datalist>
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
           Must match what the model actually returns — OpenSearch fixes this when the index is
           created. Getting it wrong fails on the first batch with the real width in the message.
         </span>
@@ -214,9 +214,9 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
         author they are built from. Shown here read-only because this is where the indexing button
         is, and pressing it should not mean guessing where the source code goes.
       */}
-      <div style={{ marginBottom: 12, fontSize: 11, color: colors.muted, lineHeight: 1.6 }}>
+      <div style={{ marginBottom: 12, fontSize: fs(11), color: colors.muted, lineHeight: 1.6 }}>
         {props.embedder?.indexName !== undefined && (
-          <div style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)', wordBreak: 'break-all' }}>
+          <div style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))', wordBreak: 'break-all' }}>
             codebase → {props.embedder.indexName}
             {props.embedder.skillsIndexName !== undefined && (
               <>
@@ -249,7 +249,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
           is exactly how this was first reported. It now names the missing field.
         */}
         {!configured && (
-          <span style={{ fontSize: 11, color: colors.muted }}>
+          <span style={{ fontSize: fs(11), color: colors.muted }}>
             {profileId.length === 0
               ? 'Choose a provider first.'
               : model.trim().length === 0
@@ -257,9 +257,9 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
                 : 'Enter the vector width.'}
           </span>
         )}
-        {configured && saved && <span style={{ fontSize: 11, color: colors.muted }}>Saved.</span>}
+        {configured && saved && <span style={{ fontSize: fs(11), color: colors.muted }}>Saved.</span>}
         {props.embedder?.indexedFiles !== undefined && props.embedder.indexedFiles > 0 && (
-          <span style={{ fontSize: 11, color: colors.muted }}>
+          <span style={{ fontSize: fs(11), color: colors.muted }}>
             {props.embedder.indexedFiles} file(s) indexed
           </span>
         )}
@@ -272,7 +272,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
       {ready && !running && (
         <div
           style={{
-            fontSize: 11,
+            fontSize: fs(11),
             color: colors.muted,
             border: `1px solid ${colors.border}`,
             borderRadius: 3,
@@ -294,14 +294,14 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
           <button type="button" style={secondaryButtonStyle()} onClick={props.onCancelIndexing}>
             Stop
           </button>
-          <span style={{ fontSize: 11, color: colors.muted }}>
+          <span style={{ fontSize: fs(11), color: colors.muted }}>
             {props.progress?.phase} — {props.progress?.filesIndexed} indexed, {props.progress?.filesSkipped} skipped
             {props.progress?.current !== undefined && ` · ${props.progress.current}`}
           </span>
         </div>
       ) : confirming ? (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <span style={{ fontSize: 12 }}>Send this workspace to be embedded?</span>
+          <span style={{ fontSize: fs(12) }}>Send this workspace to be embedded?</span>
           <button
             type="button"
             style={primaryButtonStyle(false)}
@@ -337,7 +337,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
           */}
           {confirmingClear ? (
             <>
-              <span style={{ fontSize: 11 }}>Throw away the whole index?</span>
+              <span style={{ fontSize: fs(11) }}>Throw away the whole index?</span>
               <button
                 type="button"
                 style={primaryButtonStyle(false)}
@@ -366,7 +366,7 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
             )
           )}
           {!ready && (
-            <span style={{ fontSize: 11, color: colors.muted }}>
+            <span style={{ fontSize: fs(11), color: colors.muted }}>
               {props.connectionLabel === undefined
                 ? 'Choose an active connection above first.'
                 : props.embedder?.indexName === undefined
@@ -378,10 +378,10 @@ export function IndexingSection(props: IndexingSectionProps): ReactElement {
       )}
 
       {props.lastResult?.error !== undefined && (
-        <div style={{ fontSize: 11, color: colors.error, marginTop: 8 }}>{props.lastResult.error}</div>
+        <div style={{ fontSize: fs(11), color: colors.error, marginTop: 8 }}>{props.lastResult.error}</div>
       )}
       {props.lastResult?.result !== undefined && !running && (
-        <div style={{ fontSize: 11, color: colors.muted, marginTop: 8 }}>
+        <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 8 }}>
           Indexed {props.lastResult.result.filesIndexed} file(s), {props.lastResult.result.chunksWritten} chunk(s)
           {props.lastResult.result.filesRemoved > 0 && `, removed ${props.lastResult.result.filesRemoved}`}.
           {/*

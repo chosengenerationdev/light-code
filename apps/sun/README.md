@@ -45,6 +45,11 @@ Every codebase you work on, in one Windows window — each with its own
 - **A decision model, if you have one** (such as D3): picks the specialist for each message in Agent team mode,
   judges strategy loops and decision steps, gives the Anti Hallucinator a first pass, and decides how loudly a
   monitoring alert is announced. Nothing changes without one.
+- **A vision model, if your chat model cannot see images** (Qwen VL for GLM, say): attach a screenshot and the
+  agent asks the vision model about it; the Anti Hallucinator checks what was read before it is acted on.
+  Specialists can read images too.
+- **Tuned for self-hosted GLM, Kimi and Qwen**: tool calls a misconfigured server leaves in the reply are still run,
+  thinking is switched in each model's own way, and their windows and image support are known.
 - **Everything Light Code does**: the same tools, MCP, Python tools, skills, Excel and Outlook,
   Confluence, Jira, Bitbucket, Jenkins, AutoSys, search and schedules — it is the same agent.
 

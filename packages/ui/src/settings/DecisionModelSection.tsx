@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactElement } from 'react'
 import type { DecisionModelSettings, DecisionTestResult, HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
 import { Select } from '../Select.js'
-import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { Panel } from './Panel.js'
 import { SeatModelPicker } from './SeatModelPicker.js'
@@ -66,7 +66,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
   return (
     <div style={{ padding: '0 12px 12px' }}>
       <Panel id="agents.decision" title="Decision model" summary={chosen ? profiles.find((p) => p.id === current.profileId)?.label ?? '' : 'Not set up'}>
-        <p style={{ color: colors.muted, fontSize: 12, margin: '0 0 8px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>
           A model that answers narrow questions with probabilities - such as D3 from vLLM Semantic Router - set up under
           Providers as an OpenAI-compatible profile. With one chosen, Agent team mode sends each message to the
           specialist it picks, and strategy loops are judged by it. Without one, everything works as before.
@@ -80,9 +80,9 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
         />
         {chosen && <SeatModelPicker transport={transport} profileId={current.profileId} value={current.model} onChange={(model) => save({ ...current, model })} />}
         {profiles.length === 0 && (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0 0' }}>Add the decision model under Providers (OpenAI-compatible) first.</p>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>Add the decision model under Providers (OpenAI-compatible) first.</p>
         )}
-        {error !== undefined && <p style={{ color: colors.error, fontSize: 11, margin: '6px 0 0' }}>{error}</p>}
+        {error !== undefined && <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>{error}</p>}
 
         {chosen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
@@ -101,7 +101,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
                 }}
                 style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
               />
-              <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+              <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
                 Added to the provider's base URL. D3 answers on <code style={{ fontFamily: monospaceFamily }}>/systemone</code> (its own decision API,
                 not chat completions); if your gateway puts it elsewhere, type that path, e.g.{' '}
                 <code style={{ fontFamily: monospaceFamily }}>/d3/v1/systemone</code>. Type <code style={{ fontFamily: monospaceFamily }}>chat</code> for a
@@ -113,7 +113,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
               In Agent team mode, send each message to the specialist it picks, when at least
               {threshold(current.routeThreshold, 0.75, (v) => save({ ...current, routeThreshold: v }))} sure
             </label>
-            <span style={{ color: colors.muted, fontSize: 11, marginTop: -6 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -6 }}>
               Not with a strategy in use (the strategy says who acts) or when you address someone with #. The main assistant
               still consults the specialist with the usual approvals; a note above the message box shows the choice.
             </span>
@@ -122,7 +122,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
               Decide strategy loop conditions, when at least
               {threshold(current.loopThreshold, 0.8, (v) => save({ ...current, loopThreshold: v }))} sure either way
             </label>
-            <span style={{ color: colors.muted, fontSize: 11, marginTop: -6 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -6 }}>
               For back-and-forth connectors with an "until" condition. In between, the judging specialist&rsquo;s own words decide, as before.
             </span>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
@@ -130,7 +130,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
               Anti Hallucinator first pass: let a step wait for the next review when at least
               {threshold(current.firstPassThreshold, 0.85, (v) => save({ ...current, firstPassThreshold: v }))} sure it is grounded
             </label>
-            <span style={{ color: colors.muted, fontSize: 11, marginTop: -6 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -6 }}>
               With the Anti Hallucinator on (Settings → Project). A step it is sure of is still given to the Anti Hallucinator and
               reviewed with the next one; anything else is reviewed straight away, as before. Fewer full reviews, never none.
             </span>
@@ -147,7 +147,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
                 {label}
               </label>
             ))}
-            <span style={{ color: colors.muted, fontSize: 11, marginTop: -6 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -6 }}>
               Picking the skill and tool for each request is switched on per chat, with “Skills & tools” beside the mode picker; a new chat started from that chat keeps it.
               A strategy step can also be a decision step: open it in the Strategy window and tick “The decision model picks the next step”.
             </span>
@@ -168,7 +168,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
             {results !== undefined && (
               <div data-testid="decision-test" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {results.map((result, index) => (
-                  <div key={index} style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, fontSize: 12 }}>
+                  <div key={index} style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: 8, fontSize: fs(12) }}>
                     <div style={{ fontWeight: 600 }}>{result.question}</div>
                     {result.ok ? (
                       <div style={{ color: colors.accent }}>
@@ -185,7 +185,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
                     {result.raw.length > 0 && (
                       <details style={{ marginTop: 4 }}>
                         <summary style={{ cursor: 'pointer', color: colors.muted }}>What came back</summary>
-                        <pre style={{ fontFamily: monospaceFamily, fontSize: 11, whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: '4px 0 0' }}>{result.raw}</pre>
+                        <pre style={{ fontFamily: monospaceFamily, fontSize: fs(11), whiteSpace: 'pre-wrap', wordBreak: 'break-all', margin: '4px 0 0' }}>{result.raw}</pre>
                       </details>
                     )}
                   </div>

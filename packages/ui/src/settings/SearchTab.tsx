@@ -14,6 +14,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { Select } from '../Select.js'
 import { IndexingSection, type IndexingSectionProps } from './IndexingSection.js'
@@ -141,11 +142,11 @@ function LimitRow(props: {
           {props.label}
           <span
             aria-hidden="true"
-            style={{ marginLeft: 4, opacity: 0.6, cursor: 'help', fontSize: 10, border: `1px solid ${colors.border}`, borderRadius: '50%', padding: '0 4px' }}
+            style={{ marginLeft: 4, opacity: 0.6, cursor: 'help', fontSize: fs(10), border: `1px solid ${colors.border}`, borderRadius: '50%', padding: '0 4px' }}
           >
             ?
           </span>
-          <span style={{ display: 'block', fontSize: 10, opacity: 0.8 }}>
+          <span style={{ display: 'block', fontSize: fs(10), opacity: 0.8 }}>
             {props.hint !== undefined ? `${props.hint} ` : ''}
             {props.max !== undefined ? `Allowed: ${props.min}–${props.max}.` : `Minimum ${props.min}.`}
           </span>
@@ -170,7 +171,7 @@ function LimitRow(props: {
         />
       </div>
       {invalid && (
-        <div style={{ fontSize: 11, color: 'var(--vscode-errorForeground, red)', textAlign: 'right' }}>
+        <div style={{ fontSize: fs(11), color: 'var(--vscode-errorForeground, red)', textAlign: 'right' }}>
           {props.max !== undefined ? `Must be between ${props.min} and ${props.max}.` : `Must be at least ${props.min}.`}
         </div>
       )}
@@ -272,15 +273,15 @@ export function SearchTab(props: SearchTabProps): ReactElement {
             }}
             options={BACKENDS.map((backend) => ({ value: backend.kind, label: backend.label }))}
           />
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
             {BACKENDS.find((backend) => backend.kind === kind)?.hint}
           </span>
           {(() => {
             const run = BACKENDS.find((backend) => backend.kind === kind)?.run
             return run === undefined ? null : (
-              <div style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+              <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
                 Not running one yet?{' '}
-                <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>{run}</code>
+                <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>{run}</code>
               </div>
             )
           })()}
@@ -390,14 +391,14 @@ export function SearchTab(props: SearchTabProps): ReactElement {
           {/* Typing an index by hand always works: `_cat/indices` is frequently denied to a
               low-privilege account that can still search perfectly well. */}
           {props.indexesWarning !== undefined && props.indexes.length === 0 && (
-            <span style={{ color: colors.muted, fontSize: 11, display: 'block', marginTop: 4 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), display: 'block', marginTop: 4 }}>
               Could not list indexes ({props.indexesWarning}). Type the name instead.
             </span>
           )}
         </div>
 
         <div style={{ paddingTop: 12, borderTop: `1px solid ${colors.border}`, marginBottom: 12 }}>
-          <strong style={{ fontSize: 12, color: colors.foreground }}>Connection security</strong>
+          <strong style={{ fontSize: fs(12), color: colors.foreground }}>Connection security</strong>
         </div>
 
         <div style={{ marginBottom: 10 }}>
@@ -412,12 +413,12 @@ export function SearchTab(props: SearchTabProps): ReactElement {
             onChange={(event) => setCaFile(event.target.value)}
             style={textFieldStyle()}
           />
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
 Usually blank — the CA in Settings → Network already covers this cluster. Anything set here is added to it.
           </span>
         </div>
 
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6, fontSize: 12 }}>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 6, fontSize: fs(12) }}>
           <input
             type="checkbox"
             style={{ marginTop: 2 }}
@@ -427,15 +428,15 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
           <span style={{ color: colors.foreground }}>Skip certificate verification</span>
         </label>
         {skipVerify && (
-          <p style={{ color: colors.error, fontSize: 11, margin: '0 0 12px', paddingLeft: 22 }}>
+          <p style={{ color: colors.error, fontSize: fs(11), margin: '0 0 12px', paddingLeft: 22 }}>
             Anyone able to intercept this connection can read and modify it, including the
             password. The CA file above is the safe fix.
           </p>
         )}
 
         <div style={{ paddingTop: 12, borderTop: `1px solid ${colors.border}`, marginBottom: 8 }}>
-          <strong style={{ fontSize: 12, color: colors.foreground }}>Query limits</strong>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 8px' }}>
+          <strong style={{ fontSize: fs(12), color: colors.foreground }}>Query limits</strong>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 8px' }}>
             Guard rails on the queries the model writes. It cannot change anything in the
             cluster — but a read can still be expensive, so these keep one bounded. Defaults
             are chosen to be safe on a large cluster; raise them if you know yours can take it.
@@ -564,7 +565,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
             <div
               style={{
                 marginTop: 8,
-                fontSize: 12,
+                fontSize: fs(12),
                 color: props.testResult.ok ? 'var(--vscode-testing-iconPassed, #3fb950)' : colors.error,
               }}
             >
@@ -587,7 +588,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
           <button type="button" style={secondaryButtonStyle()} onClick={() => setEditing(undefined)}>
             Cancel
           </button>
-          {saving && <span style={{ fontSize: 11, color: colors.muted }}>Saving…</span>}
+          {saving && <span style={{ fontSize: fs(11), color: colors.muted }}>Saving…</span>}
         </div>
       </div>
     )
@@ -600,7 +601,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
         <ScopeBadge scope="user" />
       </div>
 
-      <p style={{ color: colors.muted, fontSize: 12, fontFamily, margin: '0 0 12px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(12), fontFamily, margin: '0 0 12px' }}>
         Lets the model search OpenSearch indexes your organisation already runs — logs,
         tickets, documentation. It can only read: nothing here can create, change or delete
         anything in a cluster.
@@ -636,8 +637,8 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
             background: `color-mix(in srgb, ${colors.accent} 10%, transparent)`,
           }}
         >
-          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>This project has its own settings</div>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <div style={{ fontSize: fs(13), fontWeight: 600, marginBottom: 2 }}>This project has its own settings</div>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             {props.project.overridden.join(', ')} — set for this folder only. Everything else follows
             your defaults, and other projects are unaffected.
           </p>
@@ -660,11 +661,11 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
             borderRadius: 4,
             border: `1px solid ${colors.border}`,
             fontFamily,
-            fontSize: 12,
+            fontSize: fs(12),
           }}
         >
-          <strong style={{ color: colors.foreground, fontSize: 12 }}>Copy an existing index here</strong>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 8px' }}>
+          <strong style={{ color: colors.foreground, fontSize: fs(12) }}>Copy an existing index here</strong>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 8px' }}>
             Moves this workspace&rsquo;s vectors into the active store without re-embedding. Only
             possible when both were indexed with the same embedding model — otherwise the copy is
             refused, because mixing embeddings makes every search quietly wrong rather than
@@ -690,7 +691,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
             <p
               style={{
                 color: props.sync.error !== undefined ? colors.error : colors.muted,
-                fontSize: 11,
+                fontSize: fs(11),
                 margin: '6px 0 0',
               }}
             >
@@ -720,10 +721,10 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
               <strong>{connection.label}</strong>
               {/* The type, always: a connection saved with the form's default type (Qdrant) and an
                   OpenSearch address looked identical to a correct one here (reported). */}
-              <span style={{ color: colors.muted, fontSize: 11 }}>· {KIND_NAMES[connection.kind]}</span>
-              {isActive && <span style={{ color: colors.muted, fontSize: 11 }}>· active</span>}
+              <span style={{ color: colors.muted, fontSize: fs(11) }}>· {KIND_NAMES[connection.kind]}</span>
+              {isActive && <span style={{ color: colors.muted, fontSize: fs(11) }}>· active</span>}
             </div>
-            <div style={{ color: colors.muted, fontSize: 12, marginBottom: 8 }}>
+            <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 8 }}>
               {connection.url}
               {connection.defaultIndex !== undefined ? ` — ${connection.defaultIndex}` : ' — no default index'}
             </div>
@@ -777,7 +778,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
 
       {/* Stating the session rule where the choice is made, since "why did the tool vanish?"
           is otherwise a mystery. */}
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 16 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 16 }}>
         Search tools are offered only while a connection is active. Switching starts a fresh
         prompt, so change it between messages rather than mid-reply.
       </p>

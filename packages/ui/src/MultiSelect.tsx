@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { colors, textFieldStyle } from './theme.js'
+import { colors, textFieldStyle, fs } from './theme.js'
 
 export interface MultiSelectOption {
   value: string
@@ -79,7 +79,7 @@ export function MultiSelect(props: MultiSelectProps): ReactElement {
     border: 'none',
     color: colors.accent,
     cursor: 'pointer',
-    fontSize: 11,
+    fontSize: fs(11),
     padding: 0,
   }
 
@@ -108,7 +108,7 @@ export function MultiSelect(props: MultiSelectProps): ReactElement {
         }}
       >
         {visible.length === 0 ? (
-          <span style={{ color: colors.muted, fontSize: 12 }}>Nothing matches &ldquo;{filter.trim()}&rdquo;.</span>
+          <span style={{ color: colors.muted, fontSize: fs(12) }}>Nothing matches &ldquo;{filter.trim()}&rdquo;.</span>
         ) : (
           visible.map((option) => (
             <label
@@ -122,9 +122,9 @@ export function MultiSelect(props: MultiSelectProps): ReactElement {
                 style={{ marginTop: 2 }}
               />
               <span style={{ minWidth: 0 }}>
-                <span style={{ display: 'block', fontSize: 12 }}>{option.label ?? option.value}</span>
+                <span style={{ display: 'block', fontSize: fs(12) }}>{option.label ?? option.value}</span>
                 {option.hint !== undefined && (
-                  <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>{option.hint}</span>
+                  <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>{option.hint}</span>
                 )}
               </span>
             </label>
@@ -133,7 +133,7 @@ export function MultiSelect(props: MultiSelectProps): ReactElement {
       </div>
 
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 4 }}>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {selected.size === 0 ? 'None selected' : `${String(selected.size)} selected`}
         </span>
         {visible.length > 0 && (

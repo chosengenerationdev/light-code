@@ -8,6 +8,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
@@ -144,7 +145,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
   return (
     <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <h4 style={{ margin: '0 0 4px' }}>Keep {what} in an S3 bucket</h4>
-      <p style={{ margin: '0 0 10px', color: colors.muted, fontSize: 12, lineHeight: 1.5 }}>
+      <p style={{ margin: '0 0 10px', color: colors.muted, fontSize: fs(12), lineHeight: 1.5 }}>
         Files are copied down to this machine and then used exactly as local ones are &mdash; loaded,
         watched and <strong>indexed as you have already configured</strong>. Nothing about indexing
         changes because the files came from a bucket.
@@ -161,7 +162,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
       {props.problems.length > 0 && (
         <div style={{ marginBottom: 10 }}>
           {props.problems.map((problem) => (
-            <div key={problem.label} style={{ color: colors.error, fontSize: 12, marginBottom: 4 }}>
+            <div key={problem.label} style={{ color: colors.error, fontSize: fs(12), marginBottom: 4 }}>
               <strong>{problem.label}:</strong> {problem.problem}
             </div>
           ))}
@@ -172,7 +173,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
         <>
           <label style={labelStyle()}>Buckets</label>
           {props.connections.length === 0 && (
-            <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: 12 }}>
+            <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: fs(12) }}>
               None yet. Add one to point {what} at a folder in it.
             </p>
           )}
@@ -188,13 +189,13 @@ export function S3Section(props: S3SectionProps): ReactElement {
               }}
             >
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13 }}>
+                <div style={{ fontSize: fs(13) }}>
                   {connection.label}
                   {connection.readOnly === true && (
-                    <span style={{ color: colors.muted, fontSize: 11 }}> &middot; read-only</span>
+                    <span style={{ color: colors.muted, fontSize: fs(11) }}> &middot; read-only</span>
                   )}
                 </div>
-                <div style={{ color: colors.muted, fontSize: 11, wordBreak: 'break-all' }}>
+                <div style={{ color: colors.muted, fontSize: fs(11), wordBreak: 'break-all' }}>
                   s3://{connection.bucket}/{connection.prefix ?? ''} &middot; {connection.region}
                   {connection.hasSecret ? '' : ' · no key stored'}
                 </div>
@@ -302,11 +303,11 @@ export function S3Section(props: S3SectionProps): ReactElement {
                 onChange={(event) => setEditing({ ...editing, prefix: event.target.value })}
                 style={textFieldStyle()}
               />
-              <span style={{ color: colors.muted, fontSize: 11 }}>
+              <span style={{ color: colors.muted, fontSize: fs(11) }}>
                 Everything this connection can reach is held inside this prefix, including what the
                 assistant asks for. Leave it blank for the whole bucket.
               </span>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12) }}>
                 <input
                   type="checkbox"
                   checked={editing.pathStyle}
@@ -314,12 +315,12 @@ export function S3Section(props: S3SectionProps): ReactElement {
                 />
                 Put the bucket in the path &mdash; <code>endpoint/bucket/key</code>
               </label>
-              <span style={{ color: colors.muted, fontSize: 11, marginTop: -2 }}>
+              <span style={{ color: colors.muted, fontSize: fs(11), marginTop: -2 }}>
                 Worked out from the endpoint when you leave this alone: anything that is not AWS
                 uses the path, since an internal address would need wildcard DNS and a wildcard
                 certificate per bucket to do otherwise. Tick it to force either way.
               </span>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12) }}>
                 <input
                   type="checkbox"
                   checked={editing.readOnly}
@@ -366,13 +367,13 @@ export function S3Section(props: S3SectionProps): ReactElement {
       <div style={{ marginTop: 14 }}>
         <label style={labelStyle()}>Folders holding your {what}</label>
         {props.connections.length === 0 ? (
-          <p style={{ margin: 0, color: colors.muted, fontSize: 12 }}>
+          <p style={{ margin: 0, color: colors.muted, fontSize: fs(12) }}>
             Add a bucket {props.manageConnections === true ? 'above' : 'in the Skills tab'} first.
           </p>
         ) : (
           <>
             {rows.length === 0 && (
-              <p style={{ margin: '0 0 6px', color: colors.muted, fontSize: 12 }}>
+              <p style={{ margin: '0 0 6px', color: colors.muted, fontSize: fs(12) }}>
                 None yet. Add a folder to read {what} from it.
               </p>
             )}
@@ -403,7 +404,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
                   onChange={(event) => setRow(index, { prefix: event.target.value })}
                   style={{ ...textFieldStyle(), flex: 1, minWidth: 120 }}
                 />
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: fs(12) }}>
                   <input
                     type="checkbox"
                     checked={row.enabled === true}
@@ -431,7 +432,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
                     display: 'flex',
                     alignItems: 'center',
                     gap: 4,
-                    fontSize: 12,
+                    fontSize: fs(12),
                     /*
                      * A read-only connection cannot receive an upload, and the host simply
                      * declines - so a tick on one would be a setting that looks applied and does
@@ -510,7 +511,7 @@ export function S3Section(props: S3SectionProps): ReactElement {
                 </button>
               )}
             </div>
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
               Only {extension} files are copied, and they are read in the order shown. Nothing here
               is deleted when a file disappears from a bucket, so a failed sync never takes your{' '}
               {what} away.
@@ -519,17 +520,17 @@ export function S3Section(props: S3SectionProps): ReactElement {
         )}
 
         {props.folders.length > 0 && (
-          <div style={{ marginTop: 8, fontSize: 11, color: colors.muted, wordBreak: 'break-all' }}>
+          <div style={{ marginTop: 8, fontSize: fs(11), color: colors.muted, wordBreak: 'break-all' }}>
             Copied to:
             {props.folders.map((folder) => (
               <div key={folder}>
-                <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>{folder}</code>
+                <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>{folder}</code>
               </div>
             ))}
           </div>
         )}
         {props.lastSync !== undefined && (
-          <div style={{ marginTop: 4, fontSize: 11, color: colors.muted }}>Last sync: {props.lastSync}</div>
+          <div style={{ marginTop: 4, fontSize: fs(11), color: colors.muted }}>Last sync: {props.lastSync}</div>
         )}
       </div>
     </div>

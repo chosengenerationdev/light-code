@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { ExpertIcon } from './icons.js'
-import { colors, fontFamily, secondaryButtonStyle, textFieldStyle } from './theme.js'
+import { colors, fontFamily, secondaryButtonStyle, textFieldStyle, fs } from './theme.js'
 
 export interface ExpertBudgetProps {
   /** Dollars allowed in this chat. 0 means no limit. */
@@ -125,7 +125,7 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
           display: 'flex',
           alignItems: 'center',
           gap: 4,
-          fontSize: 11,
+          fontSize: fs(11),
           padding: '2px 7px',
           ...(tone !== undefined ? { borderColor: tone, color: tone } : {}),
         }}
@@ -159,13 +159,13 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
             background: colors.inputBackground,
             boxShadow: '0 4px 14px rgba(0, 0, 0, 0.32)',
             color: colors.foreground,
-            fontSize: 11,
+            fontSize: fs(11),
             display: 'flex',
             flexDirection: 'column',
             gap: 6,
           }}
         >
-          <strong style={{ fontSize: 11 }}>Expert budget — this chat</strong>
+          <strong style={{ fontSize: fs(11) }}>Expert budget — this chat</strong>
           <span style={{ color: colors.muted }}>
             Spent ${props.usd.toFixed(4)} over {props.consultations}{' '}
             {props.consultations === 1 ? 'consultation' : 'consultations'}.
@@ -202,7 +202,7 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
               </span>
               <button
                 type="button"
-                style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px', marginLeft: 'auto' }}
+                style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px', marginLeft: 'auto' }}
                 title="Fill the fields below with the estimate. A little headroom is added, because an estimate that is exactly right still stops you at the last review."
                 onClick={() => {
                   // 25% headroom: a budget set to the estimate exactly runs out on the final
@@ -227,7 +227,7 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
               value={spend}
               aria-label="Maximum spend for this chat, in dollars"
               onChange={(event) => setSpend(event.target.value)}
-              style={{ ...textFieldStyle(), flex: 1, fontSize: 11, padding: '2px 4px' }}
+              style={{ ...textFieldStyle(), flex: 1, fontSize: fs(11), padding: '2px 4px' }}
             />
             <span style={{ color: colors.muted }}>dollars</span>
           </label>
@@ -241,7 +241,7 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
               value={calls}
               aria-label="Maximum consultations for this chat"
               onChange={(event) => setCalls(event.target.value)}
-              style={{ ...textFieldStyle(), flex: 1, fontSize: 11, padding: '2px 4px' }}
+              style={{ ...textFieldStyle(), flex: 1, fontSize: fs(11), padding: '2px 4px' }}
             />
             <span style={{ color: colors.muted }}>calls</span>
           </label>
@@ -252,13 +252,13 @@ export function ExpertBudget(props: ExpertBudgetProps): ReactElement | null {
           </span>
 
           <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '2px 8px' }} onClick={apply}>
+            <button type="button" style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '2px 8px' }} onClick={apply}>
               Apply
             </button>
             {props.overridden && (
               <button
                 type="button"
-                style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '2px 8px' }}
+                style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '2px 8px' }}
                 title="Go back to the limit configured in Settings → Expert"
                 onClick={() => {
                   props.onSetLimits({})

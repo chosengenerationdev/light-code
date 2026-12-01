@@ -35,9 +35,10 @@ describe('a partial reindex', () => {
 
   it('sweeps only its own kind, and the sweep says so in the code', async () => {
     const bridge = await fs.readFile(fileURLToPath(new URL('../host/bridge.ts', import.meta.url)), 'utf8')
-    const sweep = /const stale = \(await writer\.listPaths\(index\)\)\.filter\(\([\s\S]{0,600}?\n {6}\}\)/.exec(bridge)
+    const sweep = /const stale = stored\.filter\(\([\s\S]{0,600}?\n {6}\}\)/.exec(bridge)
 
-    expect(sweep, 'the stale sweep should still be a filter over listPaths').not.toBeNull()
+    expect(bridge).toContain('const stored = await writer.listPaths(index)')
+    expect(sweep, 'the stale sweep should still be a filter over what listPaths returned').not.toBeNull()
     expect(sweep?.[0]).toContain('parseDocEntryId')
     expect(sweep?.[0]).toContain('wanted')
   })

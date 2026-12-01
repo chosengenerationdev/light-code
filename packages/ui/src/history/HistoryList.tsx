@@ -1,6 +1,6 @@
 import type { TaskListEntry } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
-import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 
 export interface HistoryListProps {
   tasks: TaskListEntry[]
@@ -58,14 +58,14 @@ export function HistoryList(props: HistoryListProps): ReactElement {
             }}
           >
             <div style={{ color: colors.foreground, marginBottom: 4, wordBreak: 'break-word' }}>{task.title}</div>
-            <div style={{ color: colors.muted, fontSize: 11, marginBottom: 8 }}>
+            <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 8 }}>
               {formatWhen(task.updatedAt)} · {task.messageCount} message{task.messageCount === 1 ? '' : 's'}
               {isActive ? ' · current' : ''}
             </div>
 
             {isConfirming ? (
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span style={{ color: colors.muted, fontSize: 11 }}>Delete this task and its saved output?</span>
+                <span style={{ color: colors.muted, fontSize: fs(11) }}>Delete this task and its saved output?</span>
                 <button
                   type="button"
                   style={{ ...secondaryButtonStyle(), color: colors.error }}

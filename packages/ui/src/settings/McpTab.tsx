@@ -10,6 +10,7 @@ import {
   labelStyle,
   primaryButtonStyle,
   secondaryButtonStyle,
+  fs,
 } from '../theme.js'
 import { McpServerForm } from './McpServerForm.js'
 import type { BrowseRequest } from './PathField.js'
@@ -55,7 +56,7 @@ export interface McpTabProps {
   onStopIndexing: () => void
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 const STATUS_COLOR: Record<McpServerStatus, string> = {
   ready: 'var(--vscode-testing-iconPassed, #3fb950)',
@@ -88,7 +89,7 @@ function PermissionPicker(props: {
             style={{
               padding: '1px 7px',
               fontFamily,
-              fontSize: 10,
+              fontSize: fs(10),
               cursor: 'pointer',
               background: selected ? colors.accent : 'transparent',
               color: selected ? colors.buttonForeground : colors.muted,
@@ -153,9 +154,9 @@ function ServerRow(props: {
         >
           {expanded ? '▾' : '▸'}
         </button>
-        <span style={{ color: STATUS_COLOR[server.status], fontSize: 10 }}>●</span>
-        <strong style={{ fontFamily: monospace, fontSize: 12 }}>{server.name}</strong>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: STATUS_COLOR[server.status], fontSize: fs(10) }}>●</span>
+        <strong style={{ fontFamily: monospace, fontSize: fs(12) }}>{server.name}</strong>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {/*
             Inferred from the entry's shape, never stored — `command` is stdio, `url` is
             HTTP (§11). Shown because it is the first thing anyone debugging a server wants
@@ -168,7 +169,7 @@ function ServerRow(props: {
         </span>
 
         <label
-          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, cursor: 'pointer' }}
+          style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 4, fontSize: fs(11), cursor: 'pointer' }}
           title="Disabling removes this server's tools from the model entirely"
         >
           <input
@@ -217,7 +218,7 @@ function ServerRow(props: {
 
       {server.error !== undefined && <div style={fieldErrorStyle()}>{server.error}</div>}
       {props.warnings.map((warning) => (
-        <div key={warning} style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+        <div key={warning} style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
           ⚠ {warning}
         </div>
       ))}
@@ -234,7 +235,7 @@ function ServerRow(props: {
               cursor: 'pointer',
               padding: 0,
               fontFamily,
-              fontSize: 11,
+              fontSize: fs(11),
             }}
           >
             {showLogs ? '▾' : '▸'} Log ({server.logs.length})
@@ -250,7 +251,7 @@ function ServerRow(props: {
                 border: `1px solid ${colors.border}`,
                 borderRadius: 3,
                 fontFamily: monospace,
-                fontSize: 11,
+                fontSize: fs(11),
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
               }}
@@ -264,7 +265,7 @@ function ServerRow(props: {
       {expanded && (
         <div style={{ marginTop: 6, paddingLeft: 22 }}>
           {server.tools.length === 0 ? (
-            <p style={{ color: colors.muted, fontSize: 11, margin: 0 }}>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: 0 }}>
               {server.enabled
                 ? 'No tools discovered yet — press Connect, or they load on first use.'
                 : 'Enable this server to see its tools.'}
@@ -276,13 +277,13 @@ function ServerRow(props: {
                 style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '3px 0' }}
               >
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ fontFamily: monospace, fontSize: 12 }}>{tool.name}</span>
+                  <span style={{ fontFamily: monospace, fontSize: fs(12) }}>{tool.name}</span>
                   {tool.description.length > 0 && (
                     <span
                       style={{
                         display: 'block',
                         color: colors.muted,
-                        fontSize: 11,
+                        fontSize: fs(11),
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -370,7 +371,7 @@ export function McpTab(props: McpTabProps): ReactElement {
   return (
     <div style={{ padding: 12, overflowY: 'auto', fontFamily }}>
       <h3 style={{ margin: '0 0 4px', color: colors.foreground }}>MCP Servers</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Uses the standard <code style={{ fontFamily: monospace }}>mcpServers</code> shape, so a config from another MCP
         client can be pasted in unchanged.
       </p>
@@ -419,7 +420,7 @@ export function McpTab(props: McpTabProps): ReactElement {
           >
             {props.docsIndex.indexing ? 'Indexing…' : 'Index tool documentation'}
           </button>
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
             {props.docsIndex.result ??
               'Runs on its own a few seconds after a server connects. This does it now.'}
           </span>
@@ -441,7 +442,7 @@ export function McpTab(props: McpTabProps): ReactElement {
     return (
       <>
       {props.servers.length === 0 ? (
-        <p style={{ color: colors.muted, fontSize: 12 }}>No servers configured yet.</p>
+        <p style={{ color: colors.muted, fontSize: fs(12) }}>No servers configured yet.</p>
       ) : (
         props.servers.map((server) => (
           <div key={server.name}>
@@ -462,7 +463,7 @@ export function McpTab(props: McpTabProps): ReactElement {
             }}
             />
             {confirmDelete === server.name && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0 6px 22px', fontSize: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0 6px 22px', fontSize: fs(12) }}>
                 <span>Remove {server.name}?</span>
                 <button
                   type="button"
@@ -524,7 +525,7 @@ export function McpTab(props: McpTabProps): ReactElement {
               borderRadius: 2,
               padding: '6px 8px',
               fontFamily: monospace,
-              fontSize: 12,
+              fontSize: fs(12),
               resize: 'vertical',
             }}
           />
@@ -539,7 +540,7 @@ export function McpTab(props: McpTabProps): ReactElement {
             </button>
           </div>
 
-          <p style={{ color: colors.muted, fontSize: 11, marginTop: 12 }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 12 }}>
             Secrets: use <code style={{ fontFamily: monospace }}>{'${secret:NAME}'}</code> in an env value or header.
             The value is read from secret storage at launch and never written to the config file.
           </p>
@@ -602,7 +603,7 @@ function TimeoutBox(props: { value: number | undefined; onChange: (seconds?: num
         borderRadius: 2,
         padding: '1px 4px',
         fontFamily,
-        fontSize: 11,
+        fontSize: fs(11),
         textAlign: 'right',
       }}
     />

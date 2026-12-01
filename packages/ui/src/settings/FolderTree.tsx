@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { colors, textFieldStyle } from '../theme.js'
+import { colors, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface MailFolderNode {
@@ -135,7 +135,7 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
 
   if (props.folders.length === 0) {
     return (
-      <span style={{ color: colors.muted, fontSize: 11 }}>
+      <span style={{ color: colors.muted, fontSize: fs(11) }}>
         No folders loaded. Press Refresh, or check Outlook is running.
       </span>
     )
@@ -156,7 +156,7 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
             color: colors.accent,
             cursor: 'pointer',
             padding: 0,
-            fontSize: 11,
+            fontSize: fs(11),
           }}
           onClick={() => setCollapsed(new Set(hasChildren))}
         >
@@ -170,13 +170,13 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
             color: colors.accent,
             cursor: 'pointer',
             padding: 0,
-            fontSize: 11,
+            fontSize: fs(11),
           }}
           onClick={() => setCollapsed(new Set())}
         >
           Expand all
         </button>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {`${String(props.selected.length)} selected of ${String(props.folders.length)}`}
         </span>
       </div>
@@ -235,7 +235,7 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
                     cursor: 'pointer',
                     padding: 0,
                     width: 12,
-                    fontSize: 10,
+                    fontSize: fs(10),
                     lineHeight: '12px',
                   }}
                   onClick={(event) => {
@@ -254,18 +254,18 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
                 {...disabledWhen([covered !== undefined, `Included already, because ${covered ?? ''} is ticked. Untick that folder to choose here.`])}
                 onChange={() => toggle(folder.path)}
               />
-              <span style={{ fontSize: 12, minWidth: 0, overflowWrap: 'anywhere' }}>
+              <span style={{ fontSize: fs(12), minWidth: 0, overflowWrap: 'anywhere' }}>
                 {folder.name}
                 {typeof folder.unread === 'number' && folder.unread > 0 && (
                   <span style={{ color: colors.muted }}> ({String(folder.unread)} unread)</span>
                 )}
                 {collapsedNow.has(folder.path) && hiddenSelected(folder.path) > 0 && (
-                  <span style={{ color: colors.accent, fontSize: 11 }}>
+                  <span style={{ color: colors.accent, fontSize: fs(11) }}>
                     {` \u2014 ${String(hiddenSelected(folder.path))} selected inside`}
                   </span>
                 )}
                 {covered !== undefined && (
-                  <span style={{ color: colors.muted, fontSize: 11 }}> — covered by {covered.split('\\').pop()}</span>
+                  <span style={{ color: colors.muted, fontSize: fs(11) }}> — covered by {covered.split('\\').pop()}</span>
                 )}
               </span>
             </label>
@@ -273,7 +273,7 @@ export function FolderTree(props: FolderTreeProps): ReactElement {
         })}
       </div>
 
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
         {selected.size === 0 ? 'Nothing selected — nothing will be indexed.' : `${String(selected.size)} folder(s) selected`}
       </span>
     </div>

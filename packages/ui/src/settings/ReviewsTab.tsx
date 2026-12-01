@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 import { DiffView } from '../approval/DiffView.js'
-import { badgeStyle, colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 
 export interface ReviewItem {
@@ -40,9 +40,9 @@ export function ReviewsTab(props: ReviewsTabProps): ReactElement {
   const decided = props.items.filter((item) => item.status !== 'pending')
 
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 4px' }}>Review queue</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         {props.canDecide
           ? 'Python tools and skills written by other people. Nothing here can run until you approve it.'
           : 'What you have submitted. An administrator has to approve it before it can run.'}
@@ -50,7 +50,7 @@ export function ReviewsTab(props: ReviewsTabProps): ReactElement {
 
       <Panel id="reviews.pending" title="Waiting" summary={`${String(pending.length)} waiting`} defaultOpen>
       {pending.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>Nothing waiting.</p>
+        <p style={{ color: colors.muted, fontSize: fs(12), marginTop: 4 }}>Nothing waiting.</p>
       )}
 
       {pending.map((item) => (
@@ -65,15 +65,15 @@ export function ReviewsTab(props: ReviewsTabProps): ReactElement {
             question a review queue exists to answer afterwards.
           */}
           {decided.map((item) => (
-            <div key={item.id} style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}`, fontSize: 12 }}>
-              <span style={{ ...badgeStyle(), fontSize: 9, marginRight: 6 }}>{item.status}</span>
+            <div key={item.id} style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}`, fontSize: fs(12) }}>
+              <span style={{ ...badgeStyle(), fontSize: fs(9), marginRight: 6 }}>{item.status}</span>
               <strong>{item.name}</strong>{' '}
               <span style={{ color: colors.muted }}>
                 by {item.authorName}
                 {item.decidedBy !== undefined ? `, decided by ${item.decidedBy}` : ''}
               </span>
               {item.reason !== undefined && (
-                <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>{item.reason}</div>
+                <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>{item.reason}</div>
               )}
             </div>
           ))}
@@ -91,9 +91,9 @@ function PendingItem(props: { item: ReviewItem; canDecide: boolean; onDecide: Re
   return (
     <div style={{ border: `1px solid ${colors.border}`, borderRadius: 5, padding: 10, marginBottom: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
-        <span style={{ ...badgeStyle(), fontSize: 9 }}>{item.kind === 'python-tool' ? 'tool' : 'skill'}</span>
-        <strong style={{ fontSize: 13 }}>{item.name}</strong>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ ...badgeStyle(), fontSize: fs(9) }}>{item.kind === 'python-tool' ? 'tool' : 'skill'}</span>
+        <strong style={{ fontSize: fs(13) }}>{item.name}</strong>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           from {item.authorName} · {new Date(item.submittedAt).toLocaleString()}
         </span>
       </div>
@@ -103,12 +103,12 @@ function PendingItem(props: { item: ReviewItem; canDecide: boolean; onDecide: Re
         conversation that asked for them — so this is the only place that can be said.
       */}
       {item.producedBy !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>Written by {item.producedBy}</div>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>Written by {item.producedBy}</div>
       )}
 
       <button
         type="button"
-        style={{ ...secondaryButtonStyle(), fontSize: 11, marginTop: 8 }}
+        style={{ ...secondaryButtonStyle(), fontSize: fs(11), marginTop: 8 }}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
@@ -154,13 +154,13 @@ function PendingItem(props: { item: ReviewItem; canDecide: boolean; onDecide: Re
             between is a click people make by reflex.
           */}
           {!open && (
-            <span style={{ color: colors.muted, fontSize: 11, flexBasis: '100%' }}>
+            <span style={{ color: colors.muted, fontSize: fs(11), flexBasis: '100%' }}>
               Open the source before approving it.
             </span>
           )}
         </div>
       ) : (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 8 }}>Waiting for an administrator.</div>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 8 }}>Waiting for an administrator.</div>
       )}
     </div>
   )

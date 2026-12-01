@@ -1,9 +1,9 @@
 import type { LanguageServerStatus, LspSettings } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
-import { badgeStyle, colors, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 const ready = 'var(--vscode-testing-iconPassed, var(--vscode-foreground))'
 
 export interface LanguageServersState {
@@ -52,24 +52,24 @@ export function LanguageServersSection(props: {
 
   return (
     <Panel id="tools.languageServers" title="Language servers" summary={summary}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         After every edit the assistant is told the errors and warnings its change produced, and{' '}
         <code style={{ fontFamily: monospace }}>get_diagnostics</code> checks any file without running a build.
       </p>
       {lsp.provider === 'host' ? (
-        <p style={{ fontSize: 12, margin: 0 }}>
+        <p style={{ fontSize: fs(12), margin: 0 }}>
           This uses VS Code's own language support, so every language you have an extension for is covered and nothing
           extra runs. To add a language, install its VS Code extension.
         </p>
       ) : (
         <>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             Servers already installed on this machine are found on PATH and started the first time a file in that
             language is checked. Nothing is downloaded.
           </p>
           <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, cursor: 'pointer' }}>
             <input type="checkbox" checked={enabled} onChange={(event) => save({ ...lsp.settings, enabled: event.target.checked })} />
-            <span style={{ fontSize: 13 }}>Check edits with language servers</span>
+            <span style={{ fontSize: fs(13) }}>Check edits with language servers</span>
           </label>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, opacity: enabled ? 1 : 0.6 }}>
             {lsp.languages.map((language) => {
@@ -77,7 +77,7 @@ export function LanguageServersSection(props: {
               return (
                 <div key={language.language} style={{ borderBottom: `1px solid ${colors.border}`, paddingBottom: 6 }}>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 13, flex: '1 1 auto' }}>{language.label}</span>
+                    <span style={{ fontSize: fs(13), flex: '1 1 auto' }}>{language.label}</span>
                     <span style={{ ...badgeStyle(), color: STATE_COLOUR[language.state] }}>{language.state}</span>
                     {override !== false ? (
                       <button type="button" style={secondaryButtonStyle()} onClick={() => setServer(language.language, false)}>
@@ -100,9 +100,9 @@ export function LanguageServersSection(props: {
                     </button>
                   </div>
                   {language.command !== undefined && (
-                    <div style={{ color: colors.muted, fontSize: 11, fontFamily: monospace, wordBreak: 'break-all' }}>{language.command}</div>
+                    <div style={{ color: colors.muted, fontSize: fs(11), fontFamily: monospace, wordBreak: 'break-all' }}>{language.command}</div>
                   )}
-                  {language.detail !== undefined && <div style={{ color: language.state === 'failed' ? colors.error : colors.muted, fontSize: 11 }}>{language.detail}</div>}
+                  {language.detail !== undefined && <div style={{ color: language.state === 'failed' ? colors.error : colors.muted, fontSize: fs(11) }}>{language.detail}</div>}
                   {editing === language.language && (
                     <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
                       <input

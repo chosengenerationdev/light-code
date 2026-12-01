@@ -73,7 +73,7 @@ MCP, Add-ons, Search, Agents, Schedules, Python, Tools, DevOps, Outlook, Custom 
 Appearance - plus **Team reviews** for team admins and owners with a change to decide, an add-on's own tab while it
 is enabled, and Review and Variables on a shared server (\`light-code --server\`) only. **Project** also holds Team
 admins, the Auditor (with **Report on this chat**: which roles and models took part), the Anti Hallucinator and the
-codebase's **Memory**. **Agents** holds the **Decision model** (D3) and the **Web chat**; **Search** holds the
+codebase's **Memory**. **Agents** holds the **Decision model** (D3), the **Vision model** (reads images for a chat model that cannot) and the **Web chat**; **Search** holds the
 **Reranker**. Beside the mode picker (Auto, Ask, Agent team) is **Strategy**, once a specialist is assigned, and
 **Picks** (skill and tool for each request), once a decision model is set up.
 
@@ -207,9 +207,10 @@ Folders you always want readable go in config:filesystem.readRoots.
     id: 'providers',
     title: 'Providers, models and corporate gateways',
     keywords: [
+      'glm', 'kimi', 'qwen', 'vllm', 'sglang', 'tool call parser', 'tool_call', 'tool_call tags', 'in its reply instead of calling', 'model names', 'name starts with', 'glm 400', 'http 400 glm', 'bad request glm', 'images box', 'supports images', 'thinking slider', 'thinking effort', 'thinking level', 'reasoning effort', 'thinking button', 'image support per model', 'model supports images', 'enable_thinking', 'reasoning_content',
       'provider', 'api key', 'model', 'gateway', 'openai', 'anthropic', 'gemini', 'deepseek',
       'mtls', 'certificate', 'proxy', 'ca', 'token', '401', 'profile', 'gemini through a gateway', 'gemini openai compatible',
-      'thought signature', 'gemini 4', 'gemini 3', 'qwen',
+      'thought signature', 'gemini 4', 'gemini 3', 'qwen', 'choose the model', 'model dropdown', 'switch model', 'select a model',
     ],
     body: `
 **Seats take a provider and a model.** Every seat - each specialist role in Agents, the decision model, the
@@ -226,6 +227,11 @@ format; every field stays editable and no endpoint is hardcoded.
 
 The profile list is config:profiles and the active one config:activeProfileId. Both are user-scope
 only — a repository must never be able to repoint where your prompts and your key go.
+
+**Choosing the model under the message box.** Beside the provider dropdown is a **Model** dropdown with the models that
+provider lists; choosing one changes that profile's model, exactly as editing it in Settings → Providers does (so a seat
+using the profile with no model of its own follows). A provider that lists no models shows its current one; type
+another under Settings → Providers.
 
 **The model dropdown is never a hard dependency.** It is filled from the provider's models
 endpoint, which gateways frequently answer with their own catalogue or a 404, so free-text entry
@@ -258,6 +264,47 @@ every file-reading tool.
 **Test Connection**, in the advanced section, runs load-certs → get-token → list-models and tells
 you **which step failed**. It is the fastest way to turn an opaque TLS or OAuth failure into a
 diagnosis.
+
+**Image support is per model, not per provider.** Beside the model picker under the message box is an **Images** box:
+ticked when the selected model reads images (from Light Code's model table). If that is wrong for your deployment,
+tick or untick it - the setting is kept for **that model only** (an asterisk shows you set it), so other models on the
+same provider are unaffected and switching back finds it again. Ticking it back to what the table says clears it. The
+**Supports images** box in Settings → Providers is the same setting, for the model the form shows; specialists and
+other seats on another model of the provider use that model's own setting.
+
+**Thinking beside the model picker.** A **Thinking** button under the message box shows the selected model's level;
+click it for a vertical slider - Off / Low / Medium / High for a model with depths (OpenAI's reasoning models, Claude
+3.7 and later, Gemini 2.5 and later), Off / On for one that only switches (Qwen 3 and later, GLM 4.5 and later, Kimi
+K2.5) - and **Model default** to send nothing. It is hidden for a model with nothing to adjust (one that never thinks,
+or always does), and kept **for that model only**. If Light Code's rule is wrong for a model, correct it in Settings →
+Providers → "Thinking can be adjusted" (per model). The thinking parameter there now defaults to **Automatic, by
+model**: enable_thinking for GLM and Qwen, thinking for Kimi, reasoning_effort for the rest (it used to always send
+reasoning_effort, which vLLM ignores for GLM, Kimi and Qwen).
+
+**GLM, Kimi and Qwen behind vLLM or SGLang** are recognised by how the model's name **starts**, ignoring case:
+\`glm…\`, \`kim…\` or \`qwen…\` - so \`GLM-5.3\`, \`glm6\`, \`Kimi-K2.5\` and \`qwen3.8-32b\` all count, and a new
+version needs nothing listed. The name is what follows the last \`/\` or \`:\`, so \`zai-org/GLM-5\` counts too; a gateway
+alias that does not start that way (\`office-coder\`) does not. They get:
+- **Their context windows and image support** in the capability table (Qwen 3.5 and later and Kimi K2.5 read images;
+  GLM 4.x/5.x and Kimi K2 do not; GLM's "V" models do). The server's own \`max_model_len\` wins when it reports one, and
+  the profile's advanced settings correct a particular deployment.
+- **Tool calls written into the reply are run**: when the server's tool-call parser is missing or wrong for the model,
+  its own markup (\`<tool_call>\` for Qwen and GLM, Kimi's section markers) arrived as text and the reply just stopped.
+  It is now turned back into the call - only for a tool offered on that request, and still approved as usual - and the
+  log says the server's parser is probably not set (\`--tool-call-parser hermes\` / \`glm45\` / \`kimi_k2\`). A written-out
+  call to an MCP or Python tool hidden behind the dispatcher goes through \`call_tool\`, so new MCP tools and your own
+  Python tools are covered too; skills are read with \`read_file\`, which is always offered.
+- **\`call_tool\` arguments as JSON text** (\`"arguments": "{\\"path\\": \\"a\\"}"\`), as these models often send them, are
+  read as the object they spell instead of being refused.
+- **Thinking on or off that works**: with Thinking set on the profile and no style chosen, GLM and Qwen get
+  \`enable_thinking\` and Kimi \`thinking\` (vLLM ignores \`reasoning_effort\` for them).
+- **Their reasoning back within a turn** (GLM and Kimi only, and only with Thinking switched on for the profile): the
+  thinking before each tool call is sent back with it while the turn goes on, as their thinking modes expect.
+- **A server that refuses these extras still works**: if GLM or Kimi answers HTTP 4xx (often a bare 400) while their
+  reasoning was sent back, or while Light Code chose their thinking switch, the request is asked again without it and
+  that server is remembered for the session; the log says what was refused. A 400 for any other reason is shown as before.
+- **A short section in the prompt** naming their known slips: tool markup in the reply, several calls at once, stopping
+  after saying what they will do, inexact apply_diff text, long repeated thinking.
 
 **Gemini through an OpenAI-compatible endpoint** (a corporate gateway, or Google's own): choose OpenAI-compatible,
 enter the gateway's URL and the model id as the gateway names it (anything containing "gemini" is recognised, e.g.
@@ -394,10 +441,16 @@ team search test are in **Settings -> Project -> Team skills**. Searches return 
 skills by default; say "all projects", another project's name, or a person to widen or change that.
 
 **Choosing which skills go to the team.** Settings -> Project -> Team skills -> *Choose which skills to
-send*: untick a skill to keep it to yourself. The choice is remembered (config:teamSkills), the Send
-button counts what goes, and a skill unticked after it was sent is taken back from the pool by the
-next Send - only your own copy; colleagues' collections are never touched. Check status marks it
-"kept to yourself".
+send*: untick a skill to keep it to yourself. The choice is remembered (config:teamSkills), and a skill
+unticked after it was sent is taken back from the pool by the next Send - only your own copy;
+colleagues' collections are never touched. Check status marks it "kept to yourself".
+
+**Only new and changed skills are sent.** *Send new and changed skills to the team* compares each skill
+with the copy already in the pool and embeds and sends only those that are new or edited since; the
+rest are left as they are, and the result says how many were already up to date. Everything is sent
+when the embedding model changed since the last send (old vectors do not compare with new ones), or
+when you press *Send all again*. Tools are not sent this way: they travel through a bucket folder or
+the team repository, which already copy only what changed.
 
 **Defaults for a skill's inputs.** A skill that needs answers - an environment, a team, a user name -
 can be answered in advance, so the assistant fills them in instead of stopping to ask. Settings ->
@@ -587,11 +640,20 @@ configured per workspace when credentials may not.
     keywords: [
       'search', 'index', 'embedding', 'vector', 'opensearch', 'qdrant', 'chroma', 'rag',
       'codebase', 'team', 'dispatcher', 'tool definitions', 'context window', 'prompt size', 'not listed', 'offload',
+      'index not updated', 'not indexed', 'reindex', 'index failed', 'new mcp tools not found', 'skill not found by search',
     ],
     body: `
 **Settings → Search.** Opt-in and **off by default**, and it is the largest egress in the product:
 enabling it sends the contents of your workspace to the embedding endpoint you configure. It says
 so, and confirms the destination the first time.
+
+**Keeping the tool and skill index current.** With the dispatcher on and an index configured, tools and skills are
+indexed by themselves - at start, when a skill folder changes, when MCP servers or Python tools change, and before each
+message - and only new or changed entries are embedded, so one new MCP tool costs one embedding. Several windows or
+Fire Code chats on one codebase take turns rather than all running at once. **If an update fails**, the chat shows
+"Tool and skill search index not updated" above the message box with the reason, it is retried by itself (after 1, 5,
+15 minutes, then hourly), **Try now** retries at once, Settings → Search shows the last update and **Check now**, and
+search_docs tells the assistant the index may be out of date. Searching by exact name still works meanwhile.
 
 Three backends behind one interface: OpenSearch, Qdrant and Chroma. config:vectorStores holds the
 connections, config:activeVectorStoreId the current one, config:embedder the embedding endpoint and
@@ -3013,7 +3075,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     keywords: [
       'reranker', 'rerank', 'reranking', 'bge', 'bge reranker', 'bge-reranker', 'cross encoder', 'cross-encoder', 'relevance',
       'relevance score', 'better search', 'search quality', 'wrong skill found', 'wrong tool found', 'test reranker', 'tei',
-      'infinity', '/rerank', '/v1/rerank', '/v1/score', 'set aside', 'the reranker', 'reranker work', 'reranker for', 'with the reranker',
+      'infinity', '/rerank', '/v1/rerank', '/v1/score', 'reranker 404', 'rerank 404', 'base url itself', 'no suffix', 'set aside', 'the reranker', 'reranker work', 'reranker for', 'with the reranker',
     ],
     body: `
 **A reranker reads each thing a search found together with the question, and puts the most relevant first** - BAAI's
@@ -3034,14 +3096,53 @@ address as the base URL, with or without /v1, and its model name), then choose i
 Results scoring under config:reranker.minScore (0.05) are set aside, and the result says how many.
 
 **Finding the server:** automatic tries \`/v1/rerank\` and \`/rerank\` (vLLM, Infinity, Jina and Cohere style:
-documents in, relevance scores out), TEI's \`/rerank\` (texts in), then vLLM's \`/v1/score\`, from the server's root
-(a base URL ending in /v1 is fine), and remembers which answered. If your gateway puts it elsewhere, type the path in
-**Endpoint** (config:reranker.endpoint) - added to the base URL as typed. **Test reranker** ranks four sample texts
-against one question and shows the order, the scores, the time and where it answered.
+documents in, relevance scores out), TEI's \`/rerank\` (texts in), then vLLM's \`/v1/score\` and \`/score\`, from the
+server's root (a base URL ending in /v1 is fine), then the same paths on the base URL as typed, then **the base URL
+itself**, and remembers which answered. **Address** chooses instead: **The base URL itself** (config:reranker.exactUrl)
+adds nothing at all - for a gateway that gives the reranker its own full address, which every added path answers with
+404; put that whole address as the profile's base URL. **A path** (config:reranker.endpoint) is added to the base URL
+as typed. **Test reranker** ranks four sample texts against one question and shows the order, the scores, the time and
+where it answered - or, when nothing answered, every full address it tried and what each said.
 
 **It never stops a search:** slow (5 seconds; 2 for the picks), refused or misshapen, and the search keeps its own
 order and says "The reranker did not answer (...)". It is sent the question and the texts searched - skill and tool
 descriptions, code chunks - only at the profile's own address; the setting is yours alone, never a repository's.
+`,
+  },
+  {
+    id: 'vision-model',
+    title: 'A vision model that reads images for a chat model that cannot',
+    keywords: [
+      'vision model', 'vision', 'images', 'image', 'screenshot', 'picture', 'cannot see images', 'does not accept images',
+      'text-only model', 'look_at_image', 'look at image', 'read the image', 'understand images', 'glm', 'qwen vl',
+      'attach image', 'attach a screenshot', 'test vision model', 'image check', 'specialist image', 'tester image',
+    ],
+    body: `
+**When the chat model cannot see images, another model can read them for it.** Set the image-reading model up under
+Settings → Providers like any other, then choose it in Settings → Agents → **Vision model** (config:visionModel.profileId,
+and a model from its provider with config:visionModel.model). Until one is chosen nothing changes.
+
+With one chosen and a chat model that does not accept images:
+- **Attaching images is offered** in the message box. An attached image is saved to this session's temporary drops
+  folder (never the workspace) and the chat model is told where it is.
+- **The chat model asks about it with \`look_at_image\`** (a path and a question) - as many questions as it needs, such as
+  "transcribe the error in the red box exactly". It only ever gets the vision model's words, never the picture.
+- **Pictures a tool fetches** (a Confluence page's images, an Excel chart picture) are saved the same way instead of
+  being dropped.
+- **The Anti Hallucinator checks readings** (config:visionModel.observerCheck, on by default, with the Anti Hallucinator
+  on in Settings → Project): when a reading holds text, numbers or codes the agent may act on, the picture is looked at
+  again with a question of its own - by the Anti Hallucinator's model when it can see images, else the vision model - at
+  most config:visionModel.checksPerTurn times a turn (3). A wrong detail reaches the agent as a note at its next step.
+- The Auditor records every image saved, every question and answer, and every check ("behind the scenes").
+
+**Specialists** (Agent team, strategies, \`ask_agent\`) are never shown a picture, so with a vision model set every one
+of them can use \`look_at_image\` - even a role that otherwise has no tools, when the question names an image - and the
+main assistant is told to put the image's saved path in its question. When the chat model does see images, attached
+images are saved too (only while specialists exist), so there is a path to hand on.
+
+**Test vision model** shows it a plain coloured square and asks the colour; "it saw the picture" means images reach it.
+When the chat model reads images itself, it is shown them directly and the vision model is not used. The setting is
+yours alone, never a repository's: it is sent every image you attach.
 `,
   },
   {
@@ -3196,8 +3297,16 @@ to the log.
       // "mode" is a keyword and the subject is something else entirely.
       'dark mode', 'light mode', 'change the colour', 'change the color', 'pycharm dark', 'intellij dark',
       'copy', 'paste', 'word', 'onenote', 'copy table', 'paste into word', 'formatting',
+      'font size', 'text size', 'bigger text', 'larger text', 'smaller text', 'font family', 'custom font', 'code font',
+      'change the font', 'increase font', 'zoom',
     ],
     body: `
+**Text size and fonts** - Settings → Appearance → **Text**. **A− / A+** or a number sets the text size
+(config:ui.fontSize, 9 to 24 px; 13 is the default) and everything in the panel scales with it. **Chat font**
+(config:ui.fontFamily) and **Code font** (config:ui.codeFontFamily) list the fonts installed on this machine - type to
+filter, or type any font's name; **Default** goes back to the editor's own. In **Fire Code** these are Fire Code's:
+set in any chat, every chat follows, and the codebase's own settings file is not changed.
+
 **Copying a reply keeps its formatting.** Select part of a reply and press Ctrl+C, or press a reply's
 **Copy** button for the whole of it: tables (with borders and a header row), headings, lists, quotes
 and code paste into Word, OneNote, a wiki or an email as they look in the chat - in dark text on a
@@ -3272,6 +3381,9 @@ crash, ended from outside such as antivirus or Task Manager) and where the crash
 out-of-memory stop also leaves a Node report in \`crash-reports\`. The log has a \`[memory]\` line every ten minutes
 and a warning near the heap limit, so growth before a crash shows; a log that ends without "exiting through Node"
 means the process was killed or crashed natively. Send the kept log and the report when asking for a fix.
+The message's first line names the Node that ran the agent - its version and path. In VS Code the agent runs on VS
+Code's own built-in Node; Fire Code runs \`node.exe\` from the PATH it was started with (or \`FIRE_CODE_NODE\`), never
+one from a folder added in Settings → Environment - so an old Node on the PATH is worth checking first.
 
 **A button is greyed out.** Hover over it: every control that can be disabled says why in its
 tooltip - nothing changed since the last save, a field still empty, a reply still running, a

@@ -14,10 +14,11 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface SchedulesTabProps {
   schedules: Schedule[]
@@ -125,13 +126,13 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
   }
 
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 4px' }}>Schedules</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         A prompt that runs on its own and leaves a normal task you can read afterwards. Each one
         can use only the tools you tick — nobody is present to approve anything while it runs.
       </p>
-      <p style={{ color: colors.muted, fontSize: 11 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11) }}>
         Schedules only fire while VS Code is open. One that came due while it was closed runs
         shortly after you next open it, once — not repeatedly to catch up.
       </p>
@@ -149,7 +150,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
           flexWrap: 'wrap',
           padding: '6px 8px',
           borderRadius: 6,
-          fontSize: 11,
+          fontSize: fs(11),
           border: `1px solid ${props.scheduler?.running === false && props.scheduler.elsewhere !== true ? colors.error : colors.border}`,
           color: props.scheduler?.running === false && props.scheduler.elsewhere !== true ? colors.error : colors.muted,
         }}
@@ -168,7 +169,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
         {props.scheduler?.elsewhere !== true && (
           <button
             type="button"
-            style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px', marginLeft: 'auto' }}
+            style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px', marginLeft: 'auto' }}
             title="Stop and start the timer. Safe at any time; a run already in progress is unaffected."
             onClick={props.onRestartScheduler}
           >
@@ -184,25 +185,25 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
         defaultOpen
       >
       {props.schedules.length === 0 ? (
-        <p style={{ color: colors.muted, fontSize: 12, marginTop: 14 }}>None yet.</p>
+        <p style={{ color: colors.muted, fontSize: fs(12), marginTop: 14 }}>None yet.</p>
       ) : (
         <div style={{ marginTop: 12 }}>
           {props.schedules.map((schedule) => (
             <div key={schedule.id} style={{ padding: '8px 0', borderBottom: `1px solid ${colors.border}` }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: 12 }}>{schedule.name}</strong>
+                <strong style={{ fontSize: fs(12) }}>{schedule.name}</strong>
                 {schedule.allowedTools.length === 0 ? (
-                  <span style={{ ...badgeStyle(), fontSize: 9 }} title="Can answer, but cannot use any tool">
+                  <span style={{ ...badgeStyle(), fontSize: fs(9) }} title="Can answer, but cannot use any tool">
                     no tools
                   </span>
                 ) : (
-                  <span style={{ ...badgeStyle(), fontSize: 9 }}>
+                  <span style={{ ...badgeStyle(), fontSize: fs(9) }}>
                     {schedule.allowedTools.length} {schedule.allowedTools.length === 1 ? 'tool' : 'tools'}
                   </span>
                 )}
                 {riskyGroupsIn(props.tools, schedule.allowedTools).length > 0 && (
                   <span
-                    style={{ ...badgeStyle('warning'), fontSize: 9 }}
+                    style={{ ...badgeStyle('warning'), fontSize: fs(9) }}
                     title="This schedule can change things without anyone watching"
                   >
                     can act
@@ -263,7 +264,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                 </span>
               </div>
 
-              <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+              <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>
                 {describeTrigger(schedule.trigger)} · {describeNextRun(schedule, now)}
               </div>
 
@@ -285,7 +286,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                     color: colors.muted,
                     cursor: 'pointer',
                     fontFamily,
-                    fontSize: 11,
+                    fontSize: fs(11),
                   }}
                 >
                   <span
@@ -303,7 +304,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
               {expanded === schedule.id && (schedule.runs ?? []).length > 0 && (
                 <button
                   type="button"
-                  style={{ ...secondaryButtonStyle(), fontSize: 10, padding: '1px 6px', marginLeft: 18 }}
+                  style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px', marginLeft: 18 }}
                   title="Forget this schedule's runs. The transcripts themselves stay in History."
                   onClick={() => props.onClearRuns(schedule.id)}
                 >
@@ -320,7 +321,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                       alignItems: 'baseline',
                       gap: 6,
                       padding: '3px 0 3px 18px',
-                      fontSize: 11,
+                      fontSize: fs(11),
                       color: colors.muted,
                     }}
                   >
@@ -352,7 +353,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                         type="button"
                         style={{
                           ...secondaryButtonStyle(),
-                          fontSize: 10,
+                          fontSize: fs(10),
                           padding: '1px 6px',
                           marginLeft: 'auto',
                           color: colors.accent,
@@ -369,7 +370,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                         type="button"
                         style={{
                           ...secondaryButtonStyle(),
-                          fontSize: 10,
+                          fontSize: fs(10),
                           padding: '1px 6px',
                           ...(run.reportPath === undefined ? { marginLeft: 'auto' } : {}),
                         }}
@@ -388,7 +389,7 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                       type="button"
                       style={{
                         ...secondaryButtonStyle(),
-                        fontSize: 10,
+                        fontSize: fs(10),
                         padding: '1px 6px',
                         ...(run.taskId === undefined ? { marginLeft: 'auto' } : {}),
                       }}
@@ -544,7 +545,7 @@ function ScheduleEditor(props: {
     })
 
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 12px' }}>{props.schedule.id === '' ? 'New schedule' : 'Edit schedule'}</h3>
 
       <label style={labelStyle()} htmlFor="lc-sched-name">
@@ -628,7 +629,7 @@ function ScheduleEditor(props: {
                 color: index === highlighted ? colors.accentContrast : colors.foreground,
                 cursor: 'pointer',
                 fontFamily: monospace,
-                fontSize: 11,
+                fontSize: fs(11),
               }}
             >
               {candidate}
@@ -637,7 +638,7 @@ function ScheduleEditor(props: {
         </div>
       )}
 
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
         Sent exactly as if you had typed it, including <code style={{ fontFamily: monospace }}>@</code> file
         mentions — their contents are attached when the schedule runs, not now. Nobody can answer a
         follow-up question, so ask for something it can finish alone.
@@ -676,7 +677,7 @@ function ScheduleEditor(props: {
               onChange={(event) => setTrigger({ everyMinutes: Math.max(1, Number(event.target.value) || 1) })}
               style={{ ...textFieldStyle(), width: 80 }}
             />
-            <span style={{ color: colors.muted, fontSize: 11 }}>minutes</span>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>minutes</span>
           </>
         ) : (
           <input
@@ -710,7 +711,7 @@ function ScheduleEditor(props: {
                 }}
                 style={{
                   ...secondaryButtonStyle(),
-                  fontSize: 11,
+                  fontSize: fs(11),
                   padding: '3px 8px',
                   background: on ? colors.accent : colors.secondaryButtonBackground,
                   color: on ? colors.accentContrast : colors.secondaryButtonForeground,
@@ -724,7 +725,7 @@ function ScheduleEditor(props: {
       )}
 
       <span style={labelStyle()}>What it may use</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         Nothing is ticked to begin with. A tool you do not tick is not offered to the run at all,
         so a server added later never widens an existing schedule.
       </p>
@@ -746,7 +747,7 @@ function ScheduleEditor(props: {
           onClick={() => setShowSelectedOnly(!showSelectedOnly)}
           style={{
             ...secondaryButtonStyle(),
-            fontSize: 11,
+            fontSize: fs(11),
             background: showSelectedOnly ? colors.accent : colors.secondaryButtonBackground,
             color: showSelectedOnly ? colors.accentContrast : colors.secondaryButtonForeground,
           }}
@@ -762,7 +763,7 @@ function ScheduleEditor(props: {
       {needle.length > 0 && selectableNow.length > 0 && (
         <button
           type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: 11, marginBottom: 8 }}
+          style={{ ...secondaryButtonStyle(), fontSize: fs(11), marginBottom: 8 }}
           onClick={() =>
             set({ allowedTools: [...draft.allowedTools, ...selectableNow.map((tool) => tool.name)] })
           }
@@ -777,7 +778,7 @@ function ScheduleEditor(props: {
         except by reading the source.
       */}
       <div style={{ marginBottom: 10 }}>
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 4 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 4 }}>
           Always available
         </span>
         {props.tools
@@ -790,22 +791,22 @@ function ScheduleEditor(props: {
             >
               <input type="checkbox" checked disabled style={{ marginTop: 3 }} />
               <span>
-                <span style={{ display: 'block', fontFamily: monospace, fontSize: 11 }}>{tool.name}</span>
-                <span style={{ display: 'block', color: colors.muted, fontSize: 10 }}>{tool.description}</span>
+                <span style={{ display: 'block', fontFamily: monospace, fontSize: fs(11) }}>{tool.name}</span>
+                <span style={{ display: 'block', color: colors.muted, fontSize: fs(10) }}>{tool.description}</span>
               </span>
             </label>
           ))}
       </div>
 
       {visible.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
           {showSelectedOnly ? 'Nothing selected yet.' : `No tool matches "${filter.trim()}".`}
         </p>
       )}
 
       {[...grouped.entries()].map(([group, tools]) => (
         <div key={group} style={{ marginBottom: 10 }}>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 4 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 4 }}>
             {GROUP_LABELS[group] ?? group}
           </span>
           {tools.map((tool) => (
@@ -820,8 +821,8 @@ function ScheduleEditor(props: {
                 style={{ marginTop: 3 }}
               />
               <span>
-                <span style={{ display: 'block', fontFamily: monospace, fontSize: 11 }}>{tool.name}</span>
-                <span style={{ display: 'block', color: colors.muted, fontSize: 10 }}>{tool.description}</span>
+                <span style={{ display: 'block', fontFamily: monospace, fontSize: fs(11) }}>{tool.name}</span>
+                <span style={{ display: 'block', color: colors.muted, fontSize: fs(10) }}>{tool.description}</span>
               </span>
             </label>
           ))}
@@ -845,14 +846,14 @@ function ScheduleEditor(props: {
       <div style={{ marginBottom: 12 }}>
         <span style={labelStyle()}>What it should know</span>
         {props.skills.length === 0 ? (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             No skills recorded yet. Once there are some — markdown notes in{' '}
             <code style={{ fontFamily: monospace }}>.lightcode/skills/</code>, written from the chat
             or by hand — you can pick which of them this run is told about.
           </p>
         ) : (
           <>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             {draft.allowedSkills === undefined ? (
               <>
                 All {props.skills.length} {props.skills.length === 1 ? 'skill is' : 'skills are'}{' '}
@@ -883,7 +884,7 @@ function ScheduleEditor(props: {
               this does not need: tools start empty, so finding the few you ticked is the
               problem there. Skills start full, so the question is how many you have left.
             */}
-            <span style={{ color: colors.muted, fontSize: 11 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>
               {chosenSkillCount} of {props.skills.length} selected
             </span>
           </div>
@@ -892,7 +893,7 @@ function ScheduleEditor(props: {
             {draft.allowedSkills !== undefined && (
               <button
                 type="button"
-                style={{ ...secondaryButtonStyle(), fontSize: 11 }}
+                style={{ ...secondaryButtonStyle(), fontSize: fs(11) }}
                 onClick={() => {
                   const next = { ...draft }
                   delete next.allowedSkills
@@ -911,7 +912,7 @@ function ScheduleEditor(props: {
               <>
                 <button
                   type="button"
-                  style={{ ...secondaryButtonStyle(), fontSize: 11 }}
+                  style={{ ...secondaryButtonStyle(), fontSize: fs(11) }}
                   onClick={() =>
                     set({ allowedSkills: [...new Set([...currentSkillNames(), ...visibleSkills.map((s) => s.name)])] })
                   }
@@ -920,7 +921,7 @@ function ScheduleEditor(props: {
                 </button>
                 <button
                   type="button"
-                  style={{ ...secondaryButtonStyle(), fontSize: 11 }}
+                  style={{ ...secondaryButtonStyle(), fontSize: fs(11) }}
                   onClick={() => {
                     const hidden = new Set(visibleSkills.map((s) => s.name))
                     set({ allowedSkills: currentSkillNames().filter((name) => !hidden.has(name)) })
@@ -933,7 +934,7 @@ function ScheduleEditor(props: {
           </div>
 
           {visibleSkills.length === 0 && (
-            <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
               No skill matches &ldquo;{skillFilter.trim()}&rdquo;.
             </p>
           )}
@@ -963,8 +964,8 @@ function ScheduleEditor(props: {
                   style={{ marginTop: 3 }}
                 />
                 <span>
-                  <span style={{ display: 'block', fontFamily: monospace, fontSize: 11 }}>{skill.name}</span>
-                  <span style={{ display: 'block', color: colors.muted, fontSize: 10 }}>{skill.description}</span>
+                  <span style={{ display: 'block', fontFamily: monospace, fontSize: fs(11) }}>{skill.name}</span>
+                  <span style={{ display: 'block', color: colors.muted, fontSize: fs(10) }}>{skill.description}</span>
                 </span>
               </label>
             )
@@ -982,7 +983,7 @@ function ScheduleEditor(props: {
         <p
           style={{
             color: colors.error,
-            fontSize: 11,
+            fontSize: fs(11),
             border: `1px solid ${colors.error}`,
             borderRadius: 8,
             padding: 8,

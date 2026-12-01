@@ -1,11 +1,11 @@
 import { isValidVariableName, type ResolvedVariable, type SessionVariable } from '@light-code/core/browser'
 import { useEffect, useState, type ReactElement } from 'react'
 import { TrashIcon } from '../icons.js'
-import { badgeStyle, colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface VariablesTabProps {
   user: SessionVariable[]
@@ -38,9 +38,9 @@ export function VariablesTab(props: VariablesTabProps): ReactElement {
   const shared = props.shared !== false
   const showAdmin = shared || props.admin.length > 0
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 4px' }}>Variables</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Set as environment variables for everything a session runs — shell commands and Python
         tools.
       </p>
@@ -53,7 +53,7 @@ export function VariablesTab(props: VariablesTabProps): ReactElement {
       <p
         style={{
           color: colors.error,
-          fontSize: 11,
+          fontSize: fs(11),
           border: `1px solid ${colors.error}`,
           borderRadius: 8,
           padding: 8,
@@ -145,10 +145,10 @@ function VariableList(props: {
   return (
     <section style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${colors.border}` }}>
       <span style={labelStyle()}>{props.title}</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>{props.hint}</p>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>{props.hint}</p>
 
       {draft.length === 0 && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>None set.</p>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>None set.</p>
       )}
 
       {draft.map((entry, index) => {
@@ -197,7 +197,7 @@ function VariableList(props: {
             </div>
 
             {badName && (
-              <div style={{ color: colors.error, fontSize: 10, marginTop: 2 }}>
+              <div style={{ color: colors.error, fontSize: fs(10), marginTop: 2 }}>
                 Letters, digits and underscore only, not starting with a digit — anything else
                 cannot be set as an environment variable.
               </div>
@@ -208,8 +208,8 @@ function VariableList(props: {
               apply and sees nothing to say so.
             */}
             {overridden && (
-              <div style={{ color: colors.muted, fontSize: 10, marginTop: 2 }}>
-                <span style={{ ...badgeStyle(), fontSize: 9, marginRight: 4 }}>overridden</span>
+              <div style={{ color: colors.muted, fontSize: fs(10), marginTop: 2 }}>
+                <span style={{ ...badgeStyle(), fontSize: fs(9), marginRight: 4 }}>overridden</span>
                 An administrator set {entry.name} for everyone, so sessions use{' '}
                 <code style={{ fontFamily: monospace }}>{winner.value}</code> and not yours.
               </div>
@@ -241,7 +241,7 @@ function VariableList(props: {
           >
             Save
           </button>
-          {blank && <span style={{ color: colors.muted, fontSize: 11 }}>A name is required.</span>}
+          {blank && <span style={{ color: colors.muted, fontSize: fs(11) }}>A name is required.</span>}
         </div>
       )}
     </section>
@@ -265,7 +265,7 @@ function AdminIds(props: { ids: string[]; onSave: (ids: string[]) => void }): Re
   return (
     <section style={{ marginTop: 16, paddingTop: 12, borderTop: `1px solid ${colors.border}` }}>
       <span style={labelStyle()}>Administrators</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         One identity id per line — the immutable id your directory issues, not a username, which
         gets reassigned when someone leaves. Removing yourself is allowed; the way back is{' '}
         <code style={{ fontFamily: monospace }}>--admin-id</code> on the command line.

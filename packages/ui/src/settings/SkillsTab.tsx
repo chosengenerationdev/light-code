@@ -2,7 +2,7 @@ import { aliasProblem, formatAliases, parseAliases, type ProbeTarget, type TeamS
 import { IndexProbe } from './IndexProbe.js'
 import { IndexingProgress, type IndexingProgressState } from './IndexingProgress.js'
 import { useEffect, useState, type ReactElement } from 'react'
-import { badgeStyle, colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { FolderListEditor } from './FolderListEditor.js'
 import { MigrateFolder, type MigrateFolderProps } from './MigrateFolder.js'
 import { S3Section, type S3SectionProps } from './S3Section.js'
@@ -14,7 +14,7 @@ import { SkillDefaultsEditor } from './SkillDefaultsEditor.js'
 import { DeleteEverywhere } from './DeleteEverywhere.js'
 import type { Transport } from '@light-code/core/browser'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /**
  * The S3 half, passed straight through to `S3Section`.
@@ -148,8 +148,8 @@ export interface SkillsTabProps {
      */
     collection?: string
     onSaveAliases: (aliases: string[]) => void
-    /** Sends every loaded skill except those kept private, which it saves first. */
-    onPublish: (keepPrivate: string[]) => void
+    /** Sends new and changed skills (or all with `all`) except those kept private, which it saves first. */
+    onPublish: (keepPrivate: string[], all?: boolean) => void
     /** Every loaded skill's name, for choosing what to send. Optional: a fresh install has none. */
     skillNames?: string[]
     /** Skills kept out of the pool, as saved. */
@@ -159,7 +159,7 @@ export interface SkillsTabProps {
     onStop: () => void
     publishing?: boolean
     progress: IndexingProgressState | undefined
-    result: { count?: number; collection?: string; cleared?: number; withdrawn?: number; error?: string } | undefined
+    result: { count?: number; collection?: string; cleared?: number; withdrawn?: number; unchanged?: number; modelChanged?: boolean; error?: string } | undefined
     /**
      * Which of *this machine's own* skills currently have a matching document in the
      * collection — undefined until asked for, so a stale answer is never shown as current.
@@ -243,7 +243,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       title="Team skills"
       summary={aliases.length > 0 ? aliases.join(', ') : 'No team name set'}
     >
-      <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: 11 }}>
+      <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: fs(11) }}>
         One name covering every teammate&rsquo;s skills, so the assistant can search what other
         people have taught theirs. Everyone publishes to their own collection; set the same alias
         on each machine. Colleagues&rsquo; skills are returned in full, because they have no file
@@ -259,7 +259,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
         workspace, and `embedder.indexName` is where it is changed.
       */}
       {props.collection !== undefined && (
-        <div style={{ marginBottom: 10, fontSize: 11, color: colors.muted }}>
+        <div style={{ marginBottom: 10, fontSize: fs(11), color: colors.muted }}>
           This machine publishes into{' '}
           <code style={{ fontFamily: monospace, color: colors.foreground }}>{props.collection}</code>
         </div>
@@ -277,7 +277,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
         onChange={(event) => setAlias(event.target.value)}
         style={textFieldStyle()}
       />
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
         Separate several with commas, most specific first &mdash; a squad, a department, everyone.
         The first is the one a search uses when it is not told which. Up to 8. Lowercase letters,
         digits, <code style={{ fontFamily: monospace }}>. _ - +</code>, no spaces &mdash; and{' '}
@@ -285,7 +285,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
         a pool nobody publishes to.
       </span>
       {aliasError !== undefined && (
-        <span role="alert" style={{ display: 'block', color: colors.error, fontSize: 11, marginTop: 4 }}>
+        <span role="alert" style={{ display: 'block', color: colors.error, fontSize: fs(11), marginTop: 4 }}>
           {aliasError}
         </span>
       )}
@@ -309,14 +309,18 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
         <button
           type="button"
           style={primaryButtonStyle(aliases.length === 0)}
-          {...disabledWhen([aliases.length === 0, 'Save a team pool name first (step 1).'], [props.publishing === true, 'Sending is already running.'], { enabledTitle: 'Embeds your skills and writes them to the shared collection' })}
+          {...disabledWhen([aliases.length === 0, 'Save a team pool name first (step 1).'], [props.publishing === true, 'Sending is already running.'], { enabledTitle: 'Sends skills that are new or edited since the team last got them; unchanged ones are left as they are' })}
           onClick={() => props.onPublish(keepPrivate)}
         >
-          {props.publishing === true
-            ? 'Sending…'
-            : keepPrivate.length > 0
-              ? `2. Send ${String(sendCount)} skill${sendCount === 1 ? '' : 's'} to the team`
-              : '2. Send my skills to the team'}
+          {props.publishing === true ? 'Sending…' : '2. Send new and changed skills to the team'}
+        </button>
+        <button
+          type="button"
+          style={secondaryButtonStyle()}
+          {...disabledWhen([aliases.length === 0, 'Save a team pool name first (step 1).'], [props.publishing === true, 'Sending is already running.'], { enabledTitle: `Embeds and sends all ${String(sendCount)} ticked skill(s) again, changed or not - only needed if the pool looks wrong` })}
+          onClick={() => props.onPublish(keepPrivate, true)}
+        >
+          Send all again
         </button>
       </div>
 
@@ -327,10 +331,10 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       */}
       {skillNames.length > 0 && (
         <details style={{ marginTop: 10 }} open={keepPrivate.length > 0}>
-          <summary style={{ cursor: 'pointer', fontSize: 12 }}>
+          <summary style={{ cursor: 'pointer', fontSize: fs(12) }}>
             Choose which skills to send ({String(sendCount)} of {String(skillNames.length)})
           </summary>
-          <p style={{ color: colors.muted, fontSize: 11, margin: '4px 0 6px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 6px' }}>
             Untick a skill to keep it to yourself. The choice is remembered; a skill you untick after sending it is
             taken back from the pool the next time you send.
           </p>
@@ -351,8 +355,8 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
                   choose(event.target.checked ? keepPrivate.filter((each) => each !== name) : [...keepPrivate, name])
                 }
               />
-              <span style={{ fontFamily: monospace, fontSize: 12 }}>{name}</span>
-              {keepPrivate.includes(name) && <span style={{ color: colors.muted, fontSize: 11 }}>kept to yourself</span>}
+              <span style={{ fontFamily: monospace, fontSize: fs(12) }}>{name}</span>
+              {keepPrivate.includes(name) && <span style={{ color: colors.muted, fontSize: fs(11) }}>kept to yourself</span>}
             </label>
           ))}
         </details>
@@ -367,7 +371,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         {confirmingClear ? (
           <>
-            <span style={{ fontSize: 11 }}>Remove every skill you have published?</span>
+            <span style={{ fontSize: fs(11) }}>Remove every skill you have published?</span>
             <button
               type="button"
               style={primaryButtonStyle(false)}
@@ -392,7 +396,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
             >
               Remove mine from the pool
             </button>
-            <span style={{ color: colors.muted, fontSize: 11 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>
               Only your own copies. Colleagues publish to their own collections, so this cannot
               reach theirs.
             </span>
@@ -403,20 +407,23 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       <IndexingProgress progress={props.progress} onStop={props.onStop} />
 
       {props.result?.error !== undefined && (
-        <span style={{ display: 'block', color: colors.error, fontSize: 11, marginTop: 6 }}>
+        <span style={{ display: 'block', color: colors.error, fontSize: fs(11), marginTop: 6 }}>
           {props.result.error}
         </span>
       )}
       {props.result?.error === undefined && props.result?.cleared !== undefined && (
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 6 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 6 }}>
           {`Removed ${String(props.result.cleared)} published skill(s).`}
         </span>
       )}
       {props.result?.error === undefined &&
         props.result?.cleared === undefined &&
         props.result?.count !== undefined && (
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 6 }}>
-            {`Published ${String(props.result.count)} skill(s) to "${props.result.collection ?? ''}". `}
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 6 }}>
+            {props.result.count === 0 && (props.result.unchanged ?? 0) > 0
+              ? `Nothing new to send: all ${String(props.result.unchanged)} skill(s) are already in "${props.result.collection ?? ''}" as they are here. `
+              : `Sent ${String(props.result.count)} new or changed skill(s) to "${props.result.collection ?? ''}"${(props.result.unchanged ?? 0) > 0 ? `; ${String(props.result.unchanged)} already up to date` : ''}. `}
+            {props.result.modelChanged === true ? 'All were sent because the embedding model changed since the last send. ' : ''}
             {props.result.withdrawn !== undefined && props.result.withdrawn > 0
               ? `Took back ${String(props.result.withdrawn)} you now keep to yourself. `
               : ''}
@@ -437,7 +444,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       */}
       <div style={{ marginTop: 14, borderTop: `1px solid ${colors.border}`, paddingTop: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 12 }}>Skills in the index</strong>
+          <strong style={{ fontSize: fs(12) }}>Skills in the index</strong>
           <button
             type="button"
             style={secondaryButtonStyle()}
@@ -448,12 +455,12 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
           </button>
         </div>
         {props.statusError !== undefined && (
-          <span style={{ display: 'block', color: colors.error, fontSize: 11 }}>{props.statusError}</span>
+          <span style={{ display: 'block', color: colors.error, fontSize: fs(11) }}>{props.statusError}</span>
         )}
         {props.statusError === undefined &&
           props.status !== undefined &&
           (props.status.length === 0 ? (
-            <p style={{ color: colors.muted, fontSize: 11, margin: 0 }}>None loaded.</p>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: 0 }}>None loaded.</p>
           ) : (
             <div>
               {props.status.map((entry) => (
@@ -478,8 +485,8 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
                       flexShrink: 0,
                     }}
                   />
-                  <span style={{ fontFamily: monospace, fontSize: 12 }}>{entry.name}</span>
-                  <span style={{ color: colors.muted, fontSize: 11 }}>{STATUS_WORDS[entry.state]}</span>
+                  <span style={{ fontFamily: monospace, fontSize: fs(12) }}>{entry.name}</span>
+                  <span style={{ color: colors.muted, fontSize: fs(11) }}>{STATUS_WORDS[entry.state]}</span>
                 </div>
               ))}
             </div>
@@ -494,7 +501,7 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
       */}
       {props.onProbe !== undefined && (
         <div style={{ marginTop: 14, borderTop: `1px solid ${colors.border}`, paddingTop: 10 }}>
-          <strong style={{ fontSize: 12 }}>Test team search</strong>
+          <strong style={{ fontSize: fs(12) }}>Test team search</strong>
           <IndexProbe
             target="teamSkills"
             label="Search the team's skills"
@@ -524,9 +531,9 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
 
   const standing = props.skills.find((skill) => skill.always === true)
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: 13, color: colors.foreground }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontFamily, fontSize: fs(13), color: colors.foreground }}>
       <h3 style={{ margin: '0 0 4px' }}>Skills</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Notes the assistant keeps about this workspace — internal libraries, conventions, anything
         you would otherwise explain again each time. Tell it something durable and it will offer to
         record one; you approve the text before it is written.
@@ -544,7 +551,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
         }`}
         defaultOpen
       >
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0 }}>
         Only each <strong>description</strong> below is loaded into every conversation. The bodies are
         read on demand, so a long skill costs nothing until it is relevant.
         {props.skillsDir !== undefined && (
@@ -584,7 +591,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
       */}
       {props.onOpenCodebaseInstructions !== undefined && (
         <Panel id="skills.codebase" title="Codebase instructions">
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             Instructions for <strong>this codebase</strong>, given to every chat on it before the
             standing instructions below - where the two disagree, these win, and what you say in a chat
             wins over both. Kept on this machine, not in the repository. Paid for on every request, so
@@ -599,7 +606,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
       <Panel id="skills.standing" title="Standing instructions" summary={standing?.name ?? 'None'}>
         {standing === undefined ? (
           <>
-            <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
               One skill can be included in <strong>every</strong> session, in full, rather than
               offered by name — for the things you would otherwise repeat at the start of each
               conversation. It is paid for on every request, so keep it short.
@@ -610,7 +617,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
           </>
         ) : (
           <>
-            <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+            <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
               <strong>{standing.name}</strong> is included in every session, in full. Remove{' '}
               <code style={{ fontFamily: monospace }}>always: true</code> from its frontmatter to make
               it an ordinary skill again.
@@ -627,7 +634,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
         project name are one decision about how this machine appears to the team, and were spread
         across three tabs. The per-skill "sent / changed" marks below still read its status.
       */}
-      <p style={{ color: colors.muted, fontSize: 11, margin: '8px 0' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '8px 0' }}>
         Sharing skills with the team — the shared names, sending, and checking what colleagues can
         see — is in <strong>Settings → Project → Team skills</strong>.
       </p>
@@ -646,7 +653,7 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
         >
           Clear skill entries
         </button>
-        <span style={{ color: colors.muted, fontSize: 11 }}>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>
           {props.indexResult ??
             'Reindexed automatically a few seconds after any change. This forces it now, for skills only.'}
         </span>
@@ -706,7 +713,7 @@ function SkillList(
   return (
       <div style={{ marginTop: 14 }}>
         {props.skills.length === 0 ? (
-          <p style={{ color: colors.muted, fontSize: 12 }}>
+          <p style={{ color: colors.muted, fontSize: fs(12) }}>
             {props.skillsDir === undefined
               ? 'Open a folder — skills belong to a workspace.'
               : 'None yet. Explain something about this codebase and the assistant will offer to record it.'}
@@ -724,19 +731,19 @@ function SkillList(
             return (
             <div key={skill.name} style={{ padding: '8px 0', borderBottom: `1px solid ${colors.border}` }}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                <strong style={{ fontFamily: monospace, fontSize: 12 }}>{skill.name}</strong>
+                <strong style={{ fontFamily: monospace, fontSize: fs(12) }}>{skill.name}</strong>
                 {/*
                   Marked rather than hidden. A skill from a shared folder behaves identically
                   in conversation, so the only place the difference shows is here — and the
                   Remove button being absent needs an explanation beside it.
                 */}
                 {skill.personal === true ? (
-                  <span style={{ ...badgeStyle(), fontSize: 9 }} title={`Kept to yourself: ${skill.sourceDir ?? ''} - used in every project on this computer, never uploaded or committed`}>
+                  <span style={{ ...badgeStyle(), fontSize: fs(9) }} title={`Kept to yourself: ${skill.sourceDir ?? ''} - used in every project on this computer, never uploaded or committed`}>
                     only you
                   </span>
                 ) : (
                   skill.sourceDir !== undefined && props.skillsDir !== undefined && skill.sourceDir !== props.skillsDir && (
-                    <span style={{ ...badgeStyle(), fontSize: 9 }} title={`Read-only, from ${skill.sourceDir}`}>
+                    <span style={{ ...badgeStyle(), fontSize: fs(9) }} title={`Read-only, from ${skill.sourceDir}`}>
                       shared
                     </span>
                   )
@@ -792,23 +799,23 @@ function SkillList(
                         Delete from bucket
                       </button>
                     ) : (
-                      <span style={{ color: colors.muted, fontSize: 10 }}>
+                      <span style={{ color: colors.muted, fontSize: fs(10) }}>
                         {skill.bucket.reason ?? 'read-only'}
                       </span>
                     )
                   ) : (
-                    <span style={{ color: colors.muted, fontSize: 10 }}>read-only</span>
+                    <span style={{ color: colors.muted, fontSize: fs(10) }}>read-only</span>
                   )}
                 </span>
               </div>
-              <div style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>{skill.description}</div>
+              <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 2 }}>{skill.description}</div>
               {props.transport !== undefined && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 4 }}>
                   <DeleteEverywhere transport={props.transport} kind="skill" name={skill.name} />
                 </div>
               )}
               {(skill.author !== undefined || skill.project !== undefined || skill.version !== undefined) && (
-                <div style={{ color: colors.muted, fontSize: 10, marginTop: 2 }}>
+                <div style={{ color: colors.muted, fontSize: fs(10), marginTop: 2 }}>
                   {[
                     skill.project !== undefined ? `project ${skill.project}` : undefined,
                     skill.author !== undefined ? `by ${skill.author}` : undefined,
@@ -819,7 +826,7 @@ function SkillList(
                     .join(' · ')}
                 </div>
               )}
-              <div style={{ color: colors.muted, fontSize: 10, fontFamily: monospace, marginTop: 2 }}>
+              <div style={{ color: colors.muted, fontSize: fs(10), fontFamily: monospace, marginTop: 2 }}>
                 {skill.filePath}
               </div>
 
@@ -869,14 +876,14 @@ function SkillList(
                               }}
                             />
                             <figcaption
-                              style={{ color: colors.muted, fontSize: 11, marginTop: 2, fontFamily: monospace }}
+                              style={{ color: colors.muted, fontSize: fs(11), marginTop: 2, fontFamily: monospace }}
                             >
                               {image}
                             </figcaption>
                           </figure>
                         )}
                         {loaded?.problem !== undefined && (
-                          <div style={{ color: colors.error, fontSize: 11 }}>{loaded.problem}</div>
+                          <div style={{ color: colors.error, fontSize: fs(11) }}>{loaded.problem}</div>
                         )}
                       </div>
                     )
@@ -892,7 +899,7 @@ function SkillList(
                 difference between "why does it not know about the form" and "there it is".
               */}
               {(skill.files ?? []).length > 0 && (
-                <div style={{ marginTop: 6, fontSize: 11, color: colors.muted }}>
+                <div style={{ marginTop: 6, fontSize: fs(11), color: colors.muted }}>
                   <span>Reference files: </span>
                   <span style={{ fontFamily: monospace }}>{(skill.files ?? []).join(', ')}</span>
                 </div>
@@ -913,7 +920,7 @@ function SkillList(
                     padding: 8,
                     border: `1px solid ${colors.error}`,
                     borderRadius: 4,
-                    fontSize: 12,
+                    fontSize: fs(12),
                   }}
                 >
                   {props.bucketDeletePlan.error !== undefined ? (
@@ -957,7 +964,7 @@ function SkillList(
                           margin: '6px 0 0 0',
                           padding: '0 0 0 16px',
                           fontFamily: monospace,
-                          fontSize: 11,
+                          fontSize: fs(11),
                           maxHeight: 160,
                           overflowY: 'auto',
                         }}
@@ -997,7 +1004,7 @@ function SkillList(
               )}
 
               {confirming === skill.name && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: fs(12) }}>
                   <span>Delete this skill file?</span>
                   <button
                     type="button"

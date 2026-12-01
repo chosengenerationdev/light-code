@@ -1,6 +1,6 @@
 import { useState, type ReactElement, type ReactNode } from 'react'
 
-import { colors, fontFamily } from '../theme.js'
+import { colors, fontFamily, fs } from '../theme.js'
 
 /**
  * One collapsible section of a settings tab.
@@ -99,7 +99,7 @@ export function Panel(props: PanelProps): ReactElement {
           color: colors.foreground,
           cursor: 'pointer',
           fontFamily,
-          fontSize: 13,
+          fontSize: fs(13),
           textAlign: 'left',
         }}
       >
@@ -121,7 +121,7 @@ export function Panel(props: PanelProps): ReactElement {
             style={{
               marginLeft: 'auto',
               color: colors.muted,
-              fontSize: 11,
+              fontSize: fs(11),
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',

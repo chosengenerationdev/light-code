@@ -4,6 +4,8 @@ import { describeTlsError } from './auth/apigeeMtls.js'
 import { isGeminiModel, requiresSignature, restoreArguments, SKIP_SIGNATURE, toGeminiCompatTools, type Reshaped } from './geminiCompat.js'
 import { toOpenAITools } from './schema.js'
 import { applyThinking } from './thinking.js'
+import { withTextToolCalls } from './textToolCalls.js'
+import { openModelFamily } from './families.js'
 import { ThinkTagSplitter } from './thinkTags.js'
 import type {
   AuthStrategy,
@@ -31,7 +33,7 @@ interface GeminiWire {
 }
 
 /** Maps our `ChatMessage` union to OpenAI's wire format for the `messages` array. */
-function toWireMessage(message: ChatMessage, gemini?: GeminiWire): Record<string, unknown> {
+function toWireMessage(message: ChatMessage, gemini?: GeminiWire, withReasoning = false): Record<string, unknown> {
   if (message.role === 'user' && message.images !== undefined && message.images.length > 0) {
     // OpenAI takes images as a `content` parts array with data URLs — note this is a
     // different encoding from Anthropic's `{media_type, data}` and Gemini's `inlineData`,
@@ -54,6 +56,8 @@ function toWireMessage(message: ChatMessage, gemini?: GeminiWire): Record<string
         if (gemini !== undefined && signature !== undefined) entry.extra_content = { google: { thought_signature: signature } }
         return entry
       })
+      // GLM and Kimi in thinking mode reason across tool calls and expect that reasoning back within the turn.
+      if (withReasoning && message.reasoning !== undefined) wire.reasoning_content = message.reasoning
     }
     return wire
   }
@@ -81,9 +85,27 @@ export class OpenAIProvider implements ChatProvider {
     const gemini: GeminiWire | undefined = isGeminiModel(this.profile.model, this.profile.baseUrl)
       ? { requiresSignature: requiresSignature(this.profile.model) }
       : undefined
+    /*
+     * Interleaved thinking: GLM (4.5 and later) and Kimi (K2 thinking, K2.5) reason before each tool call and are
+     * trained to see that reasoning again while the same turn goes on; their chat templates render `reasoning_content`
+     * on assistant messages and drop it for earlier turns. Sent only for those families, only when thinking is not
+     * switched off, and only for messages since the user last spoke. Qwen's request is unchanged.
+     */
+    const family = openModelFamily(this.profile.model)
+    const familyKey = `${this.profile.baseUrl.replace(/\/+$/, '')}|${this.profile.model}`
+    /*
+     * Only with Thinking switched on for the profile (reported: GLM answered HTTP 400 once its reasoning was sent back
+     * with Thinking unset - "unset" had counted as on), and never again for a server that refused it once.
+     */
+    const interleave =
+      (family === 'GLM' || family === 'Kimi') &&
+      this.profile.thinking !== undefined &&
+      this.profile.thinking.level !== 'off' &&
+      !NO_REASONING_BACK.has(familyKey)
+    const lastUser = messages.map((message) => message.role).lastIndexOf('user')
     const body: Record<string, unknown> = {
       model: this.profile.model,
-      messages: messages.map((message) => toWireMessage(message, gemini)),
+      messages: messages.map((message, index) => toWireMessage(message, gemini, interleave && index > lastUser)),
       stream: true,
     }
     let reshaped: Map<string, Reshaped[]> | undefined
@@ -103,7 +125,9 @@ export class OpenAIProvider implements ChatProvider {
     if (!NO_STREAM_USAGE.has(usageKey)) body.stream_options = { include_usage: true }
     if (this.profile.temperature !== undefined) body.temperature = this.profile.temperature
     if (this.profile.topP !== undefined) body.top_p = this.profile.topP
-    applyThinking(body, 'openai', this.profile.thinking, this.profile.maxTokens)
+    applyThinking(body, 'openai', this.profile.thinking, this.profile.maxTokens, NO_TEMPLATE_SWITCH.has(familyKey) ? undefined : this.profile.model)
+    // What was added for GLM, Kimi or Qwen rather than chosen by the user: dropped on a refusal (below).
+    const autoTemplateSwitch = this.profile.thinking?.style === undefined && family !== undefined && body.chat_template_kwargs !== undefined
     /*
      * Gemini thinks with `reasoning_effort` like any reasoning model, but shows nothing of it unless
      * asked. Asked only when thinking is switched on for the profile, and dropped for good if the
@@ -120,6 +144,27 @@ export class OpenAIProvider implements ChatProvider {
       // it is replaced up front rather than discovered halfway through (§10).
       await this.auth.ensureTokenForStream?.()
       response = await this.send(url, body, options.signal)
+
+      /*
+       * GLM and Kimi: their reasoning sent back, and the thinking switch Light Code chose for them, are fields some
+       * servers and gateways refuse with a 4xx whose text names nothing (reported as HTTP 400 for GLM while Qwen worked).
+       * Asked once more without them, one at a time, and the server remembered - so the chat works and stays working.
+       */
+      const sentReasoning = (body.messages as Record<string, unknown>[]).some((message) => 'reasoning_content' in message)
+      if (response.status >= 400 && response.status < 500 && response.status !== 401 && sentReasoning) {
+        const text = await response.text().catch(() => '')
+        this.logger?.warn(`${this.profile.model} refused its reasoning sent back (HTTP ${String(response.status)}): ${text.slice(0, 300)} - asking again without it, and not sending it to this server again.`)
+        NO_REASONING_BACK.add(familyKey)
+        for (const message of body.messages as Record<string, unknown>[]) delete message.reasoning_content
+        response = await this.send(url, body, options.signal)
+      }
+      if (response.status >= 400 && response.status < 500 && response.status !== 401 && autoTemplateSwitch) {
+        const text = await response.text().catch(() => '')
+        this.logger?.warn(`${this.profile.model} refused chat_template_kwargs (HTTP ${String(response.status)}): ${text.slice(0, 300)} - asking again without it; choose a thinking style on the profile to set it yourself.`)
+        NO_TEMPLATE_SWITCH.add(familyKey)
+        delete body.chat_template_kwargs
+        response = await this.send(url, body, options.signal)
+      }
 
       if (response.status >= 400 && response.status < 500 && response.status !== 401 && (body.stream_options !== undefined || body.extra_body !== undefined)) {
         const text = await response.text().catch(() => '')
@@ -165,7 +210,14 @@ export class OpenAIProvider implements ChatProvider {
       return
     }
 
-    yield* parseSseStream(response.body, url, options.signal, this.logger, gemini !== undefined ? { reshaped } : undefined)
+    const stream = parseSseStream(response.body, url, options.signal, this.logger, gemini !== undefined ? { reshaped } : undefined)
+    // Tool calls written into the reply because the server's parser missed them (GLM, Kimi, Qwen behind vLLM/SGLang).
+    const offered = new Set((options.tools ?? []).map((tool) => tool.name))
+    yield* withTextToolCalls(stream, offered, (calls) =>
+      this.logger?.warn(
+        `${this.profile.model} wrote ${String(calls.length)} tool call(s) into its reply as text (${calls.map((c) => c.name).join(', ')}); run as calls. The server's tool-call parser is probably not set for this model.`,
+      ),
+    )
   }
 
   private async send(url: string, body: Record<string, unknown>, signal: AbortSignal | undefined): Promise<HttpResponse> {
@@ -184,6 +236,10 @@ export class OpenAIProvider implements ChatProvider {
 
 /** Gateways that refused `stream_options`, by base URL: asked without it from then on. */
 const NO_STREAM_USAGE = new Set<string>()
+/** Servers (base URL | model) that refused GLM's or Kimi's reasoning sent back: not sent there again this session. */
+const NO_REASONING_BACK = new Set<string>()
+/** Servers that refused the thinking switch Light Code chose for GLM, Kimi or Qwen: left to the profile's own style. */
+const NO_TEMPLATE_SWITCH = new Set<string>()
 
 /** The usage an OpenAI-style chunk carries, if any. */
 export function usageFrom(parsed: unknown): Extract<StreamChunk, { type: 'usage' }> | undefined {

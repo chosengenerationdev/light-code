@@ -180,6 +180,11 @@ const PERSONAL_SETTINGS = new Set([
   'deleteProfile',
   'duplicateProfile',
   'setActiveProfile',
+  // The model of one of the user's own profiles, from the dropdown under the message box - a shared profile is stripped
+  // from anything written to a user's file, as for saveProfile.
+  'setProfileModel',
+  'setModelImages',
+  'setModelThinking',
   'testConnection',
   'exportConfig',
   /*

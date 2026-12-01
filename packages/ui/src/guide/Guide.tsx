@@ -1,7 +1,7 @@
 import { GUIDE_STEPS, type GuideStep } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
 import { MarkdownView } from '../MarkdownView.js'
-import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface GuideProps {
@@ -45,7 +45,7 @@ export function Guide(props: GuideProps): ReactElement {
         height: '100%',
         minHeight: 0,
         fontFamily,
-        fontSize: 13,
+        fontSize: fs(13),
         color: colors.foreground,
       }}
     >
@@ -59,11 +59,11 @@ export function Guide(props: GuideProps): ReactElement {
           flexShrink: 0,
         }}
       >
-        <strong style={{ fontSize: 13 }}>{step.title}</strong>
-        <span style={{ marginLeft: 'auto', color: colors.muted, fontSize: 11 }}>
+        <strong style={{ fontSize: fs(13) }}>{step.title}</strong>
+        <span style={{ marginLeft: 'auto', color: colors.muted, fontSize: fs(11) }}>
           {index + 1} of {GUIDE_STEPS.length}
         </span>
-        <button type="button" style={{ ...secondaryButtonStyle(), fontSize: 11 }} onClick={props.onClose}>
+        <button type="button" style={{ ...secondaryButtonStyle(), fontSize: fs(11) }} onClick={props.onClose}>
           Close
         </button>
       </div>

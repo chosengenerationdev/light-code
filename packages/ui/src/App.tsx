@@ -1,7 +1,7 @@
 import type { DatasetStatus } from './settings/CustomDataTab.js'
 import { localDraft, setDraftSink } from './Composer.js'
 import { CUSTOM_ROLE_LIMIT, composeUserText, skillAliases, type MessageQuote, type Reaction, branchLabel } from '@light-code/core/browser'
-import type { CredentialSummary, SchedulerStatus } from '@light-code/core/browser'
+import type { CredentialSummary, SchedulerStatus, FontSettings, DocsIndexHealthInfo } from '@light-code/core/browser'
 import type { LanguageServersState } from './settings/LanguageServersSection.js'
 import type { S3Mirror } from './settings/S3Section.js'
 import type {
@@ -81,13 +81,14 @@ import { disabledWhen } from './disabledWhen.js'
 import { HandoffProgress, type HandoffPhase } from './HandoffProgress.js'
 import {
   applyAccent,
+  applyFont,
   applyAgentColor,
   applyAgentColors,
   applyExpert,
   DEFAULT_ACCENT,
   DEFAULT_EXPERT,
 } from './styles.js'
-import { colors, fontFamily, iconButtonStyle, primaryButtonStyle } from './theme.js'
+import { colors, fontFamily, iconButtonStyle, primaryButtonStyle, fs } from './theme.js'
 import { FileEditor, type EditorFile, type FileEditorProps } from './FileEditor.js'
 import { installButtonFeedback } from './buttonFeedback.js'
 import { blobToBase64, downloadFile, SaveFileContext, type SaveFile, type SaveOutcome } from './diagrams/saveFile.js'
@@ -184,6 +185,8 @@ export function App(props: AppProps): ReactElement {
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [profiles, setProfiles] = useState<ProfileSummary[]>([])
+  /** The active provider's model list, for the model dropdown under the message box. */
+  const [activeModels, setActiveModels] = useState<{ profileId: string; models: string[] } | undefined>(undefined)
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>(undefined)
   const [profilesLoaded, setProfilesLoaded] = useState(false)
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | undefined>(undefined)
@@ -200,6 +203,7 @@ export function App(props: AppProps): ReactElement {
   const [autoCompact, setAutoCompact] = useState(false)
   const [autoHandoff, setAutoHandoff] = useState(false)
   const [startupWaiting, setStartupWaiting] = useState<{ label: string; since: number; full?: string | undefined }[]>([])
+  const [docsHealth, setDocsHealth] = useState<DocsIndexHealthInfo | undefined>(undefined)
   const [connectionRetry, setConnectionRetry] = useState({ stallSeconds: 300, retries: 3 })
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT)
   const [readRoots, setReadRoots] = useState<string[]>([])
@@ -327,6 +331,10 @@ export function App(props: AppProps): ReactElement {
   const [activeTaskId, setActiveTaskId] = useState<string | undefined>(undefined)
   const [usage, setUsage] = useState<ContextUsage | undefined>(undefined)
   const [supportsVision, setSupportsVision] = useState(false)
+  // The Images box beside the model picker (per model): what the model itself does, and whether the user set it.
+  const [modelImages, setModelImages] = useState<{ sees: boolean; setHere: boolean } | undefined>(undefined)
+  // The Thinking slider beside the model picker (per model): what can be adjusted, and the level set now.
+  const [modelThinking, setModelThinking] = useState<{ control: 'levels' | 'onoff' | 'none'; level?: 'off' | 'low' | 'medium' | 'high' } | undefined>(undefined)
   const [expertEnabled, setExpertEnabled] = useState(false)
   const [expert, setExpert] = useState<ExpertState | undefined>(undefined)
   const [network, setNetwork] = useState<NetworkSettingsSummary | undefined>(undefined)
@@ -392,7 +400,7 @@ export function App(props: AppProps): ReactElement {
   )
   /** The outcome of publishing this machine's skills to the team collection. */
   const [teamSkillsResult, setTeamSkillsResult] = useState<
-    { count?: number; collection?: string; error?: string } | undefined
+    { count?: number; collection?: string; error?: string; unchanged?: number; modelChanged?: boolean } | undefined
   >(undefined)
   /**
    * A live check of which locally-authored skills currently have a matching document in the
@@ -474,6 +482,7 @@ export function App(props: AppProps): ReactElement {
   }>({ choosesTheme: false })
   /** Who sets the theme and accent instead of this panel (Fire Code), if anyone. */
   const [appearanceFrom, setAppearanceFrom] = useState<string | undefined>(undefined)
+  const [font, setFont] = useState<FontSettings | undefined>(undefined)
   const [accentInherited, setAccentInherited] = useState(false)
   /** Saved credentials from Fire Code; undefined where the host has none to offer. */
   const [credentials, setCredentials] = useState<CredentialSummary[] | undefined>(undefined)
@@ -705,6 +714,8 @@ export function App(props: AppProps): ReactElement {
         // stylesheet reads the CSS variables, and it cannot read React state.
         applyAccent(message.accentColor)
         applyExpert(message.expertColor)
+        setFont(message.font)
+        applyFont(message.font ?? {})
       } else if (message.type === 'mcp') {
         setMcpServers(message.servers)
         setMcpJson(message.json)
@@ -814,6 +825,8 @@ export function App(props: AppProps): ReactElement {
         setDecisionRoute(message.role === undefined && message.note === undefined ? undefined : message)
       } else if (message.type === 'startupProgress') {
         setStartupWaiting(message.waiting)
+      } else if (message.type === 'docsIndexHealth') {
+        setDocsHealth(message.health)
       } else if (message.type === 'mentionCandidates') {
         if (latestMentionQuery.current === undefined || message.query === latestMentionQuery.current) {
           setMentionCandidates(message.paths)
@@ -821,6 +834,8 @@ export function App(props: AppProps): ReactElement {
         }
       } else if (message.type === 'capabilities') {
         setSupportsVision(message.supportsVision)
+        setModelImages(message.modelSeesImages === undefined ? undefined : { sees: message.modelSeesImages, setHere: message.imagesSetHere === true })
+        setModelThinking(message.thinkingControl === undefined ? undefined : { control: message.thinkingControl, ...(message.thinkingLevel !== undefined ? { level: message.thinkingLevel } : {}) })
       } else if (message.type === 'pathPicked') {
         setPickedPath({ purpose: message.purpose, path: message.path })
       } else if (message.type === 'pythonEnvProbe') {
@@ -1063,6 +1078,8 @@ export function App(props: AppProps): ReactElement {
           ...(message.collection !== undefined ? { collection: message.collection } : {}),
           ...(message.cleared !== undefined ? { cleared: message.cleared } : {}),
           ...(message.withdrawn !== undefined ? { withdrawn: message.withdrawn } : {}),
+          ...(message.unchanged !== undefined ? { unchanged: message.unchanged } : {}),
+          ...(message.modelChanged === true ? { modelChanged: true } : {}),
           ...(message.error !== undefined ? { error: message.error } : {}),
         })
       } else if (message.type === 'project') {
@@ -1185,6 +1202,7 @@ export function App(props: AppProps): ReactElement {
     props.transport.post({ type: 'requestProfiles' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestSettings' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestStartupProgress' } satisfies UiToHostMessage)
+    props.transport.post({ type: 'requestDocsIndexHealth' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestChatSkillToolPicks' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestMcp' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestExpert' } satisfies UiToHostMessage)
@@ -1221,6 +1239,21 @@ export function App(props: AppProps): ReactElement {
 
     return unsubscribe
   }, [props.transport])
+
+  /*
+   * The active provider's models, for the dropdown beside it under the message box: asked for again whenever the
+   * provider changes. A gateway with no list answers empty, and the dropdown then shows the current model alone.
+   */
+  useEffect(() => {
+    if (activeProfileId === undefined) return undefined
+    const id = activeProfileId
+    const unsubscribe = props.transport.onMessage((raw) => {
+      const message = raw as HostToUiMessage
+      if (message.type === 'profileModels' && message.profileId === id) setActiveModels({ profileId: id, models: message.models })
+    })
+    props.transport.post({ type: 'requestProfileModels', profileId: id } satisfies UiToHostMessage)
+    return unsubscribe
+  }, [props.transport, activeProfileId])
 
   const openSettings = (): void => {
     const outgoing: UiToHostMessage = { type: 'requestProfiles' }
@@ -1465,9 +1498,9 @@ export function App(props: AppProps): ReactElement {
         type: 'saveSkillsAlias',
         aliases,
       } satisfies UiToHostMessage),
-    onPublish: (keepPrivate: string[]) => {
+    onPublish: (keepPrivate: string[], all?: boolean) => {
       setTeamSkillsResult(undefined)
-      props.transport.post({ type: 'publishTeamSkills', keepPrivate } satisfies UiToHostMessage)
+      props.transport.post({ type: 'publishTeamSkills', keepPrivate, ...(all === true ? { all: true } : {}) } satisfies UiToHostMessage)
     },
     skillNames: skills.map((skill) => skill.name),
     keepPrivate: skillKeepPrivate,
@@ -1837,7 +1870,7 @@ export function App(props: AppProps): ReactElement {
         background: colors.background,
         color: colors.foreground,
         fontFamily,
-        fontSize: 13,
+        fontSize: fs(13),
       }}
     >
       <div
@@ -1860,7 +1893,7 @@ export function App(props: AppProps): ReactElement {
             {branch !== undefined && (
               <span
                 title={`Branch ${branch.name}${branch.of !== undefined ? ` - a branch folder of ${branch.of}` : ''}`}
-                style={{ fontSize: 10, color: colors.muted, maxWidth: 220, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}
+                style={{ fontSize: fs(10), color: colors.muted, maxWidth: 220, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}
               >
                 {branchLabel(branch.name)}
               </span>
@@ -1899,7 +1932,7 @@ export function App(props: AppProps): ReactElement {
           )}
           {/* Agent team with a decision model (Settings → Agents): said in the header, so it is clear when it is on. */}
           {view === 'chat' && modeId === 'agent-team' && decisionLabel !== undefined && (
-            <span style={{ fontSize: 11, color: 'var(--vscode-descriptionForeground)', whiteSpace: 'nowrap' }} title="A decision model picks the specialist for each message (Settings → Agents → Decision model).">
+            <span style={{ fontSize: fs(11), color: 'var(--vscode-descriptionForeground)', whiteSpace: 'nowrap' }} title="A decision model picks the specialist for each message (Settings → Agents → Decision model).">
               decisions by {decisionLabel}
             </span>
           )}
@@ -2049,7 +2082,7 @@ export function App(props: AppProps): ReactElement {
           style={{
             margin: '8px 12px 0',
             padding: '8px 10px',
-            fontSize: 12,
+            fontSize: fs(12),
             borderRadius: 4,
             display: 'flex',
             alignItems: 'flex-start',
@@ -2227,6 +2260,7 @@ export function App(props: AppProps): ReactElement {
             offersOffice={offersOffice}
             hostModels={hostModels}
             {...(themeChoice.choosesTheme ? { choosesTheme: true } : {})}
+            font={font}
             {...(appearanceFrom !== undefined
               ? {
                   appearanceFrom,
@@ -2925,6 +2959,12 @@ export function App(props: AppProps): ReactElement {
               props.transport.post({ type: 'setAutoHandoff', value } satisfies UiToHostMessage)
             }}
             startupWaiting={startupWaiting}
+            docsHealth={docsHealth}
+            onRetryDocsIndex={() => props.transport.post({ type: 'retryDocsIndex' } satisfies UiToHostMessage)}
+            onOpenSearchSettings={() => {
+              openSettings()
+              setRequestedTab({ tab: 'search', nonce: Date.now() })
+            }}
             decisionRoute={decisionRoute}
             onDismissRoute={() => setDecisionRoute(undefined)}
             onAnswerYourself={(role) => {
@@ -2946,6 +2986,14 @@ export function App(props: AppProps): ReactElement {
             profiles={profiles}
             activeProfileId={activeProfileId}
             onSelectProfile={setActiveProfile}
+            activeProfileModels={activeModels !== undefined && activeModels.profileId === activeProfileId ? activeModels.models : undefined}
+            onSelectModel={(id, model) => props.transport.post({ type: 'setProfileModel', id, model } satisfies UiToHostMessage)}
+            modelSeesImages={modelImages?.sees}
+            imagesSetHere={modelImages?.setHere}
+            onSetModelImages={(value) => props.transport.post({ type: 'setModelImages', value } satisfies UiToHostMessage)}
+            thinkingControl={modelThinking?.control}
+            thinkingLevel={modelThinking?.level}
+            onSetThinking={(level) => props.transport.post({ type: 'setModelThinking', level } satisfies UiToHostMessage)}
             expertEnabled={expertEnabled}
             queued={queued}
             onUnqueue={unqueue}

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from 'react'
 
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 /**
  * What the chat is still getting ready, over the message box - asked for after chats took more than 90 seconds to
@@ -28,7 +28,7 @@ export function StartupProgress(props: StartupProgressProps): ReactElement | nul
   }, [active])
   if (!active) return null
   return (
-    <div role="status" aria-live="polite" style={{ padding: '6px 12px', borderTop: `1px solid ${colors.border}`, fontFamily, fontSize: 11, color: colors.muted }}>
+    <div role="status" aria-live="polite" style={{ padding: '6px 12px', borderTop: `1px solid ${colors.border}`, fontFamily, fontSize: fs(11), color: colors.muted }}>
       <div style={{ marginBottom: 4 }}>
         Getting this chat ready - a message sent now waits for it:{' '}
         {props.waiting.map((item, index) => (

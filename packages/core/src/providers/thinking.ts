@@ -1,3 +1,4 @@
+import { openModelFamily } from './families.js'
 import type { WireFormat } from './types.js'
 
 /**
@@ -66,6 +67,8 @@ export function applyThinking(
   wireFormat: WireFormat,
   settings: ThinkingSettings | undefined,
   maxTokens?: number | undefined,
+  /** The model id: for GLM and Kimi on the OpenAI wire format with no style chosen (see below). */
+  model?: string,
 ): void {
   if (settings === undefined) return
 
@@ -105,6 +108,24 @@ export function applyThinking(
     return
   }
 
+  /*
+   * No style chosen and the model is one vLLM and SGLang serve with a chat-template switch rather than
+   * reasoning_effort, which they ignore for these models: thinking was asked for and nothing changed. GLM and Qwen
+   * take `enable_thinking`, Kimi K2.5 `thinking`. An explicit style still wins, and an unknown template variable is
+   * ignored by the server, so this cannot break a request.
+   */
+  if (settings.style === undefined && model !== undefined) {
+    const family = openModelFamily(model)
+    if (family === 'Kimi') {
+      body.chat_template_kwargs = { thinking: settings.level !== 'off' }
+      return
+    }
+    if (family === 'GLM' || family === 'Qwen') {
+      body.chat_template_kwargs = { enable_thinking: settings.level !== 'off' }
+      return
+    }
+  }
+
   // `effort`, the default for the OpenAI wire format.
   if (settings.level === 'off') return
   body.reasoning_effort = settings.level
@@ -118,5 +139,6 @@ export function describeThinking(wireFormat: WireFormat, style: ThinkingStyle | 
   return style === 'qwen'
     ? 'Sent as enable_thinking for vLLM or SGLang. Qwen3 has no levels, so anything above off ' +
         'simply switches thinking on.'
-    : 'Sent as reasoning_effort, which OpenAI and most gateways fronting a reasoning model accept.'
+    : 'Sent as reasoning_effort, which OpenAI and most gateways fronting a reasoning model accept - ' +
+        'or, for GLM, Kimi and Qwen, as their own chat-template switch, since vLLM ignores reasoning_effort for them.'
 }

@@ -3,7 +3,7 @@ import { TrashIcon } from '../icons.js'
 import { CommandRulesSection, type CommandRulesSectionProps } from './CommandRules.js'
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
-import { colors, fontFamily, iconButtonStyle, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, fontFamily, iconButtonStyle, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
 
@@ -67,7 +67,7 @@ function ConnectionRetrySection(props: {
         onChange={(event) => setMinutes(event.target.value)}
         style={{ ...textFieldStyle(), width: 110, flex: 'none' }}
       />
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4, marginBottom: 10 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4, marginBottom: 10 }}>
         A request that sends nothing at all for this long — no text, no thinking — is stopped and sent again. A
         connection dropped without being closed otherwise waits for ever looking like thinking. 0 never gives up.
       </span>
@@ -92,9 +92,9 @@ function ConnectionRetrySection(props: {
         >
           Save
         </button>
-        {!valid && <span style={{ fontSize: 11, color: colors.error }}>Minutes 0–1440, retries 0–10.</span>}
+        {!valid && <span style={{ fontSize: fs(11), color: colors.error }}>Minutes 0–1440, retries 0–10.</span>}
       </div>
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
         A dropped connection, a gateway error (5xx), rate limiting (429) or overload is retried after a few seconds,
         waiting a little longer each time. A rejected key, a bad request or a certificate problem is never retried —
         it would fail the same way again.
@@ -103,7 +103,7 @@ function ConnectionRetrySection(props: {
   )
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 const CATEGORIES: { group: ApprovableGroup; label: string; description: string }[] = [
   { group: 'read', label: 'Reading files', description: 'read_file, list_files, search_files' },
@@ -122,8 +122,8 @@ export function Toggle(props: { checked: boolean; label: string; description: st
         style={{ marginTop: 2 }}
       />
       <span>
-        <span style={{ display: 'block', fontSize: 13 }}>{props.label}</span>
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>{props.description}</span>
+        <span style={{ display: 'block', fontSize: fs(13) }}>{props.label}</span>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>{props.description}</span>
       </span>
     </label>
   )
@@ -139,7 +139,7 @@ function RevocableList(props: {
     <div style={{ marginTop: 16 }}>
       <label style={labelStyle()}>{props.title}</label>
       {props.entries.length === 0 ? (
-        <p style={{ color: colors.muted, fontSize: 12, margin: 0 }}>{props.empty}</p>
+        <p style={{ color: colors.muted, fontSize: fs(12), margin: 0 }}>{props.empty}</p>
       ) : (
         props.entries.map((entry) => (
           <div
@@ -152,7 +152,7 @@ function RevocableList(props: {
               borderBottom: `1px solid ${colors.border}`,
             }}
           >
-            <code style={{ flex: 1, fontFamily: monospace, fontSize: 12, wordBreak: 'break-all' }}>{entry}</code>
+            <code style={{ flex: 1, fontFamily: monospace, fontSize: fs(12), wordBreak: 'break-all' }}>{entry}</code>
             <button
               type="button"
               title="Revoke this permission"
@@ -182,7 +182,7 @@ export function ApprovalsTab(props: ApprovalsTabProps): ReactElement {
   return (
     <div style={{ padding: 12, overflowY: 'auto', fontFamily }}>
       <h3 style={{ margin: '0 0 4px', color: colors.foreground }}>Approvals</h3>
-      <p style={{ color: colors.muted, fontSize: 11, marginTop: 0, marginBottom: 12 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 0, marginBottom: 12 }}>
         These apply to this workspace only, and are stored outside it — a repository cannot grant itself permissions.
       </p>
 
@@ -216,7 +216,7 @@ export function ApprovalsTab(props: ApprovalsTabProps): ReactElement {
         entries={props.approvals.allowedCommands ?? []}
         onRevoke={props.onRevokeCommand}
       />
-      <p style={{ color: colors.muted, fontSize: 11 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11) }}>
         A command is matched byte-for-byte. Allowing <code style={{ fontFamily: monospace }}>npm test</code> does not
         allow <code style={{ fontFamily: monospace }}>npm test &amp;&amp; something-else</code>.
       </p>
@@ -270,9 +270,9 @@ export function ApprovalsTab(props: ApprovalsTabProps): ReactElement {
           >
             Save
           </button>
-          {!stepsValid && <span style={{ fontSize: 11, color: colors.error }}>Must be between 1 and 500.</span>}
+          {!stepsValid && <span style={{ fontSize: fs(11), color: colors.error }}>Must be between 1 and 500.</span>}
         </div>
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
           How many tool calls the assistant may make in reply to one message. The limit exists so a
           model looping on a failing edit stops costing money — not to cut short real work. Hitting
           it loses nothing: send another message and it carries on. Raise it for long refactors;
@@ -320,10 +320,10 @@ function ReadRootsSection(props: { roots: string[]; onSave: (roots: string[]) =>
   return (
     <section style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <span style={labelStyle()}>Folders it may read</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         Everything is confined to this workspace by default. Add a folder here to let the
         assistant read files elsewhere — a log directory, or a network share such as{' '}
-        <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>{String.raw`\server\logs`}</code>.
+        <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>{String.raw`\server\logs`}</code>.
         It can <strong>read</strong> these, never write to them: edits stay in the workspace,
         where a checkpoint can undo them.
       </p>
@@ -339,7 +339,7 @@ function ReadRootsSection(props: { roots: string[]; onSave: (roots: string[]) =>
             onChange={(event) =>
               setDraft((current) => current.map((entry, position) => (position === index ? event.target.value : entry)))
             }
-            style={{ ...textFieldStyle(), fontFamily: 'var(--vscode-editor-font-family, monospace)' }}
+            style={{ ...textFieldStyle(), fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}
           />
           <button
             type="button"

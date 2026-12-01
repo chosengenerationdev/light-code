@@ -109,7 +109,7 @@ describe('the loop no longer creates one', () => {
    * answers, and the conversation is unusable from then on.
    */
   it('turns a throwing tool into an error result', () => {
-    const body = loop.slice(loop.indexOf('conversation.addAssistantMessage(assistantText, [toolCall])'))
+    const body = loop.slice(loop.indexOf('conversation.addAssistantMessage(assistantText, [toolCall]'))
     const guard = body.indexOf('try {')
     const record = body.indexOf('conversation.addToolResultMessage(toolCall.id, forModel)')
     expect(guard).toBeGreaterThan(-1)

@@ -1,5 +1,54 @@
 # light-code-vscode
 
+## 0.245.0
+
+- **Sending skills to the team sends only new and changed ones.** Settings → Project → Team skills: each skill is compared with the copy already in the pool, and only those new or edited since are embedded and sent; the result says how many were already up to date. Everything is sent when the embedding model changed since the last send, or with the new **Send all again** button.
+
+## 0.244.0
+
+- **A Thinking slider beside the model picker.** A **Thinking** button under the message box shows the selected model's level; click it for a vertical slider - Off / Low / Medium / High, or Off / On for models that only switch thinking on or off (Qwen, GLM, Kimi K2.5) - and Model default to send nothing. Hidden automatically for models with nothing to adjust, and kept per model. Settings → Providers can correct the rule for a model ("Thinking can be adjusted").
+- **The Providers form's thinking parameter now defaults to "Automatic, by model"**: enable_thinking for GLM and Qwen, thinking for Kimi, reasoning_effort for the rest. It used to always save reasoning_effort, which vLLM ignores for GLM, Kimi and Qwen - so a Thinking level set there had no effect on them.
+
+## 0.243.0
+
+- **Image support per model, not per provider.** An **Images** box beside the model picker under the message box says whether the selected model reads images; tick or untick it when Light Code's guess is wrong for your deployment, and it is kept for that model only - other models on the same provider are unaffected. Settings → Providers' "Supports images" box works the same way, per model. Specialists and other seats on another model use that model's own setting.
+- **Fixed: GLM could answer HTTP 400 while Qwen worked.** Since 0.240.0 GLM and Kimi had their earlier reasoning sent back with each request even with Thinking not set on the profile; some servers refuse that field. It is now sent only with Thinking switched on, and if a server refuses it - or the thinking switch Light Code chose for GLM, Kimi or Qwen - the request is asked again without it and that server is remembered for the session. The log says what was refused.
+
+## 0.242.0
+
+- **New MCP tools and your own Python tools benefit too.** A tool call GLM, Kimi or Qwen writes into its reply as text for a tool hidden behind the dispatcher (most MCP and Python tools) is now run through `call_tool` - approved as that tool, as always - instead of being ignored. And `call_tool` accepts the other tool's arguments as JSON text, as these models often send them, instead of refusing the call.
+
+## 0.241.0
+
+- **GLM, Kimi and Qwen are recognised by how the model's name starts**, ignoring case: anything beginning `glm`, `kim` or `qwen` (after any `publisher/` or `gateway:` prefix) gets their tuning - so GLM 6, Qwen 4 or a `-fp8` build needs nothing listed. A name that only contains one of them (`office-qwen`) is not matched.
+
+## 0.240.0
+
+- **Specialists can read images.** With a vision model set, every specialist (Agent team, strategies, `ask_agent`) can use `look_at_image` - including the programmer and tester, which otherwise have no tools, when the question names an image - and the main assistant is told to put the image's path in its question. When the chat model sees images itself, attached images are saved too, so there is a path to hand on.
+- **Better with self-hosted GLM, Kimi and Qwen** (vLLM or SGLang):
+  - Tool calls the model wrote into its reply as text (`<tool_call>`, Kimi's markers) because the server's tool-call parser was missing are now run - only for tools offered, still approved as usual - instead of the reply just stopping. The log says the parser is probably not set.
+  - Thinking on/off is sent in each model's own way (`enable_thinking` for GLM and Qwen, `thinking` for Kimi) when no style is chosen; `reasoning_effort` was ignored by vLLM for them.
+  - GLM and Kimi get their reasoning back between tool calls within a turn, as their thinking modes expect.
+  - The capability table knows GLM 4.6/4.7/5.x, GLM-V, Kimi K2/K2.5 and Qwen 3.5-3.9 (windows, and which read images - Qwen 3.5+ and Kimi K2.5 do).
+  - A short prompt section for each family on its known slips.
+
+## 0.239.0
+
+- **A vision model for a chat model that cannot see images** (Settings → Agents → **Vision model**). Choose a profile and model that reads images (Qwen VL, say) while you chat with one that does not (GLM, say): you can attach screenshots again, and the chat model asks the vision model about them with the new `look_at_image` tool - as many questions as it needs, such as "transcribe the error in the red box exactly". Pictures a tool fetches (Confluence, Excel) are handled the same way instead of being dropped. **Test vision model** shows it a coloured square to prove images reach it.
+- **The Anti Hallucinator checks image readings** (on by default with a vision model and the Anti Hallucinator on): when the agent is about to act on text or numbers read from a picture, the picture is looked at again; a wrong detail reaches the agent as a note. At most 3 checks a turn (configurable).
+- The Auditor records every image saved, every question asked about one and every check, under "behind the scenes"; the roles report names the vision model.
+
+## 0.238.0
+
+- **The tool and skill search index stays current, and says when it cannot.** Skill folders are watched from the start (they were watched only once the Skills tab had been opened, so a skill added by hand, synced in or written by another chat was sometimes not indexed until something else happened). Only new and changed tools and skills are embedded - one new MCP tool costs one embedding, not the whole catalogue - and several windows or chats on one codebase take turns. **If an update fails**, the chat says so above the message box with the reason, it is retried by itself (1, 5, 15 minutes, then hourly), **Try now** retries at once, Settings → Search shows the last update, and the assistant is told the index may be out of date.
+- **Text size and fonts:** Settings → Appearance → **Text** - A− / A+ (or a number) for the text size, and the chat font and code font from the fonts installed on this machine (type to filter, or any name).
+- **Model beside the provider** under the message box: the models that provider lists; choosing one changes that profile's model, as Settings → Providers does.
+
+## 0.237.0
+
+- **Fixed: HTTP MCP servers in Fire Code and the Node host** failed with "Streamable HTTP failed: fetch failed ... SSE also failed" while the same server worked in VS Code. The Node host's request wrapper dropped Light Code's own fetch, so the MCP connection fell back to Node's bare fetch - without the Windows certificate store, the certificates from Settings → Network, or the proxy. It now goes out exactly as it does in VS Code, and a failure names the real reason (an untrusted certificate, a refused or reset connection, a name that does not resolve) instead of "fetch failed".
+- **Reranker: Address.** Choose **The base URL itself** to send to the profile's base URL with nothing added - for a gateway that gives the reranker its own full address. Automatic now also tries `/score`, the usual paths on the base URL as typed, and the base URL itself, last; a failed Test reranker lists every full address it tried and what each answered.
+
 ## 0.236.0
 
 - **Choose the provider, then the model, for every seat:** each specialist role, the decision model, the reranker, the Auditor, the Anti Hallucinator and suggestions while typing now have **Its model** under the provider - from that provider's own list, loaded by itself, or typed. One provider profile serves every seat; no more one profile per model. A seat with no model chosen works as before.

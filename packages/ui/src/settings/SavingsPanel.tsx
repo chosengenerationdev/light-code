@@ -1,6 +1,6 @@
 import type { ExpertSavings, SavingsWindow } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
-import { colors } from '../theme.js'
+import { colors, fs } from '../theme.js'
 
 export interface SavingsPanelProps {
   savings: ExpertSavings | undefined
@@ -50,8 +50,8 @@ export function SavingsPanel(props: SavingsPanelProps): ReactElement | null {
         background: `color-mix(in srgb, ${colors.accent} 10%, transparent)`,
       }}
     >
-      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 2 }}>Junior mode</div>
-      <div style={{ color: colors.muted, fontSize: 11, marginBottom: 10 }}>
+      <div style={{ fontSize: fs(13), fontWeight: 600, marginBottom: 2 }}>Junior mode</div>
+      <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 10 }}>
         {nothingYet
           ? 'Nothing recorded yet. This fills in as you work in Junior mode — one entry per turn the cheap model handles alone, and one per consultation.'
           : savings.measured
@@ -76,7 +76,7 @@ export function SavingsPanel(props: SavingsPanelProps): ReactElement | null {
           color: colors.accent,
           cursor: 'pointer',
           font: 'inherit',
-          fontSize: 11,
+          fontSize: fs(11),
           textDecoration: 'underline',
         }}
       >
@@ -86,7 +86,7 @@ export function SavingsPanel(props: SavingsPanelProps): ReactElement | null {
       {showWorking && <Working savings={savings} />}
 
       {nothingYet && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '8px 0 0' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '8px 0 0' }}>
           Switch the mode selector in the chat header to <strong>Junior</strong> to start. Turns
           taken before this version was installed were never recorded, so the count begins now.
         </p>
@@ -108,16 +108,16 @@ function Metric(props: { label: string; window: SavingsWindow; measured: boolean
         border: `1px solid ${colors.border}`,
       }}
     >
-      <div style={{ color: colors.muted, fontSize: 11 }}>{props.label}</div>
-      <div style={{ fontSize: 18, fontWeight: 600, color: colors.accent, lineHeight: 1.3 }}>
+      <div style={{ color: colors.muted, fontSize: fs(11) }}>{props.label}</div>
+      <div style={{ fontSize: fs(18), fontWeight: 600, color: colors.accent, lineHeight: 1.3 }}>
         {props.measured && data.avoidedUsd !== undefined ? `≥ ${money(data.avoidedUsd)}` : '—'}
       </div>
-      <div style={{ color: colors.muted, fontSize: 11 }}>avoided</div>
-      <div style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+      <div style={{ color: colors.muted, fontSize: fs(11) }}>avoided</div>
+      <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
         Spent {money(data.spentUsd)}
         {data.unpriced > 0 && ` + ${String(data.unpriced)} unpriced`}
       </div>
-      <div style={{ color: colors.muted, fontSize: 11 }}>
+      <div style={{ color: colors.muted, fontSize: fs(11) }}>
         {plural(data.juniorTurns, 'junior turn')}, {plural(data.consultations, 'consultation')}
         {/* Keep-alive pings and price measurements. Their money is in "Spent" above; naming them
             separately is what stops that figure looking like it disagrees with the count. */}
@@ -137,7 +137,7 @@ function Metric(props: { label: string; window: SavingsWindow; measured: boolean
 function Working(props: { savings: ExpertSavings }): ReactElement {
   const all = props.savings.allTime
   return (
-    <div style={{ color: colors.muted, fontSize: 11, marginTop: 8, lineHeight: 1.55 }}>
+    <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 8, lineHeight: 1.55 }}>
       <p style={{ margin: '0 0 6px' }}>
         Two things are counted, and both are priced from the measurement taken on this machine —
         never from published rates.

@@ -13,7 +13,7 @@ import {
   UserIcon,
 } from './icons.js'
 import { MarkdownView } from './MarkdownView.js'
-import { agentColors, colors, fontFamily } from './theme.js'
+import { agentColors, colors, fontFamily, fs } from './theme.js'
 
 /**
  * A `TranscriptEntry` plus the one piece of state that only exists live. Defined as an
@@ -155,7 +155,7 @@ function TextBlock(props: {
               alignItems: 'center',
               gap: 4,
               marginBottom: 5,
-              fontSize: 10,
+              fontSize: fs(10),
               letterSpacing: 0.2,
               padding: '1px 6px 1px 4px',
               borderRadius: 8,
@@ -198,7 +198,7 @@ function TextBlock(props: {
   )
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /**
  * Shows the literal tool name, arguments, and result — ground truth, never the model's
@@ -263,7 +263,7 @@ function ToolBlock(props: {
           color: colors.foreground,
           cursor: 'pointer',
           fontFamily,
-          fontSize: 12,
+          fontSize: fs(12),
           textAlign: 'left',
         }}
       >
@@ -317,7 +317,7 @@ function ToolBlock(props: {
             style={{
               color: colors.muted,
               fontFamily,
-              fontSize: 11,
+              fontSize: fs(11),
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
@@ -355,7 +355,7 @@ function ToolBlock(props: {
         </span>
       </button>
       {expanded && (
-        <div style={{ padding: '0 10px 8px', fontSize: 12, fontFamily: monospace }}>
+        <div style={{ padding: '0 10px 8px', fontSize: fs(12), fontFamily: monospace }}>
           <div style={{ color: colors.muted, marginBottom: 2 }}>Arguments</div>
           <pre style={{ margin: '0 0 8px', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
             {toolCall.arguments}
@@ -382,7 +382,7 @@ function ToolBlock(props: {
                         borderLeft: `2px solid ${colors.expert}`,
                         paddingLeft: 8,
                         fontFamily: fontFamily,
-                        fontSize: 12,
+                        fontSize: fs(12),
                       }
                     : {}),
                 }}
@@ -432,7 +432,7 @@ function ReasoningBlock(props: {
           cursor: 'pointer',
           padding: '2px 6px 2px 2px',
           fontFamily,
-          fontSize: 11,
+          fontSize: fs(11),
           fontStyle: 'italic',
         }}
       >
@@ -456,7 +456,7 @@ function ReasoningBlock(props: {
             borderLeft: `2px solid ${colors.border}`,
             color: colors.muted,
             fontFamily: monospace,
-            fontSize: 11,
+            fontSize: fs(11),
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-word',
             maxHeight: 320,
@@ -510,7 +510,7 @@ export function MessageList(props: MessageListProps): ReactElement {
           <Diagram key={index} diagram={message.diagram} />
         ) : message.kind === 'diagramError' ? (
           /* Said rather than skipped, for the reason the chart failure is. */
-          <div key={index} style={{ color: colors.error, fontSize: 11, margin: '8px 0' }}>
+          <div key={index} style={{ color: colors.error, fontSize: fs(11), margin: '8px 0' }}>
             The diagram could not be drawn: {message.message}
           </div>
         ) : message.kind === 'chart' ? (
@@ -531,7 +531,7 @@ export function MessageList(props: MessageListProps): ReactElement {
               borderRadius: 6,
               padding: 10,
               margin: '8px 0',
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
             }}
           >
@@ -544,7 +544,7 @@ export function MessageList(props: MessageListProps): ReactElement {
               borderLeft: `3px solid ${colors.expert}`,
               padding: '6px 10px',
               margin: '8px 0',
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.muted,
               whiteSpace: 'pre-wrap',
             }}
@@ -587,7 +587,7 @@ export function MessageList(props: MessageListProps): ReactElement {
             border: `1px solid ${colors.error}`,
             color: colors.error,
             fontFamily,
-            fontSize: 12,
+            fontSize: fs(12),
           }}
         >
           {props.error}

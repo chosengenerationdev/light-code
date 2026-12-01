@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react'
 
-import { colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 /**
@@ -65,7 +65,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
   if (props.error !== undefined) {
     return (
       <div style={panelStyle()}>
-        <div style={{ color: colors.error, fontSize: 12 }}>{props.error}</div>
+        <div style={{ color: colors.error, fontSize: fs(12) }}>{props.error}</div>
         <div style={{ marginTop: 8 }}>
           <button type="button" style={secondaryButtonStyle()} onClick={props.onCancel}>
             Close
@@ -78,13 +78,13 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
   return (
     <div style={panelStyle()}>
       <label style={labelStyle()}>{exporting ? 'Export settings' : 'Import settings'}</label>
-      <div style={{ color: colors.muted, fontSize: 11, marginBottom: 8 }}>
+      <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 8 }}>
         {exporting
           ? 'Choose what to send. Passwords and API keys are never included — whoever imports this enters their own.'
           : 'This is what the file contains. Nothing has changed yet.'}
       </div>
       {props.path !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 10, fontFamily: monospaceish, marginBottom: 8 }}>
+        <div style={{ color: colors.muted, fontSize: fs(10), fontFamily: monospaceish, marginBottom: 8 }}>
           {props.path}
         </div>
       )}
@@ -97,7 +97,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
               display: 'flex',
               alignItems: 'flex-start',
               gap: 8,
-              fontSize: 12,
+              fontSize: fs(12),
               // Shown rather than hidden, so "you have none of these" is distinguishable from
               // "this was not offered".
               opacity: section.present ? 1 : 0.45,
@@ -113,9 +113,9 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
             <span>
               <span style={{ fontWeight: 600 }}>{section.label}</span>
               <span style={{ color: colors.muted }}> — {section.detail}</span>
-              <div style={{ color: colors.muted, fontSize: 11 }}>{section.description}</div>
+              <div style={{ color: colors.muted, fontSize: fs(11) }}>{section.description}</div>
               {section.stripNote !== undefined && section.present && (
-                <div style={{ color: colors.muted, fontSize: 11 }}>
+                <div style={{ color: colors.muted, fontSize: fs(11) }}>
                   {/*
                     Said out loud on both sides. On the way out it explains why a colleague still
                     has something to set; on the way in it explains why importing did not change
@@ -125,7 +125,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
                 </div>
               )}
               {section.machineSpecific === true && section.present && (
-                <div style={{ color: colors.muted, fontSize: 11 }}>
+                <div style={{ color: colors.muted, fontSize: fs(11) }}>
                   {/*
                     Said beside the box rather than withheld. A team on a standard build genuinely
                     does want to share an interpreter path; the failure mode worth warning about is
@@ -140,7 +140,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
       </div>
 
       {credentials.length > 0 && (
-        <div style={{ marginTop: 10, fontSize: 11, color: colors.muted }}>
+        <div style={{ marginTop: 10, fontSize: fs(11), color: colors.muted }}>
           <div style={{ fontWeight: 600, color: colors.foreground }}>
             {exporting ? 'They will need to enter:' : 'You will need to enter:'}
           </div>
@@ -166,7 +166,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
         </button>
       </div>
       {!exporting && (
-        <div style={{ color: colors.muted, fontSize: 11, marginTop: 6 }}>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 6 }}>
           {/*
             Stated because it is the one thing somebody can get wrong here. A section is taken or
             kept whole — there is no honest way to merge two lists of providers — so importing
@@ -179,7 +179,7 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
   )
 }
 
-const monospaceish = 'var(--vscode-editor-font-family, monospace)'
+const monospaceish = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 function panelStyle(): React.CSSProperties {
   return {

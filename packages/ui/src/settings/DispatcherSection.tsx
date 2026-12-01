@@ -1,5 +1,5 @@
 import { type ReactElement } from 'react'
-import { colors, fontFamily, labelStyle, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, labelStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface DispatcherSectionProps {
@@ -44,17 +44,17 @@ export function DispatcherSection(props: DispatcherSectionProps): ReactElement {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>Keep tool schemas out of the prompt</span>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', fontSize: fs(13) }}>Keep tool schemas out of the prompt</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             MCP and Python tools stop being listed in every request. The model finds them with{' '}
-            <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>search_docs</code> and runs them
-            through <code style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>call_tool</code>. You
+            <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>search_docs</code> and runs them
+            through <code style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>call_tool</code>. You
             still approve everything exactly as before.
           </span>
         </span>
       </label>
 
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
         {props.hiddenTools === 0 ? (
           // Not "this would change nothing" any more: with the dispatcher on by default, an
           // empty catalogue means the dispatcher tools are not registered at all, and saying
@@ -104,8 +104,8 @@ export function DispatcherSection(props: DispatcherSectionProps): ReactElement {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>Look up skills the same way</span>
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+          <span style={{ display: 'block', fontSize: fs(13) }}>Look up skills the same way</span>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
             Skill summaries stop being listed in every request. A count and an instruction to
             search stay, so the assistant still knows notes exist and looks for one before
             working on something unfamiliar.{' '}
@@ -170,7 +170,7 @@ export function DispatcherSection(props: DispatcherSectionProps): ReactElement {
           Clear index
         </button>
         {props.docsIndex !== undefined && (
-          <span style={{ color: colors.muted, fontSize: 11, fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>
+          <span style={{ color: colors.muted, fontSize: fs(11), fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>
             {props.docsIndex}
           </span>
         )}
@@ -183,17 +183,17 @@ export function DispatcherSection(props: DispatcherSectionProps): ReactElement {
        * and wrong.
        */}
       {!props.retrievalReady && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '8px 0 0' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '8px 0 0' }}>
           No embedding model configured, so <code>search_docs</code> matches on names and
           descriptions instead of by meaning. Tools remain findable either way.
         </p>
       )}
 
       {props.result?.error !== undefined && (
-        <p style={{ color: colors.error, fontSize: 11, margin: '8px 0 0' }}>{props.result.error}</p>
+        <p style={{ color: colors.error, fontSize: fs(11), margin: '8px 0 0' }}>{props.result.error}</p>
       )}
       {props.result?.indexed !== undefined && props.result.error === undefined && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '8px 0 0', fontFamily }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '8px 0 0', fontFamily }}>
           Indexed {props.result.indexed} {props.result.indexed === 1 ? 'entry' : 'entries'}
           {props.result.index !== undefined ? ` into ${props.result.index}` : ''}.
         </p>

@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 
-import { colors, secondaryButtonStyle } from './theme.js'
+import { colors, secondaryButtonStyle, fs } from './theme.js'
 
 export interface DecisionRoute {
   role?: string | undefined
@@ -25,7 +25,7 @@ export function DecisionRouteNote(props: {
   return (
     <div
       data-testid="decision-route"
-      style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', fontSize: 11, color: colors.muted }}
+      style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', fontSize: fs(11), color: colors.muted }}
     >
       {route.role !== undefined ? (
         <span title="Agent team: the decision model picked this specialist. The main assistant consults it with the usual approvals.">
@@ -37,11 +37,11 @@ export function DecisionRouteNote(props: {
       )}
       <span style={{ flex: 1 }} />
       {route.role !== undefined && props.busy && (
-        <button type="button" style={{ ...secondaryButtonStyle(), fontSize: 11, padding: '1px 8px' }} title="Tell the main assistant to answer this itself, without the specialist." onClick={() => props.onAnswerYourself(route.role as string)}>
+        <button type="button" style={{ ...secondaryButtonStyle(), fontSize: fs(11), padding: '1px 8px' }} title="Tell the main assistant to answer this itself, without the specialist." onClick={() => props.onAnswerYourself(route.role as string)}>
           Answer it yourself
         </button>
       )}
-      <button type="button" style={{ ...secondaryButtonStyle(), fontSize: 11, padding: '1px 8px' }} title="Hide this note." onClick={props.onDismiss}>
+      <button type="button" style={{ ...secondaryButtonStyle(), fontSize: fs(11), padding: '1px 8px' }} title="Hide this note." onClick={props.onDismiss}>
         Hide
       </button>
     </div>

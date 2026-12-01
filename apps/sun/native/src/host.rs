@@ -154,7 +154,8 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
         ));
     }
 
-    let mut command = Command::new(&spec.node);
+    let node = resolve_node(&spec.node);
+    let mut command = Command::new(&node);
     command
         .arg(&spec.host_script)
         .arg("--workspace")
@@ -240,7 +241,7 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     }
 
     let mut child = command.spawn().map_err(|e| {
-        format!("Could not start Node ({}): {e}. Is Node.js installed and on PATH?", spec.node.display())
+        format!("Could not start Node ({}): {e}. Is Node.js installed and on PATH?", node.display())
     })?;
 
     // The key, first on stdin: not an argument (visible in the process list) and not a variable
@@ -283,7 +284,7 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     if let Some(stdout) = stdout {
         let (log, tail, send, id, generation) = (log.clone(), tail.clone(), send.clone(), spec.id.clone(), spec.generation);
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for line in lossy_lines(stdout) {
                 if let Some(url) = line.strip_prefix("light-code-url: ") {
                     send(HostEvent::Url { id: id.clone(), generation, url: url.trim().to_string() });
                     // The URL carries a one-time token; it is not written to the log.
@@ -314,7 +315,7 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     if let Some(stderr) = stderr {
         let (log, tail) = (log.clone(), tail.clone());
         readers.push(std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            for line in lossy_lines(stderr) {
                 record(&log, &tail, &line);
             }
         }));
@@ -345,6 +346,42 @@ fn open_log(file: &PathBuf) -> Option<File> {
     OpenOptions::new().create(true).write(true).truncate(true).open(file).ok()
 }
 
+/**
+ * The host's output, a line at a time, **never stopping on a byte that is not UTF-8**. `lines()` returns an error
+ * for such a line and `map_while(Result::ok)` then ended the reader thread for good: nothing read the pipe again, so the
+ * host's next writes filled it and blocked, or failed once the read end closed - an agent that froze or died for no
+ * reason anyone could see. A Windows program's output in the local code page is enough to cause it. Read as bytes,
+ * decoded lossily, with a trailing CR dropped.
+ */
+fn lossy_lines<R: std::io::Read>(reader: R) -> impl Iterator<Item = String> {
+    BufReader::new(reader).split(b'\n').map_while(Result::ok).map(|mut bytes| {
+        if bytes.last() == Some(&b'\r') {
+            bytes.pop();
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/**
+ * `node.exe` resolved on **Fire Code's own** PATH, to an absolute path. Given a bare name, Windows Rust looks it up on
+ * the child's PATH when the command sets one - and Fire Code sets one whenever Settings -> Environment adds folders or a
+ * startup script changes PATH, so a folder that happens to carry its own (older) node.exe silently changed which Node
+ * ran the agent. Anything that is already a path is used as given.
+ */
+pub fn resolve_node(node: &std::path::Path) -> PathBuf {
+    if node.components().count() > 1 || node.is_absolute() {
+        return node.to_path_buf();
+    }
+    let Some(path) = std::env::var_os("PATH") else { return node.to_path_buf() };
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(node);
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    node.to_path_buf()
+}
+
 fn record(log: &Arc<Mutex<Option<File>>>, tail: &Arc<Mutex<Vec<String>>>, line: &str) {
     // The host's banner repeats the launch link for a person to paste. Its token is single-use,
     // but it is still a credential until spent, and a log is the last place it should sit.
@@ -363,7 +400,10 @@ fn record(log: &Arc<Mutex<Option<File>>>, tail: &Arc<Mutex<Vec<String>>>, line: 
     if let Ok(mut t) = tail.lock() {
         t.push(line.to_string());
         if t.len() > 40 {
-            t.remove(0);
+            // The host's first line (Node's version, path and heap limit) stays at the top: it is what a report of the
+            // agent stopping most needs, and it was the first line to fall out of the tail.
+            let pinned = t.first().map(|first| first.starts_with("[diagnostics] node ")).unwrap_or(false);
+            t.remove(if pinned { 1 } else { 0 });
         }
     }
 }
@@ -524,5 +564,33 @@ mod crash_tests {
         assert_eq!(fs::read_dir(dir.join("crashes")).unwrap().count(), CRASH_LOGS_KEPT);
         assert!(kept.exists(), "the newest is never the one pruned");
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    #[test]
+    fn a_line_that_is_not_utf8_does_not_stop_the_reader() {
+        // "caf\xe9" is "café" in Windows-1252 - what a Windows program in the local code page writes.
+        let output: &[u8] = b"first\r\ncaf\xe9 au lait\r\nlight-code-url: http://127.0.0.1:1/\nlast";
+        let lines: Vec<String> = lossy_lines(output).collect();
+        assert_eq!(lines.len(), 4, "every line after the bad one is still read");
+        assert_eq!(lines[0], "first");
+        assert!(lines[1].starts_with("caf") && lines[1].ends_with(" au lait"));
+        assert_eq!(lines[2], "light-code-url: http://127.0.0.1:1/");
+        assert_eq!(lines[3], "last");
+        // What the old reader did: stopped at the bad line and never read the launch link.
+        let old: Vec<String> = BufReader::new(output).lines().map_while(Result::ok).collect();
+        assert_eq!(old, vec!["first".to_string()]);
+    }
+
+    #[test]
+    fn node_is_resolved_on_fire_codes_own_path() {
+        let resolved = resolve_node(std::path::Path::new("cmd.exe"));
+        assert!(resolved.is_absolute(), "found on PATH: {}", resolved.display());
+        let given = std::path::Path::new(r"C:\tools\node\node.exe");
+        assert_eq!(resolve_node(given), given.to_path_buf());
     }
 }

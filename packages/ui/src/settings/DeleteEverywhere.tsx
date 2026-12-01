@@ -1,7 +1,7 @@
 import type { DeleteEverywherePlan, HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 import { useEffect, useState, type ReactElement } from 'react'
 
-import { colors, monospaceFamily, secondaryButtonStyle } from '../theme.js'
+import { colors, monospaceFamily, secondaryButtonStyle, fs } from '../theme.js'
 
 /**
  * "Delete everywhere" for one skill or tool (asked for: "a force delete skill or tool even from repo or s3
@@ -44,8 +44,8 @@ export function DeleteEverywhere(props: { transport: Transport; kind: 'skill' | 
   const list = (title: string, items: readonly string[]): ReactElement | null =>
     items.length === 0 ? null : (
       <div style={{ marginTop: 4 }}>
-        <div style={{ fontSize: 11, fontWeight: 600 }}>{title}</div>
-        <ul style={{ margin: '2px 0', paddingLeft: 18, fontFamily: monospaceFamily, fontSize: 11 }}>
+        <div style={{ fontSize: fs(11), fontWeight: 600 }}>{title}</div>
+        <ul style={{ margin: '2px 0', paddingLeft: 18, fontFamily: monospaceFamily, fontSize: fs(11) }}>
           {items.map((item) => (
             <li key={item}>{item}</li>
           ))}
@@ -69,7 +69,7 @@ export function DeleteEverywhere(props: { transport: Transport; kind: 'skill' | 
       {(plan !== undefined || result !== undefined) && (
         <div
           role={result?.ok === false || plan?.error !== undefined ? 'alert' : 'status'}
-          style={{ flexBasis: '100%', width: '100%', marginTop: 6, padding: 8, border: `1px solid ${colors.border}`, borderRadius: 4, fontSize: 12 }}
+          style={{ flexBasis: '100%', width: '100%', marginTop: 6, padding: 8, border: `1px solid ${colors.border}`, borderRadius: 4, fontSize: fs(12) }}
         >
           {result !== undefined ? (
             <div style={{ color: result.ok ? undefined : colors.error }}>{result.message}</div>
@@ -84,7 +84,7 @@ export function DeleteEverywhere(props: { transport: Transport; kind: 'skill' | 
               {plan.buckets.map((bucket) => list(`In the S3 bucket ${bucket.label}`, bucket.keys))}
               {list(`In the team repository ${plan.repoLabel ?? ''} (replaced by a "deleted" marker; history keeps the old version)`, plan.repo)}
               {plan.notes.length > 0 && (
-                <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: 11, color: colors.muted }}>
+                <ul style={{ margin: '4px 0', paddingLeft: 18, fontSize: fs(11), color: colors.muted }}>
                   {plan.notes.map((note) => (
                     <li key={note}>{note}</li>
                   ))}

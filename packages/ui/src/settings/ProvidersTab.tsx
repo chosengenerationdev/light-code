@@ -2,7 +2,7 @@ import type { BrowseRequest } from './PathField.js'
 import type { ProfileInput, ProfileSummary, TestConnectionStep } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
 import { CheckIcon, CopyIcon, EditIcon, TrashIcon } from '../icons.js'
-import { badgeStyle, colors, fontFamily, iconButtonStyle, primaryButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, iconButtonStyle, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { ProviderForm, type ProviderFormValues } from './ProviderForm.js'
 import { ConfigShare, type ShareSectionView } from './ConfigShare.js'
 import { ScopeBadge } from './ScopeBadge.js'
@@ -96,6 +96,7 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
             ...(editing.profile.modelCapabilities !== undefined
               ? { modelCapabilities: editing.profile.modelCapabilities }
               : {}),
+            ...(editing.profile.modelOverrides !== undefined ? { modelOverrides: editing.profile.modelOverrides } : {}),
             ...(editing.profile.connectionTls !== undefined ? { connectionTls: editing.profile.connectionTls } : {}),
           }
         : {
@@ -169,12 +170,12 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
               <strong>{profile.label}</strong>
               {isActive && <ScopeBadge scope="user" />}
             </div>
-            <div style={{ color: colors.muted, fontSize: 12, marginBottom: 8 }}>
+            <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 8 }}>
               {profile.baseUrl} — {profile.model}
             </div>
             {isShared && (
-              <div style={{ color: colors.muted, fontSize: 10, marginBottom: 6 }}>
-                <span style={{ ...badgeStyle(), fontSize: 9, marginRight: 5 }}>provided</span>
+              <div style={{ color: colors.muted, fontSize: fs(10), marginBottom: 6 }}>
+                <span style={{ ...badgeStyle(), fontSize: fs(9), marginRight: 5 }}>provided</span>
                 Set up by an administrator for everyone. Duplicate it to make a copy you can edit
                 with your own key.
               </div>
@@ -250,7 +251,7 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
         forceOpen={props.share !== undefined}
       >
       <div>
-        <div style={{ color: colors.muted, fontSize: 11, marginBottom: 6 }}>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 6 }}>
           Share a working setup with the team. Choose what travels; credentials never do.
         </div>
         <div style={{ display: 'flex', gap: 6 }}>

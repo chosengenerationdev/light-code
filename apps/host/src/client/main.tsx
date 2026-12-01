@@ -168,7 +168,7 @@ if (embedder !== undefined) {
  * changing that file. The panel is told who sets them (`appearanceFrom`) so it names Fire Code instead
  * of offering a picker whose choice would be overridden. Role colours are left alone.
  */
-let sunAppearance: { theme: 'system' | 'light' | 'dark'; accent: string; own: boolean } | undefined
+let sunAppearance: { theme: 'system' | 'light' | 'dark'; accent: string; own: boolean; font: { family?: string; codeFamily?: string; size?: number } } | undefined
 let lastSettings: unknown
 if (embedder !== undefined) {
   transport.setIncomingFilter((message) => {
@@ -185,6 +185,8 @@ if (embedder !== undefined) {
       accentColor: sunAppearance.accent,
       appearanceFrom: 'Fire Code',
       accentInherited: !sunAppearance.own,
+      // Fire Code's fonts, for every chat - not this codebase's config, which may be the VS Code extension's.
+      font: sunAppearance.font,
     }
   })
   /*
@@ -195,6 +197,25 @@ if (embedder !== undefined) {
     const outgoing = message as { type?: string; value?: unknown } | null
     if (outgoing?.type === 'setAccentColor' && typeof outgoing.value === 'string') {
       window.parent.postMessage({ source: 'light-code', accent: outgoing.value }, embedder)
+      return true
+    }
+    /*
+     * Fonts are Fire Code's, for every chat (asked for: "if this setup is done for one chat, it should be reflecting in
+     * all the chats"), and like the accent never written to the config, which may be the VS Code extension's.
+     */
+    if (outgoing?.type === 'setFont') {
+      const font = message as { family?: unknown; codeFamily?: unknown; size?: unknown }
+      window.parent.postMessage(
+        {
+          source: 'light-code',
+          font: {
+            ...('family' in font ? { family: font.family } : {}),
+            ...('codeFamily' in font ? { codeFamily: font.codeFamily } : {}),
+            ...('size' in font ? { size: font.size } : {}),
+          },
+        },
+        embedder,
+      )
       return true
     }
     if (outgoing?.type === 'inheritAccentColor') {
@@ -232,7 +253,7 @@ if (embedder !== undefined) {
       text?: unknown
       strategy?: unknown
       picks?: unknown
-      appearance?: { theme?: unknown; accent?: unknown; own?: unknown }
+      appearance?: { theme?: unknown; accent?: unknown; own?: unknown; font?: unknown }
       picked?: { purpose?: unknown; path?: unknown }
       saved?: { requestId?: unknown; path?: unknown; error?: unknown }
     } | null
@@ -302,7 +323,13 @@ if (embedder !== undefined) {
     const { theme, accent } = data.appearance
     if ((theme !== 'system' && theme !== 'light' && theme !== 'dark') || typeof accent !== 'string') return
     if (!/^#[0-9a-f]{6}$/i.test(accent)) return
-    sunAppearance = { theme, accent, own: data.appearance.own === true }
+    const rawFont = (data.appearance.font ?? {}) as { family?: unknown; codeFamily?: unknown; size?: unknown }
+    const font = {
+      ...(typeof rawFont.family === 'string' && rawFont.family !== '' ? { family: rawFont.family.slice(0, 100) } : {}),
+      ...(typeof rawFont.codeFamily === 'string' && rawFont.codeFamily !== '' ? { codeFamily: rawFont.codeFamily.slice(0, 100) } : {}),
+      ...(typeof rawFont.size === 'number' && rawFont.size >= 9 && rawFont.size <= 24 ? { size: rawFont.size } : {}),
+    }
+    sunAppearance = { theme, accent, own: data.appearance.own === true, font }
     applyTheme(theme)
     if (lastSettings !== undefined) transport.redeliver(lastSettings)
   })

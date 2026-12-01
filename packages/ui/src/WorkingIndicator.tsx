@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { agentColors, colors, fontFamily } from './theme.js'
+import { agentColors, colors, fontFamily, fs } from './theme.js'
 
 export interface WorkingIndicatorProps {
   /** What is happening right now, e.g. "Running read_file". Defaults to "Thinking". */
@@ -62,7 +62,7 @@ export function WorkingIndicator(props: WorkingIndicatorProps): ReactElement {
         margin: '4px 10px 4px 40px',
         color: colors.muted,
         fontFamily,
-        fontSize: 12,
+        fontSize: fs(12),
       }}
     >
       <span

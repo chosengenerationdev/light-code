@@ -102,6 +102,11 @@ export interface SearchDocsOptions {
    * and skill on its name and description, in place of the plain word match.
    */
   reranking?: Reranking
+  /**
+   * A sentence added to every answer while the index is known to be out of date (its last update failed), so the
+   * agent does not take a missing tool as proof there is none. Asked for: "if its broken behind, user should know".
+   */
+  indexNotice?: () => string | undefined
 }
 
 const DEFAULT_LIMIT = 5
@@ -183,7 +188,9 @@ export function createSearchDocsTool(options: SearchDocsOptions): Tool<SearchDoc
     async execute(params): Promise<ToolResult> {
       const startedAt = Date.now()
       try {
-        const { matches, via, note, hidden, scope, reranked } = await runDocsSearch(options, params)
+        const { matches, via, note: searchNote, hidden, scope, reranked } = await runDocsSearch(options, params)
+        const stale = options.retrieval !== undefined ? options.indexNotice?.() : undefined
+        const note = [searchNote, stale].filter((line): line is string => line !== undefined && line.length > 0).join('\n') || undefined
         const leftOut = describeHidden(hidden, scope)
 
         options.observer?.record({

@@ -169,6 +169,16 @@ describe('finding the right topic', () => {
       ['can the web chat go outside the organisation', 'web-chat'],
       ['how do I use D3 to pick the specialist', 'decision-model'],
       ['how do I set up a decision model', 'decision-model'],
+      ['my model cannot see images, how can it read a screenshot', 'vision-model'],
+      ['how do I set up a vision model', 'vision-model'],
+      ['can the tester specialist read a screenshot', 'vision-model'],
+      ['glm writes tool_call tags in its reply instead of calling the tool', 'providers'],
+      ['which model names count as glm kimi or qwen', 'providers'],
+      ['glm gives http 400 but qwen works', 'providers'],
+      ['one model on my provider does not support images', 'providers'],
+      ['how do I change the thinking effort for this model', 'providers'],
+      ['why does sending skills to the team send all of them every time', 'skills'],
+      ['glm cannot understand images, use qwen for images', 'vision-model'],
       ['does the decision model work with the anti hallucinator', 'decision-model'],
       ['how do I set up the bge reranker', 'reranker'],
       ['the agent keeps forgetting what I told it before', 'memory'],
@@ -430,6 +440,11 @@ describe('finding the right topic', () => {
       ['what is the short name of a codebase for @', 'fire-code'],
       ['will my schedule run if fire code put the codebase to sleep', 'fire-code'],
       ['where do I see the html report from the nightly run', 'fire-code'],
+      ['how do I increase the font size', 'appearance'],
+      ['can I use a custom font in the chat', 'appearance'],
+      ['index not updated above the message box', 'search'],
+      ['new mcp tools not found by search', 'search'],
+      ['how do I switch model from the message box', 'providers'],
     ]
     for (const [query, expected] of cases) {
       const content = await answer(query)

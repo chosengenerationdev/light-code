@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react'
 import type { ProbeTarget } from '@light-code/core/browser'
 
-import { colors, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface IndexProbeProps {
@@ -71,12 +71,12 @@ export function IndexProbe(props: IndexProbeProps): ReactElement {
           </button>
         )}
       </div>
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 4 }}>{props.hint}</span>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>{props.hint}</span>
 
       {props.result !== undefined && (
         <div style={{ marginTop: 8 }}>
           {props.result.error !== undefined && (
-            <span style={{ display: 'block', color: colors.error, fontSize: 11 }}>{props.result.error}</span>
+            <span style={{ display: 'block', color: colors.error, fontSize: fs(11) }}>{props.result.error}</span>
           )}
           {/*
             The tool's own output, verbatim and unparsed. Reformatting it here would mean this
@@ -91,7 +91,7 @@ export function IndexProbe(props: IndexProbeProps): ReactElement {
               overflow: 'auto',
               whiteSpace: 'pre-wrap',
               overflowWrap: 'anywhere',
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.foreground,
               background: colors.inputBackground,
               border: `1px solid ${colors.border}`,

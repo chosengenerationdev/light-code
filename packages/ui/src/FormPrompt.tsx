@@ -18,6 +18,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from './theme.js'
 
 export interface PendingForm {
@@ -84,11 +85,11 @@ export function FormPrompt(props: FormPromptProps): ReactElement {
         background: colors.inputBackground,
       }}
     >
-      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: props.form.description === undefined ? 10 : 2 }}>
+      <div style={{ fontSize: fs(13), fontWeight: 600, marginBottom: props.form.description === undefined ? 10 : 2 }}>
         {props.form.title}
       </div>
       {props.form.description !== undefined && (
-        <div style={{ color: colors.muted, fontSize: 12, marginBottom: 10 }}>{props.form.description}</div>
+        <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 10 }}>{props.form.description}</div>
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -139,9 +140,9 @@ function Field(props: FieldProps): ReactElement {
           style={{ marginTop: 2 }}
         />
         <span>
-          <span style={{ display: 'block', fontSize: 13 }}>{field.label}</span>
+          <span style={{ display: 'block', fontSize: fs(13) }}>{field.label}</span>
           {field.description !== undefined && (
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>{field.description}</span>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>{field.description}</span>
           )}
         </span>
       </label>
@@ -155,7 +156,7 @@ function Field(props: FieldProps): ReactElement {
         {optional && <span style={{ color: colors.muted, fontWeight: 400 }}> (optional)</span>}
       </label>
       {field.description !== undefined && (
-        <span style={{ color: colors.muted, fontSize: 11 }}>{field.description}</span>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>{field.description}</span>
       )}
 
       {field.type === 'multichoice' ? (
@@ -210,7 +211,7 @@ function Field(props: FieldProps): ReactElement {
         count is the cheapest possible way to notice before pressing Submit.
       */}
       {field.type === 'list' && props.error === undefined && (
-        <span style={{ color: colors.muted, fontSize: 11 }}>{describeListCount(String(props.value))}</span>
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>{describeListCount(String(props.value))}</span>
       )}
       {props.error !== undefined && <span style={fieldErrorStyle()}>{props.error}</span>}
     </div>

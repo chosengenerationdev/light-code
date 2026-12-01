@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { ExpertIcon } from './icons.js'
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 export interface ExpertSpendProps {
   usd: number
@@ -60,7 +60,7 @@ export function ExpertSpend(props: ExpertSpendProps): ReactElement | null {
         borderTop: `1px solid ${colors.border}`,
         color: colors.muted,
         fontFamily,
-        fontSize: 11,
+        fontSize: fs(11),
         flexShrink: 0,
       }}
       title={`${String(props.consultations)} expert ${plural} in this chat.${detail}${

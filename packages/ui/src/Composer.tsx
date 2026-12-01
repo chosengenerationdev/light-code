@@ -21,6 +21,7 @@ import { PlanProgress } from './PlanProgress.js'
 import type { StageFile } from './stagedFiles.js'
 import { remainingSuggestion, type Complete } from './completions.js'
 import { Select } from './Select.js'
+import { ThinkingSlider } from './ThinkingSlider.js'
 import {
   badgeStyle,
   colors,
@@ -29,6 +30,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from './theme.js'
 import { disabledWhen } from './disabledWhen.js'
 
@@ -66,6 +68,23 @@ export interface ComposerProps {
   profiles: ProfileSummary[]
   activeProfileId: string | undefined
   onSelectProfile: (id: string) => void
+  /**
+   * The models the active provider offers (from its models endpoint), for the dropdown beside the provider. Absent
+   * while loading; empty when the provider lists none - the current model is still shown.
+   */
+  activeProfileModels?: readonly string[] | undefined
+  onSelectModel?: (profileId: string, model: string) => void
+  /**
+   * The Images box beside the model picker: whether the selected model reads images (from the capability table, or
+   * as the user set it for this model), whether the user set it, and how to change it. Per model, not per provider.
+   */
+  modelSeesImages?: boolean | undefined
+  imagesSetHere?: boolean | undefined
+  onSetModelImages?: (value: boolean) => void
+  /** The Thinking button and slider: how this model's thinking can be adjusted ('none' hides it), and its level. */
+  thinkingControl?: 'levels' | 'onoff' | 'none' | undefined
+  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | undefined
+  onSetThinking?: (level: 'off' | 'low' | 'medium' | 'high' | null) => void
   /** Whether the Claude CLI expert is configured and runnable. */
   expertEnabled: boolean
   /** Messages typed during the current turn, waiting to be folded in. */
@@ -173,7 +192,7 @@ const composerTextLayout = {
   padding: '5px 6px',
   margin: 0,
   fontFamily,
-  fontSize: 13,
+  fontSize: fs(13),
   lineHeight: 1.45,
   border: 'none',
 } as const
@@ -558,7 +577,7 @@ export function Composer(props: ComposerProps): ReactElement {
                 padding: '4px 10px',
                 cursor: 'pointer',
                 fontFamily,
-                fontSize: 12,
+                fontSize: fs(12),
                 color: colors.foreground,
               }}
             >
@@ -599,7 +618,7 @@ export function Composer(props: ComposerProps): ReactElement {
                 color: index === highlighted ? colors.accentContrast : colors.foreground,
                 cursor: 'pointer',
                 fontFamily,
-                fontSize: 12,
+                fontSize: fs(12),
               }}
             >
               {candidate}
@@ -611,7 +630,7 @@ export function Composer(props: ComposerProps): ReactElement {
       {nothingMatches && (
         <div
           role="status"
-          style={{ padding: '4px 12px', fontSize: 12, color: colors.muted, borderBottom: `1px solid ${colors.border}` }}
+          style={{ padding: '4px 12px', fontSize: fs(12), color: colors.muted, borderBottom: `1px solid ${colors.border}` }}
         >
           No file or folder name matches “{mentionQuery}”. @ looks at names; to find text inside files, ask the
           assistant.
@@ -627,7 +646,7 @@ export function Composer(props: ComposerProps): ReactElement {
                 display: 'flex',
                 alignItems: 'flex-start',
                 gap: 6,
-                fontSize: 11,
+                fontSize: fs(11),
                 color: colors.muted,
                 borderLeft: `2px solid ${colors.accent}`,
                 paddingLeft: 6,
@@ -696,7 +715,7 @@ export function Composer(props: ComposerProps): ReactElement {
             alignItems: 'center',
           }}
         >
-          <span style={{ color: colors.muted, fontSize: 11 }}>
+          <span style={{ color: colors.muted, fontSize: fs(11) }}>
             {mentionedFiles.length === 1
               ? 'Mentions'
               : `Mentions (${String(mentionedFiles.length)})`}
@@ -708,8 +727,8 @@ export function Composer(props: ComposerProps): ReactElement {
               style={{
                 padding: '1px 8px',
                 borderRadius: 8,
-                fontSize: 11,
-                fontFamily: 'var(--vscode-editor-font-family, monospace)',
+                fontSize: fs(11),
+                fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))',
                 color: colors.accent,
                 border: `1px solid ${colors.accent}`,
                 background: `color-mix(in srgb, ${colors.accent} 12%, transparent)`,
@@ -733,12 +752,12 @@ export function Composer(props: ComposerProps): ReactElement {
                 padding: '2px 4px 2px 8px',
                 border: `1px solid ${colors.border}`,
                 borderRadius: 8,
-                fontSize: 11,
+                fontSize: fs(11),
                 color: colors.muted,
               }}
               title={`${attachment.name} — ${String(Math.max(1, Math.round(attachment.text.length / 1024)))}KB of text, included in your next message`}
             >
-              <span style={{ fontFamily: 'var(--vscode-editor-font-family, monospace)' }}>
+              <span style={{ fontFamily: 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))' }}>
                 {attachment.name}
               </span>
               <span>{Math.max(1, Math.round(attachment.text.length / 1024))}KB</span>
@@ -770,7 +789,7 @@ export function Composer(props: ComposerProps): ReactElement {
                 padding: '2px 6px',
                 border: `1px solid ${colors.border}`,
                 borderRadius: 3,
-                fontSize: 11,
+                fontSize: fs(11),
                 color: colors.muted,
               }}
             >
@@ -809,17 +828,17 @@ export function Composer(props: ComposerProps): ReactElement {
       )}
 
       {reading.length > 0 && (
-        <div style={{ padding: '4px 10px 0', fontSize: 11, color: colors.muted }}>
+        <div style={{ padding: '4px 10px 0', fontSize: fs(11), color: colors.muted }}>
           Reading {reading.join(', ')}…
         </div>
       )}
 
       {notice !== undefined && (
-        <div style={{ padding: '4px 10px 0', fontSize: 11, color: colors.error }}>{notice}</div>
+        <div style={{ padding: '4px 10px 0', fontSize: fs(11), color: colors.error }}>{notice}</div>
       )}
 
       {images.length > 0 && !props.supportsVision && (
-        <div style={{ padding: '4px 10px 0', fontSize: 11, color: colors.error }}>
+        <div style={{ padding: '4px 10px 0', fontSize: fs(11), color: colors.error }}>
           This model is not known to accept images. If it does, tick “Supports images” in Settings →
           Providers → Edit → Model capability overrides.
         </div>
@@ -1087,7 +1106,7 @@ export function Composer(props: ComposerProps): ReactElement {
                   Clear
                 </button>
               )}
-              <span style={{ color: colors.muted, fontSize: 11 }}>
+              <span style={{ color: colors.muted, fontSize: fs(11) }}>
                 Kept in front of the assistant for the whole conversation.
               </span>
             </div>
@@ -1128,7 +1147,7 @@ export function Composer(props: ComposerProps): ReactElement {
             <span
               style={{
                 color: colors.muted,
-                fontSize: 11,
+                fontSize: fs(11),
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -1175,13 +1194,67 @@ export function Composer(props: ComposerProps): ReactElement {
               value={props.activeProfileId ?? ''}
               disabled={props.isStreaming}
               onChange={props.onSelectProfile}
-              style={{ maxWidth: '60%' }}
+              style={{ maxWidth: '45%' }}
               options={props.profiles.map((profile) => ({
                 value: profile.id,
                 label: profile.label,
                 detail: profile.model,
               }))}
             />
+          )}
+          {(() => {
+            const active = props.profiles.find((profile) => profile.id === props.activeProfileId)
+            if (active === undefined || props.onSelectModel === undefined) return null
+            const listed = props.activeProfileModels ?? []
+            const models = listed.includes(active.model) ? listed : [active.model, ...listed]
+            const none = props.activeProfileModels !== undefined && listed.length === 0
+            return (
+              <Select
+                compact
+                ariaLabel="Model"
+                title={
+                  props.isStreaming
+                    ? 'A reply is running. Wait for it to finish, or press Stop. The choice applies from the next message.'
+                    : props.activeProfileModels === undefined
+                      ? 'Loading the models this provider offers…'
+                      : none
+                        ? 'This provider does not list its models. Type another model name in Settings → Providers.'
+                        : 'Which of this provider\'s models answers the next message'
+                }
+                value={active.model}
+                disabled={props.isStreaming || none}
+                onChange={(model) => {
+                  if (model !== active.model) props.onSelectModel?.(active.id, model)
+                }}
+                style={{ maxWidth: '40%' }}
+                options={models.map((model) => ({ value: model, label: model }))}
+              />
+            )
+          })()}
+          {props.onSetThinking !== undefined && (props.thinkingControl === 'levels' || props.thinkingControl === 'onoff') && (
+            <ThinkingSlider control={props.thinkingControl} level={props.thinkingLevel} busy={props.isStreaming} onChange={props.onSetThinking} />
+          )}
+          {props.onSetModelImages !== undefined && props.modelSeesImages !== undefined && (
+            <label
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: fs(11), color: colors.muted, cursor: props.isStreaming ? 'default' : 'pointer', whiteSpace: 'nowrap' }}
+              title={
+                props.isStreaming
+                  ? 'A reply is running. Wait for it to finish, or press Stop.'
+                  : `${props.modelSeesImages ? 'This model reads images' : 'This model does not read images'} - ${
+                      props.imagesSetHere === true ? 'as you set it for this model' : "from Light Code's model table"
+                    }. Tick or untick if that is wrong for your deployment; it is kept for this model only.`
+              }
+            >
+              <input
+                type="checkbox"
+                aria-label="This model reads images"
+                checked={props.modelSeesImages}
+                {...disabledWhen([props.isStreaming, 'A reply is running. Wait for it to finish, or press Stop.'], { enabledTitle: 'Whether this model reads images' })}
+                onChange={(event) => props.onSetModelImages?.(event.target.checked)}
+                style={{ margin: 0 }}
+              />
+              Images{props.imagesSetHere === true ? '*' : ''}
+            </label>
           )}
           {props.searchConnections.length > 0 && (
             <Select

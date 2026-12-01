@@ -1,6 +1,6 @@
 import { type ReactElement } from 'react'
 
-import { colors, labelStyle, monospaceFamily, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, labelStyle, monospaceFamily, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 
 export interface AuthHeaderInput {
   name: string
@@ -41,7 +41,7 @@ export function HeaderAuthFields(props: HeaderAuthFieldsProps): ReactElement {
 
   return (
     <div style={{ marginBottom: 16 }}>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 10px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 10px' }}>
         For a gateway that authenticates on a header it expects rather than on an API key. Each
         value is stored in secure storage and the profile keeps only a pointer &mdash; or write{' '}
         <code style={{ fontFamily: monospaceFamily }}>env:API_TOKEN</code> to read it from the
@@ -79,13 +79,13 @@ export function HeaderAuthFields(props: HeaderAuthFieldsProps): ReactElement {
             style={{ ...textFieldStyle(), fontFamily: monospaceFamily }}
           />
           {header.valueRef.startsWith('profile:') && (
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: -10, marginBottom: 10 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: -10, marginBottom: 10 }}>
               Stored securely. Replace this to change it &mdash; the value itself never comes back
               to this panel.
             </span>
           )}
           {header.valueRef.startsWith('env:') && (
-            <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: -10, marginBottom: 10 }}>
+            <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: -10, marginBottom: 10 }}>
               Read from that environment variable on every request. It must be exported before
               Light Code starts.
             </span>
@@ -109,7 +109,7 @@ export function HeaderAuthFields(props: HeaderAuthFieldsProps): ReactElement {
             Said because a trailing space is invisible and is the difference between a working
             header and a 401 that reads as a bad credential.
           */}
-          <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: -10, marginBottom: 10 }}>
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: -10, marginBottom: 10 }}>
             Put in front of the value. Include the trailing space if there should be one &mdash;
             <code style={{ fontFamily: monospaceFamily }}>&ldquo;Bearer &rdquo;</code>, not{' '}
             <code style={{ fontFamily: monospaceFamily }}>&ldquo;Bearer&rdquo;</code>.

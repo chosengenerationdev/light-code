@@ -20,7 +20,9 @@ import { askThroughWindow, askWebChat, isChromeDevToolsServer, runScript, select
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
 import { createAskWebChatTool } from '../webchat/tool.js'
-import { seatLabel, seatProfile as withSeatModel } from '../providers/seat.js'
+import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
+import { seatLabel, seatProfile as withSeatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
+import { thinkingControlFor } from '../providers/thinkingControl.js'
 import { DEFAULT_CANDIDATES, DEFAULT_MIN_SCORE, rerank, rerankEndpointProblem, reorder, type Reranking, type RerankerModel } from '../rerank/rerank.js'
 import { decide, decisionEndpointProblem, DEFAULT_LOOP_THRESHOLD, DEFAULT_ROUTE_THRESHOLD, loopVerdict, type Decision, type DecisionModel, type DecisionQuestion } from '../decision/decide.js'
 import { describeRoute, routedRole, routeQuestion } from '../decision/route.js'
@@ -76,7 +78,7 @@ import {
   type ShareSectionId,
 } from '../config/share.js'
 import os from 'node:os'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   droppedFilesRoot as droppedFilesRootDir,
@@ -473,9 +475,11 @@ import { copyBookkeeping, copyIndex, hasDocuments, planIndexRenames, type IndexR
 import { probeVectorStore } from '../rag/serverKind.js'
 import { walkFiles } from '../tools/nativeSearch.js'
 import { NodeTerminal } from '../platform/node/terminal.js'
+import { replaceFile } from '../platform/node/replaceFile.js'
+import { listSystemFonts } from '../platform/node/systemFonts.js'
 import { JsonTaskStore } from '../platform/node/taskStore.js'
 import { UsageLog, usageDay, usageInstanceId, writeFileAtomically, type UsageEvent } from '../usage/events.js'
-import type { ToolCall } from '../providers/types.js'
+import type { ImageAttachment, ToolCall } from '../providers/types.js'
 import type { ToolResult } from '../tools/types.js'
 import { FolderShardStore, S3ShardStore, VectorShardStore, cleanProfile, shardSegment, type UsageHelper, type UsageProfile, type UsageShardStore } from '../usage/store.js'
 import { pushUsage } from '../usage/push.js'
@@ -579,6 +583,7 @@ async function toSummary(profile: ProviderProfile, secrets: SecretStore): Promis
     hasCertPassphrase: false,
   }
   if (profile.modelCapabilities !== undefined) summary.modelCapabilities = profile.modelCapabilities
+  if (profile.modelOverrides !== undefined) summary.modelOverrides = profile.modelOverrides
   // Not a secret, and the form cannot edit what it is never shown - the same reasoning that
   // seeds the token command rather than starting it blank.
   if (profile.thinking !== undefined) summary.thinking = profile.thinking
@@ -2635,6 +2640,22 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** Undefined until the user chooses; the browser then follows its own setting. */
   let cachedTheme: 'system' | 'light' | 'dark' | undefined
   /**
+   * The stored appearance block, whole. `save` merges at the top level only, so each handler writing `ui` must carry the
+   * keys it is not changing - rebuilding the block from the colours alone would erase the fonts.
+   */
+  function uiBlock(): NonNullable<LightCodeConfig['ui']> {
+    return {
+      accentColor: cachedAccentColor,
+      expertColor: cachedExpertColor,
+      ...(cachedTheme === undefined ? {} : { theme: cachedTheme }),
+      ...(cachedFont.family !== undefined ? { fontFamily: cachedFont.family } : {}),
+      ...(cachedFont.codeFamily !== undefined ? { codeFontFamily: cachedFont.codeFamily } : {}),
+      ...(cachedFont.size !== undefined ? { fontSize: cachedFont.size } : {}),
+    }
+  }
+  /** The chosen fonts and text size (`ui.fontFamily`, `ui.codeFontFamily`, `ui.fontSize`). */
+  let cachedFont: { family?: string; codeFamily?: string; size?: number } = {}
+  /**
    * The global tool timeout in seconds, when one is set.
    *
    * The fallback for every kind of tool: a per-tool limit wins, then a per-server one, then this.
@@ -3182,6 +3203,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
   let mailLastResult: string | undefined
 
+  /** Whether `look_at_image` is offered: a vision model is set and the chat model cannot see images (loadSettings). */
+  let cachedVisionTool = false
+  /** Whether a vision model is set at all: specialists get `look_at_image` then, and attached images are saved. */
+  let cachedVisionSet = false
   async function loadSettings(): Promise<LightCodeConfig> {
     const { config } = await configManager.load()
     cachedApprovals = approvalsFrom(config.approvals)
@@ -3195,6 +3220,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         : {}),
     }
     cachedCodeGenerator = codeGeneratorFor(config)
+    // look_at_image is offered only when a vision model is set and the chat model cannot see images itself.
+    cachedVisionSet = visionModelFrom(config) !== undefined
+    cachedVisionTool = (() => {
+      if (!cachedVisionSet) return false
+      try {
+        const active = resolveActiveProfile(config)
+        return !resolveModelCapabilities(active.model, active.modelCapabilities).supportsVision
+      } catch {
+        return false
+      }
+    })()
 
     /*
      * The team is resolved from config plus what was detected, in one place.
@@ -3274,6 +3310,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     cachedRetries = config.connection?.retries ?? DEFAULT_RETRIES
     cachedAccentColor = config.ui?.accentColor ?? '#22C55E'
     cachedTheme = config.ui?.theme
+    cachedFont = {
+      ...(config.ui?.fontFamily !== undefined ? { family: config.ui.fontFamily } : {}),
+      ...(config.ui?.codeFontFamily !== undefined ? { codeFamily: config.ui.codeFontFamily } : {}),
+      ...(config.ui?.fontSize !== undefined ? { size: config.ui.fontSize } : {}),
+    }
     cachedToolTimeoutSeconds = config.tools?.timeoutSeconds
     cachedToolTimeouts = config.tools?.timeouts
     cachedExpertColor = config.ui?.expertColor ?? '#D97757'
@@ -3468,6 +3509,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       accentColor: cachedAccentColor,
       expertColor: cachedExpertColor,
       ...(cachedTheme === undefined ? {} : { theme: cachedTheme }),
+      ...(Object.keys(cachedFont).length > 0 ? { font: cachedFont } : {}),
       ...(cachedToolTimeoutSeconds === undefined
         ? {}
         : { toolTimeoutSeconds: cachedToolTimeoutSeconds }),
@@ -3906,6 +3948,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     for (const tool of mcp.enabledTools()) combined.register(tool, { dispatchOnly: dispatcher })
     // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server.
     if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(webChatTool))
+    // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts).
+    if (cachedVisionTool) combined.register(lookAtImageTool)
     /*
      * Python tools are adapted into the ordinary Tool interface, exactly as MCP tools are.
      * That is the design choice that matters: the loop, the approval gate and mode filtering
@@ -4514,6 +4558,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           accessibleTo: (name) => scheduleToolAccess?.(name) ?? true,
           ...(docs !== undefined ? { retrieval: docs } : {}),
           observer: searchLog,
+          indexNotice: docsIndexNotice,
           ...withReranking('docs'),
         }),
       )
@@ -5392,7 +5437,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (found === undefined || found.wireFormat !== 'openai') return undefined
     const profile = withSeatModel(found, settings.model)
     const endpoint = settings.endpoint?.trim()
-    return { model: { profile, http: httpClient, auth: observerStrategy(config, found), ...(endpoint !== undefined && endpoint !== '' ? { endpoint } : {}) }, settings, label: seatLabel(found, settings.model) }
+    return {
+      model: {
+        profile,
+        http: httpClient,
+        auth: observerStrategy(config, found),
+        ...(endpoint !== undefined && endpoint !== '' ? { endpoint } : {}),
+        ...(settings.exactUrl === true ? { exactUrl: true } : {}),
+      },
+      settings,
+      label: seatLabel(found, settings.model),
+    }
   }
 
   /**
@@ -5459,6 +5514,131 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     })
   }
 
+  // ─── The vision model (Settings → Agents → Vision model; `vision/`) ─────────────────────────────
+
+  /** The vision model, or undefined when none is set or its profile is gone. Auth through its own strategy, never the chat's slot. */
+  function visionModelFrom(config: LightCodeConfig): VisionModel | undefined {
+    const id = config.visionModel?.profileId
+    if (id === undefined) return undefined
+    const found = (config.profiles ?? []).find((candidate) => candidate.id === id)
+    if (found === undefined) return undefined
+    const profile = withSeatModel(found, config.visionModel?.model)
+    return {
+      label: seatLabel(found, config.visionModel?.model),
+      provider: () => createChatProvider(profile, httpClient, observerStrategy(config, found), logger, services.languageModels),
+    }
+  }
+
+  const lookAtImageTool = createLookAtImageTool({
+    vision: async () => visionModelFrom(await loadSettings()),
+    onAnswer: (record) => {
+      void afterVisionAnswer(record).catch((error: unknown) => logger.warn(`vision check: ${error instanceof Error ? error.message : String(error)}`))
+    },
+  })
+
+  /** An image file named in a question to a specialist. */
+  const IMAGE_PATH = /\.(png|jpe?g|gif|webp|bmp)\b/i
+
+  /** Whether any specialist can be consulted now (Agent team, a strategy, or ask_agent in any mode). */
+  function hasSpecialists(): boolean {
+    return cachedTeam.some((agent) => agent.available)
+  }
+
+  /** How many image checks the Anti Hallucinator has made this turn (reset at each turn start). */
+  let visionChecksThisTurn = 0
+
+  /**
+   * Images the chat model cannot see, saved to this session's drops folder (a read root) for `look_at_image`, with the
+   * sentence that tells the chat model where they are. Undefined when there is no vision model.
+   */
+  async function stashForVision(images: { mediaType: string; data: string }[], source: string): Promise<string | undefined> {
+    const vision = visionModelFrom(await loadSettings())
+    if (vision === undefined || images.length === 0) return undefined
+    const paths = await saveImages(path.join(droppedFilesDir, 'images'), images, source === 'user' ? 'attached' : source)
+    observerHub.event({ kind: 'behind', at: Date.now(), area: 'vision', summary: `${String(paths.length)} image(s) from ${source === 'user' ? 'the user' : source} saved for ${vision.label}: ${paths.map((p) => path.basename(p)).join(', ')}` })
+    return savedImagesNote(paths, source, vision.label, hasSpecialists())
+  }
+
+  /**
+   * The same, for a message queued mid-turn, whose hand-over is synchronous. Unique names, never replacing a file.
+   * Returns the paths written; an image that could not be written is left out.
+   */
+  function saveImagesNow(images: { mediaType: string; data: string }[]): string[] {
+    const dir = path.join(droppedFilesDir, 'images')
+    const saved: string[] = []
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch {
+      return saved
+    }
+    for (const image of images) {
+      const ext = imageExtension(image.mediaType)
+      for (let attempt = 1; attempt < 1000; attempt++) {
+        const candidate = path.join(dir, `queued-${String(Date.now())}-${String(attempt)}${ext}`)
+        try {
+          writeFileSync(candidate, Buffer.from(image.data, 'base64'), { flag: 'wx' })
+          saved.push(candidate)
+          break
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') break
+        }
+      }
+    }
+    if (saved.length > 0) observerHub.event({ kind: 'behind', at: Date.now(), area: 'vision', summary: `${String(saved.length)} image(s) on a queued message saved for the vision model` })
+    return saved
+  }
+
+  /**
+   * After every `look_at_image` answer: recorded, and - when the Anti Hallucinator is on and the answer holds
+   * something the agent may act on - checked against the picture. The guard's own model checks when it can see
+   * images, else the vision model. A wrong detail becomes a note at the next step, like the guard's other findings.
+   */
+  async function afterVisionAnswer(record: { path: string; question: string; answer: VisionAnswer; image: ImageAttachment; model: string }): Promise<void> {
+    observerHub.event({
+      kind: 'behind',
+      at: Date.now(),
+      area: 'vision',
+      summary: record.answer.ok
+        ? `${record.model} read ${path.basename(record.path)} in ${String(Math.round(record.answer.ms / 1000))}s - asked: ${record.question.slice(0, 200)}`
+        : `${record.model} could not read ${path.basename(record.path)}: ${record.answer.error ?? 'no answer'}`,
+    })
+    if (!record.answer.ok) return
+    const config = await loadSettings()
+    const guard = config.observers?.antiHallucination
+    if (guard?.enabled !== true || config.visionModel?.observerCheck === false) return
+    if (visionChecksThisTurn >= (config.visionModel?.checksPerTurn ?? 3)) return
+    if (!worthChecking(record.question, record.answer.text)) return
+    visionChecksThisTurn += 1
+    const guardProfile = guard.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === guard.profileId)
+    const seated = guardProfile === undefined ? undefined : withSeatModel(guardProfile, guard.model)
+    const guardSees = seated !== undefined && resolveModelCapabilities(seated.model, seated.modelCapabilities).supportsVision
+    const checker: VisionModel | undefined =
+      guardSees && guardProfile !== undefined && seated !== undefined
+        ? { label: seatLabel(guardProfile, guard.model), provider: () => createChatProvider(seated, httpClient, observerStrategy(config, guardProfile), logger, services.languageModels) }
+        : visionModelFrom(config)
+    if (checker === undefined) return
+    const check = await checkImageAnswer(checker, record.image, record.question, record.answer.text)
+    const name = path.basename(record.path)
+    observerHub.event({
+      kind: 'behind',
+      at: Date.now(),
+      area: 'vision',
+      summary: !check.ok
+        ? `Anti Hallucinator could not check the reading of ${name}: ${check.error ?? 'no answer'}`
+        : check.correct === true
+          ? `Anti Hallucinator checked the reading of ${name} with ${checker.label}: correct`
+          : check.correct === false
+            ? `Anti Hallucinator checked the reading of ${name} with ${checker.label}: wrong - ${(check.problems ?? '').slice(0, 300)}`
+            : `Anti Hallucinator checked the reading of ${name} with ${checker.label}: no clear verdict`,
+    })
+    if (check.ok && check.correct === false) {
+      observerHub.addNote({
+        severity: 'high',
+        note: `The reading of ${name} may be wrong. A second look with ${checker.label} found: ${(check.problems ?? '').slice(0, 1500)}\nAsk look_at_image again, more specifically, before acting on that detail.`,
+      })
+    }
+  }
+
   function decisionModelFrom(config: LightCodeConfig): { model: DecisionModel; label: string } | undefined {
     const id = config.decisionModel?.profileId
     if (id === undefined) return undefined
@@ -5490,6 +5670,26 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ...(decision.probabilities !== undefined ? { probabilities: decision.probabilities } : {}),
     })
     return decision
+  }
+
+  async function postVisionModel(error?: string): Promise<void> {
+    const config = await loadSettings()
+    const found = visionModelFrom(config)
+    let chatSeesImages = false
+    try {
+      const active = resolveActiveProfile(config)
+      chatSeesImages = resolveModelCapabilities(active.model, active.modelCapabilities).supportsVision
+    } catch {
+      // No chat profile yet.
+    }
+    post({
+      type: 'visionModel',
+      settings: config.visionModel ?? {},
+      profiles: (config.profiles ?? []).map((profile) => ({ id: profile.id, label: profile.label })),
+      chatSeesImages,
+      ...(found !== undefined ? { label: found.label } : {}),
+      ...(error !== undefined ? { error } : {}),
+    })
   }
 
   async function postDecisionModel(error?: string): Promise<void> {
@@ -5780,6 +5980,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (decision !== undefined) out['decision model'] = decision
     const reranker = model(config.reranker?.profileId, config.reranker?.model)
     if (reranker !== undefined) out['reranker'] = reranker
+    const vision = model(config.visionModel?.profileId, config.visionModel?.model)
+    if (vision !== undefined) out['vision model'] = vision
     const auditor = config.observers?.auditor?.enabled === true ? model(config.observers.auditor.profileId, config.observers.auditor.model) : undefined
     if (auditor !== undefined) out['Auditor'] = auditor
     const guard = config.observers?.antiHallucination?.enabled === true ? model(config.observers.antiHallucination.profileId, config.observers.antiHallucination.model) : undefined
@@ -7351,6 +7553,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? `${attachMentions(text, mentions)}\n\n${direction}`
           : attachMentions(text, mentions)
 
+      const visionForTurn = visionModelFrom(config)
+      visionChecksThisTurn = 0
       const turnOptions: RunAgentTurnOptions = {
         signal: activeAbortController.signal,
         truncationStore,
@@ -7365,6 +7569,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         usageKey: `${profile.baseUrl}|${profile.model}`,
         // So images a tool returns (a Confluence page's pictures) reach a model that can see them.
         supportsVision: capabilities.supportsVision,
+        // ...and, for one that cannot, are saved for the vision model to read with look_at_image.
+        ...(visionForTurn !== undefined && !capabilities.supportsVision ? { stashImages: (pictures: { mediaType: string; data: string; label: string }[], source: string) => stashForVision(pictures, source) } : {}),
         // CLAUDE.md §5 has called this configurable since Phase 0; until now it was not.
         // No limit when the user switched it off - never for a scheduled run, which nobody is watching to stop.
         maxIterations: cachedUnlimitedSteps && schedule === undefined ? Number.POSITIVE_INFINITY : cachedMaxIterations,
@@ -7419,6 +7625,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           return drained.map((entry) => {
             const attachments = entry.images ?? []
             if (attachments.length === 0) return { text: entry.text }
+            if (!capabilities.supportsVision && visionForTurn !== undefined) {
+              // Saved for the vision model; the chat model is told where (vision/vision.ts). Synchronous here, so written now.
+              const paths = saveImagesNow(attachments)
+              return { text: paths.length > 0 ? `${entry.text}\n\n${savedImagesNote(paths, 'user', visionForTurn.label, hasSpecialists())}` : entry.text }
+            }
             if (!capabilities.supportsVision) {
               post({
                 type: 'error',
@@ -7443,6 +7654,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           mediaType: image.mediaType,
           data: image.data,
         }))
+        // Seen by this model, but a specialist is never shown a picture: saved, so its path can be put in a question.
+        if (visionForTurn !== undefined && hasSpecialists()) {
+          const saved = await saveImages(path.join(droppedFilesDir, 'images'), images, 'attached').catch(() => [])
+          if (saved.length > 0) messageText = `${messageText}\n\n${pathsForSpecialistsNote(saved)}`
+        }
+      } else if (images !== undefined && images.length > 0 && visionForTurn !== undefined) {
+        // The chat model cannot see them; the vision model reads them through look_at_image (vision/vision.ts).
+        const note = await stashForVision(images, 'user').catch((error: unknown) => {
+          post({ type: 'error', message: `The attached image(s) could not be saved for the vision model: ${error instanceof Error ? error.message : String(error)}` })
+          return undefined
+        })
+        if (note !== undefined) messageText = `${messageText}\n\n${note}`
       } else if (images !== undefined && images.length > 0) {
         post({
           type: 'error',
@@ -8047,10 +8270,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         model: input.model.trim(),
         auth,
       }
-      if (input.modelCapabilities !== undefined) saved.modelCapabilities = input.modelCapabilities
+      if (input.modelCapabilities !== undefined && Object.keys(input.modelCapabilities).length > 0) saved.modelCapabilities = input.modelCapabilities
+      // Every model's corrections, the current model's from the box the form shows for it.
+      const overrides: Record<string, NonNullable<ProviderProfile['modelCapabilities']>> = { ...(input.modelOverrides ?? {}) }
+      if (saved.modelCapabilities !== undefined) overrides[saved.model] = saved.modelCapabilities
+      else delete overrides[saved.model]
+      for (const [key, value] of Object.entries(overrides)) if (Object.keys(value).length === 0) delete overrides[key]
+      if (Object.keys(overrides).length > 0) saved.modelOverrides = overrides
       // Absent stays absent: sending nothing is the only setting that cannot break a gateway
       // nobody has tested against, so an untouched profile keeps behaving exactly as before.
       if (input.thinking !== undefined) saved.thinking = input.thinking
+      // Every other model's thinking level (the slider) is kept; this model's is what the form says.
+      const thinkingByModel = { ...(existing?.modelThinking ?? {}) }
+      if (saved.thinking !== undefined) thinkingByModel[saved.model] = saved.thinking
+      else delete thinkingByModel[saved.model]
+      if (Object.keys(thinkingByModel).length > 0) saved.modelThinking = thinkingByModel
       const connectionTls = stripEmpty(input.connectionTls ?? {})
       if (Object.keys(connectionTls).length > 0) saved.tls = connectionTls
 
@@ -8153,6 +8387,75 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // The Agents tab lists these as the models a role can be given, so it goes stale the moment
       // the list changes — a provider added and then not offered reads as the tab being broken.
       await postAgents()
+    } catch (error) {
+      post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /**
+   * The model dropdown under the message box (asked for: "under each prompt input window we show dropdown to select
+   * provider, can we also provide a dropdown to select a model from that provider?"). The profile's own model changes,
+   * exactly as editing it in Settings -> Providers would, so the next message - and every seat that uses the profile
+   * without a model of its own - uses it. Nothing else in the profile changes.
+   */
+  async function handleSetProfileModel(id: string, model: string): Promise<void> {
+    const next = model.trim()
+    if (next === '' || next.length > 200) {
+      post({ type: 'error', message: 'A model name is needed.' })
+      return
+    }
+    try {
+      const { config } = await configManager.load()
+      const profiles = config.profiles ?? []
+      if (!profiles.some((p) => p.id === id)) {
+        post({ type: 'error', message: `Profile "${id}" no longer exists.` })
+        return
+      }
+      // The capability corrections follow the model: the old model's are kept for it, the new one's applied.
+      await configManager.save('user', { profiles: profiles.map((p) => (p.id === id ? withProfileModel(p, next) : p)) })
+      cachedAuth = undefined
+      await postProfiles()
+      await postAgents()
+      await postSettings()
+      await postCapabilities()
+    } catch (error) {
+      post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /**
+   * The Images box beside the model picker: whether the active profile's current model reads images. Stored for that
+   * model only, and only when it differs from what the capability table says (`withCapability`).
+   */
+  async function handleSetModelImages(value: boolean): Promise<void> {
+    try {
+      const { config } = await configManager.load()
+      const active = resolveActiveProfile(config)
+      const known = resolveModelCapabilities(active.model, undefined).supportsVision
+      await configManager.save('user', {
+        profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withCapability(p, 'supportsVision', value, known) : p)),
+      })
+      await loadSettings()
+      await postProfiles()
+      await postAgents()
+      await postCapabilities()
+    } catch (error) {
+      post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** The Thinking slider beside the model picker: the active profile's current model, kept for that model. */
+  async function handleSetModelThinking(level: 'off' | 'low' | 'medium' | 'high' | null): Promise<void> {
+    try {
+      const { config } = await configManager.load()
+      const active = resolveActiveProfile(config)
+      await configManager.save('user', {
+        profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withThinkingLevel(p, level ?? undefined) : p)),
+      })
+      await loadSettings()
+      await postProfiles()
+      await postAgents()
+      await postCapabilities()
     } catch (error) {
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     }
@@ -12496,7 +12799,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * leaving it there would mean the tick did not do what it says. Only from this machine's own
    * collection, by its `skill:<name>` path, so nothing of a colleague's can be reached.
    */
-  async function handlePublishTeamSkills(keepPrivateNow?: readonly string[]): Promise<void> {
+  /**
+   * Which embedding model last sent skills to a collection from here (`manifestsRoot`, beside the index bookkeeping), so a
+   * changed model sends every skill again. Absent: never recorded - the pool's text decides, as for a first send.
+   */
+  function teamSkillsModelPath(collection: string, storeId: string): string {
+    const name = `${collection}@${storeId}`.replace(/[^A-Za-z0-9_.@-]+/g, '_')
+    return path.join(manifestsRoot, `${name}.team-skills.json`)
+  }
+  async function readTeamSkillsModel(collection: string, storeId: string): Promise<string | undefined> {
+    try {
+      const parsed = JSON.parse(await fs.readFile(teamSkillsModelPath(collection, storeId), 'utf8')) as { model?: unknown }
+      return typeof parsed.model === 'string' ? parsed.model : undefined
+    } catch {
+      return undefined
+    }
+  }
+  async function writeTeamSkillsModel(collection: string, storeId: string, model: string): Promise<void> {
+    try {
+      await fs.mkdir(manifestsRoot, { recursive: true })
+      await fs.writeFile(teamSkillsModelPath(collection, storeId), JSON.stringify({ model }), 'utf8')
+    } catch {
+      // Only costs a full send next time.
+    }
+  }
+
+  async function handlePublishTeamSkills(keepPrivateNow?: readonly string[], sendAll = false): Promise<void> {
     if (keepPrivateNow !== undefined) await saveKeepPrivate(keepPrivateNow)
     const config = await loadSettings()
     const keepPrivate = new Set([...(config.teamSkills?.keepPrivate ?? []), ...skills.filter(isPersonalSkill).map((skill) => skill.name)])
@@ -12539,12 +12867,41 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
+      /*
+       * Only what is new or edited (asked for: "why does it always send all the skills to team? it should send only new or
+       * updated"). The pool's own copy is the record - the same comparison the status check makes, `teamSkillText` of the
+       * file now against the stored text - so a skill sent from another of this person's machines, or a Send that stopped
+       * half-way, is judged by what is really there. Everything goes when asked (`sendAll`) or when the embedding model
+       * changed since the last send here: old vectors from another model do not compare with new ones.
+       */
+      const sentWith = await readTeamSkillsModel(collection, search.id)
+      const modelChanged = sentWith !== undefined && sentWith !== embedder.model
+      let toSend = withBodies
+      let unchanged = 0
+      if (!sendAll && !modelChanged) {
+        reportIndexing('teamSkills', 'Checking what the team already has')
+        const stored = new Map<string, string>()
+        try {
+          let cursor: unknown
+          do {
+            const page = await writer.scan(collection, cursor === undefined ? { signal } : { cursor, signal })
+            for (const document of page.documents) stored.set(document.path, document.text)
+            cursor = page.next
+          } while (cursor !== undefined)
+        } catch (error) {
+          // Could not read the pool: send everything, as before, rather than guess what is there.
+          if (signal.aborted) throw error
+          stored.clear()
+        }
+        toSend = withBodies.filter(({ skill, body }) => stored.get(teamSkillPath(skill)) !== teamSkillText(skill, body))
+        unchanged = withBodies.length - toSend.length
+      }
       const count = await indexTeamSkills({
         writer,
         embedder,
         collection,
         aliases: skillAliases(config),
-        skills: withBodies,
+        skills: toSend,
         signal,
         onProgress: (done: number, total: number) =>
           reportIndexing('teamSkills', 'Embedding and sending', { done, total }),
@@ -12566,9 +12923,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
       }
 
-      post({ type: 'teamSkillsPublished', count, collection, ...(withdrawn > 0 ? { withdrawn } : {}) })
+      await writeTeamSkillsModel(collection, search.id, embedder.model)
+      post({
+        type: 'teamSkillsPublished',
+        count,
+        collection,
+        ...(withdrawn > 0 ? { withdrawn } : {}),
+        ...(unchanged > 0 ? { unchanged } : {}),
+        ...(modelChanged ? { modelChanged: true } : {}),
+      })
       reportIndexing('teamSkills', 'Finished', {
-        detail: `Sent ${String(count)} skill(s)${withdrawn > 0 ? `, took back ${String(withdrawn)} kept private` : ''}.`,
+        detail: `Sent ${String(count)} skill(s)${unchanged > 0 ? `, ${String(unchanged)} already up to date` : ''}${withdrawn > 0 ? `, took back ${String(withdrawn)} kept private` : ''}.`,
         running: false,
       })
     } catch (error) {
@@ -13013,6 +13378,154 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     error?: string
     /** True when the corpus was already up to date and nothing was embedded. */
     unchanged?: boolean
+    /** How many entries were embedded this time - only the new and changed ones. */
+    embedded?: number
+    /** No search connection, embedding model or folder: indexing is simply not set up, which is not a failure. */
+    notConfigured?: boolean
+    /** Another window or Fire Code chat on this codebase is updating the same index right now. */
+    busy?: boolean
+  }
+
+  /**
+   * Where each indexed entry stood when it was last embedded: the embedding model, and a hash of each entry's text.
+   * Asked for: "some times skills, tools, new mcp tools are automatically indexed, can we handle this efficiently?"
+   * Every change used to embed the whole catalogue again - one new MCP tool meant hundreds of embeddings, on every
+   * window - which made each run slow enough to fail on a busy endpoint. Now only entries that are new, changed, or
+   * missing from the store are embedded; the store's own listing decides "missing", so an entry deleted by hand or by
+   * a cleared index is embedded again whatever this file says.
+   */
+  function docsEntriesPath(index: string, storeId: string): string {
+    return path.join(manifestsRoot, 'index-manifests', `${manifestKey(index, storeId)}.docs.entries.json`)
+  }
+  async function readDocsEntries(index: string, storeId: string): Promise<{ model: string; hashes: Record<string, string> } | undefined> {
+    try {
+      const raw = JSON.parse(await fs.readFile(docsEntriesPath(index, storeId), 'utf8')) as { model?: unknown; hashes?: unknown }
+      if (typeof raw.model !== 'string' || raw.hashes === null || typeof raw.hashes !== 'object') return undefined
+      return { model: raw.model, hashes: raw.hashes as Record<string, string> }
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * One update of an index at a time, across processes. Every Fire Code chat is its own host and every VS Code window
+   * its own extension host, and on one codebase they share the index and its bookkeeping (`manifestsRoot`): each used to
+   * start the same run at once, embedding the same entries several times and racing over which result landed last.
+   * A file created `wx` is one atomic step; a lock older than 15 minutes is a crashed run and is taken over.
+   */
+  async function claimDocsLock(index: string, storeId: string): Promise<(() => Promise<void>) | undefined> {
+    const lock = path.join(manifestsRoot, 'index-manifests', `${manifestKey(index, storeId)}.docs.lock`)
+    await fs.mkdir(path.dirname(lock), { recursive: true })
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await fs.writeFile(lock, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
+        return async () => {
+          await fs.rm(lock, { force: true })
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+        const stat = await fs.stat(lock).catch(() => undefined)
+        if (stat !== undefined && Date.now() - stat.mtimeMs < 15 * 60_000) return undefined
+        await fs.rm(lock, { force: true })
+      }
+    }
+    return undefined
+  }
+
+  /**
+   * Whether the tool and skill index is current - shared by every window and chat on this codebase through
+   * `manifestsRoot`, so one that failed is known to all of them, and kept across restarts. Asked for: "if its broken
+   * behind, user should know about it." Shown above the message box when it failed, in Settings -> Search, under
+   * "Needs attention", and told to the agent with every `search_docs` result while it lasts.
+   */
+  interface DocsIndexHealth {
+    state: 'ok' | 'failed'
+    at: number
+    reason: string
+    error?: string
+    count?: number
+    embedded?: number
+    attempts?: number
+    retryAt?: number
+  }
+  const docsHealthPath = path.join(manifestsRoot, 'index-manifests', 'docs-index-health.json')
+  let docsHealth: DocsIndexHealth | undefined
+  let docsRetryTimer: ReturnType<typeof setTimeout> | undefined
+  /** After a failure: one minute, five, fifteen, then hourly. */
+  const DOCS_RETRY_DELAYS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000]
+
+  async function readDocsHealth(): Promise<DocsIndexHealth | undefined> {
+    try {
+      const raw = JSON.parse(await fs.readFile(docsHealthPath, 'utf8')) as DocsIndexHealth
+      return raw.state === 'ok' || raw.state === 'failed' ? raw : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  function postDocsHealth(): void {
+    const health = docsHealth
+    post({ type: 'docsIndexHealth', ...(health !== undefined ? { health } : {}) })
+    noteProblem(
+      'docsIndex',
+      health?.state === 'failed'
+        ? {
+            severity: 'warning',
+            id: 'docsIndex',
+            title: 'The tool and skill search index could not be updated',
+            detail: `${health.error ?? 'Unknown error'} (while ${health.reason}). Searching still works by name until it is fixed; it is retried by itself. Settings -> Search has the index.`,
+            items: [],
+          }
+        : undefined,
+    )
+  }
+
+  async function recordDocsHealth(next: DocsIndexHealth): Promise<void> {
+    docsHealth = next
+    try {
+      await fs.mkdir(path.dirname(docsHealthPath), { recursive: true })
+      const temp = `${docsHealthPath}.${String(process.pid)}.${randomUUID()}.tmp`
+      await fs.writeFile(temp, JSON.stringify(next), 'utf8')
+      await replaceFile(temp, docsHealthPath)
+    } catch (error) {
+      logger.warn(`could not record the documentation index status: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    postDocsHealth()
+  }
+
+  /** What `search_docs` adds to every answer while the index is known to be out of date. */
+  function docsIndexNotice(): string | undefined {
+    const health = docsHealth
+    if (health?.state !== 'failed') return undefined
+    return `(Note: the search index could not be updated - ${health.error ?? 'unknown error'} - so recently added or changed tools and skills may be missing or described as they were. Searching by exact name still finds them.)`
+  }
+
+  /** Records the outcome of any run - automatic or a button - and retries a failure by itself. */
+  async function noteDocsOutcome(outcome: DocsIndexOutcome, reason: string): Promise<void> {
+    if (outcome.notConfigured === true || outcome.busy === true) return
+    if (outcome.error === undefined) {
+      if (docsRetryTimer !== undefined) clearTimeout(docsRetryTimer)
+      docsRetryTimer = undefined
+      // Nothing to write when it was already current and the record says so: every turn checks.
+      if (outcome.unchanged === true && docsHealth?.state === 'ok') return
+      await recordDocsHealth({
+        state: 'ok',
+        at: Date.now(),
+        reason,
+        ...(outcome.indexed !== undefined ? { count: outcome.indexed } : {}),
+        ...(outcome.embedded !== undefined ? { embedded: outcome.embedded } : {}),
+      })
+      return
+    }
+    const attempts = (docsHealth?.state === 'failed' ? (docsHealth.attempts ?? 1) : 0) + 1
+    const delay = DOCS_RETRY_DELAYS[Math.min(attempts - 1, DOCS_RETRY_DELAYS.length - 1)] ?? 60 * 60_000
+    await recordDocsHealth({ state: 'failed', at: Date.now(), reason, error: outcome.error, attempts, retryAt: Date.now() + delay })
+    if (docsRetryTimer !== undefined) clearTimeout(docsRetryTimer)
+    docsRetryTimer = setTimeout(() => {
+      docsRetryTimer = undefined
+      scheduleDocsReindex('retrying after a failure')
+    }, delay)
+    docsRetryTimer.unref?.()
   }
 
   /**
@@ -13047,12 +13560,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const embedder = await resolveEmbedder(config)
 
     if (index === undefined)
-      return { error: 'Open a folder first — the documentation index is named after it.' }
+      return { error: 'Open a folder first — the documentation index is named after it.', notConfigured: true }
     if (search === undefined)
-      return { error: 'Choose a search connection in Settings → Search first.' }
+      return { error: 'Choose a search connection in Settings → Search first.', notConfigured: true }
     if (embedder === undefined)
-      return { error: 'Configure an embedding model in Settings → Search first.' }
+      return { error: 'Configure an embedding model in Settings → Search first.', notConfigured: true }
 
+    let release: (() => Promise<void>) | undefined
     try {
       /*
        * Built with the dispatcher forced on, whatever the current setting. Otherwise nothing
@@ -13086,6 +13600,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       if (entries.length === 0) return { indexed: 0, index }
 
+      release = await claimDocsLock(index, search.id)
+      if (release === undefined) {
+        return { busy: true, index, error: 'Another window or chat on this codebase is updating the index right now. Try again in a minute.' }
+      }
+
       const writer = createVectorIndexWriter(
         httpClient,
         search.store,
@@ -13094,14 +13613,28 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       await writer.ensureCollection(index, embedder.dimensions)
 
       /*
+       * Only what is new, changed, or missing from the store. `force` (the button) embeds everything, as does a change
+       * of embedding model, since vectors from two models cannot be compared.
+       */
+      const modelKey = `${embedder.model}:${String(embedder.dimensions)}`
+      const stored = await writer.listPaths(index)
+      const inStore = new Set(stored)
+      const previous = await readDocsEntries(index, search.id)
+      const sameModel = previous?.model === modelKey
+      const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex')
+      const toEmbed = entries.filter(
+        (entry) => options.force || !sameModel || !inStore.has(entry.id) || previous?.hashes[entry.id] !== hashOf(entry.text),
+      )
+
+      /*
        * Indeterminate on purpose while this runs. `embedBatch` is one call and reports nothing
        * from inside it, so counting off entries here would be a bar that invents its own
        * progress - the phase name is the honest answer instead.
        */
-      options.report?.('Embedding', { total: entries.length })
-      const vectors = await embedder.embedBatch(entries.map((entry) => entry.text))
+      options.report?.('Embedding', { total: toEmbed.length })
+      const vectors = toEmbed.length === 0 ? [] : await embedder.embedBatch(toEmbed.map((entry) => entry.text))
       if (options.signal?.aborted === true) throw new Error('Stopped.')
-      const documents = entries.flatMap((entry, position) => {
+      const documents = toEmbed.flatMap((entry, position) => {
         const vector = vectors[position]
         if (vector === undefined) return []
         // `path` carries the qualified id — see rag/toolDocs.ts for why that field is reused
@@ -13116,8 +13649,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * Upserting alone would leave them matchable forever, and `search_docs` would keep
        * offering a tool the model cannot call.
        */
-      const keep = new Set(documents.map((document) => document.id))
-      const stale = (await writer.listPaths(index)).filter((existing) => {
+      const keep = new Set(entries.map((entry) => entry.id))
+      const stale = stored.filter((existing) => {
         if (keep.has(existing)) return false
         // A partial run sweeps only its own kind. See the note on `kind` above: this one line is
         // the difference between reindexing tools and silently deleting every skill.
@@ -13129,7 +13662,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         await writer.deleteByPaths(index, stale)
       }
       options.report?.('Writing', { done: 0, total: documents.length })
-      await writer.upsert(index, documents)
+      if (documents.length > 0) await writer.upsert(index, documents)
+
+      // Every entry's hash as it now stands in the store; a partial run keeps the other kind's.
+      const hashes: Record<string, string> = {}
+      if (sameModel && previous !== undefined) {
+        for (const [id, hash] of Object.entries(previous.hashes)) {
+          if (wanted !== undefined && parseDocEntryId(id)?.kind !== wanted && inStore.has(id)) hashes[id] = hash
+        }
+      }
+      for (const entry of entries) hashes[entry.id] = hashOf(entry.text)
+      await fs.mkdir(path.dirname(docsEntriesPath(index, search.id)), { recursive: true })
+      await fs.writeFile(docsEntriesPath(index, search.id), JSON.stringify({ model: modelKey, hashes }), 'utf8')
 
       /*
        * Written only after the store accepted everything. A fingerprint saved before the
@@ -13144,9 +13688,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         'utf8',
       )
 
-      return { indexed: documents.length, index }
+      return { indexed: entries.length, embedded: documents.length, index }
     } catch (error) {
       return { error: error instanceof Error ? error.message : String(error) }
+    } finally {
+      await release?.().catch(() => undefined)
     }
   }
 
@@ -14079,6 +14625,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           : {}),
     })
     endIndexing(reportKind)
+    await noteDocsOutcome(outcome, kind === 'skill' ? 'reindexing skills (button)' : kind === 'tool' ? 'reindexing tools (button)' : 'reindexing (button)')
     post({
       type: 'docsIndexed',
       ...(kind === undefined ? {} : { kind }),
@@ -14098,10 +14645,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * MCP server and each one fires a state change; a skill written by the model fires another.
    * A few seconds of quiet coalesces those into a single run.
    *
-   * Silent by design. This is background upkeep, and a notification every time a server
-   * reconnected would be worse than the staleness it fixes — the fingerprint means the common
-   * case does no work at all. Failures are logged rather than surfaced, and the next trigger
-   * retries because the fingerprint is only written on success.
+   * Quiet when it works: a notification every time a server reconnected would be worse than the staleness it fixes,
+   * and the fingerprint means the common case does no work at all. **Not quiet when it fails** (reported: "if its
+   * broken behind, user should know about it") - `noteDocsOutcome` records it for every window, shows it, and retries
+   * by itself (1, 5, 15 minutes, then hourly) instead of waiting for the next change to come along.
    */
   function scheduleDocsReindex(reason: string): void {
     if (docsReindexTimer !== undefined) clearTimeout(docsReindexTimer)
@@ -14129,11 +14676,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
            */
           if (!dispatcherEnabled(config.retrieval)) return
           const outcome = await indexDocs({ force: false })
+          await noteDocsOutcome(outcome, reason)
+          if (outcome.busy === true) {
+            // Another window is doing it; check again once it is likely done, which costs a fingerprint read.
+            setTimeout(() => scheduleDocsReindex(reason), 45_000).unref?.()
+            return
+          }
+          if (outcome.notConfigured === true) return
           if (outcome.error !== undefined) {
             logger.warn(`documentation reindex failed (${reason}): ${outcome.error}`)
           } else if (outcome.unchanged !== true) {
             logger.info(
-              `documentation reindexed (${reason}): ${String(outcome.indexed ?? 0)} entries`,
+              `documentation reindexed (${reason}): ${String(outcome.embedded ?? 0)} of ${String(outcome.indexed ?? 0)} entries embedded`,
             )
             post({
               type: 'docsIndexed',
@@ -14147,6 +14701,26 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       })()
     }, 3_000)
   }
+
+  /*
+   * At start: what the last run on this codebase found (any window's), then one check. The check costs a fingerprint
+   * read when nothing changed, and catches up after a failure that happened while this window was closed.
+   */
+  void readDocsHealth().then((health) => {
+    if (docsHealth === undefined && health !== undefined) docsHealth = health
+    if (docsHealth !== undefined) postDocsHealth()
+    scheduleDocsReindex('starting up')
+  })
+  /*
+   * The skill folders are watched from the start. They were watched only once the Skills tab had been opened
+   * (`postSkills` arms the watch) - so in Fire Code, where nobody opens it, a skill added by hand, synced from a bucket
+   * or the team repository, or written by another chat reached the index only when something else happened to
+   * trigger it. That was the "sometimes" in the report. A watched change reloads the skills and reindexes.
+   */
+  void loadSettings()
+    .then(() => refreshSkills())
+    .then(() => watchSkillFolders())
+    .catch((error: unknown) => logger.warn(`could not watch the skill folders: ${error instanceof Error ? error.message : String(error)}`))
 
   async function handleStartIndexing(): Promise<void> {
     if (indexingAbort !== undefined) {
@@ -15667,7 +16241,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       )
       post({
         type: 'capabilities',
-        supportsVision: capabilities.supportsVision,
+        // A vision model reads images for a chat model that cannot, so attaching is offered then too.
+        supportsVision: capabilities.supportsVision || visionModelFrom(config) !== undefined,
+        // The Images box beside the model picker: what this model itself does, and whether the user set it.
+        modelSeesImages: capabilities.supportsVision,
+        imagesSetHere: profile.modelCapabilities?.supportsVision !== undefined,
+        thinkingControl: thinkingControlFor(profile.model, profile.wireFormat, profile.modelCapabilities?.thinking),
+        ...(profile.thinking !== undefined ? { thinkingLevel: profile.thinking.level } : {}),
         supportsTools: capabilities.supportsTools,
         contextWindow: capabilities.contextWindow,
       })
@@ -16364,9 +16944,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   ): Promise<{ advice: string; label: string }> {
     // A read-only step of the strategy: nothing that changes anything, whatever the role may do elsewhere.
     const agent: ResolvedAgent = readOnly ? { ...resolved, canWrite: false } : resolved
+    /*
+     * A role with no tools (the programmer and tester by default) still gets look_at_image when a vision model is set
+     * and the question names an image: nothing else can show it the picture. Said in the question, since its preamble
+     * says it has no tools.
+     */
+    const imageOnly = !agent.usesTools && cachedVisionSet && IMAGE_PATH.test(request.question)
     const prompt = buildAgentPrompt({
       prompt: agent.prompt,
-      question: request.question,
+      question: imageOnly
+        ? `${request.question}\n\n(You do have one tool here: look_at_image, to have the vision model read an image path named above. Use it for any image this question depends on.)`
+        : request.question,
       // Decides the preamble as well as whether tools are offered below, so the two can never
       // disagree — a specialist told it can read, and then given nothing to read with, wastes a
       // step discovering that.
@@ -16523,9 +17111,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       extraTools.add('write_skill')
     }
 
-    const allowedTools = agent.usesTools
-      ? toolsForConsultation(agentBriefingTools?.() ?? [], extraTools)
-      : []
+    const consultTools = agent.usesTools ? toolsForConsultation(agentBriefingTools?.() ?? [], extraTools) : []
+    /*
+     * Every specialist can read images through the vision model once one is set - whatever the main model is. A
+     * specialist is never handed the picture itself, only its saved path in the question, so without this a text-only
+     * tester under a main model that sees images had no way to look at it at all.
+     */
+    const allowedTools = (agent.usesTools || imageOnly) && cachedVisionSet && !consultTools.some((tool) => tool.name === 'look_at_image') ? [...consultTools, lookAtImageTool] : consultTools
     const context = consultationContext?.()
     const approveForAgent = async (tool: Tool, args: unknown): Promise<boolean> => {
       // One prompt at a time: specialists working in parallel would otherwise replace each other's on screen.
@@ -17412,6 +18004,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         'setCompletionProfile',
         configManager.save('user', { composerCompletionProfileId: profileId, composerCompletionModel: model } as LightCodeConfig).then(() => postCompletionSettings()),
       )
+    } else if (message.type === 'requestSystemFonts') {
+      void listSystemFonts()
+        .then((families) => post({ type: 'systemFonts', families }))
+        .catch((error: unknown) => post({ type: 'systemFonts', families: [], error: error instanceof Error ? error.message : String(error) }))
+    } else if (message.type === 'requestDocsIndexHealth') {
+      postDocsHealth()
+    } else if (message.type === 'retryDocsIndex') {
+      scheduleDocsReindex('retried by hand')
     } else if (message.type === 'requestProfileModels') {
       const profileId = message.profileId
       reportFailure(
@@ -17495,6 +18095,28 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({ type: 'chatSkillToolPicks', value: chatPicks ?? 'off' })
     } else if (message.type === 'testDecisionModel') {
       reportFailure('testDecisionModel', testDecisionModel())
+    } else if (message.type === 'requestVisionModel') {
+      reportFailure('postVisionModel', postVisionModel())
+    } else if (message.type === 'saveVisionModel') {
+      const settings = message.settings
+      void configManager
+        .save('user', { visionModel: settings.profileId === undefined ? undefined : settings })
+        .then(async () => {
+          // Offered or withdrawn with the next message's tools; attaching follows at once.
+          await loadSettings()
+          await postCapabilities()
+          await postVisionModel()
+        })
+        .catch((error: unknown) => void postVisionModel(error instanceof Error ? error.message : String(error)))
+    } else if (message.type === 'testVisionModel') {
+      reportFailure('testVisionModel', (async () => {
+        const vision = visionModelFrom(await loadSettings())
+        if (vision === undefined) {
+          post({ type: 'visionModelTest', result: { ok: false, error: 'Choose a vision model first.', ms: 0 } })
+          return
+        }
+        post({ type: 'visionModelTest', result: await testVisionModel(vision) })
+      })())
     } else if (message.type === 'requestCompletion') {
       void suggestCompletion(message.id, message.text)
     } else if (message.type === 'setUnlimitedSteps') {
@@ -17553,13 +18175,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       void configManager
         // Both written together: `save` merges at the top level, so writing `ui` with only
         // one key would drop the other.
-        .save('user', {
-          ui: {
-            accentColor: message.value,
-            expertColor: cachedExpertColor,
-            ...(cachedTheme === undefined ? {} : { theme: cachedTheme }),
-          },
-        })
+        .save('user', { ui: { ...uiBlock(), accentColor: message.value } })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'setToolTimeoutFor') {
@@ -17575,24 +18191,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       void configManager
         // The whole `ui` block, for the same reason as the colours: `save` merges at the top
         // level, so writing one key would drop the others.
-        .save('user', {
-          ui: {
-            accentColor: cachedAccentColor,
-            expertColor: cachedExpertColor,
-            theme: message.theme,
-          },
-        })
+        .save('user', { ui: { ...uiBlock(), theme: message.theme } })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'setExpertColor') {
       void configManager
-        .save('user', {
-          ui: {
-            accentColor: cachedAccentColor,
-            expertColor: message.value,
-            ...(cachedTheme === undefined ? {} : { theme: cachedTheme }),
-          },
-        })
+        .save('user', { ui: { ...uiBlock(), expertColor: message.value } })
+        .then(() => postSettings())
+        .catch((error: unknown) => post({ type: 'error', message: String(error) }))
+    } else if (message.type === 'setFont') {
+      const next = { ...uiBlock() }
+      const family = message.family === null ? undefined : message.family?.trim()
+      const codeFamily = message.codeFamily === null ? undefined : message.codeFamily?.trim()
+      if (message.family !== undefined) {
+        if (family === undefined || family === '') delete next.fontFamily
+        else next.fontFamily = family
+      }
+      if (message.codeFamily !== undefined) {
+        if (codeFamily === undefined || codeFamily === '') delete next.codeFontFamily
+        else next.codeFontFamily = codeFamily
+      }
+      if (message.size !== undefined) {
+        if (message.size === null) delete next.fontSize
+        else next.fontSize = Math.min(24, Math.max(9, Math.round(message.size * 2) / 2))
+      }
+      void configManager
+        .save('user', { ui: next })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'setAutoApprove') {
@@ -17831,7 +18455,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'attachTeamAlias') {
       reportFailure('handleAttachTeamAlias', handleAttachTeamAlias())
     } else if (message.type === 'publishTeamSkills') {
-      reportFailure('handlePublishTeamSkills', handlePublishTeamSkills(message.keepPrivate))
+      reportFailure('handlePublishTeamSkills', handlePublishTeamSkills(message.keepPrivate, message.all === true))
     } else if (message.type === 'requestTeamRepo') {
       reportFailure('postTeamRepo', postTeamRepo())
     } else if (message.type === 'saveTeamRepo') {
@@ -18278,6 +18902,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('handleDuplicateProfile', handleDuplicateProfile(message.id))
     } else if (message.type === 'deleteProfile') {
       reportFailure('handleDeleteProfile', handleDeleteProfile(message.id))
+    } else if (message.type === 'setProfileModel') {
+      reportFailure('handleSetProfileModel', handleSetProfileModel(message.id, message.model))
+    } else if (message.type === 'setModelImages') {
+      reportFailure('handleSetModelImages', handleSetModelImages(message.value))
+    } else if (message.type === 'setModelThinking') {
+      reportFailure('handleSetModelThinking', handleSetModelThinking(message.level))
     } else if (message.type === 'setActiveProfile') {
       reportFailure('handleSetActiveProfile', handleSetActiveProfile(message.id, message.forProject))
     } else if (message.type === 'declinePythonTools') {
@@ -19350,6 +19980,7 @@ ${contents}
       void officeBridge?.dispose()
       // A pending reindex would otherwise fire after teardown and post to a dead webview.
       if (docsReindexTimer !== undefined) clearTimeout(docsReindexTimer)
+      if (docsRetryTimer !== undefined) clearTimeout(docsRetryTimer)
       if (scheduleTimer !== undefined) clearInterval(scheduleTimer)
       // A mail sync reads the user's mailbox. Nothing that does that may outlive the bridge.
       if (mailTimer !== undefined) clearInterval(mailTimer)

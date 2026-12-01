@@ -2,7 +2,7 @@ import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/co
 import { useEffect, useState, type ReactElement } from 'react'
 
 import { disabledWhen } from '../disabledWhen.js'
-import { colors, secondaryButtonStyle } from '../theme.js'
+import { colors, secondaryButtonStyle, fs } from '../theme.js'
 
 /**
  * "Check for new team tools" (asked for: the approval window for a colleague's new tool did not show soon
@@ -43,7 +43,7 @@ export function CheckTeamTools(props: { transport: Transport }): ReactElement {
         {busy ? 'Checking for new team tools…' : 'Check for new team tools'}
       </button>
       {result !== undefined && (
-        <div role="status" style={{ fontSize: 11, marginTop: 4, color: result.ok ? colors.muted : colors.error }}>
+        <div role="status" style={{ fontSize: fs(11), marginTop: 4, color: result.ok ? colors.muted : colors.error }}>
           {result.message}
         </div>
       )}

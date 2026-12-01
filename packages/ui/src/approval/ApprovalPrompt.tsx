@@ -1,7 +1,7 @@
 import type { ApprovalDecision, ToolGroup, ToolPreview } from '@light-code/core/browser'
 import type { ReactElement } from 'react'
 import { CheckIcon, CrossIcon } from '../icons.js'
-import { colors, fontFamily, iconButtonStyle, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, iconButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { DiffView } from './DiffView.js'
 
 export interface PendingApproval {
@@ -24,7 +24,7 @@ export interface ApprovalPromptProps {
   onAlwaysAllow: (id: string, scope: 'tool' | 'command' | 'folder') => void
 }
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 function describeGroup(group: ToolGroup): string {
   switch (group) {
@@ -56,12 +56,12 @@ function PreviewBody(props: { preview: ToolPreview }): ReactElement {
           and this prompt is the only place that can be said before the file exists.
         */}
         {preview.outsideWorkspace === true && (
-          <div style={{ color: colors.warning, fontSize: 12, marginBottom: 4 }}>
+          <div style={{ color: colors.warning, fontSize: fs(12), marginBottom: 4 }}>
             Outside this codebase — Rollback cannot undo this change. Check the path and the diff.
           </div>
         )}
         {preview.note !== undefined && (
-          <div style={{ color: colors.muted, fontSize: 11, marginBottom: 4 }}>{preview.note}</div>
+          <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 4 }}>{preview.note}</div>
         )}
         <DiffView path={preview.path} before={preview.before} after={preview.after} />
       </div>
@@ -70,7 +70,7 @@ function PreviewBody(props: { preview: ToolPreview }): ReactElement {
   if (preview.kind === 'command') {
     return (
       <div>
-        <div style={{ color: colors.muted, fontSize: 11, marginBottom: 4 }}>in {preview.cwd}</div>
+        <div style={{ color: colors.muted, fontSize: fs(11), marginBottom: 4 }}>in {preview.cwd}</div>
         <pre
           style={{
             margin: 0,
@@ -78,7 +78,7 @@ function PreviewBody(props: { preview: ToolPreview }): ReactElement {
             border: `1px solid ${colors.border}`,
             borderRadius: 4,
             fontFamily: monospace,
-            fontSize: 12,
+            fontSize: fs(12),
             whiteSpace: 'pre-wrap',
             wordBreak: 'break-all',
           }}
@@ -96,7 +96,7 @@ function PreviewBody(props: { preview: ToolPreview }): ReactElement {
         border: `1px solid ${colors.border}`,
         borderRadius: 4,
         fontFamily: monospace,
-        fontSize: 12,
+        fontSize: fs(12),
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
       }}
@@ -122,7 +122,7 @@ export function ApprovalPrompt(props: ApprovalPromptProps): ReactElement {
         fontFamily,
       }}
     >
-      <div style={{ marginBottom: 8, fontSize: 12 }}>
+      <div style={{ marginBottom: 8, fontSize: fs(12) }}>
         {approval.requestedBy !== undefined ? <strong style={{ marginRight: 6 }}>{approval.requestedBy} asks:</strong> : null}
         <span style={{ fontFamily: monospace }}>{approval.toolName}</span>{' '}
         <span style={{ color: colors.muted }}>{describeGroup(approval.group)}</span>
@@ -163,7 +163,7 @@ export function ApprovalPrompt(props: ApprovalPromptProps): ReactElement {
           * surface tells the truth; a wordless button would undo that for tidiness.
           */}
         {approval.alwaysAsk === true ? (
-          <span style={{ color: colors.muted, fontSize: 11, alignSelf: 'center' }}>
+          <span style={{ color: colors.muted, fontSize: fs(11), alignSelf: 'center' }}>
             Asked every time — this cannot be set to always allow.
           </span>
         ) : approval.alwaysScope === 'folder' ? (

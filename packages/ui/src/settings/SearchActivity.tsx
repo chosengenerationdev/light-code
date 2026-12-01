@@ -2,10 +2,10 @@ import type { ProbeTarget } from '@light-code/core/browser'
 import type { SearchLogEntry } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
 import { Select } from '../Select.js'
-import { badgeStyle, colors, fontFamily, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { badgeStyle, colors, fontFamily, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface SearchActivityProps {
   entries: SearchLogEntry[]
@@ -47,7 +47,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
   return (
     <section style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <span style={labelStyle()}>Try a query</span>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
         Runs through the same path the model uses, so what you see here is what it would have been
         given. Nothing is sent to the model.
       </p>
@@ -91,12 +91,12 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
             do is read the log, means scrolling past an answer you have finished with.
           */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-            <span style={{ color: colors.muted, fontSize: 11 }}>
+            <span style={{ color: colors.muted, fontSize: fs(11) }}>
               Result for “{props.probe.query}”
             </span>
             <button
               type="button"
-              style={{ ...secondaryButtonStyle(), marginLeft: 'auto', fontSize: 10, padding: '1px 6px' }}
+              style={{ ...secondaryButtonStyle(), marginLeft: 'auto', fontSize: fs(10), padding: '1px 6px' }}
               title="Dismiss this result. The query stays in the log below."
               onClick={props.onClearProbe}
             >
@@ -104,7 +104,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
             </button>
           </div>
           {props.probe.error !== undefined && (
-            <p style={{ color: colors.error, fontSize: 11, margin: '0 0 4px' }}>{props.probe.error}</p>
+            <p style={{ color: colors.error, fontSize: fs(11), margin: '0 0 4px' }}>{props.probe.error}</p>
           )}
           {props.probe.text.length > 0 && (
             <pre
@@ -118,7 +118,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
                 border: `1px solid ${colors.border}`,
                 borderRadius: 8,
                 fontFamily: monospace,
-                fontSize: 11,
+                fontSize: fs(11),
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
               }}
@@ -134,7 +134,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
         {props.entries.length > 0 && (
           <button
             type="button"
-            style={{ ...secondaryButtonStyle(), marginLeft: 'auto', fontSize: 11 }}
+            style={{ ...secondaryButtonStyle(), marginLeft: 'auto', fontSize: fs(11) }}
             onClick={props.onClear}
           >
             Clear
@@ -143,7 +143,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
       </div>
 
       {props.entries.length === 0 ? (
-        <p style={{ color: colors.muted, fontSize: 11, margin: 0 }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: 0 }}>
           Nothing yet. Searches the model runs — and any you try above — appear here.
         </p>
       ) : (
@@ -151,7 +151,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
           {props.entries.map((entry, index) => (
             <div
               key={`${String(entry.at)}-${String(index)}`}
-              style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}`, fontSize: 11 }}
+              style={{ padding: '6px 0', borderBottom: `1px solid ${colors.border}`, fontSize: fs(11) }}
             >
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontFamily: monospace, color: colors.accent }}>{entry.source}</span>
@@ -162,7 +162,7 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
                 */}
                 {entry.via !== undefined && (
                   <span
-                    style={{ ...badgeStyle(entry.via === 'lexical' ? 'warning' : 'neutral'), fontSize: 9 }}
+                    style={{ ...badgeStyle(entry.via === 'lexical' ? 'warning' : 'neutral'), fontSize: fs(9) }}
                     title={
                       entry.via === 'index'
                         ? 'Matched by meaning, using the vector index'
@@ -178,16 +178,16 @@ export function SearchActivity(props: SearchActivityProps): ReactElement {
               </div>
               <div style={{ marginTop: 2, wordBreak: 'break-word' }}>{entry.query}</div>
               {entry.collection !== undefined && (
-                <div style={{ color: colors.muted, fontSize: 10, fontFamily: monospace }}>{entry.collection}</div>
+                <div style={{ color: colors.muted, fontSize: fs(10), fontFamily: monospace }}>{entry.collection}</div>
               )}
               {entry.error !== undefined && (
-                <div style={{ color: colors.error, fontSize: 10, marginTop: 2 }}>{entry.error}</div>
+                <div style={{ color: colors.error, fontSize: fs(10), marginTop: 2 }}>{entry.error}</div>
               )}
             </div>
           ))}
         </div>
       )}
-      <span style={{ display: 'block', color: colors.muted, fontSize: 10, marginTop: 6, fontFamily }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(10), marginTop: 6, fontFamily }}>
         Kept in memory for this session only — this is a diagnostic view, not the audit log.
       </span>
     </section>

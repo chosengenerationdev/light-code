@@ -6,7 +6,7 @@ import type { VectorMatch, VectorSearcher } from '../rag/vectorStore.js'
 import type { Embedder } from '../rag/embedder.js'
 import { createSearchCodebaseTool } from '../tools/searchCodebase.js'
 import type { ToolExecutionContext } from '../tools/types.js'
-import { readScores, rerank, reorder, type Reranking, type RerankerModel } from './rerank.js'
+import { readScores, rerank, rerankAttempts, reorder, type Reranking, type RerankerModel } from './rerank.js'
 
 /**
  * The reranker client against each shape a server answers in, and the step every search uses with it. The searches
@@ -76,6 +76,38 @@ describe('asking a reranker', () => {
     const result = await rerank(model(http, 'http://two.example.internal/v1', '/bge/rerank'), 'q', ['a'])
     expect(result.ok).toBe(true)
     expect(urls).toEqual(['http://two.example.internal/v1/bge/rerank'])
+  })
+
+  it('sends to the base URL itself, adding nothing, when told to', async () => {
+    const { http, urls } = fakeHttp((_url, body) => ({ status: 200, body: { results: (body['documents'] as string[]).map((_, index) => ({ index, relevance_score: 0.5 })) } }))
+    const result = await rerank({ ...model(http, 'http://six.example.internal/models/bge-reranker/rerank', '/ignored'), exactUrl: true }, 'q', ['a'])
+    expect(result).toMatchObject({ ok: true, endpoint: 'the base URL (documents)' })
+    expect(urls).toEqual(['http://six.example.internal/models/bge-reranker/rerank'])
+  })
+
+  it('tries the base URL itself last when every usual path is 404, and names every address in a failure', async () => {
+    const base = 'http://seven.example.internal/gw/bge'
+    const { http, urls } = fakeHttp((url, body) =>
+      url === base ? { status: 200, body: { results: (body['documents'] as string[]).map((_, index) => ({ index, relevance_score: 0.4 })) } } : { status: 404, body: '' },
+    )
+    const found = await rerank(model(http, base), 'q', ['a'])
+    expect(found).toMatchObject({ ok: true, endpoint: 'the base URL (documents)' })
+    expect(urls.at(-1)).toBe(base)
+    expect(new Set(urls.map((url, i) => `${url}#${String(i)}`)).size).toBe(urls.length)
+
+    const { http: none } = fakeHttp(() => ({ status: 404, body: '' }))
+    const failed = await rerank(model(none, 'http://eight.example.internal/v1'), 'q', ['a'])
+    expect(failed.ok).toBe(false)
+    expect(failed.error).toContain('http://eight.example.internal/v1/rerank (documents) answered HTTP 404')
+    expect(failed.error).toContain('http://eight.example.internal/v1 (documents) answered HTTP 404')
+    expect(failed.error).toContain('The base URL itself')
+  })
+
+  it('never tries one address with one body twice', () => {
+    for (const base of ['http://a.internal/v1', 'http://a.internal', 'http://a.internal/gw/v1/']) {
+      const tries = rerankAttempts(base, undefined, undefined)
+      expect(new Set(tries.map((t) => `${t.url}|${t.shape}`)).size).toBe(tries.length)
+    }
   })
 
   it('sends many texts in batches and puts the scores back in order', async () => {

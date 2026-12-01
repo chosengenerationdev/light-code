@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactElement, typ
 import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
 import { activeMentionQuery, insertMention, opensInside, splitMentions } from './mentions.js'
-import { colors, fontFamily, monospaceFamily, textFieldStyle } from './theme.js'
+import { colors, fontFamily, monospaceFamily, textFieldStyle, fs } from './theme.js'
 
 /**
  * A text box where `@` opens the workspace file picker, as in the chat's message box - for text that is sent to
@@ -161,7 +161,7 @@ export function MentionTextarea(props: MentionTextareaProps): ReactElement {
                 color: index === highlighted ? colors.accentContrast : colors.foreground,
                 cursor: 'pointer',
                 fontFamily: monospaceFamily,
-                fontSize: 11,
+                fontSize: fs(11),
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -172,7 +172,7 @@ export function MentionTextarea(props: MentionTextareaProps): ReactElement {
           ))}
         </div>
       ) : nothing ? (
-        <div style={{ fontSize: 11, color: colors.muted, marginTop: 2 }}>No file or folder matches "{query}".</div>
+        <div style={{ fontSize: fs(11), color: colors.muted, marginTop: 2 }}>No file or folder matches "{query}".</div>
       ) : null}
       {mentioned.length > 0 ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }} aria-label="Files attached when it is sent">
@@ -180,7 +180,7 @@ export function MentionTextarea(props: MentionTextareaProps): ReactElement {
             <span
               key={path}
               title={`Attached when this is sent: ${path}`}
-              style={{ fontFamily: monospaceFamily, fontSize: 10, padding: '1px 6px', borderRadius: 999, border: `1px solid ${colors.accent}`, color: colors.accent, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              style={{ fontFamily: monospaceFamily, fontSize: fs(10), padding: '1px 6px', borderRadius: 999, border: `1px solid ${colors.accent}`, color: colors.accent, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
             >
               @{path}
             </span>

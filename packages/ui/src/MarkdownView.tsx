@@ -2,11 +2,11 @@ import { useState, type ReactElement, type ReactNode } from 'react'
 import { CheckIcon, CopyIcon } from './icons.js'
 import { parseMarkdown, type Block, type Inline } from './markdown.js'
 import { installRichCopy } from './richCopy.js'
-import { colors, fontFamily } from './theme.js'
+import { colors, fontFamily, fs } from './theme.js'
 
 import { tokenize, TOKEN_COLORS } from './highlight.js'
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 /**
  * Renders a model's reply.
@@ -110,7 +110,7 @@ function CodeBlock(props: { text: string; language?: string | undefined }): Reac
           borderBottom: `1px solid ${colors.border}`,
           color: colors.muted,
           fontFamily,
-          fontSize: 10,
+          fontSize: fs(10),
         }}
       >
         <span>{props.language ?? 'code'}</span>
@@ -130,7 +130,7 @@ function CodeBlock(props: { text: string; language?: string | undefined }): Reac
             background: 'transparent',
             color: copied ? colors.accent : colors.muted,
             cursor: 'pointer',
-            fontSize: 10,
+            fontSize: fs(10),
           }}
         >
           {copied ? <CheckIcon size={11} /> : <CopyIcon size={11} />}
@@ -147,7 +147,7 @@ function CodeBlock(props: { text: string; language?: string | undefined }): Reac
           padding: '8px 10px',
           overflowX: 'auto',
           fontFamily: monospace,
-          fontSize: 11,
+          fontSize: fs(11),
           lineHeight: 1.5,
         }}
       >
@@ -183,7 +183,7 @@ function renderBlock(block: Block, key: string): ReactElement {
     // model uses headings far more freely than a document author would.
     const size = [15, 14, 13, 12.5, 12, 12][block.level - 1] ?? 12
     return (
-      <div key={key} data-copy={`h${String(block.level)}`} style={{ fontSize: size, fontWeight: 600, margin: '10px 0 4px' }}>
+      <div key={key} data-copy={`h${String(block.level)}`} style={{ fontSize: fs(size), fontWeight: 600, margin: '10px 0 4px' }}>
         {renderInline(block.content, `${key}-`)}
       </div>
     )
@@ -227,7 +227,7 @@ function renderBlock(block: Block, key: string): ReactElement {
       // reply's width, a three-column table spanned a wide Fire Code window (reported), while the
       // text around it already uses the full width.
       <div key={key} className="lc-scroll" style={{ overflowX: 'auto', margin: '6px 0' }}>
-        <table style={{ borderCollapse: 'collapse', fontSize: 11, width: 'auto', maxWidth: '100%' }}>
+        <table style={{ borderCollapse: 'collapse', fontSize: fs(11), width: 'auto', maxWidth: '100%' }}>
           <thead>
             <tr>
               {block.head.map((heading, index) => (

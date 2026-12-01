@@ -180,6 +180,36 @@ pub struct WindowBounds {
     pub maximized: bool,
 }
 
+/// Fonts for every chat (asked for: "in fire code if this setup is done for one chat, it should be reflecting in all
+/// the chats"). Family names come from a chat page, so `sanitized` keeps only what is safe inside a CSS value.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FontChoice {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_family: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+}
+
+impl FontChoice {
+    pub fn sanitized(&self) -> FontChoice {
+        let name = |value: &Option<String>| {
+            value.as_ref().and_then(|text| {
+                let clean: String = text.chars().filter(|c| !matches!(*c, '"' | '\\' | ';' | '{' | '}' | '<' | '>') && !c.is_control()).collect();
+                let clean = clean.trim().to_string();
+                if clean.is_empty() || clean.chars().count() > 100 { None } else { Some(clean) }
+            })
+        };
+        FontChoice {
+            family: name(&self.family),
+            code_family: name(&self.code_family),
+            size: self.size.filter(|s| s.is_finite() && *s >= 9.0 && *s <= 24.0),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -198,6 +228,8 @@ pub struct Settings {
     pub theme: String,
     /// The accent colour, #rrggbb. Every pane follows it too; role colours stay each pane's own.
     pub accent: String,
+    /// The chat font, the code font and the text size, chosen in any chat's Appearance tab; every chat follows them.
+    pub font: FontChoice,
     /// Let each codebase's assistant read any drive or share and write anywhere, asking every time
     /// it writes outside the codebase. On by default; the floor in core's `fs/reach.ts` always holds.
     pub reach_anywhere: bool,
@@ -222,6 +254,7 @@ impl Default for Settings {
             notifications: true,
             theme: "system".into(),
             accent: "#f26b1d".into(),
+            font: FontChoice::default(),
             reach_anywhere: true,
             path_prefix: Vec::new(),
             env: Vec::new(),
@@ -619,5 +652,27 @@ mod mention_name_tests {
         let projects = [named("Payments API"), named("payments-api"), named("Report Jobs (old)"), named("x"), named("中文")];
         let names: Vec<String> = mention_names(&projects).into_iter().map(|(_, n)| n).collect();
         assert_eq!(names, vec!["payments-api", "payments-api-2", "report-jobs-old", "codebase-x", "codebase"]);
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn a_font_from_a_chat_page_is_made_safe_for_css() {
+        let chosen = FontChoice { family: Some("Cascadia \"Code\"; } body{".into()), code_family: Some("   ".into()), size: Some(30.0) }.sanitized();
+        assert_eq!(chosen.family.as_deref(), Some("Cascadia Code  body"));
+        assert_eq!(chosen.code_family, None);
+        assert_eq!(chosen.size, None);
+        assert_eq!(FontChoice { size: Some(15.5), ..Default::default() }.sanitized().size, Some(15.5));
+    }
+
+    #[test]
+    fn settings_saved_before_fonts_existed_still_load() {
+        let settings: Settings = serde_json::from_str(r##"{"theme":"dark","accent":"#112233"}"##).unwrap();
+        assert_eq!(settings.font, FontChoice::default());
+        let with: Settings = serde_json::from_str(r#"{"font":{"family":"Segoe UI","size":15}}"#).unwrap();
+        assert_eq!(with.font.family.as_deref(), Some("Segoe UI"));
     }
 }

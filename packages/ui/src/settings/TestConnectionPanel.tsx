@@ -1,6 +1,6 @@
 import type { TestConnectionStep } from '@light-code/core/browser'
 import { type ReactElement } from 'react'
-import { colors, fontFamily, secondaryButtonStyle } from '../theme.js'
+import { colors, fontFamily, secondaryButtonStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 export interface TestConnectionPanelProps {
@@ -39,7 +39,7 @@ export function TestConnectionPanel(props: TestConnectionPanelProps): ReactEleme
       </button>
 
       {props.result !== undefined && (
-        <div style={{ marginTop: 8, fontFamily, fontSize: 12 }}>
+        <div style={{ marginTop: 8, fontFamily, fontSize: fs(12) }}>
           {props.result.steps.map((step) => {
             const marker = markerFor(step.status)
             return (
@@ -47,7 +47,7 @@ export function TestConnectionPanel(props: TestConnectionPanelProps): ReactEleme
                 <span style={{ color: marker.color, width: 12, flexShrink: 0 }}>{marker.glyph}</span>
                 <div>
                   <div style={{ color: colors.foreground }}>{STEP_LABELS[step.step]}</div>
-                  <div style={{ color: step.status === 'failed' ? colors.error : colors.muted, fontSize: 11 }}>
+                  <div style={{ color: step.status === 'failed' ? colors.error : colors.muted, fontSize: fs(11) }}>
                     {step.detail}
                   </div>
                 </div>

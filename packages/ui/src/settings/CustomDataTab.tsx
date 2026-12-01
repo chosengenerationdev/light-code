@@ -12,6 +12,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   textFieldStyle,
+  fs,
 } from '../theme.js'
 import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
@@ -102,7 +103,7 @@ function Section(props: {
       defaultOpen={props.defaultOpen === true}
     >
       {props.hint !== undefined && (
-        <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: 11 }}>{props.hint}</p>
+        <p style={{ margin: '0 0 8px', color: colors.muted, fontSize: fs(11) }}>{props.hint}</p>
       )}
       {props.children}
     </Panel>
@@ -146,8 +147,8 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
   if (editing !== undefined) {
     const valid = editing.name.trim().length > 0 && editing.toolName.trim().length > 0
     return (
-      <div style={{ padding: 12, overflowY: 'auto', fontSize: 13, color: colors.foreground }}>
-        <h2 style={{ margin: '0 0 12px', fontSize: 14 }}>
+      <div style={{ padding: 12, overflowY: 'auto', fontSize: fs(13), color: colors.foreground }}>
+        <h2 style={{ margin: '0 0 12px', fontSize: fs(14) }}>
           {props.datasets.some((dataset) => dataset.id === editing.id) ? 'Edit dataset' : 'New dataset'}
         </h2>
 
@@ -163,7 +164,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
           onChange={(event) => setEditing({ ...editing, name: event.target.value })}
           style={textFieldStyle()}
         />
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
           What the assistant will call it. Short and obvious &mdash; you will be saying
           &ldquo;check the {editing.name.trim().length > 0 ? editing.name : 'tickets'}&rdquo;.
         </span>
@@ -180,21 +181,21 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
           */}
           <button
             type="button"
-            style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+            style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
             onClick={props.onRefresh}
           >
             Refresh the list
           </button>
         </div>
         {props.tools.length === 0 ? (
-          <div style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, fontSize: 11, color: colors.muted }}>
+          <div style={{ border: `1px solid ${colors.border}`, borderRadius: 4, padding: 10, fontSize: fs(11), color: colors.muted }}>
             <span style={{ display: 'block', marginBottom: 6 }}>
               Nothing callable to collect with yet. A collector is a Python tool or an MCP tool that
               returns records.
             </span>
             <button
               type="button"
-              style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+              style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
               onClick={props.onOpenPython}
             >
               Open Python to switch on tools
@@ -220,7 +221,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
             onChange={(value) => setEditing({ ...editing, toolName: value })}
           />
         )}
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 12px' }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 12px' }}>
           It must return a list of records &mdash; see the contract on the previous screen. A tool
           that returns something else is refused when it runs, naming the shape it should have.
         </span>
@@ -243,12 +244,12 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
               setEditing({ ...editing, syncMinutes: event.target.checked ? 0 : 60 })
             }
           />
-          <span style={{ fontSize: 13 }}>Only when I ask</span>
+          <span style={{ fontSize: fs(13) }}>Only when I ask</span>
         </label>
 
         {(editing.syncMinutes ?? 0) > 0 && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <span style={{ fontSize: 12, color: colors.muted }}>Every</span>
+            <span style={{ fontSize: fs(12), color: colors.muted }}>Every</span>
             <input
               id="lc-ds-sync"
               type="text"
@@ -282,7 +283,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
             </div>
           </div>
         )}
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 12px' }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 12px' }}>
           {(editing.syncMinutes ?? 0) === 0
             ? 'Nothing runs on its own. Use Sync now on the list, or re-run it after changing the collector.'
             : `The collector runs every ${String(editing.syncMinutes ?? 0)} minute(s), and is given the ` +
@@ -311,7 +312,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
           onChange={(value) => setEditing({ ...editing, storeId: value === '' ? undefined : value })}
           ariaLabel="Vector store for this dataset"
         />
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, margin: '4px 0 12px' }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), margin: '4px 0 12px' }}>
           Records are embedded and written here. Changing it on a dataset that already has records
           leaves the old ones where they were &mdash; clear it first, or rebuild afterwards, so the
           two copies do not both answer searches.
@@ -330,7 +331,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
           }
           style={textFieldStyle()}
         />
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginBottom: 12 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 12 }}>
           Applied on every sync. Only records whose collector gave them a timestamp can be aged out
           &mdash; one without has no age, so it is kept.
         </span>
@@ -353,9 +354,9 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
   }
 
   return (
-    <div style={{ padding: 12, overflowY: 'auto', fontSize: 13, color: colors.foreground }}>
-      <h2 style={{ margin: '0 0 4px', fontSize: 14 }}>Custom data</h2>
-      <p style={{ margin: '0 0 14px', color: colors.muted, fontSize: 11 }}>
+    <div style={{ padding: 12, overflowY: 'auto', fontSize: fs(13), color: colors.foreground }}>
+      <h2 style={{ margin: '0 0 4px', fontSize: fs(14) }}>Custom data</h2>
+      <p style={{ margin: '0 0 14px', color: colors.muted, fontSize: fs(11) }}>
         Corpora you collect yourself. Point at a tool that returns records &mdash; from a ticketing
         system, a wiki, a database, anything your own code or an MCP server can reach &mdash; and
         Light Code embeds them, keeps them current, and lets the assistant search them with{' '}
@@ -364,7 +365,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
 
       <Section defaultOpen title="Datasets">
         {props.datasets.length === 0 ? (
-          <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px' }}>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px' }}>
             None yet. The assistant can write a collector for you if you ask it &mdash; describe
             where the data lives and it will offer one.
           </p>
@@ -380,16 +381,16 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
               }}
             >
               <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                <strong style={{ fontSize: 13 }}>{dataset.name}</strong>
-                <span style={{ color: colors.muted, fontSize: 11, fontFamily: monospaceFamily }}>
+                <strong style={{ fontSize: fs(13) }}>{dataset.name}</strong>
+                <span style={{ color: colors.muted, fontSize: fs(11), fontFamily: monospaceFamily }}>
                   {dataset.toolName}
                 </span>
                 {dataset.enabled === false && (
-                  <span style={{ color: colors.muted, fontSize: 11 }}>&mdash; paused</span>
+                  <span style={{ color: colors.muted, fontSize: fs(11) }}>&mdash; paused</span>
                 )}
               </div>
 
-              <div style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>
+              <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
                 {dataset.records === 0
                   ? 'Nothing collected yet.'
                   : `${String(dataset.records)} record(s), ${formatSize(dataset.sizeBytes)}` +
@@ -414,7 +415,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
                 <div
                   style={{
                     color: dataset.lastFailed === true ? colors.error : colors.muted,
-                    fontSize: 11,
+                    fontSize: fs(11),
                     marginTop: 4,
                     ...(dataset.lastFailed === true
                       ? {
@@ -440,7 +441,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
               <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                 {confirming?.id === dataset.id ? (
                   <>
-                    <span style={{ fontSize: 11 }}>
+                    <span style={{ fontSize: fs(11) }}>
                       {confirming.action === 'delete'
                         ? `Delete "${dataset.name}" and everything it collected?`
                         : dataset.records === 0
@@ -532,12 +533,12 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
         title="Where it is stored"
         hint="Records are sent to your embedding endpoint, like anything else indexed."
       >
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
           {`Datasets that name no store of their own go to ${props.defaultStoreLabel}. `}
           Each one can be pointed somewhere else when you edit it &mdash; a corpus you collected
           yourself is often the one you least want on a cluster your team shares.
         </span>
-        <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 6 }}>
+        <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 6 }}>
           {props.semantic
             ? 'An embedding model is configured, so searches rank by meaning.'
             : 'No embedding model is configured. Datasets still sync and are still searchable — on words rather than meaning, and exact filters like dates and tags work either way.'}
@@ -562,7 +563,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
       <Section title="Writing a collector">
         <button
           type="button"
-          style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: 11 }}
+          style={{ background: 'none', border: 'none', color: colors.accent, cursor: 'pointer', padding: 0, fontSize: fs(11) }}
           onClick={() => setShowGuidance((current) => !current)}
         >
           {showGuidance ? 'Hide the contract' : 'Show the contract a collector must satisfy'}
@@ -575,7 +576,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
               maxHeight: 300,
               overflow: 'auto',
               whiteSpace: 'pre-wrap',
-              fontSize: 11,
+              fontSize: fs(11),
               fontFamily: monospaceFamily,
               color: colors.muted,
               background: colors.inputBackground,
@@ -587,7 +588,7 @@ export function CustomDataTab(props: CustomDataTabProps): ReactElement {
             {props.guidance}
           </pre>
         )}
-        <p style={{ color: colors.muted, fontSize: 11, margin: '8px 0 0' }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '8px 0 0' }}>
           {/*
             Said here because it is the fastest route and nobody would guess it: the assistant
             already has this contract in its prompt, so describing the source is enough.

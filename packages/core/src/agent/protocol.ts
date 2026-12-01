@@ -51,11 +51,31 @@ import type { ChartSpec } from '../charts/types.js'
 import type { DiagramSpec } from '../diagrams/types.js'
 
 /** Settings → Agents → Decision model (config `decisionModel`). */
+/** Settings -> Appearance -> Text: the chat font, the code font and the text size in pixels. */
+export interface FontSettings {
+  family?: string
+  codeFamily?: string
+  size?: number
+}
+
+/** See `docsIndexHealth`. */
+export interface DocsIndexHealthInfo {
+  state: 'ok' | 'failed'
+  at: number
+  reason: string
+  error?: string
+  count?: number
+  embedded?: number
+  attempts?: number
+  retryAt?: number
+}
+
 /** Settings → Search → Reranker (config `reranker`). */
 export interface RerankerSettings {
   profileId?: string | undefined
   model?: string | undefined
   endpoint?: string | undefined
+  exactUrl?: boolean | undefined
   minScore?: number | undefined
   candidates?: number | undefined
   docs?: boolean | undefined
@@ -72,6 +92,24 @@ export interface RerankerTestResult {
   endpoint?: string
   error?: string
   ms: number
+}
+
+/** Settings → Agents → Vision model (config `visionModel`, vision/vision.ts). */
+export interface VisionModelSettings {
+  profileId?: string | undefined
+  model?: string | undefined
+  observerCheck?: boolean | undefined
+  checksPerTurn?: number | undefined
+}
+
+/** What Test vision model found: whether it named the colour of a plain test picture. */
+export interface VisionTestResult {
+  ok: boolean
+  answer?: string
+  error?: string
+  ms: number
+  /** Whether the answer named the colour actually drawn. */
+  sawIt?: boolean
 }
 
 export interface DecisionModelSettings {
@@ -304,6 +342,8 @@ export interface ModelCapabilityInput {
   contextWindow?: number | undefined
   supportsVision?: boolean | undefined
   supportsTools?: boolean | undefined
+  /** How this model's thinking can be adjusted, when the built-in rule is wrong. */
+  thinking?: 'levels' | 'onoff' | 'none' | undefined
 }
 
 /**
@@ -392,6 +432,8 @@ export interface ProfileSummary {
   apigee?: ApigeeSummary
   certs?: CertSummary
   modelCapabilities?: ModelCapabilityInput
+  /** Corrections for every model the user corrected on this profile, by model id. */
+  modelOverrides?: Record<string, ModelCapabilityInput>
   connectionTls?: ConnectionTlsInput
   /** The configured thinking level and parameter style. Neither is a secret. */
   thinking?: { level: 'off' | 'low' | 'medium' | 'high'; style?: 'effort' | 'qwen' | undefined }
@@ -448,6 +490,7 @@ export interface ProfileInput {
   /** Write-only. */
   certPassphrase?: string
   modelCapabilities?: ModelCapabilityInput
+  modelOverrides?: Record<string, ModelCapabilityInput>
   connectionTls?: ConnectionTlsInput
   /**
    * How hard this model thinks, and which parameter says so.
@@ -862,6 +905,9 @@ export type UiToHostMessage =
   | { type: 'requestCodebaseMemory' }
   /** The models a saved profile's provider offers, for a seat's model picker (providers/seat.ts). */
   | { type: 'requestProfileModels'; profileId: string }
+  /** Whether the tool and skill search index is current (`docsIndexHealth`), and a run now. */
+  | { type: 'requestDocsIndexHealth' }
+  | { type: 'retryDocsIndex' }
   /** Settings -> Appearance -> Suggestions while typing: which model suggests, and why the last one did not appear. */
   | { type: 'requestCompletionSettings' }
   | { type: 'setCompletionProfile'; profileId?: string; model?: string }
@@ -875,6 +921,10 @@ export type UiToHostMessage =
   | { type: 'testReranker' }
   /** Two sample questions to the decision model, answered by `decisionModelTest`. */
   | { type: 'testDecisionModel' }
+  | { type: 'requestVisionModel' }
+  | { type: 'saveVisionModel'; settings: VisionModelSettings }
+  /** One plain picture shown to the vision model, answered by `visionModelTest`. */
+  | { type: 'testVisionModel' }
   /** This chat: the decision model picks the skill and tool for each request (saved with the chat, carried on). */
   | { type: 'setChatSkillToolPicks'; value: 'off' | 'skills' | 'tools' | 'both' }
   | { type: 'requestChatSkillToolPicks' }
@@ -937,6 +987,13 @@ export type UiToHostMessage =
    * get a dark UI and no clue why.
    */
   | { type: 'setTheme'; theme: 'system' | 'light' | 'dark' }
+  /**
+   * The chat font, code font and text size (Settings -> Appearance). Each field present is set; null puts it back to
+   * the editor's own; absent leaves it.
+   */
+  | { type: 'setFont'; family?: string | null; codeFamily?: string | null; size?: number | null }
+  /** The font families installed on this machine, for the font pickers (`systemFonts`). */
+  | { type: 'requestSystemFonts' }
   /** The global tool timeout in seconds, or undefined to go back to each tool's own default. */
   | { type: 'setToolTimeout'; seconds?: number }
   /** A limit for one tool, by the name the model calls. Undefined clears it. */
@@ -1009,6 +1066,11 @@ export type UiToHostMessage =
        * everything else is sent and any earlier copy of these is taken back. Absent: the saved choice.
        */
       keepPrivate?: string[]
+      /**
+       * Send every skill again, changed or not. Otherwise only new and edited skills are embedded and sent (and every
+       * skill when the embedding model changed since the last send, since its old vectors no longer compare).
+       */
+      all?: boolean
     }
   /** The team repository for skills and tools: its settings, or a sync now. */
   | { type: 'requestTeamRepo' }
@@ -1503,6 +1565,15 @@ export type UiToHostMessage =
   | { type: 'deleteProfile'; id: string }
   | { type: 'setActiveProfile'; id: string; forProject?: boolean }
   /**
+   * The model a provider profile uses, from the dropdown beside the provider under the message box - the same change
+   * as editing the profile's Model in Settings -> Providers.
+   */
+  | { type: 'setProfileModel'; id: string; model: string }
+  /** The Images box beside the model picker: whether the active profile's current model reads images. */
+  | { type: 'setModelImages'; value: boolean }
+  /** The Thinking slider beside the model picker: the current model's level, or null to send nothing. */
+  | { type: 'setModelThinking'; level: 'off' | 'low' | 'medium' | 'high' | null }
+  /**
    * Fetch the provider's catalogue for the profile currently *in the form* — which may be
    * unsaved — so the user can pick a model before committing. Secrets stay host-side: the
    * form sends its id (for a saved profile's stored secret) plus whatever it has typed.
@@ -1750,6 +1821,8 @@ export type HostToUiMessage =
       stallSeconds: number
       /** Retries for a failed or stalled model request. */
       retries: number
+      /** The chosen chat font, code font and text size; absent fields are the editor's own (`ui.font*`). */
+      font?: FontSettings
       accentColor: string
       /** The browser theme choice. Absent where the host has its own, as VS Code does. */
       theme?: 'system' | 'light' | 'dark'
@@ -2044,6 +2117,13 @@ export type HostToUiMessage =
   | { type: 'rerankerTest'; result: RerankerTestResult }
   | { type: 'auditRolesReport'; text: string }
   | { type: 'profileModels'; profileId: string; models: string[]; model?: string; warning?: string }
+  /**
+   * The last update of the tool and skill search index on this codebase, by any window or chat. Absent `health` means
+   * none has run. Shown above the message box when it failed.
+   */
+  | { type: 'docsIndexHealth'; health?: DocsIndexHealthInfo }
+  /** Font families on this machine, sorted; `error` when they could not be read (typing a name still works). */
+  | { type: 'systemFonts'; families: string[]; error?: string }
   | { type: 'completionSettings'; profileId?: string; model?: string; chatProfileId?: string; chatModel?: string; profiles: { id: string; label: string; model: string }[]; lastProblem?: string; lastOk?: { model: string; ms: number } }
   | {
       type: 'codebaseMemory'
@@ -2055,6 +2135,9 @@ export type HostToUiMessage =
       message?: string
     }
   | { type: 'decisionModelTest'; results: DecisionTestResult[] }
+  /** `chatSeesImages`: the chat model reads images itself, so the vision model is not used for the chat now. */
+  | { type: 'visionModel'; settings: VisionModelSettings; profiles: { id: string; label: string }[]; label?: string; chatSeesImages?: boolean; error?: string }
+  | { type: 'visionModelTest'; result: VisionTestResult }
   | { type: 'chatSkillToolPicks'; value: 'off' | 'skills' | 'tools' | 'both' }
   | {
       type: 'webChat'
@@ -2102,7 +2185,21 @@ export type HostToUiMessage =
   /** The host's reading of a staged file: its text for the message, and where it was saved. */
   | { type: 'attachmentStaged'; id: string; name: string; path?: string; text?: string; error?: string }
   /** Whether the active model accepts images, from the capability table (§9). */
-  | { type: 'capabilities'; supportsVision: boolean; supportsTools: boolean; contextWindow: number }
+  /**
+   * `supportsVision`: whether attaching images is offered (the model reads them, or a vision model does).
+   * `modelSeesImages`: whether the model itself does; `imagesSetHere`: the user set that for this model (the Images box).
+   */
+  | {
+      type: 'capabilities'
+      supportsVision: boolean
+      supportsTools: boolean
+      contextWindow: number
+      modelSeesImages?: boolean
+      imagesSetHere?: boolean
+      /** The Thinking slider: how this model's thinking can be adjusted ('none' hides it), and the level set now. */
+      thinkingControl?: 'levels' | 'onoff' | 'none'
+      thinkingLevel?: 'off' | 'low' | 'medium' | 'high'
+    }
   /** Configured OpenSearch connections, and which one is live for this session. */
   | {
       type: 'search'
@@ -2373,6 +2470,10 @@ export type HostToUiMessage =
       cleared?: number
       /** On a publish: how many earlier copies of skills now kept private were taken back. */
       withdrawn?: number
+      /** On a publish: how many were already in the pool exactly as they are here, so not sent again. */
+      unchanged?: number
+      /** On a publish: every skill was sent because the embedding model changed since the last send. */
+      modelChanged?: boolean
       error?: string
     }
   /**

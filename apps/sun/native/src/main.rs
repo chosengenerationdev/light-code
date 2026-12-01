@@ -1126,9 +1126,10 @@ impl App {
                         }
                     }
                 }
-                if let Ok(settings) = serde_json::from_value::<state::Settings>(current) {
+                if let Ok(mut settings) = serde_json::from_value::<state::Settings>(current) {
+                    settings.font = settings.font.sanitized();
                     let theme_changed = settings.theme != self.state.settings.theme;
-                    self.appearance_changed |= theme_changed || settings.accent != self.state.settings.accent;
+                    self.appearance_changed |= theme_changed || settings.accent != self.state.settings.accent || settings.font != self.state.settings.font;
                     self.state.settings = settings;
                     self.state.save(&self.paths);
                     if theme_changed {

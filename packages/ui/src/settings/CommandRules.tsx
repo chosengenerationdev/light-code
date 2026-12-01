@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 
 import { Select } from '../Select.js'
 import { TrashIcon } from '../icons.js'
-import { colors, iconButtonStyle, labelStyle, secondaryButtonStyle, textFieldStyle } from '../theme.js'
+import { colors, iconButtonStyle, labelStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 
 /**
@@ -39,7 +39,7 @@ import { disabledWhen } from '../disabledWhen.js'
  * a command that never stopped.
  */
 
-const monospace = 'var(--vscode-editor-font-family, monospace)'
+const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
 
 export interface CommandRulesSectionProps {
   rules: CommandRules
@@ -103,7 +103,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
   return (
     <section style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${colors.border}` }}>
       <h4 style={{ margin: '0 0 4px' }}>Command rules</h4>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 14px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 14px', lineHeight: 1.5 }}>
         These apply in every workspace, not just this one, and are kept with your own settings so
         no repository can change them.
       </p>
@@ -124,7 +124,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
       />
 
       <label style={labelStyle()}>Always ask about</label>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px', lineHeight: 1.5 }}>
         Matched anywhere in the command, ignoring case. Checked before everything else, so a rule
         here beats an always-allowed command and every toggle above it. Getting one of these wrong
         costs you a prompt, which is the direction worth erring in.
@@ -170,7 +170,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
             style={{ ...textFieldStyle(), flex: 1, minWidth: 130 }}
           />
           <label
-            style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: fs(12) }}
             title={
               'Refuse it outright instead of asking. For the ones where the answer is always no: ' +
               'putting it in front of you again only invites the click you were protecting ' +
@@ -207,7 +207,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
       >
         Add a rule
       </button>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 10 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12), marginTop: 10 }}>
         <input
           type="checkbox"
           checked={draft.builtinRisky !== false}
@@ -226,7 +226,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
         <p
           style={{
             color: props.modeId === 'auto' ? colors.muted : colors.warning,
-            fontSize: 11,
+            fontSize: fs(11),
             margin: '0 0 8px',
             lineHeight: 1.5,
           }}
@@ -237,7 +237,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
               'is being approved one at a time. Switch the mode above the message box to Auto.'}
         </p>
       )}
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px', lineHeight: 1.5 }}>
         Matched at the <strong>start</strong> of the command, and only while the mode is Auto
         &mdash; every other mode still asks for all of these. A command that could be more than one
         command never qualifies whatever it starts with, so{' '}
@@ -245,7 +245,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
         stopped. The leading program is matched by name, so reaching it by a full path counts as
         the same program.
       </p>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px', lineHeight: 1.5 }}>
         Add only what reads, prints or compiles, and ask the two questions the built-in list was
         written against: can it write or delete through its own flags, and can it run something it
         was handed? <code style={{ fontFamily: monospace }}>find</code> fails the first;{' '}
@@ -277,7 +277,7 @@ export function CommandRulesSection(props: CommandRulesSectionProps): ReactEleme
       <button type="button" style={secondaryButtonStyle()} onClick={() => setSafe([...safe, ''])}>
         Add a command
       </button>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, marginTop: 10 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: fs(12), marginTop: 10 }}>
         <input
           type="checkbox"
           checked={draft.builtinSafe !== false}
@@ -326,10 +326,10 @@ function BuiltinList(props: {
 }): ReactElement {
   return (
     <details style={{ marginTop: 6 }}>
-      <summary style={{ color: colors.muted, fontSize: 11, cursor: 'pointer' }}>
+      <summary style={{ color: colors.muted, fontSize: fs(11), cursor: 'pointer' }}>
         {props.summary}
       </summary>
-      <p style={{ color: colors.muted, fontSize: 11, margin: '6px 0', lineHeight: 1.5 }}>
+      <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0', lineHeight: 1.5 }}>
         {props.note}
       </p>
       <div
@@ -349,7 +349,7 @@ function BuiltinList(props: {
             key={entry}
             style={{
               fontFamily: monospace,
-              fontSize: 11,
+              fontSize: fs(11),
               color: colors.foreground,
               border: `1px solid ${colors.border}`,
               borderRadius: 3,
@@ -419,7 +419,7 @@ function ShellField(props: {
     <div style={{ marginBottom: 16 }}>
       <label style={labelStyle()}>Shell commands run in</label>
       {props.shell !== undefined && (
-        <p style={{ color: colors.muted, fontSize: 11, margin: '0 0 8px', lineHeight: 1.5 }}>
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 8px', lineHeight: 1.5 }}>
           Right now: <strong style={{ color: colors.foreground }}>{props.shell.label}</strong>
           {props.shell.configured === undefined ? ' (this machine\u2019s default)' : ' (you chose this)'}.
           {props.shell.toolsMissing.length > 0 && (
@@ -447,7 +447,7 @@ function ShellField(props: {
         />
       </div>
       {(props.value === 'powershell.exe' || props.value === 'pwsh') && (
-        <p style={{ color: colors.warning, fontSize: 11, margin: '6px 0 0', lineHeight: 1.5 }}>
+        <p style={{ color: colors.warning, fontSize: fs(11), margin: '6px 0 0', lineHeight: 1.5 }}>
           In PowerShell, <code style={{ fontFamily: monospace }}>ls</code>,{' '}
           <code style={{ fontFamily: monospace }}>sort</code>,{' '}
           <code style={{ fontFamily: monospace }}>diff</code> and{' '}
@@ -457,7 +457,7 @@ function ShellField(props: {
           That is why it is not the default.
         </p>
       )}
-      <span style={{ display: 'block', color: colors.muted, fontSize: 11, marginTop: 6 }}>
+      <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 6 }}>
         Applies to the next command, not just the next session. Auto mode&rsquo;s instructions are
         built from whichever shell this is, so the assistant is told the truth rather than a guess.
       </span>
