@@ -28,6 +28,28 @@ fn free_port() -> Option<u16> {
 struct Ready {
     opencode: Option<PathBuf>,
     env: Vec<(String, String)>,
+    /// Extra arguments for OpenCode: the model (`-m provider/model`) and the session to carry on (`-s id`).
+    args: Vec<String>,
+    /// Replace a terminal already running (the environment or the model changed); otherwise one already running stays.
+    restart: bool,
+}
+
+/// Arguments the host may ask OpenCode to be started with. Only these two options, each with one value that cannot
+/// itself be an option - the line comes from our own host, but nothing on it becomes a free-form command line.
+fn safe_args(args: Option<&Value>) -> Vec<String> {
+    let list: Vec<&str> = args.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let mut out = Vec::new();
+    for pair in list.chunks(2) {
+        if let [flag, value] = pair {
+            let flag_ok = matches!(*flag, "-m" | "-s");
+            let value_ok = !value.starts_with('-') && !value.is_empty() && value.len() < 300 && !value.chars().any(char::is_control);
+            if flag_ok && value_ok {
+                out.push(flag.to_string());
+                out.push(value.to_string());
+            }
+        }
+    }
+    out
 }
 
 fn read_ready(payload: &Value) -> Option<Ready> {
@@ -38,7 +60,9 @@ fn read_ready(payload: &Value) -> Option<Ready> {
         .and_then(Value::as_object)
         .map(|vars| vars.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
         .unwrap_or_default();
-    Some(Ready { opencode, env })
+    let args = safe_args(ready.get("args"));
+    let restart = ready.get("restart").and_then(Value::as_bool).unwrap_or(false);
+    Some(Ready { opencode, env, args, restart })
 }
 
 /// Bytes for the terminal as the page receives them: base64, so any byte the program writes arrives unchanged.
@@ -79,10 +103,21 @@ impl App {
             return;
         }
         let Some(ready) = read_ready(&payload) else { return };
-        if let Some(missing) = payload.pointer("/ready/missingSecrets").and_then(Value::as_array).filter(|m| !m.is_empty()) {
-            let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
-            let text = format!("No value is stored for {}; the MCP server(s) using them may not start.", names.join(", "));
-            send(webview, json!({ "type": "notice", "level": "error", "text": text }));
+        // Said by the host in words (which provider or server, and where to enter the key); shown once per start.
+        if let Some(text) = payload.pointer("/ready/missingText").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            if !ready.restart {
+                send(webview, json!({ "type": "notice", "level": "error", "text": text }));
+            }
+        }
+        if let Some(rt) = self.runtime.get_mut(id) {
+            if rt.pty.is_some() {
+                if !ready.restart {
+                    return;
+                }
+                // Ending it is enough: its exit arrives under an older serial and is ignored.
+                rt.pty = None;
+                rt.opencode_port = None;
+            }
         }
         self.start_terminal(id, ready, webview);
     }
@@ -102,9 +137,11 @@ impl App {
         };
         let port = free_port();
         rt.opencode_port = port;
-        let args: Vec<String> = port.map(|p| vec!["--port".to_string(), p.to_string()]).unwrap_or_default();
+        let mut args: Vec<String> = port.map(|p| vec!["--port".to_string(), p.to_string()]).unwrap_or_default();
+        args.extend(ready.args);
         let job = rt.process.as_ref().map(|p| p.job());
-        let generation = rt.generation;
+        rt.pty_serial += 1;
+        let generation = rt.pty_serial;
         let (cols, rows) = rt.pty_size;
         let (out_proxy, exit_proxy, out_id, exit_id) = (self.proxy.clone(), self.proxy.clone(), id.to_string(), id.to_string());
         let started = pty::Pty::spawn(
@@ -125,6 +162,10 @@ impl App {
         match started {
             Ok(terminal) => {
                 rt.pty = Some(terminal);
+                // The host talks to OpenCode's own server from here on: config reloads, the plan panel, handoff.
+                if let (Some(port), Some(process)) = (port, rt.process.as_ref()) {
+                    process.send_line(&json!({ "type": "opencode", "op": "attach", "port": port }));
+                }
                 send(webview, json!({ "type": "ptyStarted", "id": id }));
             }
             Err(error) => {
@@ -135,7 +176,7 @@ impl App {
 
     pub(crate) fn pty_output(&mut self, id: &str, generation: u64, data: &[u8], webview: &WebView) {
         let Some(rt) = self.runtime.get_mut(id) else { return };
-        if rt.generation != generation {
+        if rt.pty_serial != generation {
             return;
         }
         rt.last_activity = std::time::Instant::now();
@@ -144,7 +185,7 @@ impl App {
 
     pub(crate) fn pty_exited(&mut self, id: &str, generation: u64, code: u32, webview: &WebView) {
         let Some(rt) = self.runtime.get_mut(id) else { return };
-        if rt.generation != generation {
+        if rt.pty_serial != generation {
             return;
         }
         rt.pty = None;
@@ -167,6 +208,76 @@ impl App {
         }
     }
 
+    /// Fire Code's codebases this window could take - those not here yet - for "Use my Fire Code codebases".
+    /// Nothing when this is not Fire Open Code or Fire Code is not set up for this user.
+    pub(crate) fn fire_code_offer(&self) -> Value {
+        let Some(root) = crate::edition::fire_code_root() else { return Value::Null };
+        let theirs = crate::state::State::load(&crate::state::Paths { root });
+        let offer: Vec<Value> = theirs
+            .projects
+            .iter()
+            .filter(|p| !self.state.projects.iter().any(|mine| mine.fire_code.as_deref() == Some(p.id.as_str()) || crate::configs::same_path(&mine.path, &p.path)))
+            .filter(|p| Path::new(&p.path).is_dir())
+            .map(|p| json!({ "id": p.id, "name": p.name, "path": p.path, "hub": p.hub.is_some() }))
+            .collect();
+        json!({ "available": offer })
+    }
+
+    /// Adds Fire Code's codebases: each uses Fire Code's own settings file (linked, so a change in either app reaches
+    /// the other) and its codebase folder (`Project::fire_code`), with Fire Code's vault shared - so its providers,
+    /// skills, Python tools and their approvals, instructions and memory work here unchanged. Chats are not copied:
+    /// each app keeps its own conversations.
+    pub(crate) fn import_fire_code(&mut self, ids: &[String], webview: &WebView) {
+        let Some(root) = crate::edition::fire_code_root() else {
+            send(webview, json!({ "type": "notice", "level": "error", "text": "Fire Code is not set up for this Windows user, so there is nothing to take from it." }));
+            return;
+        };
+        let theirs = crate::state::State::load(&crate::state::Paths { root });
+        let mut added = Vec::new();
+        for project in theirs.projects.iter().filter(|p| ids.contains(&p.id)) {
+            if self.state.projects.iter().any(|mine| mine.fire_code.as_deref() == Some(project.id.as_str()) || crate::configs::same_path(&mine.path, &project.path)) {
+                continue;
+            }
+            if !Path::new(&project.config_file).is_file() {
+                // Fire Code has not saved a setting for it yet: create the file it would, so both point at one.
+                if let Some(parent) = Path::new(&project.config_file).parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&project.config_file, "{}\n");
+            }
+            let id = crate::state::new_id();
+            self.state.projects.push(crate::state::Project {
+                id: id.clone(),
+                name: project.name.clone(),
+                path: project.path.clone(),
+                config_mode: crate::state::ConfigMode::Link,
+                config_file: project.config_file.clone(),
+                config_source: Some(format!("Fire Code - {}", project.config_file)),
+                keep_awake: false,
+                last_used: crate::state::now_millis(),
+                accent: project.accent.clone(),
+                chats: Vec::new(),
+                first_chat_name: None,
+                hub: project.hub.clone(),
+                archived: Vec::new(),
+                last_chat: 0,
+                fire_code: Some(project.id.clone()),
+            });
+            added.push(id);
+        }
+        self.state.save(&self.paths);
+        self.push_projects(webview);
+        let text = match added.len() {
+            0 => "Those codebases are already here.".to_string(),
+            1 => "Added 1 codebase from Fire Code. It uses Fire Code's settings, skills and tools as they are.".to_string(),
+            n => format!("Added {n} codebases from Fire Code. They use Fire Code's settings, skills and tools as they are."),
+        };
+        send(webview, json!({ "type": "notice", "level": "info", "text": text }));
+        if let Some(first) = added.first().cloned() {
+            self.select(&first, webview);
+        }
+    }
+
     /// OpenCode was quit (or never found): start it again on the layer the running host already wrote.
     pub(crate) fn pty_restart(&mut self, id: &str, webview: &WebView) {
         let Some(rt) = self.runtime.get(id) else { return };
@@ -178,5 +289,27 @@ impl App {
             process.send_line(&json!({ "type": "opencode", "op": "announce" }));
         }
         let _ = webview;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_model_and_session_options_reach_opencode() {
+        let args = json!(["-m", "lightcode-gw/glm-5", "-s", "ses_abc", "--auto", "x", "-m", "--port", "-s", "ses\nevil"]);
+        assert_eq!(safe_args(Some(&args)), vec!["-m", "lightcode-gw/glm-5", "-s", "ses_abc"]);
+        assert!(safe_args(None).is_empty());
+    }
+
+    #[test]
+    fn a_ready_line_says_whether_to_replace_a_running_terminal() {
+        let first = read_ready(&json!({ "ready": { "env": { "A": "1" } } })).unwrap();
+        assert!(!first.restart);
+        assert!(first.args.is_empty());
+        let again = read_ready(&json!({ "ready": { "env": {}, "restart": true, "args": ["-s", "ses_1"] } })).unwrap();
+        assert!(again.restart);
+        assert_eq!(again.args, vec!["-s", "ses_1"]);
     }
 }

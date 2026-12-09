@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.253.0
+
+- **Read a program paused in IntelliJ or PyCharm.** With the Light Code plugin (0.4.79) installed in the IDE, Fire Code, Fire Open Code and the Light Code host read its paused debug session - call stack, variables, a variable opened up - and evaluate an expression you approve, as they already did for VS Code.
+- **Branch folders get the IDE's `.idea` settings too**, beside `.vscode` (leaving out `workspace.xml` and `shelf`, which belong to one checkout).
+- Groundwork for Fire Open Code: OpenCode sessions followed live, models from your providers, MCP servers from other apps onboarded. No change in VS Code itself.
 ## 0.252.0
 
 - **Sub-agents show over the message box.** Once the assistant uses sub-agents, a panel lists each one: its name and model, the job it was given, the tool it is using now, steps, tokens and time. Open a row for the whole job and the start of its report.

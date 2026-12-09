@@ -39,6 +39,8 @@ export interface OpenCodeLayerInput {
   profiles?: readonly ProviderProfile[]
   /** OpenCode's default model, as `<provider>/<model>`; absent leaves the user's own choice. */
   model?: string
+  /** Models each profile's provider lists, by profile id (`toOpenCodeProviders`). */
+  listedModels?: Readonly<Record<string, readonly string[]>>
 }
 
 export interface OpenCodeLayer {
@@ -118,6 +120,9 @@ function referenceToEnv(reference: string, secrets: Record<string, string>): str
   return `{env:${variable}}`
 }
 
+/** At most this many listed models per provider: a gateway's catalogue can run to hundreds. */
+export const MAX_LISTED_MODELS = 300
+
 /** OpenCode's id for one of our profiles: stable, and never one of OpenCode's own provider ids. */
 export function openCodeProviderId(profile: Pick<ProviderProfile, 'id'>): string {
   return `lightcode-${profile.id.replace(/[^A-Za-z0-9_-]+/g, '-').toLowerCase()}`
@@ -135,7 +140,12 @@ export interface OpenCodeProviders {
  * its value is given only to the OpenCode process. Sign-ins OpenCode cannot do itself (a token command, Apigee with a
  * client certificate, Copilot through VS Code) are skipped and said so.
  */
-export function toOpenCodeProviders(profiles: readonly ProviderProfile[], secrets: Record<string, string>): OpenCodeProviders {
+export function toOpenCodeProviders(
+  profiles: readonly ProviderProfile[],
+  secrets: Record<string, string>,
+  /** Models each profile's provider lists (its `/models`), by profile id, so OpenCode's picker offers all of them. */
+  listedModels: Readonly<Record<string, readonly string[]>> = {},
+): OpenCodeProviders {
   const providers: Record<string, Record<string, unknown>> = {}
   const skipped: { label: string; reason: string }[] = []
   for (const profile of profiles) {
@@ -159,7 +169,12 @@ export function toOpenCodeProviders(profiles: readonly ProviderProfile[], secret
       continue
     }
     if (Object.keys(headers).length > 0) options['headers'] = headers
-    const ids = new Set([profile.model, ...Object.keys(profile.modelOverrides ?? {}), ...Object.keys(profile.modelThinking ?? {})])
+    const ids = new Set([
+      profile.model,
+      ...Object.keys(profile.modelOverrides ?? {}),
+      ...Object.keys(profile.modelThinking ?? {}),
+      ...(listedModels[profile.id] ?? []).slice(0, MAX_LISTED_MODELS),
+    ])
     const models: Record<string, Record<string, unknown>> = {}
     for (const id of ids) {
       const capabilities = id === profile.model ? profile.modelCapabilities : profile.modelOverrides?.[id]
@@ -190,7 +205,7 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
    * risky commands, per-tool "always allow"), so OpenCode is told to let our few tools through. Only ours: the user's
    * own permission settings are untouched.
    */
-  const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets)
+  const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels)
   const permission = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${tool}`, 'allow']))
   const config: Record<string, unknown> = {
     $schema: 'https://opencode.ai/config.json',

@@ -95,7 +95,7 @@ fn feature_in(folder: &Path, path: &str) -> Option<PathBuf> {
 
 impl App {
     fn acceptance_dir(&self, key: &str) -> PathBuf {
-        self.paths.codebase_dir(key).join("acceptance")
+        self.state.codebase_dir(&self.paths, key).join("acceptance")
     }
 
     fn acceptance_store(&mut self, key: &str) -> Arc<Mutex<acc::Store>> {

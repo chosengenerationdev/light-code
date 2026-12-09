@@ -26,7 +26,14 @@ import type { DebugEvaluation, DebugReadRequest, DebugSessionSnapshot } from '..
  */
 
 interface RelayEntry {
-  pipe: string
+  /** A VS Code window's named pipe. */
+  pipe?: string
+  /**
+   * A JetBrains IDE's loopback port: the JVM has no named-pipe server, so the plugin listens on 127.0.0.1 with the
+   * same token rule. It serves the debugger only, and records itself in {@link defaultIdeDebugDir}, never beside
+   * the windows that serve models - so a model request never reaches it.
+   */
+  port?: number
   token: string
   pid: number
   startedAt: number
@@ -45,6 +52,15 @@ const MAX_REQUEST_BYTES = 64 * 1024 * 1024
 export function defaultRelayDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
   if (platform === 'win32') return path.join(env['LOCALAPPDATA'] ?? path.join(os.homedir(), 'AppData', 'Local'), 'light-code', 'lm-relay')
   return path.join(os.homedir(), '.light-code', 'lm-relay')
+}
+
+/** Where JetBrains IDEs with the Light Code plugin record how to reach their debugger. */
+export function defaultIdeDebugDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return path.join(path.dirname(defaultRelayDir(env, platform)), 'ide-debug')
+}
+
+function connectTo(entry: RelayEntry): Socket {
+  return entry.pipe !== undefined ? connect(entry.pipe) : connect({ host: '127.0.0.1', port: entry.port ?? 0 })
 }
 
 function pipeName(id: string): string {
@@ -181,7 +197,8 @@ function relayEntries(dir: string): { entry: RelayEntry; file: string }[] {
     const file = path.join(dir, name)
     try {
       const entry = JSON.parse(readFileSync(file, 'utf8')) as Partial<RelayEntry>
-      if (typeof entry.pipe === 'string' && typeof entry.token === 'string') {
+      const reachable = typeof entry.pipe === 'string' || (typeof entry.port === 'number' && Number.isInteger(entry.port) && entry.port > 0 && entry.port < 65536)
+      if (reachable && typeof entry.token === 'string') {
         entries.push({ entry: entry as RelayEntry, file, at: statSync(file).mtimeMs })
       }
     } catch {
@@ -198,8 +215,10 @@ export const NO_VSCODE_WINDOW =
 /** Opens a connection to the newest live window and sends one request; the answer lines are yielded. */
 async function* exchange(dir: string, request: RelayOp, signal?: AbortSignal): AsyncGenerator<Record<string, unknown>> {
   for (const { entry, file } of relayEntries(dir)) {
+    const pipe = entry.pipe
+    if (pipe === undefined) continue
     const socket = await new Promise<Socket | undefined>((resolve) => {
-      const candidate = connect(entry.pipe)
+      const candidate = connect(pipe)
       candidate.once('connect', () => resolve(candidate))
       candidate.once('error', () => resolve(undefined))
     })
@@ -279,8 +298,8 @@ export function createRelayLanguageModels(options: { dir?: string } = {}): HostL
 }
 
 export const NO_VSCODE_DEBUG =
-  'No VS Code window with the Light Code extension is open, so its debugger cannot be read. Start the program in ' +
-  'the VS Code debugger (Light Code 0.166.0 or later installed there), pause it at a breakpoint, and ask again.'
+  'No VS Code window with the Light Code extension, and no IntelliJ or PyCharm with the Light Code plugin, is open, so ' +
+  'no debugger can be read. Start the program in one of their debuggers, pause it at a breakpoint, and ask again.'
 
 /** One request to one window, answered by its first line; undefined when the window is gone or silent. */
 function askWindow(entry: RelayEntry, file: string, request: RelayOp, timeoutMs: number): Promise<Record<string, unknown> | undefined> {
@@ -294,7 +313,7 @@ function askWindow(entry: RelayEntry, file: string, request: RelayOp, timeoutMs:
       socket.destroy()
       resolve(value)
     }
-    const socket = connect(entry.pipe)
+    const socket = connectTo(entry)
     const timer = setTimeout(() => finish(undefined), timeoutMs)
     socket.setEncoding('utf8')
     socket.once('connect', () => socket.write(`${JSON.stringify({ ...request, token: entry.token })}\n`))
@@ -317,15 +336,21 @@ function askWindow(entry: RelayEntry, file: string, request: RelayOp, timeoutMs:
   })
 }
 
+/** Every debugger to ask: VS Code windows, then JetBrains IDEs. */
+function debugEntries(dir: string, ideDir: string): { entry: RelayEntry; file: string }[] {
+  return [...relayEntries(dir), ...(ideDir === dir ? [] : relayEntries(ideDir))]
+}
+
 /**
- * The live debug session of a VS Code window, for Fire Code and the Light Code host. Every open window is
+ * The live debug session of a VS Code window or a JetBrains IDE, for Fire Code and the Light Code host. Every open window is
  * asked - the program being debugged need not be in the newest one - and a session paused at a breakpoint
  * is preferred over one that is merely running. Undefined when windows are open but none is debugging.
  */
-export function createRelayDebugReader(options: { dir?: string } = {}): (request?: DebugReadRequest) => Promise<DebugSessionSnapshot | undefined> {
+export function createRelayDebugReader(options: { dir?: string; ideDir?: string } = {}): (request?: DebugReadRequest) => Promise<DebugSessionSnapshot | undefined> {
   const dir = options.dir ?? defaultRelayDir()
+  const ideDir = options.ideDir ?? defaultIdeDebugDir()
   return async (request) => {
-    const entries = relayEntries(dir)
+    const entries = debugEntries(dir, ideDir)
     const answers = await Promise.all(entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug', ...(request !== undefined ? { request } : {}) }, 8_000)))
     if (!answers.some((answer) => answer !== undefined)) throw new Error(NO_VSCODE_DEBUG)
     const sessions = answers
@@ -340,10 +365,11 @@ export function createRelayDebugReader(options: { dir?: string } = {}): (request
  * window is first asked which has a paused session, and the expression is sent to that one window only - evaluating
  * runs code in the program, and must never run twice. Undefined when nothing is paused anywhere.
  */
-export function createRelayDebugEvaluator(options: { dir?: string } = {}): (request: { expression: string; frame?: number }) => Promise<DebugEvaluation | undefined> {
+export function createRelayDebugEvaluator(options: { dir?: string; ideDir?: string } = {}): (request: { expression: string; frame?: number }) => Promise<DebugEvaluation | undefined> {
   const dir = options.dir ?? defaultRelayDir()
+  const ideDir = options.ideDir ?? defaultIdeDebugDir()
   return async (request) => {
-    const entries = relayEntries(dir)
+    const entries = debugEntries(dir, ideDir)
     const answers = await Promise.all(entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug' }, 8_000)))
     if (!answers.some((answer) => answer !== undefined)) throw new Error(NO_VSCODE_DEBUG)
     const paused = answers.findIndex((answer) => {

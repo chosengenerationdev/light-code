@@ -4952,9 +4952,22 @@ read it before changing anything here. The load-bearing rules:
   `style-src 'unsafe-inline'`). The host announces how to start OpenCode on a `light-code-opencode:` line that is
   never logged.
 - Package `@chosengeneration/fire-open-code` (`apps/sun/npm-open`, `scripts/build-open.mjs`, `scripts/smoke-open.mjs`,
-  own version). Verified in a running window and by the smoke test against the real OpenCode 1.19.6. **Not done**:
-  settings pane for the layer, auto-handoff watcher, plans panel, agentic/observers over OpenCode's API, JetBrains
-  debug reading, `.idea` copying; `http_request` refuses every host under OpenCode (no user text reaches us).
+  own version). Verified in a running window and by the smoke test against the real OpenCode 1.19.6.
+- **Phases 3-6 (2026-12-10)**, details in the doc: the side panel is a **companion** (`OpenCodeCompanion.tsx`:
+  approvals, OpenCode's todos, model picker, context and handoff, MCP onboarding), not a second chat. The host follows
+  the chat's OpenCode server (`opencode/link.ts`, attached when Fire Code sends the port) and delivers every message
+  meant for "the agent" into OpenCode's session (`prompt_async`; observer notes with `noReply`). Model choice is
+  `openCode.profileId`/`model`; a provider change rebuilds the layer and reloads (`/instance/dispose`) or restarts
+  OpenCode with `-m`/`-s` - never mid-reply. **Fire Code's vault, mirrors and codebase folders are used when Fire
+  Code is installed** (`edition::fire_code_root`), so skills, tools and approvals are one set. MCP servers found
+  elsewhere on the PC are onboarded from the panel (`opencode/mcpSources.ts`). `http_request` takes the session's
+  user messages as the user's words. **Native OpenCode approval prompts are impossible on 1.19.6** (a v2 permission is
+  answered allow, the v1 TUI lists none): a TUI toast points at the panel.
+- **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
+  delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `lightcode_call_tool` for
+  the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted
+  per issue (`OpenCodeLink` `onUsage`); the page reports OpenCode's busy/idle to Fire Code. `opencode/agentic.test.ts`.
+  **Not run against a live Jira from Fire Open Code.**
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into
@@ -5664,9 +5677,10 @@ contained. The pane is the host's ordinary browser UI in an iframe, kept mounted
 - **Not in Fire Code**: editor pickers, exactly as in the Node host. **The debug-session tool now is**
   (0.166.0): `createRelayDebugReader` asks every VS Code window over the Copilot relay (`op: 'debug'`) and
   prefers a session paused at a breakpoint; VS Code starts the relay and its output tracker at activation,
-  whether or not Copilot exists. **IntelliJ/PyCharm debug sessions are deferred by the user** ("can be done
-  later, but keep in your todolist"): Kotlin in `apps/intellij` reading `XDebuggerManager`, serving the same
-  snapshot shape; no Gradle on the development machine, so it cannot be built or tested here.
+  whether or not Copilot exists. **IntelliJ/PyCharm debug sessions** (2026-12-10): the plugin's `LightCodeDebugRelay`
+  reads `XDebuggerManager` (paused session first) and serves the same snapshot and `debugEvaluate` on 127.0.0.1 with
+  a token, recorded in `%LOCALAPPDATA%\light-code\ide-debug` (never the model relay's folder); the relay readers ask
+  both. Compiled against 2023.2; **not run against a live IDE debugger**.
 - **A stopped agent says why, and its log survives Restart** (Fire Code 0.79.0, host 0.181.0, reported: the
   agent stopped often and `host.log` held only startup lines). `open_log` moves the last run to
   `host.previous.log` on every start, so one Restart hid the crash and two erased it. On an unexpected exit

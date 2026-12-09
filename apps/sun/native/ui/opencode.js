@@ -31,8 +31,8 @@ function terminalFor(pane, key) {
   const side = el('div', { class: 'oc-side' })
   const toggle = el('button', {
     class: 'oc-side-toggle',
-    title: 'Show or hide Light Code (approvals, plan, settings) beside OpenCode',
-    text: 'Light Code',
+    title: 'Light Code beside OpenCode: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
+    text: 'Approvals & settings',
     onclick: () => setSide(key, !pane.classList.contains('oc-side-open')),
   })
   const notice = el('div', { class: 'oc-notice', hidden: true })
@@ -96,7 +96,7 @@ window.__oc = {
       // Typing goes to OpenCode when its tab is on screen.
       if (!entry.host.contains(document.activeElement)) requestAnimationFrame(() => entry.term.focus())
     }
-    if (status.phase === 'starting' && !entry.running) showNotice(key, 'Starting Light Code’s tools, then OpenCode…')
+    if (status.phase === 'starting' && !entry.running) showNotice(key, 'Starting OpenCode…')
     else if (status.phase !== 'running' && !entry.running && status.phase !== 'starting') showNotice(key, '')
   },
 }
@@ -129,4 +129,60 @@ Object.assign(HANDLERS, {
   },
 })
 
+// ---- Fire Code's codebases, offered once (edition::fire_code_root): same settings, skills, tools and keys. ----
+
+model.fireCodeOffer = model.fireCodeOffer ?? []
+
+function renderFireCodeOffer() {
+  const offer = model.fireCodeOffer
+  document.querySelector('#fc-offer')?.remove()
+  document.querySelector('#fc-offer-small')?.remove()
+  if (offer.length === 0) return
+  const picked = new Set(offer.map((c) => c.id))
+  const list = el(
+    'div',
+    { class: 'fc-offer-list' },
+    ...offer.map((c) =>
+      el(
+        'label',
+        { class: 'fc-offer-row', title: c.path },
+        el('input', { type: 'checkbox', checked: true, onchange: (e) => (e.target.checked ? picked.add(c.id) : picked.delete(c.id)) }),
+        el('span', { text: c.hub ? `${c.name} (JupyterHub)` : c.name }),
+      ),
+    ),
+  )
+  const box = el(
+    'div',
+    { id: 'fc-offer', class: 'fc-offer' },
+    el('strong', { text: `Your Fire Code codebases (${offer.length})` }),
+    el('p', { text: 'Use them here as they are: the same settings, providers, skills, Python tools and their approvals, instructions and saved keys. Changes in either app reach the other; each keeps its own chats.' }),
+    list,
+    el('button', { class: 'primary', text: 'Use these codebases', onclick: () => send('importFireCode', { ids: [...picked] }) }),
+  )
+  const empty = $('#empty')
+  if (empty !== null && !empty.hidden) empty.insertBefore(box, $('#empty-add'))
+  const small = el('button', {
+    id: 'fc-offer-small',
+    class: 'link-btn',
+    text: `Use my Fire Code codebases (${offer.length})`,
+    title: 'Add your Fire Code codebases here with their settings, skills and tools',
+    onclick: () => send('importFireCode', { ids: offer.map((c) => c.id) }),
+  })
+  $('#add')?.after(small)
+}
+
+const baseProjects = HANDLERS.projects
+HANDLERS.projects = function (m) {
+  model.fireCodeOffer = Array.isArray(m.fireCode?.available) ? m.fireCode.available : []
+  baseProjects(m)
+  renderFireCodeOffer()
+}
+
+{
+  const intro = document.querySelector('#empty p')
+  if (intro !== null) {
+    intro.textContent = 'Add the folders you work in. Each opens your own OpenCode, with Light Code' + String.fromCharCode(8217) + 's tools, skills and settings behind it, and keeps working while you look at another.'
+  }
+}
+renderFireCodeOffer()
 document.title = model.appName

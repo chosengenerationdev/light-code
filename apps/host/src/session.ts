@@ -476,7 +476,7 @@ export interface SessionOptions {
  */
 export async function createSession(
   options: SessionOptions,
-): Promise<{ dispose: () => void; resync: () => void } & Pick<ChatBridge, 'openCodeTools' | 'openCodeCall' | 'openCodeLayer'>> {
+): Promise<{ dispose: () => void; resync: () => void } & Pick<ChatBridge, 'openCodeTools' | 'openCodeCall' | 'openCodeLayer' | 'openCode'>> {
   const userDir = path.join(options.dataDir, 'users', storageKeyFor(options.principal))
   await fs.mkdir(userDir, { recursive: true, mode: 0o700 })
 
@@ -579,7 +579,7 @@ export async function createSession(
     ...(options.machineApprovalsFile !== undefined ? { machineApprovalsFile: options.machineApprovalsFile } : {}),
     ...(options.personalDir !== undefined ? { personalDir: options.personalDir } : {}),
     ...(options.savedCredentials !== undefined ? { savedCredentials: options.savedCredentials } : {}),
-    ...(options.openCodeApprovals !== undefined ? { approvalWaiting: options.openCodeApprovals } : {}),
+    ...(options.openCodeApprovals !== undefined ? { approvalWaiting: options.openCodeApprovals, openCode: true } : {}),
     ...(options.desktopNotify === true
       ? {
           desktopNotify: (notification: { message: string; level: 'info' | 'warning'; reportPath?: string }) => {

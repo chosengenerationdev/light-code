@@ -145,7 +145,11 @@ describe('a branch folder in the host', () => {
     const setup = bridge.slice(bridge.indexOf('async function prepareBranchFolder('))
     expect(setup.indexOf('await fs.rm(marker')).toBeLessThan(setup.indexOf('copySetupFiles(projectRoot, workspaceRoot, copy)'))
     // .vscode is not marker-gated: any branch folder without one gets the main checkout's, once it has one it is left alone.
-    expect(setup.indexOf("copySetupFiles(projectRoot, workspaceRoot, ['.vscode'])")).toBeGreaterThan(0)
+    // .idea (IntelliJ / PyCharm) by the same rule, leaving one person's workspace.xml and shelf behind.
+    expect(setup.indexOf('copySetupFiles(projectRoot, workspaceRoot, [folderName]')).toBeGreaterThan(0)
+    expect(setup).toContain("['.vscode', 'VS Code']")
+    expect(setup).toContain("['.idea', 'IntelliJ / PyCharm']")
+    expect(setup).toContain("['workspace.xml', 'shelf']")
     const extension = read('..', '..', '..', '..', 'apps', 'vscode', 'src', 'extension.ts')
     expect(extension).toContain('(mainCheckoutOf(workspaceRoot) ?? workspaceRoot)')
   })

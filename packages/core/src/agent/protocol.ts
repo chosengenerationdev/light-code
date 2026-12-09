@@ -805,7 +805,15 @@ export interface AddonPageView {
 }
 
 export type UiToHostMessage =
-  /** An installed add-on's own settings tab. */
+  /** Fire Open Code's companion panel: its state, the model chosen for OpenCode, text for OpenCode's prompt box. */
+  | { type: 'requestOpenCode' }
+  | { type: 'setOpenCodeModel'; profileId: string; model: string }
+  | { type: 'openCodePrefill'; text: string }
+  /** Fire Open Code: a handoff of OpenCode's current session into a new one. */
+  | { type: 'openCodeHandoff' }
+  /** MCP servers set up elsewhere on this machine, and copying chosen ones into this codebase's settings. */
+  | { type: 'requestMcpOnboarding' }
+  | { type: 'importMcpServers'; items: { file: string; name: string; as?: string }[] }  /** An installed add-on's own settings tab. */
   | { type: 'requestAddonPage'; package: string }
   /**
    * Adds (no `id`) or changes one record on an add-on's tab. `secrets` are written to secret storage
@@ -1684,7 +1692,32 @@ export interface WebChatTestResult {
 export type TeamSkillSendReason = 'new' | 'changed' | 'asked' | 'model' | 'unread'
 
 export type HostToUiMessage =
-  | { type: 'artifacts'; list?: ArtifactList; error?: string; opens: { open: boolean; reveal: boolean } }
+  /** Fire Open Code's companion: OpenCode's current session (todo list, size, model) and the providers for the picker. */
+  | {
+      type: 'openCode'
+      attached: boolean
+      session?: {
+        id: string
+        title?: string
+        status: string
+        todos: { content: string; status: string; priority: string }[]
+        model?: { providerID: string; modelID: string }
+        contextTokens?: number
+        contextWindow?: number
+      }
+      providers: { profileId: string; label: string; providerId: string; models: string[]; warning?: string; unusable?: string }[]
+      chosen?: { profileId: string; model: string }
+      autoHandoff: boolean
+    }
+  | {
+      type: 'mcpOnboarding'
+      sources: {
+        label: string
+        file: string
+        servers: { name: string; summary: string; present: boolean; nameTaken: boolean; unresolvable: string[]; secrets: string[]; missingSecrets?: string[] }[]
+      }[]
+    }
+  | { type: 'mcpOnboardingResult'; ok: boolean; message: string }  | { type: 'artifacts'; list?: ArtifactList; error?: string; opens: { open: boolean; reveal: boolean } }
   | { type: 'artifactInfo'; path: string; info?: ArtifactInfo; error?: string }
   | { type: 'addonPage'; view?: AddonPageView; package: string; error?: string; saved?: boolean }
   | { type: 'addonActionResult'; package: string; id: string; tool: string; ok: boolean; text: string }
@@ -1938,6 +1971,8 @@ export type HostToUiMessage =
       /** The host is an editor with a file list to pick from; the composer offers "Add files". */
       picksFiles?: boolean
       /** The Strategy window opens as an editor tab here (VS Code). */
+      /** Fire Open Code: this page is OpenCode's companion, not a chat of its own. */
+      openCode?: boolean
       strategyInEditor?: boolean
       /** The host has a Save dialog of its own, so the panel saves files through it (`saveFile`). */
       savesFiles?: boolean

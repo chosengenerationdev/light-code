@@ -375,6 +375,13 @@ transport.onMessage((message) => {
     else if (incoming.type === 'done' && (message as { awaitingAnswer?: boolean }).awaitingAnswer === true)
       reportState('attention', true, 'question')
     else if (incoming.type === 'done' || incoming.type === 'error') reportState('idle', agentState !== 'idle')
+    // Fire Open Code: the agent is OpenCode, whose session the host follows. Its reply is this chat being busy -
+    // which is what Fire Code's badges, notifications and the agentic queue's "is the master chat free" read.
+    else if (incoming.type === 'openCode') {
+      const status = (message as { session?: { status?: string } }).session?.status
+      if (status === 'busy' || status === 'retry') reportState('busy')
+      else if (status === 'idle' && agentState === 'busy') reportState('idle', true)
+    }
   }
   if (incoming.type === 'settings') applyTheme(incoming.theme)
   if (incoming.type === undefined || !awaiting.delete(incoming.type)) return

@@ -143,6 +143,7 @@ const HANDLERS = {
       hasSource: m.hasSource,
       dataFolder: m.dataFolder,
       openCode: m.openCode === true,
+      fireCodeOffer: Array.isArray(m.fireCode?.available) ? m.fireCode.available : [],
       appName: m.appName ?? 'Fire Code',
     })
     // Fire Open Code: OpenCode's terminal tabs (opencode.js), loaded only in that edition.
@@ -1560,7 +1561,7 @@ function renderPaneState(pane, project, s, live, key) {
         el('div', { class: 'bubble' }),
         el('div', { class: 'spacer' }),
         el('div', { class: 'composer' }),
-        el('div', { class: 'caption' }, el('span', { class: 'spinner' }), `Starting Light Code for ${project.name}…`),
+        el('div', { class: 'caption' }, el('span', { class: 'spinner' }), `Starting ${model.openCode ? 'OpenCode' : 'Light Code'} for ${project.name}…`),
       ),
     )
     return

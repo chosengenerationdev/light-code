@@ -324,6 +324,13 @@ export interface HostServices {
    */
   approvalWaiting?: (toolName: string) => void
   /**
+   * Fire Open Code (docs/fire-open-code.md): this chat is the user's own OpenCode, and this host serves it tools. The
+   * page becomes OpenCode's companion (approvals, model, plan, settings) instead of a chat of its own; messages this
+   * host would have started a turn with (an agentic work order, another codebase's request, a handoff) go into the
+   * OpenCode session; observers and automatic handoff follow OpenCode's event stream. Absent everywhere else.
+   */
+  openCode?: boolean
+  /**
    * Fire Code's monitoring engine, while monitoring is on (`--monitoring`): the agent gets the monitor
    * tools. Absent everywhere else - there is no dashboard to show anything on. See `monitoring/channel.ts`.
    */

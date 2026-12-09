@@ -235,7 +235,8 @@ export function setupMarkerFor(folder: string): string | undefined {
  * Files git does not track that a branch needs to run (a local \`.env\`), copied from the main checkout.
  * Each name is relative to the checkout and must stay inside it; one already in the branch folder is kept.
  */
-export async function copySetupFiles(mainCheckout: string, folder: string, names: readonly string[]): Promise<{ copied: string[]; skipped: string[] }> {
+/** `leaveOut`: names inside a copied folder that stay behind (`.idea`'s `workspace.xml` holds one person's open tabs). */
+export async function copySetupFiles(mainCheckout: string, folder: string, names: readonly string[], leaveOut: readonly string[] = []): Promise<{ copied: string[]; skipped: string[] }> {
   const copied: string[] = []
   const skipped: string[] = []
   for (const name of names) {
@@ -253,7 +254,7 @@ export async function copySetupFiles(mainCheckout: string, folder: string, names
       await fs.mkdir(path.dirname(to), { recursive: true })
       if ((await fs.stat(from)).isDirectory()) {
         // A folder (.vscode): every file in it, never replacing one the branch already has (a committed copy wins).
-        await fs.cp(from, to, { recursive: true, force: false, errorOnExist: false })
+        await fs.cp(from, to, { recursive: true, force: false, errorOnExist: false, filter: (source) => !leaveOut.includes(path.basename(source)) || source === from })
       } else {
         await fs.copyFile(from, to, fsConstants.COPYFILE_EXCL)
       }

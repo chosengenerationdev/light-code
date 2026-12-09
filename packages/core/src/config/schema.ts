@@ -1557,6 +1557,19 @@ export const configSchema = z
      */
     unlimitedSteps: z.boolean(),
     /**
+     * Fire Open Code: the model OpenCode uses, chosen from Fire Open Code's own provider profiles (the model picker in
+     * the side panel). Written into our OpenCode layer as its default `model` and switched in the running session;
+     * absent leaves OpenCode's own choice. The user's OpenCode config is never written (docs/fire-open-code.md).
+     */
+    openCode: z
+      .object({
+        /** A provider profile's id. */
+        profileId: z.string().min(1),
+        /** A model of that profile's provider. */
+        model: z.string().min(1),
+      })
+      .strict(),
+    /**
      * Grey suggestions while typing in the chat box, from the chat's own model: Tab takes the next word, Ctrl+Space the
      * whole suggestion. Every pause in typing is a request to the gateway, so off unless set to true.
      */

@@ -649,12 +649,16 @@ async function main(): Promise<void> {
     // Fire Open Code's window: it runs OpenCode in a terminal tab of its own and needs to know how. The line carries
     // secret values for OpenCode's environment, so Fire Open Code reads it and never logs it.
     const openCode = await server.openCode()
-    const announce = async (): Promise<void> => {
+    /** The environment OpenCode was last started with: a change to it (a new API key) needs a restart to reach it. */
+    let startedWith = ''
+    const announce = async (restart = false): Promise<void> => {
       if (openCode === undefined) return
       try {
         const prepared = await prepareOpenCode({ dataDir, workspaceRoot, toolsUrl: server.url, token: openCodeToken, layer: openCode.layer })
+        startedWith = JSON.stringify(prepared.environment)
+        const args = (await openCode.link?.startArgs()) ?? []
         process.stdout.write(
-          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, missingSecrets: prepared.missingSecrets, skippedProviders: prepared.skippedProviders } })}\n`,
+          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, args, restart, missingSecrets: prepared.missingSecrets, missingText: prepared.missingText, skippedProviders: prepared.skippedProviders } })}\n`,
         )
       } catch (error) {
         process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: error instanceof Error ? error.message : String(error) })}\n`)
@@ -662,8 +666,26 @@ async function main(): Promise<void> {
     }
     if (openCode !== undefined) {
       await announce()
-      control?.onOpenCode((op) => {
+      control?.onOpenCode((op, message) => {
         if (op === 'announce') void announce()
+        // Fire Open Code started OpenCode on this port: follow it (plans, handoff, observers, config reloads).
+        if (op === 'attach' && typeof message['port'] === 'number') openCode.link?.attach(message['port'])
+      })
+      /*
+       * A setting changed what OpenCode should have (opencode/config.ts). The layer is rewritten; a running OpenCode
+       * re-reads it - unless its environment changed (a key it can only get at start) or the model was chosen, when
+       * Fire Open Code starts it again on the same session.
+       */
+      openCode.link?.onLayerChange((change) => {
+        void (async () => {
+          try {
+            const prepared = await prepareOpenCode({ dataDir, workspaceRoot, toolsUrl: server.url, token: openCodeToken, layer: openCode.layer })
+            if (change.restart || JSON.stringify(prepared.environment) !== startedWith) await announce(true)
+            else await openCode.link?.reload()
+          } catch (error) {
+            process.stderr.write(`OpenCode's layer could not be refreshed: ${error instanceof Error ? error.message : String(error)}\n`)
+          }
+        })()
       })
     } else {
       process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: 'The tool session did not start.' })}\n`)

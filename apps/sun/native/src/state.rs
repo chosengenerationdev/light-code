@@ -62,6 +62,10 @@ pub struct Project {
     /// "a new chat always shows the previous chat".
     #[serde(default)]
     pub last_chat: u32,
+    /// Fire Open Code: the Fire Code codebase this one was taken from. Its codebase folder (instructions, memory,
+    /// venv, checkpoint objects) is then Fire Code's, so both apps see the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_code: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -323,6 +327,18 @@ impl Paths {
     pub fn secrets_file(&self) -> PathBuf {
         self.root.join("secrets.json")
     }
+    /// Where the vault lives: Fire Code's, when Fire Open Code shares it (`edition::fire_code_root`), else here.
+    pub fn vault_paths(&self) -> Paths {
+        match crate::edition::fire_code_root() {
+            Some(root) => Paths { root },
+            None => self.clone(),
+        }
+    }
+    /// Where bucket folders are copied - shared with Fire Code when its vault is, so a synced tool is the same file
+    /// (and the same approval) in both.
+    pub fn mirrors(&self) -> PathBuf {
+        self.vault_paths().root.join("mirrors")
+    }
     /// Where a JupyterHub codebase's local copy lives: beside Fire Code's data folder, not inside it.
     ///
     /// Inside was the first version (0.8.0), and it was wrong: the whole data folder is on the
@@ -348,6 +364,8 @@ impl Paths {
     }
     /// The codebase instructions every chat on it is told. The host reads the same file
     /// (`agent/codebaseInstructions.ts`): `<codebase dir>/instructions/codebase-instructions.md`.
+    /// The app uses `State::instructions_file`, which knows a codebase taken from Fire Code.
+    #[cfg(test)]
     pub fn instructions_file(&self, key: &str) -> PathBuf {
         self.codebase_dir(key).join("instructions").join("codebase-instructions.md")
     }
@@ -360,6 +378,19 @@ impl Paths {
 }
 
 impl State {
+    /// A codebase's shared folder (`Paths::codebase_dir`), or Fire Code's when it was taken from Fire Code
+    /// (`Project::fire_code`) and Fire Code's data is shared (`edition::fire_code_root`).
+    pub fn codebase_dir(&self, paths: &Paths, key: &str) -> PathBuf {
+        let fire_code = self.project(key).and_then(|p| p.fire_code.clone());
+        match (fire_code, crate::edition::fire_code_root()) {
+            (Some(id), Some(root)) => Paths { root }.codebase_dir(&id),
+            _ => paths.codebase_dir(key),
+        }
+    }
+    pub fn instructions_file(&self, paths: &Paths, key: &str) -> PathBuf {
+        self.codebase_dir(paths, key).join("instructions").join("codebase-instructions.md")
+    }
+
     pub fn load(paths: &Paths) -> State {
         let file = paths.state_file();
         match fs::read_to_string(&file) {
@@ -507,6 +538,7 @@ mod tests {
             hub: None,
             archived: Vec::new(),
             last_chat: 0,
+            fire_code: None,
         }
     }
 
@@ -629,6 +661,7 @@ mod mention_name_tests {
             hub: None,
             archived: Vec::new(),
             last_chat: 0,
+            fire_code: None,
         }
     }
 
@@ -674,5 +707,36 @@ mod font_tests {
         assert_eq!(settings.font, FontChoice::default());
         let with: Settings = serde_json::from_str(r#"{"font":{"family":"Segoe UI","size":15}}"#).unwrap();
         assert_eq!(with.font.family.as_deref(), Some("Segoe UI"));
+    }
+}
+
+#[cfg(test)]
+mod fire_code_sharing {
+    use super::*;
+
+    /// Fire Open Code shares Fire Code's vault, bucket copies and - for a codebase taken from Fire Code - its codebase
+    /// folder, so skills, tools, approvals, instructions and memory are the same ones. Fire Code itself never does.
+    #[test]
+    fn a_codebase_taken_from_fire_code_uses_fire_codes_folder() {
+        let fire = std::env::temp_dir().join(format!("foc-share-{}", std::process::id()));
+        std::fs::create_dir_all(&fire).unwrap();
+        std::fs::write(fire.join("vault.key"), b"k").unwrap();
+        std::env::set_var("FIRE_OPEN_CODE", "1");
+        std::env::set_var("FIRE_CODE_HOME", &fire);
+        let mine = Paths { root: PathBuf::from("R") };
+        let make = |id: &str, fire_code: Option<&str>| -> Project {
+            serde_json::from_value(serde_json::json!({ "id": id, "name": id, "path": "C:/x", "configMode": "new", "configFile": "c.json", "fireCode": fire_code })).unwrap()
+        };
+        let taken = make("t", Some("fc1"));
+        let own = make("o", None);
+        let state = State { projects: vec![taken, own], settings: Settings::default() };
+        if crate::edition::open_code() {
+            assert_eq!(mine.vault_paths().root, fire);
+            assert_eq!(mine.mirrors(), fire.join("mirrors"));
+            assert_eq!(state.codebase_dir(&mine, "t"), fire.join("projects").join("fc1").join("codebase"));
+            assert_eq!(state.codebase_dir(&mine, "t~2"), fire.join("projects").join("fc1").join("codebase"));
+        }
+        assert_eq!(state.codebase_dir(&mine, "o"), mine.codebase_dir("o"));
+        let _ = std::fs::remove_dir_all(&fire);
     }
 }

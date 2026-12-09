@@ -56,7 +56,7 @@ export interface OpenCodeCliOptions {
   toolsUrl: string
   token: string
   /** The local session's layered config, from the bridge. */
-  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders?: { label: string; reason: string }[] }>
+  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText?: string; skippedProviders?: { label: string; reason: string }[] }>
   /** Arguments after `--cli`, passed to opencode unchanged. */
   passThrough: string[]
   /** How the relay is started: this Node and this bundle. */
@@ -71,6 +71,8 @@ export interface PreparedOpenCode {
   /** OPENCODE_CONFIG, the tool server's address and token, and the values of secrets the layer names as `{env:}`. */
   environment: Record<string, string>
   missingSecrets: string[]
+  /** The missing secrets in words: which provider or server, and where to enter it. */
+  missingText: string
   /** Provider profiles OpenCode could not be given, with why. */
   skippedProviders: { label: string; reason: string }[]
 }
@@ -92,6 +94,7 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
     configPath,
     environment: { ...layer.environment, OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl, [TOOLS_TOKEN_ENV]: options.token },
     missingSecrets: layer.missingSecrets,
+    missingText: layer.missingText ?? '',
     skippedProviders: layer.skippedProviders ?? [],
   }
 }
@@ -108,7 +111,7 @@ export async function runOpenCodeCli(options: OpenCodeCliOptions): Promise<numbe
   const prepared = await prepareOpenCode(options)
   const opencode = prepared.opencode ?? 'opencode'
   if (prepared.missingSecrets.length > 0) {
-    process.stderr.write(`fire-open-code: no value is stored for ${prepared.missingSecrets.join(', ')}; the MCP server(s) using them may not start.\n`)
+    process.stderr.write(`fire-open-code: ${prepared.missingText.length > 0 ? prepared.missingText : `no value is stored for ${prepared.missingSecrets.join(', ')}.`}\n`)
   }
   return new Promise<number>((resolve) => {
     const child = spawn(opencode, options.passThrough, {

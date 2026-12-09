@@ -29,7 +29,8 @@ describe('the strategy reaches the main agent', () => {
   })
 
   it('and moves into the new chat a handoff starts', () => {
-    const handoff = slice("progress('starting')", 'composeHandoff(')
+    // From after Fire Open Code's branch (which hands OpenCode a new session instead) to the new chat's opening.
+    const handoff = slice('// The same work continues in the new chat', 'const opening = composeHandoff(')
     expect(handoff).toContain('const carried = { strategy: activeStrategy')
     expect(handoff).toContain('activeStrategy = carried.strategy')
   })

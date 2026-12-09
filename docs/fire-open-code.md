@@ -132,21 +132,68 @@ Kept although near an OpenCode tool, because they do a different job: `http_requ
 credentials by name - webfetch is a plain GET), and the Rust helper's `find_files` / `grep_files` / `big_file` /
 `query_table` / `query_sqlite` / `dataframe`. Everything else - search, skills writing, Python tools, DevOps
 (Confluence, Jira, Bitbucket, Jenkins, AutoSys), S3, JupyterHub, Excel/Outlook, look_at_image, monitoring, usage,
-memory, help - is included. **Open question**: `http_request` names its host from the user's own words
-(`userText`), which an OpenCode session does not pass to us, so it refuses every host there today.
+memory, help - is included. `http_request` names its host from the user's own words: under OpenCode those are the
+session's own user messages, read over its API for every call (`openCodeCall`'s `userText`), with observer notes and
+agentic messages left out as in Light Code.
 
 Useful server endpoints seen on 1.19.6: `/event`, `/global/event`, `/session/{id}/prompt_async`,
 `/tui/append-prompt`, `/tui/submit-prompt`, `/tui/select-session`, `/skill`, `/mcp`, `/experimental/tool/ids`, `/doc`.
 
-## Phases
+## Phases 3-6 (2026-12-10)
 
+The user's asks: models from the providers Fire Code has set up, new providers wired into OpenCode by themselves,
+Fire Code's skills and tools working unchanged, existing MCP servers onboarded, and "users feel like everything is
+happening in OpenCode".
+
+- **The side panel is a companion, not a second chat** (`ui/src/OpenCodeCompanion.tsx`, shown when the settings
+  message says `openCode`): approvals and forms, OpenCode's plan (its todos), the model picker, context use with
+  automatic handoff, MCP onboarding, and buttons into Light Code's settings tabs.
+- **Following OpenCode** (`opencode/link.ts`, `opencode/server.ts`): the host attaches to the chat's OpenCode server
+  once Fire Code says which port (`{"type":"opencode","op":"attach","port"}` on the control line) and follows `/event`,
+  reconnecting. The current session is a busy root session, else the newest root - never a sub-agent's.
+- **Messages to "the agent"** (monitoring's Start a chat, another codebase's agent, a scheduled job, an agentic issue)
+  go into OpenCode's session with `prompt_async` (`deliverToOpenCode`); prefills go to `/tui/append-prompt`. The answer
+  is read back from the session's messages (`conversationForAnswer`).
+- **Model choice**: `openCode.profileId` / `openCode.model` (config, per project, shared under workspace sections).
+  The layer lists each profile's models (cached ten minutes, `MAX_LISTED_MODELS` 300) and sets `model`. A change -
+  or a provider added, edited or given a key, seen by watching the user config and a 15-second check - rebuilds the
+  layer: `/instance/dispose` reloads it, or OpenCode is restarted with `-m provider/model -s session` when its
+  environment changed (a new key) or the model did. Never while a reply is running; then it waits for idle.
+  `safe_args` in Rust accepts only `-m`/`-s` pairs with safe values.
+- **Fire Code's own setup** (`edition::fire_code_root`): when Fire Code is installed (its `vault.key` exists), Fire
+  Open Code uses its vault and secrets, bucket mirrors and per-codebase folders, so keys, skills, Python tools
+  (approvals included), instructions and memory are one set. `FIRE_OPEN_CODE_OWN_VAULT=1` keeps them apart. "Use my
+  Fire Code codebases" (`ImportFireCode`) links its codebases' settings files and records `fire_code` on each, so
+  their per-codebase folders are Fire Code's.
+- **MCP onboarding** (`opencode/mcpSources.ts`): servers found in the VS Code extension's config, VS Code's
+  `mcp.json`, Claude Desktop, Fire Code and Fire Open Code codebases and the Node host; the ticked ones are saved to
+  `mcpServers` and reach OpenCode through the layer. A name already used is never replaced.
+- **Observers**: OpenCode's steps (user text, assistant text, completed and failed tool parts) become observer events;
+  notes go back with `noReply` so OpenCode is not asked to answer them.
+- **Automatic handoff** (the watcher): at 80% of the window, once per session, after the session goes idle.
+- **Native approvals are not possible on 1.19.6**, measured: a permission created through the v2 API is answered
+  `allow` at once and the v1 TUI does not list it. So approvals stay in the panel, which opens by itself, plus a
+  toast in OpenCode's TUI (`/tui/show-toast`) saying where.
+- **Why MCP and not an OpenCode plugin** (asked): any configured plugin made OpenCode's start wait about two minutes
+  with nothing on screen, and our tools need the host's secrets, approval gate and Python and Rust helpers, which live
+  in our process. A plugin would have to talk to the host anyway.
+- **Branches copy `.idea`** as well as `.vscode` (without `workspace.xml` and `shelf`, which are one checkout's).
+- **JetBrains debug reading**: the plugin's `LightCodeDebugRelay` serves its debugger on 127.0.0.1 with a token,
+  recorded in `%LOCALAPPDATA%\light-code\ide-debug`; `createRelayDebugReader` asks VS Code windows and IDEs.
+
+Measured OpenCode 1.19.6 endpoints used: `/instance/dispose`, `/session`, `/session/status`,
+`/session/{id}/message`, `/session/{id}/todo`, `/session/{id}/prompt_async` (`noReply`, `model`),
+`/tui/select-session`, `/tui/append-prompt`, `/tui/show-toast`, `/config/providers` (`limit.context`),
+`/event`.
+
+## Phases
 1. Tool server, relay, layer, `--cli`. **Done.**
 2. Edition, terminal tabs, side panel, package. **Done** (verified in a running window).
-3. Settings in the side panel feeding the layer: providers and models mapped to OpenCode `provider` entries, vision
-   model, import from Fire Code.
-4. Approval polish: a desktop notification when a chat waits and the window is not in front.
-5. Observers and automatic handoff on the event stream; plans panel; agentic workspace over the session API.
-6. Monitoring, acceptance tests, branches and IDE/debug tools checked end to end in this edition.
+3. Settings feeding the layer, model picker, Fire Code sharing and import. **Done** (2026-12-10).
+4. Approval polish: notification, TUI toast. **Done.**
+5. Observers, automatic handoff, plans panel, messages to the agent over the session API. **Done.**
+6. `.idea` copying, JetBrains debug reading, `http_request`. **Done**; monitoring and acceptance tests in this
+   edition still to be checked in a running window.
 
 **OpenCode 1.19.6 is installed on the development machine** (`npm i -g opencode-ai`; npm skipped its postinstall and
 it runs regardless) - test against it.

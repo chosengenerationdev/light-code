@@ -183,6 +183,8 @@ struct Runtime {
     pty_size: (i16, i16),
     /// The port OpenCode's own server listens on (`--port`), for handoff and plans over its API.
     opencode_port: Option<u16>,
+    /// Which terminal start this is: output and the exit of a terminal since replaced are ignored.
+    pty_serial: u64,
 }
 
 impl Runtime {
@@ -204,6 +206,7 @@ impl Runtime {
             pty: None,
             pty_size: (120, 32),
             opencode_port: None,
+            pty_serial: 0,
         }
     }
 }
@@ -274,6 +277,8 @@ enum Command {
     PtyInput { id: String, data: String },
     PtyResize { id: String, cols: i16, rows: i16 },
     PtyRestart { id: String },
+    /// Fire Open Code: add these of Fire Code's codebases (by Fire Code's ids), sharing their settings and folders.
+    ImportFireCode { ids: Vec<String> },
     PickFolder,
     PickConfig,
     Sources,
@@ -445,7 +450,7 @@ fn main() {
     if moved {
         state.save(&paths);
     }
-    let vault = Arc::new(vault::Vault::open(&paths).unwrap_or_else(|e| system::fatal(&e)));
+    let vault = Arc::new(vault::Vault::open(&paths.vault_paths()).unwrap_or_else(|e| system::fatal(&e)));
 
     let icon_file = paths.root.join("icon.png");
     let _ = std::fs::write(&icon_file, ICON_PNG);
@@ -992,6 +997,7 @@ impl App {
                         "archived": p.archived.iter().rev().collect::<Vec<_>>(),
                         // The first chat's name once renamed. Missing here, a rename was saved and never shown.
                         "firstChatName": p.first_chat_name,
+                        "fireCode": p.fire_code,
                         "hasWorkspaceConfig": configs::has_workspace_config(&p.path),
                         "missing": !Path::new(&p.path).is_dir(),
                         // Never the token: which credential holds it, by name.
@@ -1053,7 +1059,7 @@ impl App {
 
     fn push_projects(&self, webview: &WebView) {
         self.update_report_roots();
-        send(webview, json!({ "type": "projects", "projects": self.project_views() }));
+        send(webview, json!({ "type": "projects", "projects": self.project_views(), "fireCode": self.fire_code_offer() }));
     }
 
     fn handle_ipc(&mut self, body: &str, window: &Window, webview: &WebView) {
@@ -1073,6 +1079,7 @@ impl App {
                         "version": VERSION,
                         // Fire Open Code: each chat is OpenCode in a terminal, with the Light Code page in a side panel.
                         "openCode": edition::open_code(),
+                        "fireCode": self.fire_code_offer(),
                         "appName": edition::name(),
                         "projects": self.project_views(),
                         "settings": self.state.settings,
@@ -1196,6 +1203,7 @@ impl App {
             Command::PtyInput { id, data } => self.pty_input(&id, &data),
             Command::PtyResize { id, cols, rows } => self.pty_resize(&id, cols, rows),
             Command::PtyRestart { id } => self.pty_restart(&id, webview),
+            Command::ImportFireCode { ids } => self.import_fire_code(&ids, webview),
             Command::PickPath { id, purpose, kind, extensions } => {
                 // Only a chat that exists, and only an answer the user chose in a Windows dialog.
                 if !self.state.has_chat(&id) || purpose.len() > 200 {
@@ -1683,7 +1691,7 @@ impl App {
             Command::Instructions { id } => {
                 let Some(project) = self.state.project(&id) else { return };
                 let pid = project.id.clone();
-                let text = std::fs::read_to_string(self.paths.instructions_file(&pid)).unwrap_or_default();
+                let text = std::fs::read_to_string(self.state.instructions_file(&self.paths, &pid)).unwrap_or_default();
                 send(webview, json!({ "type": "instructions", "id": pid, "text": text.trim_start_matches('\u{feff}') }));
             }
             Command::SaveInstructions { id, text } => {
@@ -1694,7 +1702,7 @@ impl App {
                 let result = if text.len() > 200_000 {
                     Err("Codebase instructions are limited to 200 KB - they are sent with every request.".to_string())
                 } else {
-                    state::write_atomic(&self.paths.instructions_file(&pid), &text.replace("\r\n", "\n"))
+                    state::write_atomic(&self.state.instructions_file(&self.paths, &pid), &text.replace("\r\n", "\n"))
                 };
                 match result {
                     Ok(()) => send(webview, json!({ "type": "instructionsSaved", "id": pid, "ok": true })),
@@ -1790,6 +1798,7 @@ impl App {
             hub: None,
             archived: Vec::new(),
             last_chat: 0,
+            fire_code: None,
         });
         self.state.save(&self.paths);
         self.push_projects(webview);
@@ -1852,6 +1861,7 @@ impl App {
             hub: Some(settings),
             archived: Vec::new(),
             last_chat: 0,
+            fire_code: None,
         });
         self.state.save(&self.paths);
         self.push_projects(webview);
@@ -1882,7 +1892,7 @@ impl App {
         let ids: Vec<String> = self.state.projects.iter().map(|p| p.id.clone()).collect();
         for (codebase, id) in file.codebases.iter_mut().zip(ids) {
             codebase.agentic = self.agentic_export(&id);
-            let acceptance = self.paths.codebase_dir(&id).join("acceptance");
+            let acceptance = self.state.codebase_dir(&self.paths, &id).join("acceptance");
             if acceptance.join("settings.json").is_file() {
                 codebase.acceptance = serde_json::to_value(acceptance::load_settings(&acceptance)).ok();
             }
@@ -2025,6 +2035,7 @@ impl App {
             hub,
             archived: Vec::new(),
             last_chat,
+            fire_code: None,
         });
         if let Some(agentic) = &c.agentic {
             let new_root = self.state.project(&id).map(|p| p.path.clone()).unwrap_or_default();
@@ -2036,7 +2047,7 @@ impl App {
             if std::path::Path::new(&settings.python).is_absolute() && !std::path::Path::new(&settings.python).is_file() {
                 settings.python.clear();
             }
-            let _ = acceptance::save_settings(&self.paths.codebase_dir(&id).join("acceptance"), &settings);
+            let _ = acceptance::save_settings(&self.state.codebase_dir(&self.paths, &id).join("acceptance"), &settings);
         }
         Ok(id)
     }
@@ -2148,7 +2159,7 @@ impl App {
             workspace,
             data_dir: self.paths.project_dir(id),
             config_file: project.config_file.clone(),
-            secrets_file: self.paths.secrets_file(),
+            secrets_file: self.paths.vault_paths().secrets_file(),
             log_file: self.paths.log_file(id),
             frame_ancestor: SHELL_ORIGIN.to_string(),
             ripgrep: system::bundled_ripgrep(),
@@ -2162,8 +2173,8 @@ impl App {
             no_schedules: state::chat_of(id).is_some(),
             resume_interrupted,
             change_ledger: self.paths.project_dir(state::project_of(id)).join("changes.jsonl"),
-            mirror_dir: self.paths.root.join("mirrors"),
-            codebase_dir: self.paths.codebase_dir(id),
+            mirror_dir: self.paths.mirrors(),
+            codebase_dir: self.state.codebase_dir(&self.paths, id),
             approved_tools: system::shared_approvals_file(),
             jupyter_hub: match &project.hub {
                 Some(settings) => {

@@ -180,6 +180,7 @@ mod tests {
             hub: None,
             archived: Vec::new(),
             last_chat: 2,
+            fire_code: None,
         }
     }
 

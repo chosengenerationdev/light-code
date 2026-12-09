@@ -57,10 +57,10 @@ export class StdioControl {
     input.resume()
   }
 
-  private openCodeHandler: ((op: string) => void) | undefined
+  private openCodeHandler: ((op: string, message: Record<string, unknown>) => void) | undefined
 
   /** Fire Open Code's requests about OpenCode (`announce`: say again how to start it). */
-  onOpenCode(handler: (op: string) => void): void {
+  onOpenCode(handler: (op: string, message: Record<string, unknown>) => void): void {
     this.openCodeHandler = handler
   }
 
@@ -89,7 +89,7 @@ export class StdioControl {
     }
     // Fire Open Code asks for OpenCode's start details again (OpenCode was quit and is started anew).
     if (message.type === 'opencode') {
-      this.openCodeHandler?.(typeof message['op'] === 'string' ? message['op'] : '')
+      this.openCodeHandler?.(typeof message['op'] === 'string' ? message['op'] : '', message)
       return
     }
     // Another codebase's agent answered what this chat asked.

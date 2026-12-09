@@ -64,3 +64,21 @@ pub fn package() -> &'static str {
         "@chosengeneration/fire-code"
     }
 }
+
+/// Fire Code's data folder, when this is Fire Open Code and Fire Code is set up for this Windows user (its vault key
+/// exists). Fire Open Code then uses Fire Code's vault (saved keys and credentials), its bucket copies and, for
+/// codebases taken from Fire Code, the same settings file and codebase folder - so skills, Python tools, their
+/// approvals, the venv, instructions and memory are the same ones, not copies. Same user, same machine: the vault key
+/// is DPAPI-protected for this user either way. `FIRE_OPEN_CODE_OWN_VAULT=1` keeps them apart; a moved data folder
+/// (`FIRE_OPEN_CODE_HOME`, tests) shares only with a Fire Code named by `FIRE_CODE_HOME`.
+pub fn fire_code_root() -> Option<std::path::PathBuf> {
+    if !open_code() || std::env::var_os("FIRE_OPEN_CODE_OWN_VAULT").is_some_and(|v| v == "1") {
+        return None;
+    }
+    let root = match std::env::var_os("FIRE_CODE_HOME") {
+        Some(home) => std::path::PathBuf::from(home),
+        None if std::env::var_os("FIRE_OPEN_CODE_HOME").is_some() => return None,
+        None => std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("fire-code"),
+    };
+    root.join("vault.key").is_file().then_some(root)
+}

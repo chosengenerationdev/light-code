@@ -56,6 +56,7 @@ import { completeWith } from './completions.js'
 import { Chat } from './Chat.js'
 import { ExpertBudget } from './ExpertBudget.js'
 import type { PendingApproval } from './approval/ApprovalPrompt.js'
+import { OpenCodeCompanion, type OpenCodeState } from './OpenCodeCompanion.js'
 import type { PendingForm } from './FormPrompt.js'
 import type { DisplayMessage } from './MessageList.js'
 import { describeDocsResult } from './settings/SettingsPanel.js'
@@ -153,6 +154,11 @@ export function App(props: AppProps): ReactElement {
   const [savesFiles, setSavesFiles] = useState(false)
   /** The Strategy window opens as an editor tab here (VS Code). */
   const [strategyInEditor, setStrategyInEditor] = useState(false)
+  // Fire Open Code: this page is the companion beside OpenCode, not a chat (OpenCodeCompanion.tsx).
+  const [openCodeMode, setOpenCodeMode] = useState(false)
+  const [openCodeState, setOpenCodeState] = useState<OpenCodeState | undefined>(undefined)
+  const openCodeModeRef = useRef(false)
+  openCodeModeRef.current = openCodeMode
   /** A skill or tool open in the panel's own editor (hosts with no editor - Fire Code, the browser). */
   const [editorFile, setEditorFile] = useState<EditorFile | undefined>(undefined)
   const [editorSaved, setEditorSaved] = useState<FileEditorProps['saved']>(undefined)
@@ -636,6 +642,13 @@ export function App(props: AppProps): ReactElement {
       } else if (message.type === 'composerDraft') {
         // Only into an empty box: this page's own draft, when it has one, is the newer.
         if (message.text.trim().length > 0 && localDraft().trim().length === 0) setPrefill({ text: message.text, nonce: Date.now() })
+      } else if (message.type === 'openCode') {
+        const { type: _type, ...state } = message
+        void _type
+        setOpenCodeState(state)
+      } else if (message.type === 'prefillComposer' && openCodeModeRef.current) {
+        // Fire Open Code: OpenCode's prompt box holds it; the person reads it and sends it there.
+        props.transport.post({ type: 'openCodePrefill', text: message.text } satisfies UiToHostMessage)
       } else if (message.type === 'prefillComposer') {
         // Fire Code's "Start a chat" from an alert: the box holds it, the user sends it.
         setPrefill({ text: message.text, nonce: Date.now() })
@@ -691,6 +704,7 @@ export function App(props: AppProps): ReactElement {
         setPicksFiles(message.picksFiles === true)
         setSavesFiles(message.savesFiles === true)
         setStrategyInEditor(message.strategyInEditor === true)
+        setOpenCodeMode(message.openCode === true)
         setHostModels(message.hostModels === true)
         setBranch(
           message.workspaceBranch === undefined
@@ -1863,6 +1877,62 @@ export function App(props: AppProps): ReactElement {
     [savesFiles, props.transport],
   )
 
+  // Python tools waiting for review: shown in the chat, and in Fire Open Code's companion beside OpenCode.
+  const pendingToolsProps = {
+              /*
+               * Derived from the status the panel already has, so the card appears when a sync
+               * brings something down and clears itself when the list empties. `invalid` is
+               * excluded because approving a file that does not load would pin broken code, and
+               * `shadowed`/`declined` are not waiting on anybody.
+               */
+              tools: (pythonStatus?.issues ?? [])
+                .filter(
+                  (issue) =>
+                    (issue.kind === 'unapproved' || issue.kind === 'hash-mismatch') &&
+                    pythonApproving[issue.name] !== 'done',
+                )
+                .map((issue) => ({
+                  name: issue.name,
+                  filePath: issue.filePath,
+                  kind: issue.kind as 'unapproved' | 'hash-mismatch',
+                })),
+              sources: pythonSources,
+              problems: pythonApprovalProblems,
+              approving: Object.keys(pythonApproving).filter((name) => pythonApproving[name] === 'working'),
+              missingPackages: pythonStatus?.missingPackages,
+              canInstallPackages: pythonStatus?.canInstallPackages === true,
+              install: pythonInstall,
+              onInstall: (packages: string[]) => {
+                setPythonInstall({ running: true, packages })
+                props.transport.post({ type: 'installPythonPackages', packages } satisfies UiToHostMessage)
+              },
+              approvalProgress: {
+                done: Object.values(pythonApproving).filter((state) => state === 'done').length,
+                total: Object.keys(pythonApproving).length,
+              },
+              onRequestSource: (name: string) =>
+                props.transport.post({
+                  type: 'requestPythonToolSource',
+                  name,
+                } satisfies UiToHostMessage),
+              onApprove: (names: string[]) => {
+                // Said at once: each approval loads the tool, which takes seconds apiece.
+                setPythonApproving((current) => ({
+                  ...current,
+                  ...Object.fromEntries(names.map((name) => [name, 'working' as const])),
+                }))
+                props.transport.post({
+                  type: 'approvePythonTools',
+                  names,
+                } satisfies UiToHostMessage)
+              },
+              onDecline: (names: string[]) =>
+                props.transport.post({
+                  type: 'declinePythonTools',
+                  names,
+                } satisfies UiToHostMessage),
+            }
+
   return (
     <SaveFileContext.Provider value={saveFile}>
     {editorFile !== undefined && (
@@ -1909,7 +1979,7 @@ export function App(props: AppProps): ReactElement {
             several are open. A long one is trimmed (a leading Jira key is kept whole); the full name is on hover.
           */}
           <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-            <strong>Light Code</strong>
+            <strong>{openCodeMode ? 'Light Code for OpenCode' : 'Light Code'}</strong>
             {branch !== undefined && (
               <span
                 title={`Branch ${branch.name}${branch.of !== undefined ? ` - a branch folder of ${branch.of}` : ''}`}
@@ -1919,7 +1989,7 @@ export function App(props: AppProps): ReactElement {
               </span>
             )}
           </span>
-          {view === 'chat' && (
+          {view === 'chat' && !openCodeMode && (
             <ModeSelector
               modeId={modeId}
               disabled={isStreaming}
@@ -1931,7 +2001,7 @@ export function App(props: AppProps): ReactElement {
             This chat's skill-and-tool picks by the decision model, in any mode - switched on here, per chat, and kept by a
             chat started from it. Only once a decision model is set up (Settings → Agents).
           */}
-          {view === 'chat' && decisionLabel !== undefined && (
+          {view === 'chat' && !openCodeMode && decisionLabel !== undefined && (
             <Select
               compact
               value={chatPicks}
@@ -2839,6 +2909,35 @@ export function App(props: AppProps): ReactElement {
             onDelete={deleteTask}
             onNew={newTask}
           />
+        ) : openCodeMode ? (
+          <OpenCodeCompanion
+            transport={props.transport}
+            state={openCodeState}
+            pendingApproval={pendingApproval}
+            onDecideApproval={decideApproval}
+            onAlwaysAllow={alwaysAllow}
+            pendingForm={pendingForm}
+            onSubmitForm={(id, values) => {
+              setPendingForm(undefined)
+              props.transport.post({ type: 'formResponse', id, submitted: true, values } satisfies UiToHostMessage)
+            }}
+            onDismissForm={(id) => {
+              setPendingForm(undefined)
+              props.transport.post({ type: 'formResponse', id, submitted: false, values: {} } satisfies UiToHostMessage)
+            }}
+            pendingTools={pendingToolsProps}
+            handoff={handoff}
+            onDismissHandoff={() => setHandoff(undefined)}
+            onSetAutoHandoff={(value) => {
+              setAutoHandoff(value)
+              props.transport.post({ type: 'setAutoHandoff', value } satisfies UiToHostMessage)
+              props.transport.post({ type: 'requestOpenCode' } satisfies UiToHostMessage)
+            }}
+            onOpenSettings={(tab) => {
+              openSettings()
+              if (tab !== undefined) setRequestedTab({ tab, nonce: Date.now() })
+            }}
+          />
         ) : hasNoProviders ? (
           <div style={{ padding: 20, textAlign: 'center' }}>
             <p style={{ color: colors.muted }}>No provider configured yet.</p>
@@ -2865,60 +2964,7 @@ export function App(props: AppProps): ReactElement {
              */
             plan={plan}
             planCheckpoints={planCheckpoints}
-            pendingTools={{
-              /*
-               * Derived from the status the panel already has, so the card appears when a sync
-               * brings something down and clears itself when the list empties. `invalid` is
-               * excluded because approving a file that does not load would pin broken code, and
-               * `shadowed`/`declined` are not waiting on anybody.
-               */
-              tools: (pythonStatus?.issues ?? [])
-                .filter(
-                  (issue) =>
-                    (issue.kind === 'unapproved' || issue.kind === 'hash-mismatch') &&
-                    pythonApproving[issue.name] !== 'done',
-                )
-                .map((issue) => ({
-                  name: issue.name,
-                  filePath: issue.filePath,
-                  kind: issue.kind as 'unapproved' | 'hash-mismatch',
-                })),
-              sources: pythonSources,
-              problems: pythonApprovalProblems,
-              approving: Object.keys(pythonApproving).filter((name) => pythonApproving[name] === 'working'),
-              missingPackages: pythonStatus?.missingPackages,
-              canInstallPackages: pythonStatus?.canInstallPackages === true,
-              install: pythonInstall,
-              onInstall: (packages: string[]) => {
-                setPythonInstall({ running: true, packages })
-                props.transport.post({ type: 'installPythonPackages', packages } satisfies UiToHostMessage)
-              },
-              approvalProgress: {
-                done: Object.values(pythonApproving).filter((state) => state === 'done').length,
-                total: Object.keys(pythonApproving).length,
-              },
-              onRequestSource: (name: string) =>
-                props.transport.post({
-                  type: 'requestPythonToolSource',
-                  name,
-                } satisfies UiToHostMessage),
-              onApprove: (names: string[]) => {
-                // Said at once: each approval loads the tool, which takes seconds apiece.
-                setPythonApproving((current) => ({
-                  ...current,
-                  ...Object.fromEntries(names.map((name) => [name, 'working' as const])),
-                }))
-                props.transport.post({
-                  type: 'approvePythonTools',
-                  names,
-                } satisfies UiToHostMessage)
-              },
-              onDecline: (names: string[]) =>
-                props.transport.post({
-                  type: 'declinePythonTools',
-                  names,
-                } satisfies UiToHostMessage),
-            }}
+            pendingTools={pendingToolsProps}
             /*
              * Only specialists that can actually answer, and derived from the same roles message
              * the Agents tab renders — so the picker cannot offer somebody the host would then

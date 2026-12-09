@@ -526,7 +526,7 @@ impl App {
                 }
             }
         }
-        let mirrors = self.paths.root.join("mirrors");
+        let mirrors = self.paths.mirrors();
         for connection in std::fs::read_dir(mirrors.join("s3")).into_iter().flatten().flatten() {
             for kind in std::fs::read_dir(connection.path()).into_iter().flatten().flatten() {
                 if kind.file_name().to_string_lossy().starts_with("skills-") {
@@ -762,7 +762,7 @@ impl App {
             workspace: workspace.to_string_lossy().to_string(),
             data_dir: root.join("executor"),
             config_file: project.config_file.clone(),
-            secrets_file: self.paths.secrets_file(),
+            secrets_file: self.paths.vault_paths().secrets_file(),
             log_file: root.join("executor.log"),
             frame_ancestor: SHELL_ORIGIN.to_string(),
             ripgrep: system::bundled_ripgrep(),
@@ -780,7 +780,7 @@ impl App {
             change_ledger: root.join("changes.jsonl"),
             jupyter_hub: None,
             approved_tools: system::shared_approvals_file(),
-            mirror_dir: self.paths.root.join("mirrors"),
+            mirror_dir: self.paths.mirrors(),
             codebase_dir: root.join("executor-codebase"),
             mention_name: "monitoring".into(),
             chat_label: "Monitoring".into(),

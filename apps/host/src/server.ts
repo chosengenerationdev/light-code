@@ -250,7 +250,7 @@ export interface RunningServer {
   /** Mints a new handoff token and returns the full launch URL for it. Single-user mode only. */
   newLaunchUrl: (() => string) | undefined
   /** Fire Open Code: the local session's tools and layered config, in process (single-user only). */
-  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer'] } | undefined>
+  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] } | undefined>
   close: () => Promise<void>
 }
 
@@ -296,7 +296,7 @@ interface Connection {
    */
   resync: () => void
   /** Fire Open Code's tool calls into this session's bridge, set once the bridge exists. */
-  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer'] }
+  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] }
   dispose: () => void
 }
 
@@ -626,7 +626,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       originalDispose()
       session.dispose()
     }
-    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, layer: session.openCodeLayer }
+    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, layer: session.openCodeLayer, link: session.openCode }
     // The bridge is built here, so this is the only place that can hand its resync out.
     connection.resync = () => {
       session.resync()

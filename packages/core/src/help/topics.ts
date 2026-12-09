@@ -2174,7 +2174,9 @@ always asks you).
     keywords: [
       'opencode', 'open code', 'fire open code', 'fire-open-code', 'opencode tools', 'opencode mcp', 'lightcode mcp',
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
-      'opencode approval', 'use opencode', 'opencode cli',
+      'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
+      'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
+      'opencode plugin', 'opencode addon', 'fire code codebases in opencode',
     ],
     body: `
 **What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-open-code\` opens a window like Fire Code's where
@@ -2194,14 +2196,44 @@ terminal (the button at the top right opens it; an approval opens it by itself, 
 when the window is not in front). It shows the literal command, diff or request; "Always allow" works as in Light Code.
 With \`--cli\` the panel opens in your browser.
 
-**Providers and MCP servers**: profiles from Settings → Providers appear in OpenCode's own model picker as
-"<name> (Fire Open Code)" - keys are passed to OpenCode in its environment, never written. A token command or Apigee
-with a client certificate cannot be given to OpenCode and is skipped. Servers added in the MCP tab are started by
-OpenCode itself. Changes apply the next time OpenCode starts in that chat (quit it and press **Start OpenCode again**).
+**Choosing the model**: the **Light Code** panel's Model section lists every provider set up in Settings → Providers
+(the same list Fire Code uses) with each one's models, searchable, and a typed name works too. Choosing one restarts
+OpenCode on it in the same session. Profiles also appear in OpenCode's own picker as "<name> (Fire Open Code)". Keys
+are passed to OpenCode in its environment, never written. A token command or Apigee with a client certificate cannot
+be given to OpenCode and is skipped, with the reason shown.
 
-**Automatic handoff**: while it is on, OpenCode's own automatic compaction is switched off in the layer (a manual
-\`/compact\` still works).
-`,
+**Adding providers**: "Add or change providers" opens Settings → Providers. A provider added, changed or given a key
+there reaches OpenCode by itself: the layer is rebuilt and OpenCode reloads it, or restarts on the same session when a
+new key is needed - never in the middle of a reply.
+
+**Sharing with Fire Code**: when Fire Code is installed, Fire Open Code uses its saved keys and credentials, its bucket
+copies and its per-codebase folders, so skills, Python tools (approved once per machine), codebase instructions and
+memory are the same in both. "Use my Fire Code codebases" on the start page adds them linked to the same settings.
+
+**MCP servers**: servers in the MCP tab are started by OpenCode itself. The panel's **MCP servers** section finds
+servers set up elsewhere on this PC - the VS Code extension, Fire Code codebases, VS Code's own mcp.json, Claude
+Desktop - and adds the ticked ones in one press. Secret references come across as references; a key not saved here is
+named so you can enter it.
+
+**The panel is the companion**: OpenCode's session is followed live - its plan (todos), its context use, the model -
+and a message sent to "the agent" (from monitoring, another codebase's agent, a scheduled job, an agentic issue) is
+delivered into OpenCode's own session. The Auditor and Anti Hallucinator watch OpenCode's steps; their notes go into
+the session without asking OpenCode to reply.
+
+**Automatic handoff**: at 80% of the model's window (once per session) the panel writes a handoff and starts a new
+OpenCode session with it, selected in the terminal. "Hand off to a new session now" does it on request. While
+automatic handoff is on, OpenCode's own automatic compaction is switched off in the layer (a manual \`/compact\` still
+works).
+
+**Agentic workspace**: works as in Fire Code - right-click a codebase, Enable agentic workspace. The master tab's OpenCode
+assesses each issue, the start form appears in the Light Code panel, and each issue gets its own tab with OpenCode on
+the issue's branch. Tokens are counted per issue from OpenCode's own counts.
+
+**http_request**: the hosts named in your messages to OpenCode count as named in the chat, as in Light Code.
+
+**Why the tools come through MCP and not an OpenCode plugin**: a configured plugin made every OpenCode start wait about
+two minutes with nothing on screen (measured on 1.19.6), and Light Code's tools need its secret store, approvals and
+Python and Rust helpers, which live in Light Code's own process.`,
   },  {
     id: 'fire-code',
     title: 'Fire Code: several codebases in one Windows window',

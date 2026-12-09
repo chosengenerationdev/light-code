@@ -1,5 +1,5 @@
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -146,7 +146,7 @@ describe('a VS Code debug session, from Fire Code', () => {
     const relay = startLmRelay(undefined, { dir, debug: async () => paused as never })
     disposers.push(() => relay.dispose())
     await waitForFile(dir)
-    expect(await createRelayDebugReader({ dir })()).toMatchObject({ sessionName: 'Python: app.py', stopped: { reason: 'breakpoint' } })
+    expect(await createRelayDebugReader({ dir, ideDir: dir })()).toMatchObject({ sessionName: 'Python: app.py', stopped: { reason: 'breakpoint' } })
   })
 
   it('asks every window, and prefers the one paused at a breakpoint', async () => {
@@ -160,12 +160,12 @@ describe('a VS Code debug session, from Fire Code', () => {
     for (let i = 0; i < 100 && readdirSync(dir).length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 10))
     expect(readdirSync(dir)).toHaveLength(3)
     // The paused one wins over the merely running one, whichever window is newest.
-    expect(await createRelayDebugReader({ dir })()).toMatchObject({ sessionName: 'Python: app.py' })
+    expect(await createRelayDebugReader({ dir, ideDir: dir })()).toMatchObject({ sessionName: 'Python: app.py' })
   })
 
   it('says to open VS Code when no window is serving', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'lm-relay-'))
-    await expect(createRelayDebugReader({ dir })()).rejects.toThrow(NO_VSCODE_DEBUG)
+    await expect(createRelayDebugReader({ dir, ideDir: dir })()).rejects.toThrow(NO_VSCODE_DEBUG)
   })
 
   it('answers "no session" from a window that is not debugging', async () => {
@@ -173,7 +173,7 @@ describe('a VS Code debug session, from Fire Code', () => {
     const relay = startLmRelay(fakeVsCode(), { dir, debug: async () => undefined })
     disposers.push(() => relay.dispose())
     await waitForFile(dir)
-    expect(await createRelayDebugReader({ dir })()).toBeUndefined()
+    expect(await createRelayDebugReader({ dir, ideDir: dir })()).toBeUndefined()
   })
 })
 
@@ -188,7 +188,7 @@ describe('reading inside a paused program, from Fire Code', () => {
     const relay = startLmRelay(undefined, { dir, debug: async (request) => (asked.push(request), paused as never) })
     disposers.push(() => relay.dispose())
     await waitForFile(dir)
-    await createRelayDebugReader({ dir })({ expand: 'df', frame: 1 })
+    await createRelayDebugReader({ dir, ideDir: dir })({ expand: 'df', frame: 1 })
     expect(asked).toContainEqual({ expand: 'df', frame: 1 })
   })
 
@@ -204,7 +204,7 @@ describe('reading inside a paused program, from Fire Code', () => {
       disposers.push(() => relay.dispose())
     }
     for (let i = 0; i < 100 && readdirSync(dir).length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 10))
-    const answer = await createRelayDebugEvaluator({ dir })({ expression: 'df.head().to_string()' })
+    const answer = await createRelayDebugEvaluator({ dir, ideDir: dir })({ expression: 'df.head().to_string()' })
     expect(answer).toMatchObject({ ok: true, result: '   a  b\n0  1  2' })
     expect(evaluated).toEqual(['paused: df.head().to_string()'])
   })
@@ -215,7 +215,66 @@ describe('reading inside a paused program, from Fire Code', () => {
     const relay = startLmRelay(undefined, { dir, debug: async () => running as never, evaluate: async (request) => (evaluated.push(request.expression), { ok: true }) })
     disposers.push(() => relay.dispose())
     await waitForFile(dir)
-    expect(await createRelayDebugEvaluator({ dir })({ expression: 'x' })).toBeUndefined()
+    expect(await createRelayDebugEvaluator({ dir, ideDir: dir })({ expression: 'x' })).toBeUndefined()
     expect(evaluated).toEqual([])
+  })
+})
+
+// Asked for: Fire Code reading an IntelliJ or PyCharm debug session. The plugin's JVM serves a loopback port, not a pipe.
+describe('a JetBrains debug session, from Fire Code', () => {
+  function fakeIde(ideDir: string, token: string, answer: (request: Record<string, unknown>) => unknown): Promise<void> {
+    return new Promise((resolve) => {
+      const server = createServer((socket) => {
+        socket.setEncoding('utf8')
+        let buffered = ''
+        socket.on('data', (chunk: string) => {
+          buffered += chunk
+          const newline = buffered.indexOf('\n')
+          if (newline < 0) return
+          const request = JSON.parse(buffered.slice(0, newline)) as Record<string, unknown>
+          if (request['token'] !== token) return void socket.destroy()
+          socket.end(`${JSON.stringify(answer(request))}\n`)
+        })
+      })
+      disposers.push(() => server.close())
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address()
+        const port = typeof address === 'object' && address !== null ? address.port : 0
+        writeFileSync(path.join(ideDir, 'pycharm.json'), JSON.stringify({ port, token, pid: 1, startedAt: Date.now() }))
+        resolve()
+      })
+    })
+  }
+
+  it('is read from the port the IDE recorded, and preferred when it is the one paused', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'lm-relay-'))
+    const ideDir = mkdtempSync(path.join(os.tmpdir(), 'ide-debug-'))
+    const relay = startLmRelay(undefined, { dir, debug: async () => ({ sessionName: 'Node: server', sessionType: 'node', recentOutput: [] }) })
+    disposers.push(() => relay.dispose())
+    await waitForFile(dir)
+    const asked: unknown[] = []
+    await fakeIde(ideDir, 'secret', (request) => {
+      asked.push(request['request'])
+      return { debug: { sessionName: 'PyCharm: app', sessionType: 'python', stopped: { reason: 'breakpoint', frames: [] }, recentOutput: [] } }
+    })
+    expect(await createRelayDebugReader({ dir, ideDir })({ expand: 'df' })).toMatchObject({ sessionName: 'PyCharm: app' })
+    expect(asked).toContainEqual({ expand: 'df' })
+  })
+
+  it('evaluates in the paused IDE only', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'lm-relay-'))
+    const ideDir = mkdtempSync(path.join(os.tmpdir(), 'ide-debug-'))
+    await fakeIde(ideDir, 't', (request) =>
+      request['op'] === 'debugEvaluate'
+        ? { evaluation: { ok: true, result: String(request['expression']) } }
+        : { debug: { sessionName: 'IntelliJ', sessionType: 'java', stopped: { reason: 'breakpoint', frames: [] }, recentOutput: [] } },
+    )
+    expect(await createRelayDebugEvaluator({ dir, ideDir })({ expression: 'list.size()' })).toEqual({ ok: true, result: 'list.size()' })
+  })
+
+  it('never offers an IDE a model request', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'lm-relay-'))
+    writeFileSync(path.join(dir, 'ide.json'), JSON.stringify({ port: 1, token: 'x', pid: 1, startedAt: Date.now() }))
+    await expect(createRelayLanguageModels({ dir }).listModels()).rejects.toThrow(NO_VSCODE_WINDOW)
   })
 })

@@ -481,7 +481,11 @@ import { runToolCallOutsideTurn } from '../agent/loop.js'
 import { truncateToolResult } from '../agent/truncate.js'
 import { CODE_MODE } from '../modes/builtin.js'
 import { OPENCODE_DISCOVERY_TOOLS, shapeForOpenCode } from '../opencode/surface.js'
-import { buildOpenCodeLayer } from '../opencode/config.js'
+import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
+import type { ChatMessage } from '../providers/types.js'
+import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../opencode/link.js'
+import { toChatMessages, userTextOf } from '../opencode/server.js'
+import { findMcpSources, readMcpSource } from '../opencode/mcpSources.js'
 import type { ApprovalGate } from '../approval/types.js'
 import { fileMcpToolCache, mcpToolCacheFile } from '../mcp/toolCache.js'
 import { clearPendingSteering, pendingSteeringFile, readPendingSteering, writePendingSteering, type ChatSteering } from '../agent/chatSteering.js'
@@ -688,7 +692,18 @@ export interface ChatBridge {
   /** Runs one of them for OpenCode on the path a turn uses: call_tool unwrapped, previewed, approved, time-limited. */
   openCodeCall: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolResult>
   /** The layered opencode.json and the environment (secret values) to start OpenCode with. */
-  openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders: { label: string; reason: string }[] }>
+  openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[] }>
+  /**
+   * Fire Open Code's window: the OpenCode running in the tab. `attach` gives its port; `onLayerChange` is told when
+   * the layer must be rewritten (restart: OpenCode must start again, on the same session, for it to apply);
+   * `reload` has a running OpenCode re-read it; `startArgs` is the model and session to start with. Absent elsewhere.
+   */
+  openCode?: {
+    attach: (port: number) => void
+    onLayerChange: (listener: (change: { restart: boolean }) => void) => void
+    reload: () => Promise<void>
+    startArgs: () => Promise<string[]>
+  }
   dispose: () => void
 }
 
@@ -763,6 +778,25 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * the same variable every other tool on that machine already needs.
    */
   const httpClient = services.httpClient ?? new FetchHttpClient({ useEnvProxy: true })
+  /**
+   * Fire Open Code: the OpenCode running in this chat's tab, followed over its own server (opencode/link.ts). Its
+   * listeners are function declarations further down (the "Fire Open Code" block), called only once OpenCode runs.
+   */
+  const openCodeLink: OpenCodeLink | undefined =
+    services.openCode === true
+      ? new OpenCodeLink(httpClient, {
+          onState: (state) => onOpenCodeState(state),
+          onStep: (step) => onOpenCodeStep(step),
+          onIdle: (sessionId) => onOpenCodeIdle(sessionId),
+          // OpenCode's own tokens: the usage dashboard, and the agentic issue this chat is working on.
+          onUsage: (usage) => {
+            const counted = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens, estimated: false }
+            recordTokens(usage.model, counted)
+            recordWork('OpenCode', usage.model, counted)
+          },
+          log: (text) => logger.warn(text),
+        })
+      : undefined
   /** Fire Code's bundled Qdrant on this machine, when Fire Code is installed (platform/node/localQdrant.ts). */
   let cachedLocalQdrant: LightCodeConfig['localQdrant']
   const localQdrant =
@@ -3878,6 +3912,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     savesFiles: boolean
     strategyInEditor: boolean
     hostModels: boolean
+    openCode: boolean
     workspaceBranch?: string
     branchFolderOf?: string
   } {
@@ -3894,6 +3929,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       savesFiles: ui.savesFiles === true,
       // The Strategy window opens as an editor tab where the host has one (VS Code).
       strategyInEditor: ui.openStrategyWindow !== undefined,
+      openCode: services.openCode === true,
       /*
        * Whether this host has a theme of its own to follow.
        *
@@ -3940,6 +3976,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     {
       requestApproval: (request) => {
         services.approvalWaiting?.(request.toolName)
+        // Said inside OpenCode too, where the person is looking: the card itself opens in the panel beside it.
+        void openCodeLink?.current?.showToast(`Light Code asks before ${request.toolName} - answer in the panel on the right.`, 'warning').catch(() => undefined)
         return userGate.requestApproval(request)
       },
     },
@@ -7332,6 +7370,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * with its opening message. `text` may be a function, composed only once any scheduled run is out of the way.
    */
   function startUserTurn(text: string | (() => string), images?: ImageAttachmentInput[], onSettled?: () => void): void {
+    // Fire Open Code: the turn is OpenCode's. The message goes into its session; the callback runs when that reply ends.
+    if (openCodeLink !== undefined) {
+      void deliverToOpenCode(typeof text === 'string' ? text : text(), onSettled)
+      return
+    }
     void (async () => {
       /*
        * Wait rather than refuse. A scheduled run holds the conversation for a few seconds;
@@ -7386,7 +7429,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const text = composeTaskMessage(task)
     post({ type: 'taskRestored', taskId: activeTaskId, entries: toTranscript([...conversation.toArray(), { role: 'user', content: text }]) })
     post({ type: 'hostTurnStarted' })
-    startUserTurn(text, undefined, () => channel.done(task.id, answerFromConversation(conversation.toArray())))
+    startUserTurn(text, undefined, () => {
+      void conversationForAnswer().then((messages) => channel.done(task.id, answerFromConversation(messages)))
+    })
   })
 
   /*
@@ -7441,7 +7486,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return { local, team, ...(teamNote !== undefined ? { teamNote } : {}) }
   }
   function agenticBusy(): boolean {
-    return userTurnRunning || activeAbortController !== undefined || scheduledRunInFlight !== undefined
+    // Fire Open Code: OpenCode's own session is the chat; it is busy while it replies.
+    const openCodeBusy = openCodeLink?.session?.status === 'busy' || openCodeLink?.session?.status === 'retry'
+    return userTurnRunning || activeAbortController !== undefined || scheduledRunInFlight !== undefined || openCodeBusy
   }
   /** Messages that arrived while this chat was busy: a turn of their own once it is free, if no step took them first. */
   let inboxTimer: ReturnType<typeof setTimeout> | undefined
@@ -7645,19 +7692,25 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   })
 
-  async function handleHandoff(): Promise<void> {
+  async function handleHandoff(from: { openCodeSession?: string } = {}): Promise<void> {
     if (handoffAbort !== undefined) return
+    // Fire Open Code: the conversation is OpenCode's session, read over its server; the new session gets the handoff.
+    const openCodeSession = openCodeLink === undefined ? undefined : (from.openCodeSession ?? openCodeLink.session?.id)
     const progress = (phase: 'gathering' | 'writing' | 'starting' | 'done' | 'failed' | 'cancelled', extra: { written?: number; message?: string; continuing?: boolean } = {}): void =>
       post({ type: 'handoffProgress', phase, ...extra })
     // A reply that has said it is done is only saving: wait for that rather than refuse.
     if (userTurnRunning && userTurnWindingDown && userTurnSettled !== undefined) {
       await Promise.race([userTurnSettled, new Promise((resolve) => setTimeout(resolve, 30_000))])
     }
-    if (userTurnRunning || scheduledRunInFlight !== undefined) {
+    if (openCodeLink === undefined && (userTurnRunning || scheduledRunInFlight !== undefined)) {
       progress('failed', { message: 'A reply is still running. Wait for it to finish, or press Stop, then try again.' })
       return
     }
-    const messages = conversation.toArray()
+    if (openCodeLink !== undefined && (openCodeSession === undefined || openCodeLink.session?.status === 'busy')) {
+      progress('failed', { message: openCodeSession === undefined ? 'OpenCode has no session to hand over yet.' : 'OpenCode is still replying. Wait for it to finish, then try again.' })
+      return
+    }
+    const messages = openCodeLink !== undefined ? toChatMessages(await openCodeLink.messages(openCodeSession).catch(() => [])) : conversation.toArray()
     if (!messages.some((message) => message.role === 'user')) {
       progress('failed', { message: 'There is nothing in this chat to hand over yet.' })
       return
@@ -7666,7 +7719,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     handoffAbort = abort
     try {
       progress('gathering')
-      await persistActiveTask()
+      if (openCodeLink === undefined) await persistActiveTask()
       const previousTitle = deriveTitle(messages)
       const facts = handoffFacts(messages)
       const config = await loadSettings()
@@ -7718,6 +7771,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (note.trim().length === 0) throw new Error('The model replied with nothing, so there is no handoff to start from.')
 
       progress('starting')
+      if (openCodeLink !== undefined) {
+        // A new OpenCode session, shown in the TUI, carrying on from the handoff; the old one stays in OpenCode's list.
+        await openCodeLink.deliver(composeHandoff(note, facts, previousTitle), { newSession: `Handoff: ${previousTitle}`.slice(0, 120) })
+        progress('done', { continuing: true })
+        return
+      }
       // The same work continues in the new chat, so its strategy and what passed under it come too.
       const carried = { strategy: activeStrategy, progress: strategyProgress, exchanges: strategyExchanges }
       await startNewTask({ keepPicks: chatPicks })
@@ -7797,6 +7856,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function resumeInterruptedTurn(): Promise<void> {
     const decision = resumeDecision({ asked: services.resumeInterrupted === true, turnWasRunning: restoredInterruptedTurn, resumesSoFar: crashResumes })
     restoredInterruptedTurn = false
+    // Fire Open Code keeps no conversation of its own here: OpenCode keeps its sessions, and Fire Open Code reopens them.
+    if (openCodeLink !== undefined) return
     if (!decision.resume) {
       if (decision.reason !== undefined) post({ type: 'error', message: decision.reason })
       return
@@ -11966,10 +12027,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * search_docs and call_tool. Built for a minute at a time - OpenCode lists our tools once, and a call should not pay
    * for resolving every connection again.
    */
-  let openCodeRegistryCache: { registry: ToolRegistry; at: number } | undefined
+  let openCodeRegistryCache: { registry: ToolRegistry; at: number; agentic: AgenticContext | undefined } | undefined
   let openCodeRegistryBuilding: Promise<ToolRegistry> | undefined
   async function openCodeRegistry(): Promise<ToolRegistry> {
-    if (openCodeRegistryCache !== undefined && Date.now() - openCodeRegistryCache.at < 60_000) return openCodeRegistryCache.registry
+    // The agentic tools come and go with the chat's part in the workspace: a change there is a new registry at once.
+    if (openCodeRegistryCache !== undefined && openCodeRegistryCache.agentic === agenticContext && Date.now() - openCodeRegistryCache.at < 60_000) return openCodeRegistryCache.registry
     openCodeRegistryBuilding ??= (async () => {
       try {
         const config = await loadSettings()
@@ -11999,7 +12061,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           },
           'opencode',
         )
-        openCodeRegistryCache = { registry, at: Date.now() }
+        openCodeRegistryCache = { registry, at: Date.now(), agentic: agenticContext }
         return registry
       } finally {
         openCodeRegistryBuilding = undefined
@@ -12012,15 +12074,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Fire Open Code's layered `opencode.json` from this codebase's settings (opencode/config.ts), and the environment
    * OpenCode must be started with: the values of the secrets the MCP tab's servers refer to. Never written to a file.
    */
-  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders: { label: string; reason: string }[] }> {
+  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[] }> {
     const config = await loadSettings()
+    cachedSettingsForObservers = config
+    const profiles = config.profiles ?? []
+    const chosen = config.openCode
+    const chosenProfile = chosen === undefined ? undefined : profiles.find((p) => p.id === chosen.profileId)
     const layer = buildOpenCodeLayer({
       relayCommand: input.relayCommand,
       instructionsPath: input.instructionsPath,
       skillPaths: skillSearchPath(),
       mcpServers: config.mcpServers ?? {},
       autoHandoff: autoHandoffHere(),
-      profiles: config.profiles ?? [],
+      profiles,
+      listedModels: openCodeListedModels(config),
+      ...(chosen !== undefined && chosenProfile !== undefined ? { model: `${openCodeProviderId(chosenProfile)}/${chosen.model}` } : {}),
     })
     const environment: Record<string, string> = {}
     const missingSecrets: string[] = []
@@ -12029,7 +12097,386 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (value === undefined) missingSecrets.push(name)
       else environment[variable] = value
     }
-    return { config: layer.config, environment, missingSecrets, skippedProviders: layer.skippedProviders }
+    return { config: layer.config, environment, missingSecrets, missingText: describeMissingSecrets(config, missingSecrets), skippedProviders: layer.skippedProviders }
+  }
+
+  // ---------------------------------------------------------------------------------------------------------------
+  // Fire Open Code (docs/fire-open-code.md): the OpenCode in this chat's tab, kept in step with this codebase's
+  // settings, and Light Code's features carried over its own server.
+  // ---------------------------------------------------------------------------------------------------------------
+
+  /** Which provider or server a missing secret belongs to, in words, and where to enter it. */
+  function describeMissingSecrets(config: LightCodeConfig, missing: readonly string[]): string {
+    if (missing.length === 0) return ''
+    const providers: string[] = []
+    const servers: string[] = []
+    const other: string[] = []
+    for (const name of missing) {
+      const profile = (config.profiles ?? []).find(
+        (p) => (p.auth.type === 'apiKey' && p.auth.apiKeyRef === name) || (p.auth.type === 'header' && p.auth.headers.some((h) => h.valueRef === name)) || Object.values(p.headers ?? {}).some((v) => v.includes(`\${secret:${name}}`)),
+      )
+      if (profile !== undefined) {
+        if (!providers.includes(profile.label)) providers.push(profile.label)
+        continue
+      }
+      const server = Object.entries(config.mcpServers ?? {}).find(([, s]) => JSON.stringify(s).includes(`\${secret:${name}}`))
+      if (server !== undefined) {
+        if (!servers.includes(server[0])) servers.push(server[0])
+        continue
+      }
+      other.push(name)
+    }
+    const parts: string[] = []
+    if (providers.length > 0) parts.push(`No API key is stored for ${providers.length === 1 ? 'provider' : 'providers'} ${providers.map((p) => `"${p}"`).join(', ')} - OpenCode lists ${providers.length === 1 ? 'it' : 'them'} but cannot use ${providers.length === 1 ? 'it' : 'them'} until the key is entered in the side panel (Settings → Providers).`)
+    if (servers.length > 0) parts.push(`MCP ${servers.length === 1 ? 'server' : 'servers'} ${servers.map((s) => `"${s}"`).join(', ')} ${servers.length === 1 ? 'refers' : 'refer'} to a secret with no value here; enter it in Settings → MCP.`)
+    if (other.length > 0) parts.push(`No value is stored for ${other.join(', ')}.`)
+    return parts.join(' ')
+  }
+
+  /** Models each provider lists (`/models`), kept ten minutes; a refresh in the background re-checks the layer. */
+  const openCodeModelLists = new Map<string, { at: number; ids: string[]; warning?: string }>()
+  const openCodeModelListing = new Set<string>()
+  function openCodeListedModels(config: LightCodeConfig): Record<string, string[]> {
+    const out: Record<string, string[]> = {}
+    for (const profile of config.profiles ?? []) {
+      if (profile.wireFormat === 'vscode-lm') continue
+      const key = `${profile.id}|${profile.baseUrl}`
+      const cached = openCodeModelLists.get(key)
+      if (cached !== undefined) out[profile.id] = cached.ids
+      if ((cached === undefined || Date.now() - cached.at > 10 * 60_000) && !openCodeModelListing.has(key)) {
+        openCodeModelListing.add(key)
+        void (async () => {
+          try {
+            const listed = await listModelsFor(config, profile, AbortSignal.timeout(15_000))
+            openCodeModelLists.set(key, { at: Date.now(), ids: listed.ids, ...(listed.warning !== undefined ? { warning: listed.warning } : {}) })
+          } catch (error) {
+            openCodeModelLists.set(key, { at: Date.now(), ids: cached?.ids ?? [], warning: error instanceof Error ? error.message : String(error) })
+          } finally {
+            openCodeModelListing.delete(key)
+            scheduleOpenCodeCheck()
+            void postOpenCode()
+          }
+        })()
+      }
+    }
+    return out
+  }
+
+  /*
+   * Keeping OpenCode in step. Whatever changes this codebase's settings - a provider saved, an MCP server added, the
+   * model chosen, a skill folder, a hand edit, Fire Code saving the linked file - the layer is computed again and
+   * compared with what OpenCode last got. When it differs, the host is told (`onLayerChange`): it rewrites the file
+   * and has OpenCode re-read it, or restarts OpenCode on the same session when the environment (a new API key) or
+   * the model must change - never in the middle of a reply.
+   */
+  const openCodeLayerListeners: ((change: { restart: boolean }) => void)[] = []
+  let openCodeLastLayer: string | undefined
+  let openCodeCheckTimer: ReturnType<typeof setTimeout> | undefined
+  let openCodeRestartWanted = false
+  function scheduleOpenCodeCheck(): void {
+    if (openCodeLink === undefined || openCodeCheckTimer !== undefined) return
+    openCodeCheckTimer = setTimeout(() => {
+      openCodeCheckTimer = undefined
+      void checkOpenCodeLayer()
+    }, 700)
+    openCodeCheckTimer.unref?.()
+  }
+  async function openCodeFingerprint(): Promise<string> {
+    const layer = await openCodeLayer({ relayCommand: ['relay'], instructionsPath: 'instructions' })
+    return JSON.stringify([layer.config, Object.keys(layer.environment).sort(), Object.values(layer.environment).map((v) => createHash('sha256').update(v).digest('hex').slice(0, 12))])
+  }
+  async function checkOpenCodeLayer(): Promise<void> {
+    if (openCodeLink === undefined) return
+    try {
+      const fingerprint = await openCodeFingerprint()
+      if (openCodeLastLayer === undefined) {
+        openCodeLastLayer = fingerprint
+        return
+      }
+      if (fingerprint === openCodeLastLayer && !openCodeRestartWanted) return
+      // A reply is running: apply it when the session goes idle (onOpenCodeIdle checks again).
+      if (openCodeLink.session?.status === 'busy' || openCodeLink.session?.status === 'retry') return
+      openCodeLastLayer = fingerprint
+      const restart = openCodeRestartWanted
+      openCodeRestartWanted = false
+      for (const listener of openCodeLayerListeners) listener({ restart })
+      void postOpenCode()
+    } catch (error) {
+      logger.warn(`OpenCode layer check: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  if (openCodeLink !== undefined) {
+    // Hand edits and Fire Code saving the linked file reach no handler here; a slow look catches them.
+    const timer = setInterval(() => scheduleOpenCodeCheck(), 15_000)
+    timer.unref?.()
+    // Observer notes go to OpenCode as they come, not only at the next step.
+    const notes = setInterval(() => void flushOpenCodeNotes(), 4_000)
+    notes.unref?.()
+    // Any save of this codebase's settings file - from this panel, Fire Code (a linked file) or a hand edit.
+    services.configStore.watch('user', () => scheduleOpenCodeCheck())
+  }
+
+  /** The arguments OpenCode is (re)started with: the chosen model and, on a restart, the session to carry on. */
+  async function openCodeStartArgs(): Promise<string[]> {
+    const config = (await configManager.load()).config
+    const args: string[] = []
+    const chosen = config.openCode
+    const profile = chosen === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === chosen.profileId)
+    if (chosen !== undefined && profile !== undefined) args.push('-m', `${openCodeProviderId(profile)}/${chosen.model}`)
+    const session = openCodeLink?.session
+    if (session !== undefined) args.push('-s', session.id)
+    return args
+  }
+
+  /** What the companion panel shows: the session, its todo list, and every provider's models for the picker. */
+  async function postOpenCode(): Promise<void> {
+    if (openCodeLink === undefined) return
+    const config = (await configManager.load()).config
+    const listed = openCodeListedModels(config)
+    const session = openCodeLink.session
+    const providers = (config.profiles ?? [])
+      .filter((p) => p.wireFormat !== 'vscode-lm')
+      .map((p) => {
+        const warning = openCodeModelLists.get(`${p.id}|${p.baseUrl}`)?.warning
+        const models = [...new Set([p.model, ...Object.keys(p.modelOverrides ?? {}), ...(listed[p.id] ?? [])])]
+        const usable = p.auth.type === 'apiKey' || p.auth.type === 'header' || p.auth.type === 'none'
+        return {
+          profileId: p.id,
+          label: p.label,
+          providerId: openCodeProviderId(p),
+          models,
+          ...(warning !== undefined ? { warning } : {}),
+          ...(usable ? {} : { unusable: p.auth.type === 'apigeeMtls' ? 'OpenCode cannot present a client certificate or fetch a gateway token.' : 'OpenCode cannot run a command to get a token.' }),
+        }
+      })
+    const window = session?.model === undefined ? undefined : await openCodeWindowFor(session.model.providerID, session.model.modelID).catch(() => undefined)
+    post({
+      type: 'openCode',
+      attached: openCodeLink.attached,
+      ...(session !== undefined
+        ? {
+            session: {
+              id: session.id,
+              ...(session.title !== undefined ? { title: session.title } : {}),
+              status: session.status,
+              todos: session.todos,
+              ...(session.model !== undefined ? { model: session.model } : {}),
+              ...(session.contextTokens !== undefined ? { contextTokens: session.contextTokens } : {}),
+              ...(window !== undefined ? { contextWindow: window } : {}),
+            },
+          }
+        : {}),
+      providers,
+      ...(config.openCode !== undefined ? { chosen: config.openCode } : {}),
+      autoHandoff: autoHandoffHere(),
+    })
+  }
+
+  /** A model's window: ours from the profile when it is one of our providers, else what OpenCode knows. */
+  const openCodeWindows = new Map<string, number | undefined>()
+  async function openCodeWindowFor(providerID: string, modelID: string): Promise<number | undefined> {
+    const key = `${providerID}/${modelID}`
+    if (openCodeWindows.has(key)) return openCodeWindows.get(key)
+    const config = (await configManager.load()).config
+    const profile = (config.profiles ?? []).find((p) => openCodeProviderId(p) === providerID)
+    let window: number | undefined
+    if (profile !== undefined) {
+      const seat = withSeatModel(profile, modelID)
+      const capabilities = resolveModelCapabilities(seat.model, seat.modelCapabilities)
+      window = capabilities.contextWindowKnown === true ? capabilities.contextWindow : await reportedWindowFor(config, seat)
+    }
+    window ??= await openCodeLink?.current?.contextWindow(providerID, modelID).catch(() => undefined)
+    openCodeWindows.set(key, window)
+    return window
+  }
+
+  function onOpenCodeState(state: OpenCodeSessionState | undefined): void {
+    void postOpenCode()
+    if (state !== undefined && state.status === 'idle') void maybeOpenCodeHandoff(state)
+  }
+
+  /** Sessions a delivered message is waiting on, to call back when the reply finishes. */
+  const openCodeIdleWaiters = new Map<string, (() => void)[]>()
+  function onOpenCodeIdle(sessionId: string): void {
+    const waiters = openCodeIdleWaiters.get(sessionId)
+    openCodeIdleWaiters.delete(sessionId)
+    for (const waiter of waiters ?? []) waiter()
+    if (sessionId === openCodeLink?.session?.id) {
+      observerHub.event({ kind: 'turnEnd', at: Date.now(), ending: 'done' })
+      scheduleOpenCodeCheck()
+    }
+  }
+
+  /** The Auditor and the Anti Hallucinator see OpenCode's steps as they see a Light Code turn's. */
+  function onOpenCodeStep(step: OpenCodeStep): void {
+    if (step.sessionId !== openCodeLink?.session?.id) return
+    const at = Date.now()
+    if (step.kind === 'user') {
+      // Our own notes and messages come back through OpenCode too; they are not the person's words.
+      if (isObserverNote(step.text) || isAgenticMessage(step.text)) return
+      const config = cachedSettingsForObservers
+      observerHub.event({
+        kind: 'turnStart',
+        at,
+        text: step.text,
+        mode: 'OpenCode',
+        model: openCodeLink.session?.model !== undefined ? `${openCodeLink.session.model.providerID}/${openCodeLink.session.model.modelID}` : 'OpenCode',
+        ...(config !== undefined ? turnParticipants(config) : {}),
+      })
+      return
+    }
+    if (step.kind === 'assistant') {
+      if (step.reasoning.length > 0) observerHub.event({ kind: 'reasoning', at, text: step.reasoning })
+      if (step.text.length > 0) observerHub.event({ kind: 'assistant', at, text: step.text })
+      return
+    }
+    // Our own tools are recorded where they run (openCodeCall); OpenCode's are recorded here.
+    if (step.tool.startsWith(`${OPENCODE_SERVER_NAME}_`)) return
+    observerHub.event({ kind: 'toolCall', at, tool: step.tool, args: JSON.stringify(step.input) })
+    observerHub.event({ kind: 'toolResult', at, tool: step.tool, ok: !step.failed, text: step.output })
+  }
+  let cachedSettingsForObservers: LightCodeConfig | undefined
+
+  /** The Anti Hallucinator's notes join the OpenCode session as a message it reads with its next step. */
+  async function flushOpenCodeNotes(): Promise<void> {
+    if (openCodeLink?.attached !== true || openCodeLink.session === undefined) return
+    const notes = observerHub.takeNotes()
+    if (notes.length === 0) return
+    try {
+      await openCodeLink.deliver(noteForAgent(notes), { noReply: true })
+    } catch (error) {
+      logger.warn(`Could not give the Anti Hallucinator's note to OpenCode: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /*
+   * Automatic handoff for OpenCode sessions (Light Code's `autoHandoff`). When the latest request filled 80% of the
+   * model's window and the session is idle, the handoff is written from the session's real messages and a new
+   * session is started with it; OpenCode's own compaction is off in our layer meanwhile. Once per session.
+   */
+  const openCodeHandedOff = new Set<string>()
+  async function maybeOpenCodeHandoff(state: OpenCodeSessionState): Promise<void> {
+    if (!autoHandoffHere() || state.contextTokens === undefined || state.model === undefined || openCodeHandedOff.has(state.id)) return
+    if (handoffAbort !== undefined) return
+    const window = await openCodeWindowFor(state.model.providerID, state.model.modelID)
+    if (window === undefined || state.contextTokens < window * 0.8) return
+    openCodeHandedOff.add(state.id)
+    logger.info(`OpenCode session ${state.id} used ${String(state.contextTokens)} of ${String(window)} tokens: handing off.`)
+    await handleHandoff({ openCodeSession: state.id })
+  }
+
+  /**
+   * An agentic message for OpenCode, with the workspace's standing instructions after it. In Light Code they are a
+   * system-prompt section (`agenticGuidance`), which OpenCode never sees; so they travel with each agentic message,
+   * after it - the message must still start with its prefix, which keeps it out of "the user's words".
+   */
+  function withAgenticGuidanceForOpenCode(text: string): string {
+    if (agenticContext === undefined || services.agentic === undefined || !isAgenticMessage(text)) return text
+    return [
+      text,
+      '---',
+      agenticGuidance(agenticContext),
+      'In OpenCode, the Light Code tools named above (agentic_propose_work, agentic_report, agentic_coordinate, update_plan, ' +
+        'jira_write_issue, bitbucket_* and the rest) are run with lightcode_call_tool, giving the tool name and its arguments; ' +
+        'call lightcode_search_docs with the tool name first when you are not sure of its arguments. Forms and approvals ' +
+        'appear in the Light Code panel beside this terminal.',
+    ].join('\n\n')
+  }
+
+  /** Sends text into OpenCode, waiting for it to run if it has not started yet; calls back when the reply ends. */
+  let lastOpenCodeDelivery: string | undefined
+  async function deliverToOpenCode(text: string, onSettled?: () => void): Promise<void> {
+    const link = openCodeLink
+    if (link === undefined) return
+    for (let waited = 0; !link.attached && waited < 180_000; waited += 500) await new Promise((resolve) => setTimeout(resolve, 500))
+    if (!link.attached) {
+      post({ type: 'error', message: 'OpenCode did not start in this tab, so the message could not be given to it.' })
+      onSettled?.()
+      return
+    }
+    try {
+      await link.refresh().catch(() => undefined)
+      const sessionId = await link.deliver(withAgenticGuidanceForOpenCode(text))
+      lastOpenCodeDelivery = sessionId
+      if (onSettled !== undefined) openCodeIdleWaiters.set(sessionId, [...(openCodeIdleWaiters.get(sessionId) ?? []), onSettled])
+    } catch (error) {
+      post({ type: 'error', message: `Could not give the message to OpenCode: ${error instanceof Error ? error.message : String(error)}` })
+      onSettled?.()
+    }
+  }
+
+  /** The conversation that just answered, in our shape - OpenCode's session in Fire Open Code, else this chat's own. */
+  async function conversationForAnswer(): Promise<ChatMessage[]> {
+    if (openCodeLink === undefined) return conversation.toArray()
+    return toChatMessages(await openCodeLink.messages(lastOpenCodeDelivery ?? openCodeLink.session?.id).catch(() => []))
+  }
+
+  /** MCP servers set up elsewhere on this machine, for the companion's "Bring in MCP servers". */
+  async function postMcpOnboarding(): Promise<void> {
+    const config = (await configManager.load()).config
+    const mine = config.mcpServers ?? {}
+    const sources = findMcpSources(process.env).map((source) => ({
+      label: source.label,
+      file: source.file,
+      servers: readMcpSource(source).map((server) => {
+        const existing = mine[server.name]
+        return {
+          name: server.name,
+          summary: server.summary,
+          present: existing !== undefined && JSON.stringify(existing) === JSON.stringify(server.config),
+          nameTaken: existing !== undefined && JSON.stringify(existing) !== JSON.stringify(server.config),
+          unresolvable: server.unresolvable,
+          secrets: [...JSON.stringify(server.config).matchAll(/\$\{secret:([^}]+)\}/g)].map((m) => m[1] ?? ''),
+        }
+      }),
+    }))
+    for (const source of sources) {
+      for (const server of source.servers) {
+        const stored = await Promise.all(server.secrets.map(async (name) => ({ name, stored: (await secrets.get(name)) !== undefined })))
+        ;(server as { missingSecrets?: string[] }).missingSecrets = stored.filter((s) => !s.stored).map((s) => s.name)
+      }
+    }
+    post({ type: 'mcpOnboarding', sources: sources.filter((s) => s.servers.length > 0) })
+  }
+
+  /** Copies chosen servers into this codebase's settings; OpenCode then gets them through the layer. */
+  async function importMcpServers(items: readonly { file: string; name: string; as?: string }[]): Promise<void> {
+    const config = (await configManager.load()).config
+    const next = { ...(config.mcpServers ?? {}) }
+    const sources = findMcpSources(process.env)
+    const added: string[] = []
+    for (const item of items) {
+      const source = sources.find((s) => s.file === item.file)
+      const server = source === undefined ? undefined : readMcpSource(source).find((s) => s.name === item.name)
+      if (server === undefined) continue
+      const name = (item.as ?? item.name).trim()
+      if (name.length === 0 || !/^[A-Za-z0-9_.-]+$/.test(name)) continue
+      next[name] = server.config
+      added.push(name)
+    }
+    if (added.length === 0) {
+      post({ type: 'mcpOnboardingResult', ok: false, message: 'Nothing was added.' })
+      return
+    }
+    await configManager.save('user', { mcpServers: next })
+    await syncMcpFromConfig((await configManager.load()).config)
+    postMcp()
+    scheduleOpenCodeCheck()
+    post({ type: 'mcpOnboardingResult', ok: true, message: `Added ${added.join(', ')}. OpenCode starts ${added.length === 1 ? 'it' : 'them'} in a moment.` })
+    await postMcpOnboarding()
+  }
+
+  /** The model chosen in the companion: saved for this codebase, and OpenCode restarted on it when the reply ends. */
+  async function setOpenCodeModel(profileId: string, model: string): Promise<void> {
+    const config = (await configManager.load()).config
+    if (!(config.profiles ?? []).some((p) => p.id === profileId)) {
+      post({ type: 'error', message: 'That provider no longer exists.' })
+      return
+    }
+    await configManager.save('user', { openCode: { profileId, model } } as LightCodeConfig)
+    openCodeRestartWanted = true
+    scheduleOpenCodeCheck()
+    await postOpenCode()
   }
 
   async function openCodeTools(): Promise<{ name: string; description: string; inputSchema: unknown }[]> {
@@ -12040,12 +12487,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function openCodeCall(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     if (workspaceRoot === undefined) return { content: 'Fire Open Code has no folder open for this session.', isError: true }
     const registry = await openCodeRegistry()
+    /*
+     * What the person typed in the OpenCode session, for `http_request`'s host rule (a host must appear in the user's
+     * own words). Read from OpenCode's stored messages: text parts of user messages, never synthetic ones, never our
+     * own notes or work orders. Without this every host was refused under OpenCode.
+     */
+    const typed =
+      openCodeLink === undefined
+        ? []
+        : userTextOf(await openCodeLink.messages().catch(() => [])).filter((text) => !isObserverNote(text) && !isAgenticMessage(text))
     const context: ToolExecutionContext = {
       fs: new NodeFileSystem(),
       terminal: new NodeTerminal(cachedCommandRules.shell),
       workspaceRoot,
       denylist,
       readFiles: new Set<string>(),
+      userText: () => typed.join('\n'),
+      lastUserText: () => typed.at(-1) ?? '',
       readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
       ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
       ...(signal !== undefined ? { signal } : {}),
@@ -13514,15 +13972,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // VS Code's settings (.vscode) are often not committed, so a new branch folder starts without them. Copied
       // whenever a branch folder has no .vscode at all - every session, not only the first, so folders made before
       // this existed get them too - and never into one that has any: its own (or committed) settings win.
+      // IntelliJ and PyCharm's settings (.idea) by the same rule (asked for with Fire Open Code), under the same switch.
       if (isBranchFolder && current.branches?.copyVscode !== false) {
-        const has = (folder: string): Promise<boolean> => fs.stat(path.join(folder, '.vscode')).then((s) => s.isDirectory(), () => false)
-        if ((await has(projectRoot)) && !(await has(workspaceRoot))) {
-          const result = await copySetupFiles(projectRoot, workspaceRoot, ['.vscode'])
+        for (const [folderName, ide] of [
+          ['.vscode', 'VS Code'],
+          ['.idea', 'IntelliJ / PyCharm'],
+        ] as const) {
+          const has = (folder: string): Promise<boolean> => fs.stat(path.join(folder, folderName)).then((s) => s.isDirectory(), () => false)
+          if (!(await has(projectRoot)) || (await has(workspaceRoot))) continue
+          // .idea's workspace.xml holds one person's open tabs and run history, and shelf/ their stashed changes: left behind.
+          const result = await copySetupFiles(projectRoot, workspaceRoot, [folderName], folderName === '.idea' ? ['workspace.xml', 'shelf'] : [])
           if (result.copied.length > 0) {
-            logger.info('branch folder setup: copied .vscode from the main checkout')
-            ui.showInfo('Copied VS Code settings (.vscode) from the main checkout into this branch folder.')
+            logger.info(`branch folder setup: copied ${folderName} from the main checkout`)
+            ui.showInfo(`Copied ${ide} settings (${folderName}) from the main checkout into this branch folder.`)
           } else if (result.skipped.length > 0) {
-            logger.warn('branch folder setup: .vscode not copied', result.skipped.join(', '))
+            logger.warn(`branch folder setup: ${folderName} not copied`, result.skipped.join(', '))
           }
         }
       }
@@ -19629,6 +20093,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('postProject', postProject())
     } else if (message.type === 'openStrategyWindow') {
       reportFailure('openStrategyWindow', ui.openStrategyWindow?.() ?? Promise.resolve())
+    } else if (message.type === 'requestOpenCode') {
+      reportFailure('postOpenCode', postOpenCode())
+    } else if (message.type === 'setOpenCodeModel') {
+      reportFailure('setOpenCodeModel', setOpenCodeModel(message.profileId, message.model))
+    } else if (message.type === 'openCodePrefill') {
+      // Fire Open Code: text for the person to send goes into OpenCode's own prompt box.
+      reportFailure('openCodePrefill', openCodeLink?.prefill(message.text) ?? Promise.resolve())
+    } else if (message.type === 'openCodeHandoff') {
+      void handleHandoff()
+    } else if (message.type === 'requestMcpOnboarding') {
+      reportFailure('postMcpOnboarding', postMcpOnboarding())
+    } else if (message.type === 'importMcpServers') {
+      reportFailure('importMcpServers', importMcpServers(message.items))
     } else if (message.type === 'askInChat') {
       // From the Strategy tab: the question goes into the chat's message box, and the chat comes to the front.
       post({ type: 'prefillComposer', text: message.text })
@@ -21271,6 +21748,29 @@ ${contents}
     openCodeTools,
     openCodeCall,
     openCodeLayer,
+    ...(openCodeLink !== undefined
+      ? {
+          openCode: {
+            attach: (port: number) => {
+              openCodeLink.attach(port)
+              // What it was started with is what it has now: compare later changes against this.
+              void openCodeFingerprint()
+                .then((fingerprint) => {
+                  openCodeLastLayer = fingerprint
+                })
+                .catch(() => undefined)
+              void postOpenCode()
+            },
+            onLayerChange: (listener: (change: { restart: boolean }) => void) => {
+              openCodeLayerListeners.push(listener)
+            },
+            reload: async () => {
+              await openCodeLink.current?.reloadConfig()
+            },
+            startArgs: openCodeStartArgs,
+          },
+        }
+      : {}),
     resync: () => {
       void (async () => {
         try {
