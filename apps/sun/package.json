@@ -8,6 +8,8 @@
   "scripts": {
     "build:sun": "node scripts/build.mjs",
     "smoke:sun": "node scripts/smoke.mjs",
+    "build:open": "node scripts/build-open.mjs",
+    "smoke:open": "node scripts/smoke-open.mjs",
     "icon": "node scripts/make-icon.mjs"
   }
 }

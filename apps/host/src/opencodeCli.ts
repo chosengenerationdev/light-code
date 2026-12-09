@@ -56,7 +56,7 @@ export interface OpenCodeCliOptions {
   toolsUrl: string
   token: string
   /** The local session's layered config, from the bridge. */
-  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[] }>
+  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders?: { label: string; reason: string }[] }>
   /** Arguments after `--cli`, passed to opencode unchanged. */
   passThrough: string[]
   /** How the relay is started: this Node and this bundle. */
@@ -71,6 +71,8 @@ export interface PreparedOpenCode {
   /** OPENCODE_CONFIG, the tool server's address and token, and the values of secrets the layer names as `{env:}`. */
   environment: Record<string, string>
   missingSecrets: string[]
+  /** Provider profiles OpenCode could not be given, with why. */
+  skippedProviders: { label: string; reason: string }[]
 }
 
 /** Writes the layer into our data folder (never the user's OpenCode folders) and says how to start OpenCode on it. */
@@ -90,6 +92,7 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
     configPath,
     environment: { ...layer.environment, OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl, [TOOLS_TOKEN_ENV]: options.token },
     missingSecrets: layer.missingSecrets,
+    skippedProviders: layer.skippedProviders ?? [],
   }
 }
 

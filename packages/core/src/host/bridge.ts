@@ -688,7 +688,7 @@ export interface ChatBridge {
   /** Runs one of them for OpenCode on the path a turn uses: call_tool unwrapped, previewed, approved, time-limited. */
   openCodeCall: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolResult>
   /** The layered opencode.json and the environment (secret values) to start OpenCode with. */
-  openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[] }>
+  openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders: { label: string; reason: string }[] }>
   dispose: () => void
 }
 
@@ -12012,7 +12012,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Fire Open Code's layered `opencode.json` from this codebase's settings (opencode/config.ts), and the environment
    * OpenCode must be started with: the values of the secrets the MCP tab's servers refer to. Never written to a file.
    */
-  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[] }> {
+  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; skippedProviders: { label: string; reason: string }[] }> {
     const config = await loadSettings()
     const layer = buildOpenCodeLayer({
       relayCommand: input.relayCommand,
@@ -12020,6 +12020,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       skillPaths: skillSearchPath(),
       mcpServers: config.mcpServers ?? {},
       autoHandoff: autoHandoffHere(),
+      profiles: config.profiles ?? [],
     })
     const environment: Record<string, string> = {}
     const missingSecrets: string[] = []
@@ -12028,7 +12029,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (value === undefined) missingSecrets.push(name)
       else environment[variable] = value
     }
-    return { config: layer.config, environment, missingSecrets }
+    return { config: layer.config, environment, missingSecrets, skippedProviders: layer.skippedProviders }
   }
 
   async function openCodeTools(): Promise<{ name: string; description: string; inputSchema: unknown }[]> {

@@ -654,7 +654,7 @@ async function main(): Promise<void> {
       try {
         const prepared = await prepareOpenCode({ dataDir, workspaceRoot, toolsUrl: server.url, token: openCodeToken, layer: openCode.layer })
         process.stdout.write(
-          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, missingSecrets: prepared.missingSecrets } })}\n`,
+          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, missingSecrets: prepared.missingSecrets, skippedProviders: prepared.skippedProviders } })}\n`,
         )
       } catch (error) {
         process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: error instanceof Error ? error.message : String(error) })}\n`)

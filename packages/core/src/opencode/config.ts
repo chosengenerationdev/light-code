@@ -12,6 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import { isStdioServer, type McpServersConfig } from '../mcp/types.js'
+import type { ProviderProfile } from '../providers/types.js'
 import { ADVERTISED_TO_OPENCODE } from './surface.js'
 
 /** The name our tool server has in OpenCode. Its tools appear as `lightcode_<tool>`. */
@@ -34,8 +35,9 @@ export interface OpenCodeLayerInput {
   mcpServers?: McpServersConfig
   /** Automatic handoff on: OpenCode's own auto-compaction would fire first and dilute the chat, so it is turned off here. */
   autoHandoff?: boolean
-  /** Providers and models Fire Open Code configured (phase 3); passed through as OpenCode `provider` entries. */
-  providers?: Record<string, unknown>
+  /** Fire Open Code's provider profiles, given to OpenCode as its own providers (`toOpenCodeProviders`). */
+  profiles?: readonly ProviderProfile[]
+  /** OpenCode's default model, as `<provider>/<model>`; absent leaves the user's own choice. */
   model?: string
 }
 
@@ -43,6 +45,8 @@ export interface OpenCodeLayer {
   config: Record<string, unknown>
   /** `${secret:NAME}` references found, by the environment variable that will carry each. Resolved at launch. */
   secretEnvironment: Record<string, string>
+  /** Profiles OpenCode could not be given, with why. */
+  skippedProviders: { label: string; reason: string }[]
 }
 
 /** The environment variable that carries one stored secret into OpenCode, named from the secret so it is stable. */
@@ -99,6 +103,76 @@ export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string,
   return out
 }
 
+/** The npm package OpenCode uses for each of our wire formats (bundled in OpenCode, so nothing is fetched). */
+const PROVIDER_PACKAGES: Partial<Record<ProviderProfile['wireFormat'], string>> = {
+  openai: '@ai-sdk/openai-compatible',
+  anthropic: '@ai-sdk/anthropic',
+  gemini: '@ai-sdk/google',
+}
+
+/** A reference (`env:NAME` or a secret-store key) as OpenCode's `{env:VAR}`, the secret recorded for launch. */
+function referenceToEnv(reference: string, secrets: Record<string, string>): string {
+  if (reference.startsWith('env:')) return `{env:${reference.slice(4)}}`
+  const variable = secretVariable(reference)
+  secrets[variable] = reference
+  return `{env:${variable}}`
+}
+
+/** OpenCode's id for one of our profiles: stable, and never one of OpenCode's own provider ids. */
+export function openCodeProviderId(profile: Pick<ProviderProfile, 'id'>): string {
+  return `lightcode-${profile.id.replace(/[^A-Za-z0-9_-]+/g, '-').toLowerCase()}`
+}
+
+export interface OpenCodeProviders {
+  providers: Record<string, Record<string, unknown>>
+  /** Profiles that could not be given to OpenCode, each with why. */
+  skipped: { label: string; reason: string }[]
+}
+
+/**
+ * Fire Open Code's provider profiles as OpenCode `provider` entries, so their models show in OpenCode's own model
+ * picker beside the user's own providers. Credentials stay references: an API key or header becomes `{env:VAR}` and
+ * its value is given only to the OpenCode process. Sign-ins OpenCode cannot do itself (a token command, Apigee with a
+ * client certificate, Copilot through VS Code) are skipped and said so.
+ */
+export function toOpenCodeProviders(profiles: readonly ProviderProfile[], secrets: Record<string, string>): OpenCodeProviders {
+  const providers: Record<string, Record<string, unknown>> = {}
+  const skipped: { label: string; reason: string }[] = []
+  for (const profile of profiles) {
+    const npm = PROVIDER_PACKAGES[profile.wireFormat]
+    if (npm === undefined) {
+      skipped.push({ label: profile.label, reason: 'Copilot through VS Code exists only inside VS Code.' })
+      continue
+    }
+    const headers: Record<string, string> = {}
+    for (const [name, value] of Object.entries(profile.headers ?? {})) headers[name] = translateValue(value, secrets)
+    const options: Record<string, unknown> = { baseURL: profile.baseUrl }
+    const auth = profile.auth
+    if (auth.type === 'apiKey') options['apiKey'] = referenceToEnv(auth.apiKeyRef, secrets)
+    else if (auth.type === 'header') {
+      for (const header of auth.headers) headers[header.name] = `${header.prefix ?? ''}${referenceToEnv(header.valueRef, secrets)}`
+    } else if (auth.type !== 'none') {
+      skipped.push({
+        label: profile.label,
+        reason: auth.type === 'apigeeMtls' ? 'OpenCode cannot present a client certificate or fetch a gateway token.' : 'OpenCode cannot run a command to get a token.',
+      })
+      continue
+    }
+    if (Object.keys(headers).length > 0) options['headers'] = headers
+    const ids = new Set([profile.model, ...Object.keys(profile.modelOverrides ?? {}), ...Object.keys(profile.modelThinking ?? {})])
+    const models: Record<string, Record<string, unknown>> = {}
+    for (const id of ids) {
+      const capabilities = id === profile.model ? profile.modelCapabilities : profile.modelOverrides?.[id]
+      models[id] = {
+        name: id,
+        ...(capabilities?.contextWindow !== undefined ? { limit: { context: capabilities.contextWindow, output: Math.min(32_000, Math.floor(capabilities.contextWindow / 4)) } } : {}),
+        ...(capabilities?.supportsVision !== undefined ? { attachment: capabilities.supportsVision } : {}),
+      }
+    }
+    providers[openCodeProviderId(profile)] = { npm, name: `${profile.label} (Fire Open Code)`, options, models }
+  }
+  return { providers, skipped }
+}
 export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const secrets: Record<string, string> = {}
   const mcp: Record<string, Record<string, unknown>> = {
@@ -116,6 +190,7 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
    * risky commands, per-tool "always allow"), so OpenCode is told to let our few tools through. Only ours: the user's
    * own permission settings are untouched.
    */
+  const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets)
   const permission = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${tool}`, 'allow']))
   const config: Record<string, unknown> = {
     $schema: 'https://opencode.ai/config.json',
@@ -124,8 +199,8 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
     permission,
     ...(input.skillPaths.length > 0 ? { skills: { paths: input.skillPaths } } : {}),
     ...(input.autoHandoff === true ? { compaction: { auto: false } } : {}),
-    ...(input.providers !== undefined && Object.keys(input.providers).length > 0 ? { provider: input.providers } : {}),
+    ...(Object.keys(providers).length > 0 ? { provider: providers } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
   }
-  return { config, secretEnvironment: secrets }
+  return { config, secretEnvironment: secrets, skippedProviders: skipped }
 }

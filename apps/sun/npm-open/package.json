@@ -1,0 +1,45 @@
+{
+  "name": "@chosengeneration/fire-open-code",
+  "version": "0.1.0",
+  "description": "Fire Open Code: your own OpenCode in a Windows window of tabs, with Light Code's tools, approvals and settings beside it",
+  "license": "MIT",
+  "bin": {
+    "fire-open-code": "bin/fire-open-code.cjs"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "README.md",
+    "LICENSE"
+  ],
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "opencode",
+    "ai",
+    "agent",
+    "coding-assistant",
+    "mcp",
+    "windows",
+    "desktop"
+  ],
+  "homepage": "https://github.com/chosengenerationdev/light-code#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chosengenerationdev/light-code.git",
+    "directory": "apps/sun"
+  },
+  "bugs": {
+    "url": "https://github.com/chosengenerationdev/light-code/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

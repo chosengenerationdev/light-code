@@ -1,4 +1,4 @@
-﻿//! A program in a Windows pseudoconsole (ConPTY), for Fire Open Code's terminal tabs (docs/fire-open-code.md).
+//! A program in a Windows pseudoconsole (ConPTY), for Fire Open Code's terminal tabs (docs/fire-open-code.md).
 //!
 //! The user's own OpenCode is a terminal program; to look and feel exactly like it does in their terminal, each tab
 //! runs it in a pseudoconsole and draws the bytes with xterm.js. Nothing is emulated here: ConPTY gives the program a
@@ -82,7 +82,7 @@ fn environment_block(extra: &[(String, String)]) -> Vec<u16> {
 }
 
 impl Pty {
-    /// Starts `program argsâ€¦` in a pseudoconsole of `cols`Ã—`rows`, in `cwd`, with `env` over the current environment.
+    /// Starts `program args...` in a pseudoconsole of `cols` x `rows`, in `cwd`, with `env` over the current environment.
     /// `on_output` gets the program's VT output as it comes; `on_exit` its exit code, once.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn(
