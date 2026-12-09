@@ -2853,3 +2853,28 @@ input[type='password']:focus {
 .ag-shared-list { display: flex; flex-direction: column; gap: 4px; }
 .ag-shared-row { display: flex; gap: 6px; align-items: stretch; }
 .ag-shared-row .ag-skill-hit { flex: 1; }
+
+/* ─── Fire Open Code: OpenCode's terminal, with Light Code in a side panel (opencode.js) ─────────────────── */
+.pane.oc { background: #0a0a0a; }
+.pane.oc .oc-term { position: absolute; inset: 6px 6px 6px 10px; }
+.pane.oc .oc-side {
+  position: absolute; top: 0; right: 0; bottom: 0; width: min(460px, 45%);
+  border-left: 1px solid var(--accent-ring); background: var(--surface);
+  display: none;
+}
+.pane.oc.oc-side-open .oc-side { display: block; }
+.pane.oc.oc-side-open .oc-term { right: calc(min(460px, 45%) + 6px); }
+.pane.oc .oc-side iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.pane.oc .oc-side-toggle {
+  position: absolute; top: 8px; right: 14px; z-index: 2;
+  font: 12px/1 var(--font, system-ui); padding: 5px 9px; border-radius: 6px;
+  border: 1px solid var(--accent-ring); background: rgba(20, 20, 22, 0.8); color: #eee; cursor: pointer; opacity: 0.75;
+}
+.pane.oc .oc-side-toggle:hover { opacity: 1; }
+.pane.oc.oc-side-open .oc-side-toggle { right: calc(min(460px, 45%) + 14px); }
+.pane.oc .oc-notice {
+  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%);
+  color: #ddd; font: 13px/1.5 var(--font, system-ui); display: flex; gap: 12px; align-items: center;
+}
+.pane.oc .oc-notice[hidden] { display: none; }
+.pane.oc .oc-notice button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: #eee; cursor: pointer; }

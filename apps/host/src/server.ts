@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
+import { timingSafeEqual } from 'node:crypto'
 import { watchFile } from 'node:fs'
-import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
+import type { ChatBridge, CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import {
@@ -120,6 +121,17 @@ export interface ServerOptions {
   secretsFile?: string
   /** See `SessionOptions.desktopNotify`. */
   desktopNotify?: boolean
+  /**
+   * Fire Open Code: OpenCode's relay (`--opencode-mcp`) reaches this host's tools at `/api/opencode/*` with this token in
+   * `x-lightcode-tools-token`. Absent means those routes do not exist.
+   */
+  openCodeToken?: string
+  /**
+   * Called when one of our tools OpenCode called waits for the user. Default: a `light-code-opencode:` line on stdout
+   * for the program that started this host (Fire Open Code's window); `--opencode-cli` opens the approval page instead,
+   * because OpenCode's screen owns the terminal.
+   */
+  onOpenCodeApproval?: (toolName: string) => void
   /** Fire Code's monitoring (`controlChannel.ts`): see `HostServices.monitoring` and `monitorExecutor`. */
   monitoring?: MonitoringChannel
   monitorExecutor?: MonitorExecutorChannel
@@ -237,6 +249,8 @@ export interface RunningServer {
   launchToken: string | undefined
   /** Mints a new handoff token and returns the full launch URL for it. Single-user mode only. */
   newLaunchUrl: (() => string) | undefined
+  /** Fire Open Code: the local session's tools and layered config, in process (single-user only). */
+  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer'] } | undefined>
   close: () => Promise<void>
 }
 
@@ -281,6 +295,8 @@ interface Connection {
    * control has gone". The extension has never had this because it resyncs on every attach.
    */
   resync: () => void
+  /** Fire Open Code's tool calls into this session's bridge, set once the bridge exists. */
+  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer'] }
   dispose: () => void
 }
 
@@ -496,6 +512,15 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
       ...(options.secretsFile !== undefined ? { secretsFile: options.secretsFile } : {}),
       ...(options.desktopNotify === true ? { desktopNotify: true } : {}),
+      ...(options.openCodeToken !== undefined
+        ? {
+            openCodeApprovals:
+              options.onOpenCodeApproval ??
+              ((toolName: string) => {
+                process.stdout.write(`light-code-opencode: ${JSON.stringify({ approval: toolName })}\n`)
+              }),
+          }
+        : {}),
       ...(options.monitoring !== undefined ? { monitoring: options.monitoring } : {}),
       ...(options.codebaseAgents !== undefined ? { codebaseAgents: options.codebaseAgents } : {}),
       ...(options.agentic !== undefined ? { agentic: options.agentic } : {}),
@@ -601,6 +626,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       originalDispose()
       session.dispose()
     }
+    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, layer: session.openCodeLayer }
     // The bridge is built here, so this is the only place that can hand its resync out.
     connection.resync = () => {
       session.resync()
@@ -620,7 +646,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
     const isApi = url.pathname.startsWith('/api/')
 
-    const rejected = checkRequest(request, policy, { requireOrigin: isApi })
+    // OpenCode's relay is not a browser: no Origin. Its token stands in, checked in `handleOpenCode`; the Host check still applies.
+    const openCodeRoute = options.openCodeToken !== undefined && url.pathname.startsWith('/api/opencode/')
+    const rejected = checkRequest(request, policy, { requireOrigin: isApi && !openCodeRoute })
     if (rejected !== undefined) {
       log(`[reject] ${request.method ?? '?'} ${url.pathname}: ${rejected.reason}`)
       reject(response, rejected)
@@ -682,6 +710,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         return
       }
       respondJson(response, 200, { token: outcome.token })
+      return
+    }
+
+    if (openCodeRoute) {
+      await handleOpenCode(url, request, response)
       return
     }
 
@@ -911,6 +944,63 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       return
     }
 
+    reject(response, { status: 404, reason: 'Not found.' })
+  }
+
+  /**
+   * Fire Open Code's relay (docs/fire-open-code.md): the tools OpenCode is told about, and running one. Only with
+   * `openCodeToken`, compared in constant time, and only against the local user's session (single-user hosts).
+   */
+  /** The local user's session's OpenCode functions, opening the session if no page has (single-user hosts only). */
+  async function localOpenCode(): Promise<Connection['openCode']> {
+    if (!(identity instanceof SingleUserIdentity)) return undefined
+    const principalId = identity.localPrincipal.id
+    let connection = connections.get(principalId)
+    if (connection === undefined) {
+      connection = await openConnection(identity.localPrincipal)
+      connections.set(principalId, connection)
+    }
+    return connection.openCode
+  }
+
+  async function handleOpenCode(url: URL, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const given = request.headers['x-lightcode-tools-token']
+    const expected = Buffer.from(options.openCodeToken ?? '')
+    const presented = Buffer.from(typeof given === 'string' ? given : '')
+    if (expected.length === 0 || presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
+      reject(response, { status: 401, reason: 'Not authenticated.' })
+      return
+    }
+    if (!(identity instanceof SingleUserIdentity)) {
+      reject(response, { status: 404, reason: 'Fire Open Code needs a single-user host.' })
+      return
+    }
+    const openCode = await localOpenCode()
+    if (openCode === undefined) {
+      reject(response, { status: 503, reason: 'The session is still starting.' })
+      return
+    }
+    if (url.pathname === '/api/opencode/tools' && request.method === 'GET') {
+      respondJson(response, 200, { tools: await openCode.tools() })
+      return
+    }
+    if (url.pathname === '/api/opencode/call' && request.method === 'POST') {
+      const body = (await readJsonBody(request)) as { name?: unknown; arguments?: unknown } | undefined
+      const name = typeof body?.name === 'string' ? body.name : ''
+      const args = typeof body?.arguments === 'object' && body.arguments !== null && !Array.isArray(body.arguments) ? (body.arguments as Record<string, unknown>) : {}
+      if (name.length === 0) {
+        reject(response, { status: 400, reason: 'A tool name is required.' })
+        return
+      }
+      // Cancelled with the relay's request: OpenCode stopping the call stops the tool.
+      const abort = new AbortController()
+      request.on('close', () => {
+        if (!response.writableEnded) abort.abort()
+      })
+      const result = await openCode.call(name, args, abort.signal)
+      respondJson(response, 200, { content: result.content, isError: result.isError === true, images: result.images ?? [] })
+      return
+    }
     reject(response, { status: 404, reason: 'Not found.' })
   }
 
@@ -1210,6 +1300,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
 
   return {
     url: `http://${authority}`,
+    openCode: localOpenCode,
     launchToken: identity instanceof SingleUserIdentity ? identity.launchToken : undefined,
     newLaunchUrl:
       identity instanceof SingleUserIdentity

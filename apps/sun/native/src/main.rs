@@ -19,6 +19,9 @@ mod git;
 mod hub;
 mod reports;
 mod host;
+mod edition;
+mod opencode_app;
+mod pty;
 mod agents;
 mod agentic;
 mod monitor;
@@ -65,9 +68,19 @@ const ACCEPTANCE_HTML: &str = include_str!("../ui/acceptance.html");
 const ACCEPTANCE_CSS: &str = include_str!("../ui/acceptance.css");
 const ACCEPTANCE_JS: &str = include_str!("../ui/acceptance.js");
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+// xterm.js 6.0.0 and its fit addon (MIT, licences beside them), for Fire Open Code's terminal tabs. Vendored so a build
+// needs no network; `scripts/fetch-xterm.mjs` reproduces and checks them.
+const XTERM_JS: &str = include_str!("../ui/vendor/xterm.js");
+const XTERM_CSS: &str = include_str!("../ui/vendor/xterm.css");
+const XTERM_FIT_JS: &str = include_str!("../ui/vendor/addon-fit.js");
+const OPENCODE_JS: &str = include_str!("../ui/opencode.js");
 
 enum UserEvent {
     Ipc(String),
+    /// Fire Open Code: what OpenCode wrote to its terminal, for the chat's tab.
+    PtyOut { id: String, generation: u64, data: Vec<u8> },
+    /// Fire Open Code: OpenCode's terminal program ended.
+    PtyExit { id: String, generation: u64, code: u32 },
     Host(HostEvent),
     Toast { id: String, action: Option<String> },
     Tick,
@@ -163,6 +176,13 @@ struct Runtime {
     /// Its last process stopped unexpectedly. The next start tells the host to carry on with the turn it was
     /// cut off in, rather than waiting for a message (asked for: "it waits for me to give a message to continue").
     crashed: bool,
+    /// Fire Open Code: the token OpenCode's relay presents to this chat's host, and OpenCode's terminal.
+    opencode_token: Option<String>,
+    pty: Option<pty::Pty>,
+    /// The terminal's size as the tab last reported it; a new terminal starts at it.
+    pty_size: (i16, i16),
+    /// The port OpenCode's own server listens on (`--port`), for handoff and plans over its API.
+    opencode_port: Option<u16>,
 }
 
 impl Runtime {
@@ -180,6 +200,10 @@ impl Runtime {
             woke_for_schedule: false,
             waiting_for: None,
             crashed: false,
+            opencode_token: None,
+            pty: None,
+            pty_size: (120, 32),
+            opencode_port: None,
         }
     }
 }
@@ -246,6 +270,10 @@ struct SetupChoice {
 #[serde(tag = "cmd", rename_all = "camelCase")]
 enum Command {
     Ready,
+    /// Fire Open Code: keys typed in a chat's terminal tab, its new size, or a request to start OpenCode again.
+    PtyInput { id: String, data: String },
+    PtyResize { id: String, cols: i16, rows: i16 },
+    PtyRestart { id: String },
     PickFolder,
     PickConfig,
     Sources,
@@ -427,7 +455,7 @@ fn main() {
     let proxy = event_loop.create_proxy();
 
     let mut builder = WindowBuilder::new()
-        .with_title("Fire Code")
+        .with_title(edition::name())
         .with_min_inner_size(LogicalSize::new(720.0, 480.0))
         .with_transparent(true)
         .with_visible(false);
@@ -636,6 +664,8 @@ fn main() {
                 app.handle_ipc(&body, &window, &webview);
             }
             Event::UserEvent(UserEvent::Host(event)) => app.handle_host(event, &webview),
+            Event::UserEvent(UserEvent::PtyOut { id, generation, data }) => app.pty_output(&id, generation, &data, &webview),
+            Event::UserEvent(UserEvent::PtyExit { id, generation, code }) => app.pty_exited(&id, generation, code, &webview),
             Event::UserEvent(UserEvent::Toast { id, action }) => {
                 window.set_minimized(false);
                 window.set_visible(true);
@@ -878,6 +908,10 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/acceptance.html" => (ACCEPTANCE_HTML, "text/html; charset=utf-8"),
         "/acceptance.css" => (ACCEPTANCE_CSS, "text/css; charset=utf-8"),
         "/acceptance.js" => (ACCEPTANCE_JS, "text/javascript; charset=utf-8"),
+        "/vendor/xterm.js" if edition::open_code() => (XTERM_JS, "text/javascript; charset=utf-8"),
+        "/vendor/xterm.css" if edition::open_code() => (XTERM_CSS, "text/css; charset=utf-8"),
+        "/vendor/addon-fit.js" if edition::open_code() => (XTERM_FIT_JS, "text/javascript; charset=utf-8"),
+        "/opencode.js" if edition::open_code() => (OPENCODE_JS, "text/javascript; charset=utf-8"),
         "/icon.png" => {
             return Response::builder()
                 .header(header::CONTENT_TYPE, "image/png")
@@ -893,8 +927,14 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         // Frames only from the hosts Fire Code started, which listen on loopback; nothing else at all.
         .header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
-             frame-src 'self' http://127.0.0.1:*; connect-src 'self'; base-uri 'none'; form-action 'none'",
+            // Fire Open Code's terminal (xterm.js) writes its colours into a <style> element; styles only, never scripts.
+            if edition::open_code() {
+                "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; \
+                 frame-src 'self' http://127.0.0.1:*; connect-src 'self'; base-uri 'none'; form-action 'none'"
+            } else {
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
+                 frame-src 'self' http://127.0.0.1:*; connect-src 'self'; base-uri 'none'; form-action 'none'"
+            },
         )
         .body(Cow::Borrowed(body.as_bytes()))
         .unwrap()
@@ -1031,6 +1071,9 @@ impl App {
                     json!({
                         "type": "init",
                         "version": VERSION,
+                        // Fire Open Code: each chat is OpenCode in a terminal, with the Light Code page in a side panel.
+                        "openCode": edition::open_code(),
+                        "appName": edition::name(),
                         "projects": self.project_views(),
                         "settings": self.state.settings,
                         "accent": system::accent_colour(),
@@ -1150,6 +1193,9 @@ impl App {
             Command::CheckFolders { path_prefix } => {
                 send(webview, json!({ "type": "folderStatus", "folders": environment::folder_status(&path_prefix) }));
             }
+            Command::PtyInput { id, data } => self.pty_input(&id, &data),
+            Command::PtyResize { id, cols, rows } => self.pty_resize(&id, cols, rows),
+            Command::PtyRestart { id } => self.pty_restart(&id, webview),
             Command::PickPath { id, purpose, kind, extensions } => {
                 // Only a chat that exists, and only an answer the user chose in a Windows dialog.
                 if !self.state.has_chat(&id) || purpose.len() > 200 {
@@ -2090,6 +2136,9 @@ impl App {
             self.env_warned = true;
             send(webview, json!({ "type": "notice", "level": "error", "text": environment.problems.join(" ") }));
         }
+        // Fire Open Code: a fresh token per start, shared only with this host and the OpenCode it is for.
+        rt.opencode_token = edition::open_code().then(opencode_app::new_token);
+        let opencode_token = rt.opencode_token.clone();
         let proxy = self.proxy.clone();
         let spec = LaunchSpec {
             id: id.to_string(),
@@ -2176,8 +2225,9 @@ impl App {
             },
             monitoring: self.monitoring.settings.enabled,
             monitor_executor: false,
-            eager_session,
+            eager_session: eager_session || opencode_token.is_some(),
             extra_tool_folders: Vec::new(),
+            opencode_token,
         };
         match host::launch(spec, move |event| {
             let _ = proxy.send_event(UserEvent::Host(event));
@@ -2289,6 +2339,9 @@ impl App {
     fn stop(&mut self, id: &str, phase: Phase) {
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.generation += 1;
+            // OpenCode's terminal first: it is in the host's job, but its pseudoconsole is ours to close.
+            rt.pty = None;
+            rt.opencode_port = None;
             if let Some(process) = rt.process.take() {
                 process.stop();
             }
@@ -2302,6 +2355,7 @@ impl App {
     fn handle_host(&mut self, event: HostEvent, webview: &WebView) {
         match event {
             HostEvent::Monitor { id, generation, payload } => self.monitor_line(&id, generation, payload, webview),
+            HostEvent::OpenCode { id, generation, payload } => self.opencode_line(&id, generation, payload, webview),
             // The executor has no page and no sidebar row: only its exit matters.
             HostEvent::Url { id, .. } if id == monitoring::EXECUTOR_ID => {}
             HostEvent::Notify { id, .. } if id == monitoring::EXECUTOR_ID => {}
@@ -2332,6 +2386,8 @@ impl App {
                 if rt.generation != generation {
                     return;
                 }
+                rt.pty = None;
+                rt.opencode_port = None;
                 rt.process = None;
                 rt.url = None;
                 rt.phase = Phase::Failed;
@@ -2448,7 +2504,7 @@ impl App {
         if alerts > 0 {
             parts.push(format!("{alerts} alert{}", if alerts == 1 { "" } else { "s" }));
         }
-        window.set_title(&if parts.is_empty() { "Fire Code".to_string() } else { format!("Fire Code — {}", parts.join(" · ")) });
+        window.set_title(&if parts.is_empty() { edition::name().to_string() } else { format!("{} — {}", edition::name(), parts.join(" · ")) });
     }
 
     fn tick(&mut self, window: &Window, webview: &WebView) {

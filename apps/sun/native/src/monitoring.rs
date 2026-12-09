@@ -788,6 +788,7 @@ impl App {
             monitor_executor: true,
             eager_session: false,
             extra_tool_folders: self.state.projects.iter().map(|p| PathBuf::from(&p.path).join(".lightcode").join("tools")).filter(|p| p.is_dir()).collect(),
+            opencode_token: None,
         };
         let process = crate::host::launch(spec, move |event| {
             let _ = proxy.send_event(UserEvent::Host(event));

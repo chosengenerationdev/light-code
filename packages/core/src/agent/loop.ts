@@ -645,6 +645,26 @@ async function runOneToolCall(
 }
 
 /**
+ * One tool call outside a turn, on exactly the path a turn uses: `call_tool` unwrapped, arguments validated, the
+ * computed preview shown to the approval gate, the tool's own time limit. For Fire Open Code, where OpenCode runs the
+ * conversation and asks us to run one of our tools (`opencode/`). No checkpoint: OpenCode keeps its own snapshots.
+ */
+export async function runToolCallOutsideTurn(
+  toolCall: ToolCall,
+  registry: ToolRegistry,
+  context: ToolExecutionContext,
+  mode: Mode,
+  options: { approvalGate?: ApprovalGate; timeoutForTool?: (name: string) => number | undefined },
+  events: Pick<AgentTurnEvents, 'onApproval' | 'onToolRefused'> = {},
+): Promise<ToolResult> {
+  const turnOptions = {
+    ...(options.approvalGate !== undefined ? { approvalGate: options.approvalGate } : {}),
+    ...(options.timeoutForTool !== undefined ? { timeoutForTool: options.timeoutForTool } : {}),
+  } as RunAgentTurnOptions
+  return runOneToolCall(toolCall, registry, context, turnOptions, events as AgentTurnEvents, { hasCheckpoint: () => true, markCheckpointTaken: () => undefined }, mode)
+}
+
+/**
  * Runs a tool under its own time limit, if it has one.
  *
  * ## Why the loop, rather than each kind of tool

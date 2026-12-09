@@ -1,5 +1,5 @@
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
-import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
+import type { ChatBridge, CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
 import { CredentialPointerStore, createRelayDebugEvaluator, createRelayDebugReader, createRelayLanguageModels, openWithDefaultApp, replaceFile, revealInFolder, runFastFs } from '@light-code/core'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -357,6 +357,8 @@ export interface SessionOptions {
    * stdout prefixed `light-code-notify:`. Light Code Fire Code shows them as Windows notifications.
    */
   desktopNotify?: boolean
+  /** Fire Open Code: print a line when one of our tools waits for approval (`HostServices.approvalWaiting`). */
+  openCodeApprovals?: (toolName: string) => void
   /** Fire Code's monitoring: the engine an agent asks, and - for the background executor - its fetches. */
   monitoring?: MonitoringChannel
   /** Fire Code's relay between codebases' agents: asking theirs, and answering their requests. */
@@ -474,7 +476,7 @@ export interface SessionOptions {
  */
 export async function createSession(
   options: SessionOptions,
-): Promise<{ dispose: () => void; resync: () => void }> {
+): Promise<{ dispose: () => void; resync: () => void } & Pick<ChatBridge, 'openCodeTools' | 'openCodeCall' | 'openCodeLayer'>> {
   const userDir = path.join(options.dataDir, 'users', storageKeyFor(options.principal))
   await fs.mkdir(userDir, { recursive: true, mode: 0o700 })
 
@@ -577,6 +579,7 @@ export async function createSession(
     ...(options.machineApprovalsFile !== undefined ? { machineApprovalsFile: options.machineApprovalsFile } : {}),
     ...(options.personalDir !== undefined ? { personalDir: options.personalDir } : {}),
     ...(options.savedCredentials !== undefined ? { savedCredentials: options.savedCredentials } : {}),
+    ...(options.openCodeApprovals !== undefined ? { approvalWaiting: options.openCodeApprovals } : {}),
     ...(options.desktopNotify === true
       ? {
           desktopNotify: (notification: { message: string; level: 'info' | 'warning'; reportPath?: string }) => {

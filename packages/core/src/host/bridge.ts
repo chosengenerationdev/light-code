@@ -477,6 +477,12 @@ import {
   type UiToHostMessage,
   type WorkspaceApprovals,
 } from '../index.js'
+import { runToolCallOutsideTurn } from '../agent/loop.js'
+import { truncateToolResult } from '../agent/truncate.js'
+import { CODE_MODE } from '../modes/builtin.js'
+import { OPENCODE_DISCOVERY_TOOLS, shapeForOpenCode } from '../opencode/surface.js'
+import { buildOpenCodeLayer } from '../opencode/config.js'
+import type { ApprovalGate } from '../approval/types.js'
 import { fileMcpToolCache, mcpToolCacheFile } from '../mcp/toolCache.js'
 import { clearPendingSteering, pendingSteeringFile, readPendingSteering, writePendingSteering, type ChatSteering } from '../agent/chatSteering.js'
 import { WebviewApprovalGate } from './approvalGate.js'
@@ -674,6 +680,15 @@ export interface ChatBridge {
    * edit - nothing is committed by it. Rejects with a sentence saying why when it cannot.
    */
   writeCommitMessage: (repositoryRoot?: string) => Promise<string>
+  /**
+   * Fire Open Code (docs/fire-open-code.md): the tools OpenCode is told about - search_docs, call_tool and help; never
+   * one OpenCode already has - as MCP tool definitions.
+   */
+  openCodeTools: () => Promise<{ name: string; description: string; inputSchema: unknown }[]>
+  /** Runs one of them for OpenCode on the path a turn uses: call_tool unwrapped, previewed, approved, time-limited. */
+  openCodeCall: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolResult>
+  /** The layered opencode.json and the environment (secret values) to start OpenCode with. */
+  openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[] }>
   dispose: () => void
 }
 
@@ -3916,8 +3931,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   const userGate = new WebviewApprovalGate(post)
   // Policy answers what it can from settings; anything else falls through to the user.
-  const approvalGate = new PolicyApprovalGate(
-    userGate,
+  const approvalGate = policyGate(userGate)
+  /*
+   * Fire Open Code's: the same policy, and before the user is asked the host is told, so a launcher with no page open
+   * (`fire-open-code --cli`) can show the approval (`HostServices.approvalWaiting`).
+   */
+  const openCodeGate = policyGate(
+    {
+      requestApproval: (request) => {
+        services.approvalWaiting?.(request.toolName)
+        return userGate.requestApproval(request)
+      },
+    },
+    // Finding our tools never asks there: search_docs and help only describe what exists. What call_tool runs still does.
+    OPENCODE_DISCOVERY_TOOLS,
+  )
+  function policyGate(inner: ApprovalGate, alwaysPreApproved?: ReadonlySet<string>): PolicyApprovalGate {
+    return new PolicyApprovalGate(
+    inner,
     () => cachedApprovals,
     // Read per request, so a rule added mid-session applies to the next command rather than
     // after a reload - which is when somebody adds one.
@@ -3935,10 +3966,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         : {}),
     }),
     // A chat doing agentic work (master or issue chat): its plan and Outlook drafts go ahead unasked.
-    () => (agenticContext !== undefined && services.agentic !== undefined ? AGENTIC_PRE_APPROVED : undefined),
-  )
+    () => alwaysPreApproved ?? (agenticContext !== undefined && services.agentic !== undefined ? AGENTIC_PRE_APPROVED : undefined),
+    )
+  }
 
-  let mcpJson = '{\n  "mcpServers": {}\n}'
+  let mcpJson ='{\n  "mcpServers": {}\n}'
   /**
    * Mirrors what is on disk, so the form can edit one entry without reparsing the JSON.
    * Set together with `mcpJson` through `setMcpServersState` — two representations of the
@@ -4171,6 +4203,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     mailSemantic?: { searcher: VectorSearcher; embedder: Embedder; collection: string },
     /** Ranking for custom datasets. Absent leaves `search_data` matching on words, which still works. */
     datasetSemanticForTools?: { searcher: VectorSearcher; embedder: Embedder; collection: string },
+    /** `opencode`: the tools Fire Open Code serves to OpenCode (`opencode/surface.ts`) - none it already has, the rest behind search_docs. */
+    surface?: 'opencode',
   ): ToolRegistry {
     const combined = new ToolRegistry()
     for (const tool of builtinTools.list()) combined.register(tool)
@@ -4188,7 +4222,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // Only the server chosen for the web chat is withheld; any other Chrome server stays as the user had it.
     const chrome = webChatServer()
     mcp.reserve(chrome !== undefined ? [chrome] : [])
-    for (const tool of mcp.enabledTools()) combined.register(tool, { dispatchOnly: dispatcher })
+    // Not for OpenCode: the servers from the MCP tab are in its own config there and it runs them itself (opencode/config.ts).
+    if (surface !== 'opencode') for (const tool of mcp.enabledTools()) combined.register(tool, { dispatchOnly: dispatcher })
     // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server - or, when it is
     // not connected here, while another chat on this machine shares its web chat session (platform/node/webChatRelay.ts).
     syncWebChatRelay()
@@ -4803,6 +4838,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (dispatcher && docs !== undefined) {
       for (const tool of combined.list()) if (isOffloadable(tool.name)) combined.register(tool, { dispatchOnly: true })
     }
+    if (surface === 'opencode') shapeForOpenCode(combined)
     const hasHiddenTools = dispatcher && combined.dispatchOnlyList().length > 0
     const hasHiddenSkills = hideSkills && skills.length > 0
     if (hasHiddenTools) {
@@ -4927,6 +4963,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }),
       )
     }
+    // Again at the end: the team, the expert and the plan tools are registered after the first pass.
+    if (surface === 'opencode') shapeForOpenCode(combined)
     lastToolNames = combined.list().map((tool) => tool.name)
     return combined
   }
@@ -7775,6 +7813,99 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** The running turn's end report for the observers, so the `finally` and `catch` reach it. */
   let observeTurnEnd: ((ending: 'done' | 'question' | 'error' | 'cancelled', error?: string) => void) | undefined
 
+  /** What a turn resolves before building its tools - shared by a chat turn and Fire Open Code (`openCodeTools`). */
+  interface TurnRetrieval {
+    expertCliInfo: ClaudeCliInfo | undefined
+    search: Awaited<ReturnType<typeof resolveSearch>>
+    embedder: Awaited<ReturnType<typeof resolveEmbedder>>
+    codebaseIndex: ReturnType<typeof codebaseIndexName>
+    docsIndex: ReturnType<typeof docsIndexName>
+    teamSkillsResolved: ReturnType<typeof resolveTeamSkills>
+    mailCollection: string | undefined
+    mailSearch: Awaited<ReturnType<typeof resolveMailSearch>> | undefined
+    searchIndexes: string[]
+    skillsSearchable: boolean
+  }
+
+  /**
+   * A turn's tool registry from what the turn resolved. One function for the chat and for Fire Open Code, so the two
+   * cannot assemble different tools from the same settings.
+   */
+  async function registryFor(config: LightCodeConfig, r: TurnRetrieval, surface?: 'opencode'): Promise<ToolRegistry> {
+    const { expertCliInfo, search, embedder, codebaseIndex, docsIndex, teamSkillsResolved, mailCollection, mailSearch, searchIndexes, skillsSearchable } = r
+    // OpenCode always gets the dispatcher: search docs first is the rule there (docs/fire-open-code.md).
+    const dispatcherFor = (retrieval: LightCodeConfig['retrieval']): boolean => surface === 'opencode' || dispatcherEnabled(retrieval)
+    return currentToolRegistry(
+    expertCliInfo !== undefined
+      ? {
+          cli: expertCliInfo,
+          ...(config.expert?.model !== undefined ? { model: config.expert.model } : {}),
+        }
+      : undefined,
+    search?.opensearch !== undefined
+      ? { client: search.opensearch, store: search.store, indexes: searchIndexes }
+      : undefined,
+    /*
+     * Only when all three exist. Resolved once per turn like everything else feeding
+     * the prefix, so the tool block stays byte-stable for the whole loop (§12).
+     */
+    search !== undefined && embedder !== undefined && codebaseIndex !== undefined
+      ? {
+          searcher: search.searcher,
+          embedder,
+          index: codebaseIndex,
+          connectionLabel: search.store.label,
+          /*
+           * The team alias and this machine's identity, so `scope: "team"` has somewhere
+           * to look and every hit can say whose it is. Both absent on a solo install,
+           * where team scope is simply unavailable and says so.
+           */
+          ...(codebaseAliases(config).length > 0
+            ? { teamAliases: codebaseAliases(config) }
+            : {}),
+          ...(indexOwner(config) !== undefined ? { owner: indexOwner(config) as string } : {}),
+        }
+      : undefined,
+    /*
+     * Retrieval for `search_docs`. Absent leaves it matching lexically over the live
+     * registry, which is deliberately still useful — the dispatcher must not depend on
+     * a vector store existing, or turning it on without one would hide every MCP tool
+     * behind a search that could never find them.
+     */
+    search !== undefined && embedder !== undefined && docsIndex !== undefined
+      ? { searcher: search.searcher, embedder, index: docsIndex }
+      : undefined,
+    dispatcherFor(config.retrieval),
+    skillsSearchable,
+    /*
+     * The team's shared skills. Needs an alias, a connection and an embedder — without
+     * all three there is nothing to search, and the tool is simply not offered.
+     */
+    'options' in teamSkillsResolved ? teamSkillsResolved.options : undefined,
+    /*
+     * Mail ranking. Resolved against whichever store `retrieval.stores.mail` names, which
+     * is frequently a local Qdrant while the code goes to a shared cluster — mail is the
+     * corpus people most want kept off a team's infrastructure.
+     */
+    mailCollection !== undefined && mailSearch !== undefined && embedder !== undefined
+      ? { searcher: mailSearch.searcher, embedder, collection: mailCollection }
+      : undefined,
+    /*
+     * Datasets share one collection, resolved against whichever store `retrieval.stores.data`
+     * names — the same per-corpus routing §12e added, for the same reason: somebody's own
+     * collected data is frequently the corpus they most want kept off a shared cluster.
+     */
+    await (async () => {
+      const collection = datasetCollectionName(config)
+      const search = await resolveDatasetSearch(config)
+      return collection !== undefined && search !== undefined && embedder !== undefined
+        ? { searcher: search.searcher, embedder, collection }
+        : undefined
+    })(),
+      surface,
+    )
+  }
+
   async function handleSendMessage(
     text: string,
     images?: ImageAttachmentInput[],
@@ -8400,74 +8531,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * rather than tracking both, is what stops the two disagreeing.
        */
       let informedBy: string | undefined
-      const fullRegistry = currentToolRegistry(
-        expertCliInfo !== undefined
-          ? {
-              cli: expertCliInfo,
-              ...(config.expert?.model !== undefined ? { model: config.expert.model } : {}),
-            }
-          : undefined,
-        search?.opensearch !== undefined
-          ? { client: search.opensearch, store: search.store, indexes: searchIndexes }
-          : undefined,
-        /*
-         * Only when all three exist. Resolved once per turn like everything else feeding
-         * the prefix, so the tool block stays byte-stable for the whole loop (§12).
-         */
-        search !== undefined && embedder !== undefined && codebaseIndex !== undefined
-          ? {
-              searcher: search.searcher,
-              embedder,
-              index: codebaseIndex,
-              connectionLabel: search.store.label,
-              /*
-               * The team alias and this machine's identity, so `scope: "team"` has somewhere
-               * to look and every hit can say whose it is. Both absent on a solo install,
-               * where team scope is simply unavailable and says so.
-               */
-              ...(codebaseAliases(config).length > 0
-                ? { teamAliases: codebaseAliases(config) }
-                : {}),
-              ...(indexOwner(config) !== undefined ? { owner: indexOwner(config) as string } : {}),
-            }
-          : undefined,
-        /*
-         * Retrieval for `search_docs`. Absent leaves it matching lexically over the live
-         * registry, which is deliberately still useful — the dispatcher must not depend on
-         * a vector store existing, or turning it on without one would hide every MCP tool
-         * behind a search that could never find them.
-         */
-        search !== undefined && embedder !== undefined && docsIndex !== undefined
-          ? { searcher: search.searcher, embedder, index: docsIndex }
-          : undefined,
-        dispatcherEnabled(config.retrieval),
+      const fullRegistry = await registryFor(config, {
+        expertCliInfo,
+        search,
+        embedder,
+        codebaseIndex,
+        docsIndex,
+        teamSkillsResolved,
+        mailCollection,
+        mailSearch,
+        searchIndexes,
         skillsSearchable,
-        /*
-         * The team's shared skills. Needs an alias, a connection and an embedder — without
-         * all three there is nothing to search, and the tool is simply not offered.
-         */
-        'options' in teamSkillsResolved ? teamSkillsResolved.options : undefined,
-        /*
-         * Mail ranking. Resolved against whichever store `retrieval.stores.mail` names, which
-         * is frequently a local Qdrant while the code goes to a shared cluster — mail is the
-         * corpus people most want kept off a team's infrastructure.
-         */
-        mailCollection !== undefined && mailSearch !== undefined && embedder !== undefined
-          ? { searcher: mailSearch.searcher, embedder, collection: mailCollection }
-          : undefined,
-        /*
-         * Datasets share one collection, resolved against whichever store `retrieval.stores.data`
-         * names — the same per-corpus routing §12e added, for the same reason: somebody's own
-         * collected data is frequently the corpus they most want kept off a shared cluster.
-         */
-        await (async () => {
-          const collection = datasetCollectionName(config)
-          const search = await resolveDatasetSearch(config)
-          return collection !== undefined && search !== undefined && embedder !== undefined
-            ? { searcher: search.searcher, embedder, collection }
-            : undefined
-        })(),
-      )
+      })
       /*
        * Captured for `consultAgent` - from this turn's registry only. It was set by every `currentToolRegistry` call,
        * and a dozen of them run for other reasons (a reindex, a tool lookup) with the dispatcher off: a specialist's
@@ -11885,6 +11960,105 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Outside a turn there is no turn's context, so a plain one is built: the workspace, the deny list and
    * the read roots a turn has, with nothing that could ask the user anything - nobody is there.
    */
+  /*
+   * Fire Open Code: OpenCode runs the conversation and asks this host to run one of our tools (docs/fire-open-code.md).
+   * The registry is the chat's, reshaped (`opencode/surface.ts`): none of the tools OpenCode has, everything else behind
+   * search_docs and call_tool. Built for a minute at a time - OpenCode lists our tools once, and a call should not pay
+   * for resolving every connection again.
+   */
+  let openCodeRegistryCache: { registry: ToolRegistry; at: number } | undefined
+  let openCodeRegistryBuilding: Promise<ToolRegistry> | undefined
+  async function openCodeRegistry(): Promise<ToolRegistry> {
+    if (openCodeRegistryCache !== undefined && Date.now() - openCodeRegistryCache.at < 60_000) return openCodeRegistryCache.registry
+    openCodeRegistryBuilding ??= (async () => {
+      try {
+        const config = await loadSettings()
+        if (config.certDir !== undefined) await denylist.add(config.certDir)
+        await knownSecretValues()
+        await refreshSkills()
+        await syncMcpFromConfig(config)
+        await mcp.ensureReady()
+        await configurePython(config)
+        const search = await resolveSearch(config)
+        const embedder = await resolveEmbedder(config)
+        const mailCollection = config.mail?.enabled === true ? mailCollectionName(config) : undefined
+        const registry = await registryFor(
+          config,
+          {
+            // The Claude CLI expert is a Light Code chat's; OpenCode has its own models.
+            expertCliInfo: undefined,
+            search,
+            embedder,
+            codebaseIndex: codebaseIndexName(config),
+            docsIndex: docsIndexName(config),
+            teamSkillsResolved: resolveTeamSkills(config, search, embedder),
+            mailCollection,
+            mailSearch: mailCollection === undefined ? undefined : await resolveMailSearch(config),
+            searchIndexes: search?.opensearch !== undefined ? await indexNamesFor(search.opensearch) : [],
+            skillsSearchable: true,
+          },
+          'opencode',
+        )
+        openCodeRegistryCache = { registry, at: Date.now() }
+        return registry
+      } finally {
+        openCodeRegistryBuilding = undefined
+      }
+    })()
+    return openCodeRegistryBuilding
+  }
+
+  /**
+   * Fire Open Code's layered `opencode.json` from this codebase's settings (opencode/config.ts), and the environment
+   * OpenCode must be started with: the values of the secrets the MCP tab's servers refer to. Never written to a file.
+   */
+  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[] }> {
+    const config = await loadSettings()
+    const layer = buildOpenCodeLayer({
+      relayCommand: input.relayCommand,
+      instructionsPath: input.instructionsPath,
+      skillPaths: skillSearchPath(),
+      mcpServers: config.mcpServers ?? {},
+      autoHandoff: autoHandoffHere(),
+    })
+    const environment: Record<string, string> = {}
+    const missingSecrets: string[] = []
+    for (const [variable, name] of Object.entries(layer.secretEnvironment)) {
+      const value = await secrets.get(name)
+      if (value === undefined) missingSecrets.push(name)
+      else environment[variable] = value
+    }
+    return { config: layer.config, environment, missingSecrets }
+  }
+
+  async function openCodeTools(): Promise<{ name: string; description: string; inputSchema: unknown }[]> {
+    const registry = await openCodeRegistry()
+    return toToolDefinitions(registry.promptList()).map((definition) => ({ name: definition.name, description: definition.description, inputSchema: definition.parameters }))
+  }
+
+  async function openCodeCall(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    if (workspaceRoot === undefined) return { content: 'Fire Open Code has no folder open for this session.', isError: true }
+    const registry = await openCodeRegistry()
+    const context: ToolExecutionContext = {
+      fs: new NodeFileSystem(),
+      terminal: new NodeTerminal(cachedCommandRules.shell),
+      workspaceRoot,
+      denylist,
+      readFiles: new Set<string>(),
+      readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
+      ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
+      ...(signal !== undefined ? { signal } : {}),
+      ...((): { ripgrepPath?: string } => {
+        const resolved = services.ripgrepPath()
+        return resolved !== undefined ? { ripgrepPath: resolved } : {}
+      })(),
+    }
+    const call = { id: `opencode-${randomUUID()}`, name, arguments: JSON.stringify(args) }
+    const result = await runToolCallOutsideTurn(call, registry, context, CODE_MODE, { approvalGate: openCodeGate, timeoutForTool: toolTimeout })
+    const content = (await truncateToolResult(result.content, truncationStore, undefined, { dataframe: registry.get('dataframe') !== undefined })).content
+    return { ...result, content }
+  }
+
   let monitorSettingsLoaded = false
   /** While a monitor's check runs: the context its tool's own `call_tool` calls run in. Counted, so overlapping checks share it. */
   let monitorRunContext: ToolExecutionContext | undefined
@@ -21093,6 +21267,9 @@ ${contents}
       restartScheduleTimer()
     },
     writeCommitMessage: (repositoryRoot) => writeCommitMessage(repositoryRoot ?? workspaceRoot, { preferStaged: true }),
+    openCodeTools,
+    openCodeCall,
+    openCodeLayer,
     resync: () => {
       void (async () => {
         try {

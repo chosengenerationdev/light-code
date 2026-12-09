@@ -46,6 +46,11 @@ import { renderGuide } from './guideText.js'
 import { SharedConfigStore } from './sharedConfig.js'
 import { startServer } from './server.js'
 import { StdioControl } from './controlChannel.js'
+import { runOpenCodeRelay } from './opencodeRelay.js'
+import { prepareOpenCode, runOpenCodeCli } from './opencodeCli.js'
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { openWithDefaultApp } from '@light-code/core'
 
 /**
  * The line of a failure that actually says what went wrong.
@@ -85,7 +90,10 @@ async function main(): Promise<void> {
    * the user set themselves is kept.
    */
   process.env['UV_THREADPOOL_SIZE'] ??= '32'
-  const args = process.argv.slice(2)
+  // Everything after a lone -- is OpenCode's (fire-open-code --cli), never read as a flag of ours.
+  const allArgs = process.argv.slice(2)
+  const passThroughAt = allArgs.indexOf('--')
+  const args = passThroughAt >= 0 ? allArgs.slice(0, passThroughAt) : allArgs
   if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(usage())
     return
@@ -99,6 +107,12 @@ async function main(): Promise<void> {
    * `docs/hosting.md`, baked into the bundle so it exists in a published install where there is
    * no `docs/` directory at all.
    */
+  // Fire Open Code: OpenCode starts this as its `lightcode` MCP server; it relays to the codebase's host.
+  if (args.includes('--opencode-mcp')) {
+    await runOpenCodeRelay()
+    return
+  }
+
   if (args.includes('--guide')) {
     /*
      * A page, because a guide is something you read and a wall of markdown in a console is the
@@ -397,6 +411,21 @@ async function main(): Promise<void> {
    * because binding every interface by accident is not a mistake anyone recovers from quietly.
    */
   const bindAddress = valueOf(args, '--bind')
+  /*
+   * Fire Open Code's tool host. The token comes from the environment, never the command line (any process can read
+   * another's command line); the relay OpenCode starts is given the same one. One person's machine only.
+   */
+  // `--opencode-cli` (fire-open-code --cli) makes its own token: it starts OpenCode itself and hands it over.
+  const openCodeCli = args.includes('--opencode-cli')
+  const openCodeToken = openCodeCli ? randomBytes(24).toString('hex') : args.includes('--opencode-tools') ? process.env.LIGHTCODE_TOOLS_TOKEN : undefined
+  if (openCodeCli && serverMode) {
+    process.stderr.write('light-code: --opencode-cli cannot be used with --server.\n')
+    process.exit(2)
+  }
+  if (!openCodeCli && args.includes('--opencode-tools') && (openCodeToken === undefined || openCodeToken.length < 16 || serverMode)) {
+    process.stderr.write('light-code: --opencode-tools needs LIGHTCODE_TOOLS_TOKEN (16+ characters) in the environment, and cannot be used with --server.\n')
+    process.exit(2)
+  }
   // A shared server has no browser to open on the machine it runs on.
   const noOpen = args.includes('--no-open') || serverMode || printUrl
 
@@ -488,6 +517,33 @@ async function main(): Promise<void> {
     ...(control !== undefined && args.includes('--eager-session') ? { eagerSession: true } : {}),
     ...(extraToolDirs.length > 0 ? { extraToolDirs } : {}),
     ...(args.includes('--shared-workspace') ? { sharedWorkspace: true } : {}),
+    // Fire Open Code: serve our tools to OpenCode's relay, with the session open before any page (docs/fire-open-code.md).
+    ...(openCodeToken !== undefined ? { openCodeToken, eagerSession: true } : {}),
+    // The terminal is OpenCode's: the log goes to a file, and an approval opens the page rather than printing.
+    ...(openCodeCli
+      ? {
+          logSink: ((file: string) => {
+            mkdirSync(path.dirname(file), { recursive: true })
+            return (line: string) => {
+              try {
+                appendFileSync(file, `${new Date().toISOString()} ${line}\n`)
+              } catch {
+                // A log that cannot be written must not stop the tools.
+              }
+            }
+          })(path.join(dataDir, 'logs', 'opencode-cli.log')),
+          onOpenCodeApproval: (() => {
+            let lastOpened = 0
+            return () => {
+              // One page is enough while it is open; another only after a while.
+              if (Date.now() - lastOpened < 60_000) return
+              lastOpened = Date.now()
+              const url = server.newLaunchUrl?.()
+              if (url !== undefined) void openWithDefaultApp(url).catch(() => undefined)
+            }
+          })(),
+        }
+      : {}),
     ...(args.includes('--resume-interrupted') ? { resumeInterrupted: true } : {}),
     ...(args.includes('--no-schedules') ? { noSchedules: true } : {}),
     ...(siblings.length > 0 ? { siblings } : {}),
@@ -571,6 +627,48 @@ async function main(): Promise<void> {
   // The token is in the fragment, which the browser never sends to the server — that is
   // what makes it usable as a one-time handoff. It is single-use and expires in 10s.
   const launchUrl = `${server.url}${adminMode ? '/admin' : ''}/#t=${server.launchToken ?? ''}`
+  if (openCodeCli && openCodeToken !== undefined) {
+    const openCode = await server.openCode()
+    if (openCode === undefined) {
+      process.stderr.write('fire-open-code: the tool session did not start.\n')
+      await server.close()
+      process.exit(2)
+    }
+    const code = await runOpenCodeCli({
+      dataDir,
+      workspaceRoot,
+      toolsUrl: server.url,
+      token: openCodeToken,
+      layer: openCode.layer,
+      passThrough: passThroughAt >= 0 ? allArgs.slice(passThroughAt + 1) : [],
+    })
+    await server.close().catch(() => undefined)
+    process.exit(code)
+  }
+  if (!openCodeCli && openCodeToken !== undefined) {
+    // Fire Open Code's window: it runs OpenCode in a terminal tab of its own and needs to know how. The line carries
+    // secret values for OpenCode's environment, so Fire Open Code reads it and never logs it.
+    const openCode = await server.openCode()
+    const announce = async (): Promise<void> => {
+      if (openCode === undefined) return
+      try {
+        const prepared = await prepareOpenCode({ dataDir, workspaceRoot, toolsUrl: server.url, token: openCodeToken, layer: openCode.layer })
+        process.stdout.write(
+          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, missingSecrets: prepared.missingSecrets } })}\n`,
+        )
+      } catch (error) {
+        process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: error instanceof Error ? error.message : String(error) })}\n`)
+      }
+    }
+    if (openCode !== undefined) {
+      await announce()
+      control?.onOpenCode((op) => {
+        if (op === 'announce') void announce()
+      })
+    } else {
+      process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: 'The tool session did not start.' })}\n`)
+    }
+  }
   /*
    * Where a browser can actually reach this, which on a server is rarely where it binds.
    *
@@ -786,6 +884,10 @@ const KNOWN_FLAGS = new Set([
   '--monitoring',
   '--monitor-executor',
   '--eager-session',
+  // Fire Open Code (docs/fire-open-code.md).
+  '--opencode-cli',
+  '--opencode-tools',
+  '--opencode-mcp',
   '--extra-tool-folder',
   '--credentials-file',
   '--reach-anywhere',

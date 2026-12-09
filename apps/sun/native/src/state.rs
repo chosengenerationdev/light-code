@@ -282,18 +282,18 @@ pub struct Paths {
 
 impl Paths {
     pub fn new() -> Paths {
-        if let Some(home) = std::env::var_os("FIRE_CODE_HOME") {
+        if let Some(home) = std::env::var_os(crate::edition::home_variable()) {
             return Paths { root: PathBuf::from(home) };
         }
         let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else {
-            return Paths { root: PathBuf::from(".fire-code") };
+            return Paths { root: PathBuf::from(format!(".{}", crate::edition::folder())) };
         };
-        let root = local.join("fire-code");
+        let root = local.join(crate::edition::folder());
         // Fire Code was Sun Code (0.5.x) and before that Sun Light Code. The newest earlier folder
         // moves across once, keeping the vault, the codebases and their chats. If the move cannot
         // happen - the old app is still open - that folder is used where it is, and the move is
         // tried again next launch.
-        if !root.exists() {
+        if !root.exists() && !crate::edition::open_code() {
             for name in PREVIOUS_NAMES {
                 let old = local.join(name);
                 if old.join("state.json").is_file() {
@@ -310,7 +310,7 @@ impl Paths {
     /// The folders this data may have lived in under earlier names, for rewriting paths saved inside them.
     pub fn previous_roots(&self) -> Vec<PathBuf> {
         let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return Vec::new() };
-        if self.root != local.join("fire-code") {
+        if self.root != local.join("fire-code") || crate::edition::open_code() {
             return Vec::new();
         }
         PREVIOUS_NAMES.iter().map(|name| local.join(name)).collect()

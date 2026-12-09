@@ -57,6 +57,13 @@ export class StdioControl {
     input.resume()
   }
 
+  private openCodeHandler: ((op: string) => void) | undefined
+
+  /** Fire Open Code's requests about OpenCode (`announce`: say again how to start it). */
+  onOpenCode(handler: (op: string) => void): void {
+    this.openCodeHandler = handler
+  }
+
   feed(chunk: string): void {
     this.buffer += chunk
     let at = this.buffer.indexOf('\n')
@@ -78,6 +85,11 @@ export class StdioControl {
     try {
       message = JSON.parse(line) as typeof message
     } catch {
+      return
+    }
+    // Fire Open Code asks for OpenCode's start details again (OpenCode was quit and is started anew).
+    if (message.type === 'opencode') {
+      this.openCodeHandler?.(typeof message['op'] === 'string' ? message['op'] : '')
       return
     }
     // Another codebase's agent answered what this chat asked.

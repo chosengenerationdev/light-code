@@ -30,6 +30,12 @@ export class ToolRegistry {
     else this.dispatchOnly.delete(tool.name)
   }
 
+  /** Removes a tool entirely - for a host that must not offer one at all (Fire Open Code, `opencode/surface.ts`). */
+  unregister(name: string): void {
+    this.tools.delete(name)
+    this.dispatchOnly.delete(name)
+  }
+
   get(name: string): Tool | undefined {
     return this.tools.get(name)
   }

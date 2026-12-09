@@ -56,6 +56,8 @@ windows-sys = { version = "0.60", features = [
   "Win32_Networking_Ldap",
   # GetLocalTime/GetSystemTime: monitoring's active hours and local timestamps.
   "Win32_System_SystemInformation",
+  # CreatePseudoConsole: Fire Open Code's terminal tabs (pty.rs).
+  "Win32_System_Console",
 ] }
 
 [build-dependencies]

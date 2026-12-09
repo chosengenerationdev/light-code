@@ -31,6 +31,7 @@ describe('what agentic work does unasked', () => {
   it('is exactly the plan and the Outlook draft, and the bridge gives it only to an agentic chat', () => {
     expect([...AGENTIC_PRE_APPROVED].sort()).toEqual(['open_email', 'outlook_create_draft', 'plan_progress', 'set_strategy_contracts', 'update_plan'])
     const bridge = fs.readFileSync(path.join(__dirname, '../host/bridge.ts'), 'utf8')
-    expect(bridge).toContain('() => (agenticContext !== undefined && services.agentic !== undefined ? AGENTIC_PRE_APPROVED : undefined),')
+    // `alwaysPreApproved` is set only for the OpenCode tool gate (discovery tools); a chat's gate passes none.
+    expect(bridge).toContain('() => alwaysPreApproved ?? (agenticContext !== undefined && services.agentic !== undefined ? AGENTIC_PRE_APPROVED : undefined),')
   })
 })

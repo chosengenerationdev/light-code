@@ -28,14 +28,60 @@ same tools. The user's own OpenCode setup is never written to.
 
 ## More decisions (the user, 2026-12-09, before an overnight run)
 
-- **`--cli` approvals**: always-ask tools open a **small Fire Open Code approval window** (the real diff/preview,
-  Approve/Deny), with or without the main window. In the main window it is the card beside the chat.
+- **Approvals use OpenCode's own prompt** (the user, later the same night: "provide ways to always allow approvals too,
+  cant we use existing way of getting approval in opencode?"). Measured in 1.19.6: every built-in tool asks through
+  `ctx.ask({ permission, patterns, always, metadata })`, and the TUI's prompt offers once / always / reject, with
+  "always" kept by OpenCode's permission store. So our tools reach OpenCode as **native custom tools** generated into
+  our `OPENCODE_CONFIG_DIR` (thin wrappers over our tool server) that ask the same way, permission
+  `lightcode_<tool>`; read tools do not ask. Light Code's never-auto-approved tools (`ALWAYS_ASK_TOOLS`, risky
+  commands, outside-workspace writes) ask with `always: []` and are re-checked host-side, so a remembered "always"
+  can never cover them. **Invariant 8**: the computed preview goes in the permission's metadata, and when the TUI
+  cannot show it whole, the **small Fire Open Code approval window** shows it beside the prompt (that window was the
+  earlier answer for `--cli`; it stays as the place for a diff too large for the terminal).
+  To verify first: that a custom tool's context exposes `ask` in 1.19.6 (`ctx.ask(` appears once in the binary).
 - **MCP servers are added the Light Code way** (the MCP tab: form, paste a config, JSON editor) and written into
   **our** generated `opencode.json`'s `mcp` block - never the user's own OpenCode config. OpenCode then runs them
   natively, exactly like the user's own servers; they are not wrapped behind our tool server.
 - **Bundle local Qdrant** in the npm package, as Fire Code does.
 - Git: commit the earlier uncommitted work on `feat/auditor-team-strategies`, then work on `feat/fire-open-code`, a
   commit per finished phase, no push. Build and smoke-test only Fire Open Code's tarball; nothing published.
+
+- **Agent roles (specialists) are included** (asked: "needed for strategy setup"): the Agents tab's roles, `ask_agent`,
+  `ask_agents`, `strategy_history`, `set_strategy_contracts`, and the Strategy window - each specialist in its own Rust
+  process as in Fire Code. OpenCode's `task` sub-agents stay as they are; only our `run_subagents` is left out.
+- **Plans are included** - `update_plan` and `plan_progress` (always asking, as in Light Code) - **shown in Fire Open
+  Code's own interface** (a plan panel beside the OpenCode terminal, with each step's progress and who worked on it),
+  since the OpenCode TUI cannot show it. OpenCode's own `todowrite` is untouched; the two do different jobs (a user-set
+  plan held in the instructions vs the model's scratch list).
+- Measured in 1.19.6: **OpenCode already asks permission for every MCP tool call** itself
+  (`CodeMode.invokeChildTool` -> `ctx.ask({ permission: <server_tool>, patterns: ["*"], always: ["*"] })`). Our
+  `call_tool` must therefore ask under the *inner* tool's name, or one "always" on `call_tool` would cover every tool.
+
+- **Branch chats, IDEs and debug sessions** (asked the same night): new branch chats as in Fire Code (worktrees,
+  §12am); **Open in VS Code, IntelliJ and PyCharm** for a chat's folder; **read the debug session** of VS Code (the
+  existing relay, `read_debug_session` / `evaluate_in_debug_session`) **and of IntelliJ/PyCharm** - the deferred
+  JetBrains half (Kotlin in `apps/intellij` reading `XDebuggerManager`, serving the same snapshot shape over the same
+  kind of relay), offered as tools behind search_docs. **Copy IDE settings into a branch folder** from the master
+  folder (the first chat's): `.vscode` already (§12am, `branches.copyVscode`), plus `.idea` for IntelliJ/PyCharm.
+- **Discovery never asks under OpenCode** (found by the end-to-end test: `search_docs` is a read tool, and Light Code's
+  read tools ask by default, so every search waited for a person). `OPENCODE_DISCOVERY_TOOLS` - search_docs,
+  forget_docs, light_code_help, read_tool_result - are pre-approved in the OpenCode gate only; whatever `call_tool`
+  reaches is judged by the full policy.
+- **The MCP tab's servers run in OpenCode, not behind call_tool**: our host leaves MCP tools out of the OpenCode
+  surface, since OpenCode starts those servers itself from our layer.
+
+## Phase 1 - done (2026-12-09)
+
+- `packages/core/src/opencode/surface.ts` (what OpenCode gets; `shapeForOpenCode` reshapes the chat's registry in
+  place, since `search_docs` lists it by closure), `opencode/config.ts` (the layer; `${secret:}` -> `{env:}`).
+- Bridge: `registryFor` (one assembly for a chat turn and OpenCode), `openCodeTools` / `openCodeCall` (the loop's own
+  path via `runToolCallOutsideTurn`, truncation as in a turn) / `openCodeLayer`; `openCodeGate`.
+- Host: `--opencode-tools` (token from `LIGHTCODE_TOOLS_TOKEN`; `/api/opencode/tools|call`, token compared in
+  constant time, Host still checked), `--opencode-mcp` (the relay, `opencodeRelay.ts`), `--opencode-cli` (writes the
+  layer in our data folder, runs the user's `opencode` with `OPENCODE_CONFIG`, log to a file, approvals open the
+  host's page). Arguments after `--` go to OpenCode.
+- **Verified against OpenCode 1.19.6**: `--opencode-cli -- mcp list` -> `lightcode connected`, layer only under our
+  data folder. `apps/host/src/opencode.test.ts` drives the real relay against a running host.
 
 ## Tabs, and which OpenCode
 
@@ -76,8 +122,7 @@ websearch, skill, apply_patch`.
 | glob / grep | list_files, search_files |
 | bash | execute_command |
 | question | ask_followup_question, ask_user_form (our tools' own forms go to a Fire Code card) |
-| task | ask_agent, ask_agents, run_subagents |
-| todowrite | update_plan, plan_progress |
+| task | run_subagents (OpenCode's own sub-agents) |
 | (loop end) | attempt_completion |
 | skill | (none - our skills become native OpenCode skills) |
 

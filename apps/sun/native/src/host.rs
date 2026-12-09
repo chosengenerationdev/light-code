@@ -36,6 +36,9 @@ pub enum HostEvent {
     /// A `light-code-monitor:` line: a chat's agent asking the monitoring engine something, or the
     /// monitoring executor answering a fetch. Answered on the host's stdin (`HostProcess::send_line`).
     Monitor { id: String, generation: u64, payload: serde_json::Value },
+    /// A `light-code-opencode:` line (Fire Open Code): the layer is ready and how to start OpenCode on it, or a tool
+    /// waits for approval. Never logged - `ready` carries secret values for OpenCode's environment.
+    OpenCode { id: String, generation: u64, payload: serde_json::Value },
 }
 
 #[derive(Deserialize)]
@@ -69,6 +72,11 @@ impl HostProcess {
     /// Working-set bytes summed over the whole tree: the host, its MCP servers, its Python worker.
     pub fn memory(&self) -> u64 {
         job_memory(self.job)
+    }
+
+    /// The job every process of this codebase's tree runs in, so OpenCode's terminal ends with its host.
+    pub fn job(&self) -> HANDLE {
+        self.job
     }
 
     /// One JSON line to the host. False when it could not be written - the host has gone.
@@ -147,14 +155,17 @@ pub struct LaunchSpec {
     /// More Python tool folders, read only (`--extra-tool-folder`): for the executor, every codebase's
     /// own, so a monitor can use a tool that lives in any codebase. Still approved per machine.
     pub extra_tool_folders: Vec<PathBuf>,
+    /// Fire Open Code: serve Light Code's tools to OpenCode (`--opencode-tools`) with this token, given in the environment.
+    pub opencode_token: Option<String>,
 }
 
 pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static) -> Result<HostProcess, String> {
     fs::create_dir_all(&spec.data_dir).map_err(|e| format!("Could not create {}: {e}", spec.data_dir.display()))?;
     if !spec.host_script.is_file() {
         return Err(format!(
-            "The Light Code host was not found at {}. Reinstall with npm i -g @chosengeneration/fire-code.",
-            spec.host_script.display()
+            "The Light Code host was not found at {}. Reinstall with npm i -g {}.",
+            spec.host_script.display(),
+            crate::edition::package()
         ));
     }
 
@@ -212,6 +223,9 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     }
     for folder in &spec.extra_tool_folders {
         command.arg("--extra-tool-folder").arg(folder);
+    }
+    if let Some(token) = &spec.opencode_token {
+        command.arg("--opencode-tools").env("LIGHTCODE_TOOLS_TOKEN", token);
     }
     command.arg("--mirror-dir").arg(&spec.mirror_dir);
     command.arg("--codebase-dir").arg(&spec.codebase_dir);
@@ -306,6 +320,13 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
                     if let Ok(payload) = serde_json::from_str::<serde_json::Value>(json) {
                         send(HostEvent::Monitor { id: id.clone(), generation, payload });
                     }
+                    continue;
+                }
+                if let Some(json) = line.strip_prefix("light-code-opencode: ") {
+                    if let Ok(payload) = serde_json::from_str::<serde_json::Value>(json) {
+                        send(HostEvent::OpenCode { id: id.clone(), generation, payload });
+                    }
+                    record(&log, &tail, "light-code-opencode: (not logged)");
                     continue;
                 }
                 if let Some(json) = line.strip_prefix("light-code-notify: ") {

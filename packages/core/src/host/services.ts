@@ -319,6 +319,11 @@ export interface HostServices {
   languageModels?: HostLanguageModels
   desktopNotify?: (notification: { message: string; level: 'info' | 'warning'; reportPath?: string }) => void
   /**
+   * Fire Open Code: one of our tools that OpenCode called is waiting for the user's approval. The host says so on its
+   * output, so `fire-open-code --cli` (which has no page open) can show the approval. Absent everywhere else.
+   */
+  approvalWaiting?: (toolName: string) => void
+  /**
    * Fire Code's monitoring engine, while monitoring is on (`--monitoring`): the agent gets the monitor
    * tools. Absent everywhere else - there is no dashboard to show anything on. See `monitoring/channel.ts`.
    */

@@ -8,7 +8,7 @@ use tauri_winrt_notification::{Duration, Toast};
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
-pub const APP_ID: &str = "ChosenGeneration.FireCode";
+pub fn app_id() -> &'static str { crate::edition::app_id() }
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Lets Windows show notifications as "Fire Code" with its icon.
@@ -17,12 +17,12 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// is either refused or shown as coming from PowerShell. Registering the id under the user's own
 /// classes is the documented route for an unpackaged desktop app and needs no administrator.
 pub fn register_app_identity(icon: &Path) {
-    if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!("Software\\Classes\\AppUserModelId\\{APP_ID}")) {
-        let _ = key.set_value("DisplayName", &"Fire Code");
+    if let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!("Software\\Classes\\AppUserModelId\\{}", app_id())) {
+        let _ = key.set_value("DisplayName", &crate::edition::name());
         let _ = key.set_value("IconUri", &icon.to_string_lossy().to_string());
         let _ = key.set_value("IconBackgroundColor", &"00000000");
     }
-    let wide: Vec<u16> = APP_ID.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = app_id().encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
     }
@@ -38,12 +38,12 @@ pub fn notify(
     buttons: &[(&str, &str)],
     on_click: impl Fn(Option<String>) + Send + 'static,
 ) {
-    let mut toast = Toast::new(APP_ID).title(title).text1(body).duration(Duration::Short);
+    let mut toast = Toast::new(app_id()).title(title).text1(body).duration(Duration::Short);
     if let Some(detail) = detail {
         toast = toast.text2(detail);
     }
     if icon.is_file() {
-        toast = toast.icon(icon, tauri_winrt_notification::IconCrop::Square, "Fire Code");
+        toast = toast.icon(icon, tauri_winrt_notification::IconCrop::Square, crate::edition::name());
     }
     for (label, action) in buttons {
         toast = toast.add_button(label, action);
@@ -81,7 +81,7 @@ pub fn notify_styled(
     on_click: impl Fn(Option<String>) + Send + 'static,
 ) {
     use tauri_winrt_notification::{LoopableSound, Scenario, Sound};
-    let mut toast = Toast::new(APP_ID).title(title).text1(body);
+    let mut toast = Toast::new(app_id()).title(title).text1(body);
     toast = match style {
         ToastStyle::Silent => toast.duration(Duration::Short).sound(None),
         ToastStyle::Normal => toast.duration(Duration::Short),
@@ -92,7 +92,7 @@ pub fn notify_styled(
         toast = toast.text2(detail);
     }
     if icon.is_file() {
-        toast = toast.icon(icon, tauri_winrt_notification::IconCrop::Square, "Fire Code");
+        toast = toast.icon(icon, tauri_winrt_notification::IconCrop::Square, crate::edition::name());
     }
     for (label, action) in buttons {
         toast = toast.add_button(label, action);
@@ -246,7 +246,7 @@ pub fn hand_over_to_running_instance(home: &Path) -> bool {
         if mutex.is_null() || GetLastError() != ERROR_ALREADY_EXISTS {
             return false;
         }
-        let title: Vec<u16> = "Fire Code".encode_utf16().chain(std::iter::once(0)).collect();
+        let title: Vec<u16> = crate::edition::name().encode_utf16().chain(std::iter::once(0)).collect();
         let window = FindWindowW(std::ptr::null(), title.as_ptr());
         if !window.is_null() {
             if IsIconic(window) != 0 {
@@ -261,7 +261,7 @@ pub fn hand_over_to_running_instance(home: &Path) -> bool {
 /// A plain error box, for failures that happen before there is a window to show them in.
 pub fn fatal(message: &str) -> ! {
     rfd::MessageDialog::new()
-        .set_title("Fire Code")
+        .set_title(crate::edition::name())
         .set_description(message)
         .set_level(rfd::MessageLevel::Error)
         .show();

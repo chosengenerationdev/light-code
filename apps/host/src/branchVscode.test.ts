@@ -67,6 +67,8 @@ it("copies the main checkout's .vscode into a branch folder that has none", asyn
   await fs.mkdir(path.join(root, 'data'), { recursive: true })
   await openSession(branch, path.join(root, 'data'), {})
   expect(await waitFor(path.join(branch, '.vscode', 'launch.json'))).toBe(true)
+  // The files are copied one after another; under load the second may land a moment after the first.
+  expect(await waitFor(path.join(branch, '.vscode', 'settings.json'))).toBe(true)
   expect(await fs.readFile(path.join(branch, '.vscode', 'settings.json'), 'utf8')).toContain('pytestEnabled')
 }, 30_000)
 

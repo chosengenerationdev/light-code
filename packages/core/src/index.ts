@@ -707,6 +707,9 @@ export type {
 } from './agent/protocol.js'
 
 export { wireChatBridge, type ChatBridge } from './host/bridge.js'
+// Fire Open Code (docs/fire-open-code.md): what OpenCode gets of our tools, and the layered opencode.json.
+export * from './opencode/surface.js'
+export * from './opencode/config.js'
 export type { HostServices, HostUi, OpenDialogOptions, WorkspaceState } from './host/services.js'
 export { NodeFileSystem } from './platform/node/filesystem.js'
 export { NodeTerminal } from './platform/node/terminal.js'

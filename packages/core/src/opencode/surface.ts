@@ -1,0 +1,102 @@
+/**
+ * What OpenCode gets of Light Code's tools under Fire Open Code (docs/fire-open-code.md).
+ *
+ * Two rules, both the user's:
+ * - **Every tool except the ones OpenCode already has.** OpenCode 1.19.6 answers `GET /experimental/tool/ids` with
+ *   `question, bash, read, glob, grep, edit, write, task, webfetch, todowrite, websearch, skill, apply_patch`; ours
+ *   that do those jobs are left out entirely, so the model never meets two tools for one job.
+ * - **Search docs first, as in Light Code.** Only `ADVERTISED_TO_OPENCODE` is listed to OpenCode; everything else is
+ *   dispatch-only, found with `search_docs` and run through `call_tool` - section 12's dispatcher, unchanged. That
+ *   concerns our tools only: OpenCode's own tools, skills and agents are untouched.
+ */
+import type { ToolRegistry } from '../tools/registry.js'
+
+/** OpenCode's own tools, as 1.19.6 reports them. Kept for the help text and tests; the rule below is by our names. */
+export const OPENCODE_BUILTIN_TOOLS = [
+  'question',
+  'bash',
+  'read',
+  'glob',
+  'grep',
+  'edit',
+  'write',
+  'task',
+  'webfetch',
+  'todowrite',
+  'websearch',
+  'skill',
+  'apply_patch',
+] as const
+
+/**
+ * Ours that OpenCode already has, and which of its tools covers each. Never registered for OpenCode.
+ *
+ * Kept although they sit near an OpenCode tool, because they do a different job: `http_request` (any method, approved,
+ * named credentials - webfetch is a plain GET), the Rust helper's file tools (many roots and shares, huge files,
+ * tables), our plans (a user-set plan held in the instructions, shown in Fire Open Code's panel - not the model's
+ * scratch list), and the agent team (`ask_agent`/`ask_agents`, which strategies are built on).
+ */
+export const LEFT_OUT_FOR_OPENCODE: ReadonlyMap<string, string> = new Map([
+  ['read_file', 'read'],
+  ['write_to_file', 'write'],
+  ['apply_diff', 'edit / apply_patch'],
+  ['list_files', 'glob'],
+  ['search_files', 'grep'],
+  ['execute_command', 'bash'],
+  ['ask_followup_question', 'question'],
+  ['ask_user_form', 'question'],
+  ['attempt_completion', "OpenCode's own end of turn"],
+  ['run_subagents', 'task'],
+])
+
+/** The only tools OpenCode is told about. Everything else is behind `search_docs` + `call_tool`. */
+export const ADVERTISED_TO_OPENCODE: ReadonlySet<string> = new Set([
+  'search_docs',
+  'call_tool',
+  'forget_docs',
+  'light_code_help',
+  'read_tool_result',
+])
+
+/**
+ * Never asked about under OpenCode: they only find and describe our tools (the reasoning that makes them always
+ * available to a scheduled run). Every tool `call_tool` reaches is judged on its own, by Light Code's full policy.
+ */
+export const OPENCODE_DISCOVERY_TOOLS: ReadonlySet<string> = new Set(['search_docs', 'forget_docs', 'light_code_help', 'read_tool_result'])
+
+export function isLeftOutForOpenCode(name: string): boolean {
+  return LEFT_OUT_FOR_OPENCODE.has(name)
+}
+
+/**
+ * Reshapes a registry for OpenCode in place: removes what OpenCode has, hides the rest behind `call_tool`.
+ * In place, because `search_docs` lists the live registry through a closure - a copy would leave it searching tools
+ * OpenCode can never call. Idempotent, so it can run before and after later registrations.
+ */
+export function shapeForOpenCode(registry: ToolRegistry): void {
+  for (const tool of registry.list()) {
+    if (isLeftOutForOpenCode(tool.name)) registry.unregister(tool.name)
+    else if (!ADVERTISED_TO_OPENCODE.has(tool.name)) registry.register(tool, { dispatchOnly: true })
+    else registry.register(tool)
+  }
+}
+
+/** The instructions file OpenCode reads (`instructions` in our generated config): search our tools first. */
+export function openCodeInstructions(): string {
+  return [
+    '# Fire Open Code',
+    '',
+    'You are running inside Fire Open Code, which adds the organisation\'s tools to OpenCode through the `lightcode` MCP server.',
+    '',
+    'Your own OpenCode tools (read, edit, write, bash, grep, glob, skill, task, webfetch, todowrite and the rest) work exactly as usual.',
+    '',
+    'For anything beyond them - Jira, Confluence, Bitbucket, Jenkins, AutoSys, S3, JupyterHub, Excel and Outlook, indexed codebase or',
+    'mail search, team skills, Python tools, monitoring, specialists of the agent team, plans, images for a model that cannot see them -',
+    '**call `lightcode_search_docs` first** with what you need, then run the tool it names with `lightcode_call_tool`',
+    '(`name` and `arguments`). Do not guess a tool name; search for it. Use `lightcode_light_code_help` for questions about',
+    'Fire Open Code itself.',
+    '',
+    'Some of these tools ask the user before they run; that is expected. If one is refused, say so and continue another way.',
+    '',
+  ].join('\n')
+}

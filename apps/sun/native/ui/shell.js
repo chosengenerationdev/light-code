@@ -87,6 +87,22 @@ const ICONS = {
 
 const send = (cmd, args = {}) => window.ipc.postMessage(JSON.stringify({ cmd, ...args }))
 
+/** Fire Open Code's scripts: xterm.js, its fit addon, then opencode.js, in order. Served only in that edition. */
+function loadOpenCode() {
+  if (document.querySelector('script[data-oc]') !== null) return
+  document.head.append(el('link', { rel: 'stylesheet', href: 'vendor/xterm.css' }))
+  const chain = ['vendor/xterm.js', 'vendor/addon-fit.js', 'opencode.js']
+  const next = () => {
+    const src = chain.shift()
+    if (src === undefined) return renderPanes()
+    const script = el('script', { src })
+    script.dataset.oc = ''
+    script.onload = next
+    document.head.append(script)
+  }
+  next()
+}
+
 const model = {
   projects: [],
   statuses: {},
@@ -126,7 +142,14 @@ const HANDLERS = {
       version: m.version,
       hasSource: m.hasSource,
       dataFolder: m.dataFolder,
+      openCode: m.openCode === true,
+      appName: m.appName ?? 'Fire Code',
     })
+    // Fire Open Code: OpenCode's terminal tabs (opencode.js), loaded only in that edition.
+    if (model.openCode) loadOpenCode()
+    // One shell, two names: the sidebar and the page title say which app this is.
+    document.title = model.appName
+    for (const node of document.querySelectorAll('.brand-name')) node.textContent = model.appName
     applySidebar()
     applyAppearance()
     renderList()
@@ -1469,7 +1492,8 @@ function renderPanes() {
           src: url,
         })
         frame.dataset.url = url
-        pane.prepend(frame)
+        // In Fire Open Code the Light Code page sits in the side panel beside OpenCode's terminal.
+        ;(window.__oc?.frameParent(pane, key) ?? pane).prepend(frame)
       } else if (frame.dataset.url !== url) {
         // A fresh launch link: the old one was spent (a reload) or the host restarted.
         if (frame.dataset.connected === 'true' && sameOrigin(frame.dataset.url, url)) {
@@ -1492,6 +1516,7 @@ function renderPanes() {
       }
     }
     renderPaneState(pane, project, s, frame !== null && s.phase === 'running', key)
+    window.__oc?.pane(pane, key, s)
   }
   for (const pane of panes.querySelectorAll('.pane')) {
     if (!keys.includes(pane.dataset.id)) pane.remove()
