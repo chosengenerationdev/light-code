@@ -18,7 +18,7 @@ const bannedNetworkImports = [
 
 export default tseslint.config(
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/*.vsix', '**/*.d.ts', 'apps/host/light-code-pkg-*', 'apps/intellij/build/**', 'apps/intellij/.intellijPlatform/**', 'apps/intellij/.gradle/**', 'apps/sun/package/**', 'apps/sun/native/target/**', 'examples/**'],
+    ignores: ['**/dist/**', '**/node_modules/**', '**/*.vsix', '**/*.d.ts', 'apps/host/light-code-pkg-*', 'apps/intellij/build/**', 'apps/intellij/.intellijPlatform/**', 'apps/intellij/.gradle/**', 'apps/sun/package/**', 'apps/sun/package-open/**', 'apps/sun/native/ui/vendor/**', 'apps/sun/native/target/**', 'examples/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -188,6 +188,8 @@ export default tseslint.config(
       'apps/host/src/codebaseAgents.test.ts',
       // The agentic workspace on a running host: stand-in Jira, Bitbucket and model on loopback. Ingress only.
       'apps/host/src/agenticWorkspace.test.ts',
+      // Fire Open Code's tool server on a running host, called as OpenCode's relay would. Ingress only.
+      'apps/host/src/opencode.test.ts',
     ],
     rules: { 'no-restricted-globals': 'off' },
   },
@@ -201,8 +203,13 @@ export default tseslint.config(
     languageOptions: { globals: { ...globals.browser } },
   },
   {
+    // Fire Open Code's terminal tabs: loaded after shell.js (whose top-level names it uses) and the vendored xterm.js.
+    files: ['apps/sun/native/ui/opencode.js'],
+    languageOptions: { globals: { el: 'readonly', send: 'readonly', $: 'readonly', HANDLERS: 'readonly', select: 'readonly', model: 'readonly', Terminal: 'readonly', FitAddon: 'readonly' } },
+  },
+  {
     // The npm launcher is CommonJS on purpose: it runs under any Node from 18 with no build step.
-    files: ['apps/sun/npm/bin/*.cjs'],
+    files: ['apps/sun/npm/bin/*.cjs', 'apps/sun/npm-open/bin/*.cjs'],
     rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
   eslintConfigPrettier,

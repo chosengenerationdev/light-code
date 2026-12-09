@@ -56,6 +56,21 @@ impl App {
         if let Some(tool) = payload.get("approval").and_then(Value::as_str) {
             // One of our tools waits for a yes: the side panel holds the card. The tab is marked, as for any approval.
             send(webview, json!({ "type": "opencodeApproval", "id": id, "tool": tool }));
+            // Not looking at it: a notification, and a click brings this chat up with the panel open.
+            if !self.focused || self.active.as_deref() != Some(id) {
+                let name = self.state.project(id).map(|p| p.name.clone()).unwrap_or_default();
+                let (proxy, key) = (self.proxy.clone(), id.to_string());
+                system::notify(
+                    &name,
+                    "A Light Code tool is waiting for your approval.",
+                    Some(tool),
+                    &self.icon_file,
+                    &[],
+                    move |action| {
+                        let _ = proxy.send_event(UserEvent::Toast { id: key.clone(), action });
+                    },
+                );
+            }
             return;
         }
         if let Some(reason) = payload.get("failed").and_then(Value::as_str) {

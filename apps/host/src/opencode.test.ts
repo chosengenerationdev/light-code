@@ -67,7 +67,7 @@ it('finds our tools with search_docs, and never one OpenCode already has', async
   const text = (found.content as { type: string; text: string }[]).map((part) => part.text).join('\n')
   expect(found.isError).not.toBe(true)
   // Descriptions may mention them in prose; what must never appear is an offer to call one.
-  for (const left of LEFT_OUT_FOR_OPENCODE.keys()) expect(text).not.toContain(`call_tool({\"name\": \"${left}\"`)
+  for (const left of LEFT_OUT_FOR_OPENCODE.keys()) expect(text).not.toContain(`call_tool({"name": "${left}"`)
 }, 60_000)
 
 it('runs a hidden tool through call_tool only on Light Code\'s approval - and a no stops it', async () => {

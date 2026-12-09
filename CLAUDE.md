@@ -4931,18 +4931,30 @@ Reported and asked for together.
   mode and handoff in an issue chat on a running host). **Not verified in a running Fire Code window or against a live
   OpenSearch.**
 
-## 12bu. Fire Open Code (planned 2026-12-09, not built)
+## 12bu. Fire Open Code (package 0.1.0, built 2026-12-09, unpublished)
 
-Fire Code's shell hosting the user's own installed OpenCode instead of Light Code, empowered with our tools through
-an MCP server. Decided by the user: **layer our config on top via `OPENCODE_CONFIG`/`OPENCODE_CONFIG_DIR` and never
-write the user's OpenCode setup**; the chat tab is **OpenCode's own TUI in a terminal** (`opencode attach` to an
-`opencode serve` we start) so it looks exactly like the CLI; **all our tools except those OpenCode has, behind
-search_docs first**, while OpenCode's own tools and skills work unchanged; **our skills kept as native OpenCode
-skills**; **automatic handoff** over the server API (OpenCode's auto-compaction off only in our layered config while
-it is on); always-ask tools are approved in a
-**Fire Code card** with the computed preview (invariant 8); support **OpenCode V1 and V2**. Plan and phases:
-`docs/fire-open-code.md` - read it before starting.
+Fire Code's shell hosting the user's own installed OpenCode instead of Light Code, with our tools through one MCP
+server. `docs/fire-open-code.md` holds the decisions, what was measured on OpenCode 1.19.6 and the remaining phases -
+read it before changing anything here. The load-bearing rules:
 
+- **Never write the user's OpenCode setup, never bundle OpenCode.** Our config is a layer in our data folder passed
+  with `OPENCODE_CONFIG` (`opencode/config.ts`); secrets become `{env:}` references whose values go only into the
+  OpenCode process. **No plugins and no `OPENCODE_CONFIG_DIR`**: measured, any configured plugin costs a silent
+  two-minute start.
+- **Tools**: `shapeForOpenCode` (`opencode/surface.ts`) leaves out what OpenCode has and advertises only search_docs,
+  call_tool, forget_docs, light_code_help, read_tool_result. The relay (`--opencode-mcp`) reaches the chat's host at
+  `/api/opencode/*` with a per-start token; `openCodeCall` runs the loop's own path (`runToolCallOutsideTurn`). The
+  layer sets OpenCode's permission to `allow` for those five, because OpenCode would ask once for `call_tool` and one
+  "always" would cover everything behind it; **Light Code's gate decides per inner tool**, shown in the side panel.
+- **One binary, two editions** (`apps/sun/native/src/edition.rs`): `fire-open-code.exe` or `FIRE_OPEN_CODE=1` has its
+  own data folder, lock, AUMID and title. Each tab runs `opencode --port N` in ConPTY (`pty.rs`, `opencode_app.rs`)
+  inside the host's job, drawn by xterm.js 6.0.0 vendored in `ui/vendor` (this edition only adds
+  `style-src 'unsafe-inline'`). The host announces how to start OpenCode on a `light-code-opencode:` line that is
+  never logged.
+- Package `@chosengeneration/fire-open-code` (`apps/sun/npm-open`, `scripts/build-open.mjs`, `scripts/smoke-open.mjs`,
+  own version). Verified in a running window and by the smoke test against the real OpenCode 1.19.6. **Not done**:
+  settings pane for the layer, auto-handoff watcher, plans panel, agentic/observers over OpenCode's API, JetBrains
+  debug reading, `.idea` copying; `http_request` refuses every host under OpenCode (no user text reaches us).
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

@@ -48,7 +48,7 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
         ...(signal !== undefined ? { signal } : {}),
       })
     } catch (error) {
-      throw new Error(`Fire Open Code's tool host at ${base} did not answer (${error instanceof Error ? error.message : String(error)}). Is Fire Open Code still running?`)
+      throw new Error(`Fire Open Code's tool host at ${base} did not answer (${error instanceof Error ? error.message : String(error)}). Is Fire Open Code still running?`, { cause: error })
     }
     if (response.status !== 200) {
       const text = await response.text().catch(() => '')

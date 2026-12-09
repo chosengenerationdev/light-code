@@ -2169,6 +2169,40 @@ always asks you).
 `,
   },
   {
+    id: 'fire-open-code',
+    title: 'Fire Open Code: your own OpenCode with Light Code\'s tools',
+    keywords: [
+      'opencode', 'open code', 'fire open code', 'fire-open-code', 'opencode tools', 'opencode mcp', 'lightcode mcp',
+      'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
+      'opencode approval', 'use opencode', 'opencode cli',
+    ],
+    body: `
+**What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-open-code\` opens a window like Fire Code's where
+each chat tab is **your own OpenCode** - its own terminal interface, drawn in the tab - and \`fire-open-code --cli\`
+runs OpenCode in the current terminal. Either way OpenCode gets one MCP server, \`lightcode\`, with Light Code's tools.
+
+**Your OpenCode is left alone**: Fire Open Code brings no OpenCode (set \`FIRE_OPEN_CODE_OPENCODE\` if yours is not on
+PATH) and never writes its settings. Its own settings are a layer in \`%LOCALAPPDATA%\\fire-open-code\` handed to
+OpenCode with \`OPENCODE_CONFIG\`; your providers, agents, skills and MCP servers keep working, and ours are added.
+
+**Finding tools**: OpenCode's model is told to call \`lightcode_search_docs\` first and run what it found with
+\`lightcode_call_tool\`. Tools OpenCode already has (read, edit, write, grep, glob, bash, question, task) are not
+duplicated. Skills from Light Code's skill folders load as native OpenCode skills.
+
+**Approvals**: a Light Code tool that changes something waits for a yes in the **Light Code** panel beside the
+terminal (the button at the top right opens it; an approval opens it by itself, and a Windows notification says so
+when the window is not in front). It shows the literal command, diff or request; "Always allow" works as in Light Code.
+With \`--cli\` the panel opens in your browser.
+
+**Providers and MCP servers**: profiles from Settings → Providers appear in OpenCode's own model picker as
+"<name> (Fire Open Code)" - keys are passed to OpenCode in its environment, never written. A token command or Apigee
+with a client certificate cannot be given to OpenCode and is skipped. Servers added in the MCP tab are started by
+OpenCode itself. Changes apply the next time OpenCode starts in that chat (quit it and press **Start OpenCode again**).
+
+**Automatic handoff**: while it is on, OpenCode's own automatic compaction is switched off in the layer (a manual
+\`/compact\` still works).
+`,
+  },  {
     id: 'fire-code',
     title: 'Fire Code: several codebases in one Windows window',
     keywords: [
