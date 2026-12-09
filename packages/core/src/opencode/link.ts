@@ -307,6 +307,22 @@ export class OpenCodeLink {
     return sessionId
   }
 
+  /**
+   * Makes `providerID/modelID` the model the current session continues with. Measured on 1.19.6: when its TUI opens
+   * a session it takes the model of that session's last user message, which overrides `-m` - so restarting with
+   * `-m … -s <session>` came back on the old model. A silent (`noReply`, synthetic) user message carrying the new
+   * model is what it then reads; the v2 `switchModel` is set too for OpenCode's own later turns. Returns false when
+   * there is no session (a fresh start, where `-m` alone is enough).
+   */
+  async chooseModel(providerID: string, modelID: string): Promise<boolean> {
+    const server = this.server
+    const sessionId = this.sessionId
+    if (server === undefined || sessionId === undefined) return false
+    await server.prompt(sessionId, `Model changed to ${modelID} from the Light Code panel.`, { noReply: true, synthetic: true, model: { providerID, modelID } })
+    await server.switchModel(sessionId, providerID, modelID).catch(() => undefined)
+    return true
+  }
+
   /** Puts text in the TUI's prompt box for the person to read and send. */
   async prefill(text: string): Promise<void> {
     if (this.server === undefined) throw new Error('OpenCode is not running in this tab yet.')

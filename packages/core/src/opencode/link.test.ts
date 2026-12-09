@@ -122,6 +122,28 @@ describe('the OpenCode link', () => {
     expect(posted).toContainEqual(['/tui/select-session', JSON.stringify({ sessionID: 'ses_new' })])
     expect(posted).toContainEqual(['/session/ses_new/prompt_async', JSON.stringify({ parts: [{ type: 'text', text: 'Work order: KEY-1' }] })])
   })
+
+  /*
+   * Reported: choosing a model in the panel restarted OpenCode with `-m … -s <session>` and it came back on the old
+   * model - its TUI takes the model of the session's last user message when it opens a session. The model is put on
+   * the session as a silent message instead, and nothing is posted without a session (a fresh start uses `-m`).
+   */
+  it('puts a chosen model on the session as a silent, synthetic message carrying it', async () => {
+    const sid = 'ses_m'
+    const { http, calls } = fakeOpenCode([], { '/session': [{ id: sid, time: { created: 1, updated: 2 } }] })
+    const link = new OpenCodeLink(http, {})
+    expect(await link.chooseModel('p', 'm')).toBe(false)
+    link.attach(6060)
+    await until(() => link.session?.id === sid)
+    expect(await link.chooseModel('lightcode-gw', 'gemini-4-neon')).toBe(true)
+    link.detach()
+    const posted = calls.filter((c) => c.options?.method === 'POST').map((c) => [new URL(c.url).pathname, JSON.parse(String(c.options?.body)) as unknown])
+    expect(posted).toContainEqual([
+      `/session/${sid}/prompt_async`,
+      { parts: [{ type: 'text', text: 'Model changed to gemini-4-neon from the Light Code panel.', synthetic: true }], noReply: true, model: { providerID: 'lightcode-gw', modelID: 'gemini-4-neon' } },
+    ])
+    expect(posted).toContainEqual([`/api/session/${sid}/model`, { model: { providerID: 'lightcode-gw', id: 'gemini-4-neon' } }])
+  })
 })
 
 describe('OpenCode sessions in our shape', () => {

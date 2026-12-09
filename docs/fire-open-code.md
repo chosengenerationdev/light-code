@@ -160,6 +160,10 @@ happening in OpenCode".
   layer: `/instance/dispose` reloads it, or OpenCode is restarted with `-m provider/model -s session` when its
   environment changed (a new key) or the model did. Never while a reply is running; then it waits for idle.
   `safe_args` in Rust accepts only `-m`/`-s` pairs with safe values.
+  **`-m` alone does not switch a running chat** (reported 2026-12-10, found in OpenCode 1.19.6's own code): when its
+  TUI opens a session it sets the model from that session's last user message, overriding `-m`. So before the
+  restart `OpenCodeLink.chooseModel` posts a silent message (`noReply`, a synthetic text part, which the TUI hides)
+  carrying the new model, and calls v2 `switchModel` too. A new chat has no session, and `-m` is enough there.
 - **Fire Code's own setup** (`edition::fire_code_root`): when Fire Code is installed (its `vault.key` exists), Fire
   Open Code uses its vault and secrets, bucket mirrors and per-codebase folders, so keys, skills, Python tools
   (approvals included), instructions and memory are one set. `FIRE_OPEN_CODE_OWN_VAULT=1` keeps them apart. "Use my

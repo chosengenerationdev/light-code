@@ -136,9 +136,9 @@ export class OpenCodeServer {
    * Send a message into a session and return at once. `noReply` adds it without starting a reply - used for an
    * observer's note, which the model should read with the next turn rather than answer on its own.
    */
-  async prompt(sessionId: string, text: string, options: { noReply?: boolean; model?: { providerID: string; modelID: string } } = {}): Promise<void> {
+  async prompt(sessionId: string, text: string, options: { noReply?: boolean; synthetic?: boolean; model?: { providerID: string; modelID: string } } = {}): Promise<void> {
     await this.call('POST', `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
-      parts: [{ type: 'text', text }],
+      parts: [{ type: 'text', text, ...(options.synthetic === true ? { synthetic: true } : {}) }],
       ...(options.noReply === true ? { noReply: true } : {}),
       ...(options.model !== undefined ? { model: options.model } : {}),
     })

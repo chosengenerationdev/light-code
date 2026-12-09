@@ -12189,7 +12189,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (openCodeLink === undefined) return
     try {
       const fingerprint = await openCodeFingerprint()
-      if (openCodeLastLayer === undefined) {
+      // The first look only records - unless a model was chosen already, which must not wait for the next look.
+      if (openCodeLastLayer === undefined && !openCodeRestartWanted) {
         openCodeLastLayer = fingerprint
         return
       }
@@ -12199,6 +12200,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       openCodeLastLayer = fingerprint
       const restart = openCodeRestartWanted
       openCodeRestartWanted = false
+      // A chosen model must be written into the session first: OpenCode reopens it on its last message's model.
+      if (restart) await applyOpenCodeModelToSession()
       for (const listener of openCodeLayerListeners) listener({ restart })
       void postOpenCode()
     } catch (error) {
@@ -12214,6 +12217,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     notes.unref?.()
     // Any save of this codebase's settings file - from this panel, Fire Code (a linked file) or a hand edit.
     services.configStore.watch('user', () => scheduleOpenCodeCheck())
+  }
+
+  /** Puts the chosen model on the running session (link.chooseModel), so the restart reopens it on that model. */
+  async function applyOpenCodeModelToSession(): Promise<void> {
+    const config = (await configManager.load()).config
+    const chosen = config.openCode
+    const profile = chosen === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === chosen.profileId)
+    if (chosen === undefined || profile === undefined || openCodeLink === undefined) return
+    try {
+      await openCodeLink.chooseModel(openCodeProviderId(profile), chosen.model)
+    } catch (error) {
+      logger.warn(`OpenCode model switch: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /** The arguments OpenCode is (re)started with: the chosen model and, on a restart, the session to carry on. */

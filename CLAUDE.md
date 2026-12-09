@@ -4958,7 +4958,9 @@ read it before changing anything here. The load-bearing rules:
   the chat's OpenCode server (`opencode/link.ts`, attached when Fire Code sends the port) and delivers every message
   meant for "the agent" into OpenCode's session (`prompt_async`; observer notes with `noReply`). Model choice is
   `openCode.profileId`/`model`; a provider change rebuilds the layer and reloads (`/instance/dispose`) or restarts
-  OpenCode with `-m`/`-s` - never mid-reply. **Fire Code's vault, mirrors and codebase folders are used when Fire
+  OpenCode with `-m`/`-s` - never mid-reply. **`-s` overrides `-m`**: OpenCode's TUI reopens a session on its last
+  user message's model, so a chosen model is first put on the session as a silent synthetic message
+  (`OpenCodeLink.chooseModel`) - reported as the picker "not using the selected model". **Fire Code's vault, mirrors and codebase folders are used when Fire
   Code is installed** (`edition::fire_code_root`), so skills, tools and approvals are one set. MCP servers found
   elsewhere on the PC are onboarded from the panel (`opencode/mcpSources.ts`). `http_request` takes the session's
   user messages as the user's words. **Native OpenCode approval prompts are impossible on 1.19.6** (a v2 permission is
