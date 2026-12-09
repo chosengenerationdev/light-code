@@ -61,7 +61,7 @@ export interface AgentsTabProps {
   /** Switches a role in or out of play, keeping everything it was configured with. */
   onSetRoleEnabled: (role: string, enabled: boolean) => void
   /** How hard this seat thinks. `undefined` hands the decision back to the profile. */
-  onSetRoleThinking: (role: string, level: 'off' | 'low' | 'medium' | 'high' | undefined) => void
+  onSetRoleThinking: (role: string, level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | undefined) => void
   /** How many custom roles may exist, so the form can say so before the save fails. */
   customRoleLimit: number
   /** The budget controls, rendered here only when cost is worth managing. */
@@ -298,7 +298,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
                     role.role,
                     value === ''
                       ? undefined
-                      : (value as 'off' | 'low' | 'medium' | 'high'),
+                      : (value as 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'),
                   )
                 }
                 options={[

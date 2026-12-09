@@ -143,18 +143,24 @@ describe('choosing the model under the message box', () => {
     }
     await poll()
 
-    // GLM 5 switches thinking on or off; nothing is set yet.
+    // GLM 5.3 always thinks, at Low, High or Max (Z.ai's levels); nothing is set yet.
     void send({ type: 'requestProfiles' })
     const first = await capabilities()
-    expect(first['thinkingControl']).toBe('onoff')
+    expect(first['thinkingControl']).toBe('levels')
+    expect(first['thinkingSteps']).toEqual(['low', 'high', 'max'])
     expect(first['thinkingLevel']).toBeUndefined()
 
-    void send({ type: 'setModelThinking', level: 'off' })
-    expect(await capabilities()).toMatchObject({ thinkingControl: 'onoff', thinkingLevel: 'off' })
+    void send({ type: 'setModelThinking', level: 'max' })
+    expect(await capabilities()).toMatchObject({ thinkingControl: 'levels', thinkingLevel: 'max' })
+    // Only a level there is.
+    void send({ type: 'setModelThinking', level: 'extreme' })
 
-    // A model with nothing to adjust: the slider is hidden.
+    // A model nothing knows still gets On or Off (asked for).
     void send({ type: 'setProfileModel', id: 'gw', model: 'gpt-4o' })
-    expect((await capabilities())['thinkingControl']).toBe('none')
+    expect(await capabilities()).toMatchObject({ thinkingControl: 'onoff', thinkingSteps: ['off', 'high'] })
+    // One with nothing to adjust: the slider is hidden.
+    void send({ type: 'setProfileModel', id: 'gw', model: 'deepseek-reasoner' })
+    expect(await capabilities()).toMatchObject({ thinkingControl: 'none', thinkingSteps: [] })
 
     // A model with depths gets its own level; back on GLM its own is found again.
     void send({ type: 'setProfileModel', id: 'gw', model: 'gpt-5' })
@@ -162,7 +168,7 @@ describe('choosing the model under the message box', () => {
     void send({ type: 'setModelThinking', level: 'medium' })
     expect(await capabilities()).toMatchObject({ thinkingLevel: 'medium' })
     void send({ type: 'setProfileModel', id: 'gw', model: 'glm-5.3' })
-    expect(await capabilities()).toMatchObject({ thinkingControl: 'onoff', thinkingLevel: 'off' })
+    expect(await capabilities()).toMatchObject({ thinkingControl: 'levels', thinkingLevel: 'max' })
 
     // Model default sends nothing again.
     void send({ type: 'setModelThinking', level: null })
@@ -170,5 +176,63 @@ describe('choosing the model under the message box', () => {
     const saved = JSON.parse(await fs.readFile(configFile, 'utf8')) as { profiles: Record<string, unknown>[] }
     expect(saved.profiles[0]?.['thinking']).toBeUndefined()
     expect((saved.profiles[0]?.['modelThinking'] as Record<string, unknown>)['gpt-5']).toEqual({ level: 'medium' })
+  }, 60_000)
+  /*
+   * Asked for: "remember it ... so that user dont have to reselect it ... at provider + selected model level". Two
+   * codebases with their own config files (Fire Code's Copy/New) share one Windows user: a choice made in one is found
+   * when the same provider and model is selected in the other.
+   */
+  it('remembers Images and Thinking for a provider and model across separate configs', async () => {
+    const personalDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-model-personal-'))
+    folders.push(personalDir)
+    const profile = { id: 'gw', label: 'Gateway', wireFormat: 'openai', baseUrl: 'http://127.0.0.1:9/v1', model: 'qwen3-32b', auth: { type: 'none' } }
+    const start = async (configProfile: object) => {
+      const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-model-data-'))
+      const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-model-ws-'))
+      folders.push(dataDir, workspace)
+      const configFile = path.join(dataDir, 'config.json')
+      await fs.writeFile(configFile, JSON.stringify({ profiles: [configProfile], activeProfileId: 'gw' }))
+      const server = await startServer({ workspaceRoot: workspace, dataDir, configFile, personalDir, clientAssets: {}, ripgrepPath: () => undefined, noToken: true, logSink: () => undefined })
+      const url = server.url
+      const inbox: Message[] = []
+      const poll = async (): Promise<void> => {
+        inbox.push(...((await (await fetch(`${url}/api/poll`, { headers: { Origin: url } })).json()) as { messages: Message[] }).messages)
+      }
+      const send = async (message: object): Promise<void> => {
+        const response = await fetch(`${url}/api/message`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url }, body: JSON.stringify(message) })
+        expect(response.status).toBe(202)
+      }
+      const capabilities = async (): Promise<Message> => {
+        const from = inbox.length
+        const deadline = Date.now() + 20_000
+        for (;;) {
+          const found = inbox.slice(from).find((m) => m.type === 'capabilities')
+          if (found !== undefined) return found
+          if (Date.now() > deadline) throw new Error('no capabilities message')
+          await poll()
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+      }
+      await poll()
+      return { server, send, capabilities }
+    }
+
+    // First codebase: on qwen3-32b (text only by the table), the user ticks Images and picks High.
+    const first = await start(profile)
+    void first.send({ type: 'requestProfiles' })
+    expect(await first.capabilities()).toMatchObject({ modelSeesImages: false })
+    void first.send({ type: 'setModelImages', value: true })
+    expect(await first.capabilities()).toMatchObject({ modelSeesImages: true, imagesSetHere: true })
+    void first.send({ type: 'setModelThinking', level: 'high' })
+    expect(await first.capabilities()).toMatchObject({ thinkingLevel: 'high' })
+    await first.server.close()
+
+    // Second codebase, its own config on another model of the same provider: selecting qwen3-32b finds both choices.
+    const second = await start({ ...profile, model: 'glm-5.3' })
+    running = second.server
+    void second.send({ type: 'requestProfiles' })
+    expect((await second.capabilities())['thinkingLevel']).toBeUndefined()
+    void second.send({ type: 'setProfileModel', id: 'gw', model: 'qwen3-32b' })
+    expect(await second.capabilities()).toMatchObject({ modelSeesImages: true, imagesSetHere: true, thinkingLevel: 'high' })
   }, 60_000)
 })

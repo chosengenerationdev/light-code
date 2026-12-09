@@ -269,9 +269,15 @@ export class PolicyApprovalGate implements ApprovalGate {
      * value captured here would keep Auto mode's relaxation after they had switched back.
      */
     private readonly getSafe?: () => SafeCommandPolicy | undefined,
+    /**
+     * Tools this chat may use unasked whatever else is set - the agentic workspace's plan updates and Outlook drafts
+     * (`AGENTIC_PRE_APPROVED`), because the user said yes to the work on its start form. Read per request.
+     */
+    private readonly getPreApproved?: () => ReadonlySet<string> | undefined,
   ) {}
 
   async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    if (this.getPreApproved?.()?.has(request.toolName) === true) return 'approve'
     const risky = this.getRisky?.()
     const decided = decideFromPolicy(request, this.getApprovals(), risky, this.getSafe?.())
     if (decided !== undefined) return decided

@@ -28,6 +28,10 @@ export const USER_SCOPE_ONLY_KEYS = [
   'reranker',
   // Is sent every image the user attaches: a repository must not choose where.
   'visionModel',
+  // Is sent everything the user says into the microphone: a repository must not choose where.
+  'speechModel',
+  'subAgents',
+  'localQdrant',
   // Reads the user's mail and their open workbooks. A repository must never switch it on.
   'office',
   // Names language-server programs to run when a file is edited.

@@ -32,7 +32,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import envPaths from 'env-paths'
-import { checkConnectionFile, describeProxyEnvironment, findFireCodeHelper, JUPYTER_CONNECTION_ENV, personalLibraryDir, sharedMachineApprovalsFile, parseJupyterHubSpec, type JupyterHubSpec } from '@light-code/core'
+import { checkConnectionFile, describeProxyEnvironment, findFireCodeHelper, findFireCodeQdrant, JUPYTER_CONNECTION_ENV, personalLibraryDir, sharedMachineApprovalsFile, parseJupyterHubSpec, type JupyterHubSpec } from '@light-code/core'
 import type { IdentityProvider } from './identity.js'
 import { PythonToolIdentity, resolveIdentity } from './identityTool.js'
 import { ProxyHeaderIdentity, validateTrustedProxies } from './proxyIdentity.js'
@@ -312,6 +312,9 @@ async function main(): Promise<void> {
       : fastFsArg === undefined && !args.includes('--server')
         ? (findFireCodeHelper() ?? bundledHelper())
         : undefined
+  // Fire Code's Qdrant: passed by Fire Code, else found where Fire Code is installed - never on a shared server.
+  const qdrantArg = valueOf(args, '--qdrant')
+  const qdrant = args.includes('--server') ? undefined : qdrantArg !== undefined && existsSync(qdrantArg) ? path.resolve(qdrantArg) : findFireCodeQdrant()
   const changeLedgerFile = valueOf(args, '--change-ledger')
   const mirrorDir = valueOf(args, '--mirror-dir')
   const codebaseDir = valueOf(args, '--codebase-dir')
@@ -473,11 +476,16 @@ async function main(): Promise<void> {
     // Single-user only, like --config-file: on a shared server this would be every user reaching everywhere.
     ...(args.includes('--reach-anywhere') && !serverMode ? { reachAnywhere: true } : {}),
     ...(fastFs !== undefined ? { fastFs } : {}),
+    ...(qdrant !== undefined ? { qdrant } : {}),
     // Fire Code's monitoring: the agent's tools while it is on, and the background executor.
     ...(control !== undefined && args.includes('--monitoring') ? { monitoring: control.channel() } : {}),
     // Asking the other codebases' agents, and answering theirs: Fire Code relays both (agents/codebaseAgents.ts).
     ...(control !== undefined ? { codebaseAgents: control.agents() } : {}),
+    // The agentic workspace: Fire Code keeps the Jira queue and asks this chat to read it and work on it.
+    ...(control !== undefined ? { agentic: control.agentic() } : {}),
     ...(control !== undefined && args.includes('--monitor-executor') ? { monitorExecutor: control.executor(), eagerSession: true } : {}),
+    // An agentic workspace's chats are given work by Fire Code before any page opens them.
+    ...(control !== undefined && args.includes('--eager-session') ? { eagerSession: true } : {}),
     ...(extraToolDirs.length > 0 ? { extraToolDirs } : {}),
     ...(args.includes('--shared-workspace') ? { sharedWorkspace: true } : {}),
     ...(args.includes('--resume-interrupted') ? { resumeInterrupted: true } : {}),
@@ -777,10 +785,12 @@ const KNOWN_FLAGS = new Set([
   '--control-stdin',
   '--monitoring',
   '--monitor-executor',
+  '--eager-session',
   '--extra-tool-folder',
   '--credentials-file',
   '--reach-anywhere',
   '--fast-fs',
+  '--qdrant',
   '--shared-workspace',
   '--resume-interrupted',
   '--no-schedules',

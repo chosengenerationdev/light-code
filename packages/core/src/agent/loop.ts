@@ -67,6 +67,8 @@ export interface AgentTurnEvents {
   onToolRefused?(toolCall: ToolCall, reason: string): void
   /** An observer's note joined the conversation (`drainObserverNotes`). */
   onObserverNote?(text: string): void
+  /** A message from another agent joined the conversation (`drainAgentMessages`). */
+  onAgentMessage?(text: string): void
 }
 
 export interface RetryInfo {
@@ -186,6 +188,11 @@ export interface RunAgentTurnOptions {
    * and resetting on it would let an automatic process keep a turn running indefinitely.
    */
   drainObserverNotes?: () => string | undefined
+  /**
+   * Messages passed on from other agents (the agentic workspace's chats settling shared files), at the same boundary.
+   * Like observer notes, they do not reset the step budget: another agent writing is not somebody at the keyboard.
+   */
+  drainAgentMessages?: () => string | undefined
 }
 
 const DEFAULT_MAX_ITERATIONS = 25
@@ -1032,6 +1039,11 @@ The conversation is longer than this model accepts. Press **Compact now** under 
     if (observerNote !== undefined && observerNote.length > 0) {
       conversation.addUserMessage(observerNote)
       events.onObserverNote?.(observerNote)
+    }
+    const agentMessage = options.drainAgentMessages?.()
+    if (agentMessage !== undefined && agentMessage.length > 0) {
+      conversation.addUserMessage(agentMessage)
+      events.onAgentMessage?.(agentMessage)
     }
 
     if (toolCall.name === 'attempt_completion' || toolCall.name === 'ask_followup_question') {

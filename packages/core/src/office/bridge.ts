@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import type { Logger } from '../logging/logger.js'
+import { withOutlookTurn } from './outlookTurn.js'
 import { OFFICE_WORKER_SOURCE } from './workerSource.js'
 
 /**
@@ -43,6 +44,11 @@ export interface OfficeBridgeOptions {
    * tool timeout applies to the very next call instead of after a restart.
    */
   timeoutMs?: () => number | undefined
+  /**
+   * A folder shared by every Light Code of this user (`outlookTurn.ts`): Outlook requests from all of them take turns
+   * through a lock file there. Absent: no turn-taking (a single host).
+   */
+  turnDir?: string
 }
 
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -93,6 +99,14 @@ export class OfficeBridge {
   constructor(private readonly options: OfficeBridgeOptions) {}
 
   async request<T>(request: OfficeRequest): Promise<T> {
+    const dir = this.options.turnDir
+    if (dir === undefined || !request.op.startsWith('outlook.')) return this.requestNow<T>(request)
+    const timeoutMs = this.options.timeoutMs?.() ?? DEFAULT_TIMEOUT_MS
+    // Waits as long as one request may take, twice over: the one ahead of it, and one more queued in front.
+    return withOutlookTurn(dir, request.op, { waitMs: timeoutMs * 2, staleMs: timeoutMs + 30_000 }, () => this.requestNow<T>(request))
+  }
+
+  private async requestNow<T>(request: OfficeRequest): Promise<T> {
     if (!officeSupported()) {
       throw new Error('Excel and Outlook integration works on Windows only — this machine is not running Windows.')
     }

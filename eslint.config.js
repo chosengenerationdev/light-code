@@ -110,15 +110,19 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
+      'apps/host/src/speechModel.test.ts',
       // The tool and skill index kept current: a stand-in Qdrant and embedding endpoint on loopback. Ingress only.
       'apps/host/src/docsIndexHealth.test.ts',
       'apps/host/src/profileModel.test.ts',
       'apps/host/src/typeAhead.test.ts',
       'apps/host/src/memory.test.ts',
       'apps/host/src/personalDir.test.ts',
+      'apps/host/src/branchVscode.test.ts',
       'packages/core/src/webchat/chromeReal.test.ts',
       // The same, for two codebases' agents asking each other through a stand-in relay.
       'apps/host/src/codebaseAgents.test.ts',
+      // The agentic workspace on a running host: stand-in Jira, Bitbucket and model on loopback. Ingress only.
+      'apps/host/src/agenticWorkspace.test.ts',
       // A stand-in model on loopback for the real `fire-fs watch` to call. Ingress only.
       'packages/core/src/observers/watch.test.ts',
       // A stand-in model on loopback for the real `fire-fs agent`. Ingress only.
@@ -171,15 +175,19 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
+      'apps/host/src/speechModel.test.ts',
       'apps/host/src/typeAhead.test.ts',
       // The tool and skill index kept current, and the model dropdown: running hosts read over fetch.
       'apps/host/src/docsIndexHealth.test.ts',
       'apps/host/src/profileModel.test.ts',
       'apps/host/src/memory.test.ts',
       'apps/host/src/personalDir.test.ts',
+      'apps/host/src/branchVscode.test.ts',
       'packages/core/src/webchat/chromeReal.test.ts',
       // The same, for two codebases' agents asking each other through a stand-in relay.
       'apps/host/src/codebaseAgents.test.ts',
+      // The agentic workspace on a running host: stand-in Jira, Bitbucket and model on loopback. Ingress only.
+      'apps/host/src/agenticWorkspace.test.ts',
     ],
     rules: { 'no-restricted-globals': 'off' },
   },

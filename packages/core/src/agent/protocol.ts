@@ -102,6 +102,34 @@ export interface VisionModelSettings {
   checksPerTurn?: number | undefined
 }
 
+/** Settings → Agents → Sub-agents (config `subAgents`, agents/subAgents.ts). */
+export interface SubAgentSettingsView {
+  enabled?: boolean | undefined
+  models?: 'choose' | 'main' | 'roles' | undefined
+  profiles?: string[] | undefined
+  maxAtOnce?: number | undefined
+  canWrite?: boolean | undefined
+  maxSteps?: number | undefined
+}
+
+/** Settings → Agents → Speech model (config `speechModel`, speech/speech.ts). */
+export interface SpeechModelSettings {
+  profileId?: string | undefined
+  model?: string | undefined
+  endpoint?: 'auto' | 'transcriptions' | 'chat' | undefined
+  language?: string | undefined
+  tidy?: boolean | undefined
+}
+
+/** What Test speech model found: whether the endpoint accepts audio (a second of silence). */
+export interface SpeechTestResult {
+  ok: boolean
+  via?: 'transcriptions' | 'chat'
+  text?: string
+  error?: string
+  ms: number
+}
+
 /** What Test vision model found: whether it named the colour of a plain test picture. */
 export interface VisionTestResult {
   ok: boolean
@@ -156,6 +184,8 @@ export interface AtlassianSettingsView {
   rejectUnauthorized: boolean
   /** Read access only: the tools that change things on this site are left out (`atlassian/readOnly.ts`). */
   readOnly?: boolean
+  /** Bitbucket only: sign in with git's saved sign-in for the site instead of a token. */
+  useGitCredentials?: boolean
   defaults: Record<string, string>
 }
 
@@ -326,7 +356,7 @@ export interface AgentRoleState {
   /** Whether the role is in play. A switched-off role keeps everything it was configured with. */
   enabled: boolean
   /** This seat's thinking override. Absent means the profile decides. */
-  thinking?: 'off' | 'low' | 'medium' | 'high'
+  thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 }
 
 /** Cert *paths* are not secrets (§15) — only the passphrase is, and it never crosses. */
@@ -436,7 +466,7 @@ export interface ProfileSummary {
   modelOverrides?: Record<string, ModelCapabilityInput>
   connectionTls?: ConnectionTlsInput
   /** The configured thinking level and parameter style. Neither is a secret. */
-  thinking?: { level: 'off' | 'low' | 'medium' | 'high'; style?: 'effort' | 'qwen' | undefined }
+  thinking?: { level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'; style?: 'effort' | 'qwen' | undefined }
 }
 
 /**
@@ -500,7 +530,7 @@ export interface ProfileInput {
    * Qwen3 take `chat_template_kwargs.enable_thinking`, and neither accepts the other. Sending the
    * wrong one is a 400 on *every* request, not a hint quietly ignored on the hard ones.
    */
-  thinking?: { level: 'off' | 'low' | 'medium' | 'high'; style?: 'effort' | 'qwen' }
+  thinking?: { level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'; style?: 'effort' | 'qwen' }
 }
 
 /**
@@ -538,7 +568,7 @@ export type TranscriptEntry =
   | { kind: 'chartError'; message: string }
   | { kind: 'diagramError'; message: string }
   /** The Anti Hallucinator's note as it joined the conversation (`observers/events.ts` `noteForAgent`). */
-  | { kind: 'observerNote'; content: string }
+  | { kind: 'observerNote'; content: string; from?: string }
 
 /** Enough to render the history list without loading every transcript. */
 export interface TaskListEntry {
@@ -556,6 +586,8 @@ export interface SearchConnectionSummary {
   /** Which backend it speaks. Older configs predate the field and are OpenSearch. */
   kind: VectorStoreKind
   url: string
+  /** Fire Code's local Qdrant: its address is found at each use, so `url` is a placeholder. */
+  local?: boolean
   defaultIndex?: string
   caFile?: string
   rejectUnauthorized?: boolean
@@ -925,6 +957,17 @@ export type UiToHostMessage =
   | { type: 'saveVisionModel'; settings: VisionModelSettings }
   /** One plain picture shown to the vision model, answered by `visionModelTest`. */
   | { type: 'testVisionModel' }
+  | { type: 'requestSpeechModel' }
+  | { type: 'requestSubAgents' }
+  /** Settings → Search → Local Qdrant (platform/node/localQdrant.ts). */
+  | { type: 'requestLocalQdrant' }
+  | { type: 'localQdrantAction'; action: 'saveSettings' | 'start' | 'stop' | 'add' | 'useForMail'; storageDir?: string; idleMinutes?: number }
+  | { type: 'saveSubAgents'; settings: SubAgentSettingsView }
+  | { type: 'saveSpeechModel'; settings: SpeechModelSettings }
+  /** A second of silence sent to the speech model, answered by `speechModelTest`. */
+  | { type: 'testSpeechModel' }
+  /** A recording from the microphone button: 16 kHz mono WAV, base64. Answered by `transcription` with the same id. */
+  | { type: 'transcribeAudio'; id: string; data: string }
   /** This chat: the decision model picks the skill and tool for each request (saved with the chat, carried on). */
   | { type: 'setChatSkillToolPicks'; value: 'off' | 'skills' | 'tools' | 'both' }
   | { type: 'requestChatSkillToolPicks' }
@@ -947,6 +990,11 @@ export type UiToHostMessage =
   | { type: 'testWebChat' }
   /** The page asks what the chat is still getting ready, when it loads. */
   | { type: 'requestStartupProgress' }
+  | { type: 'requestSubAgentRuns' }
+  /** Settings → Skills → Read-only skills: folders and vector-store indexes (`skills/readOnlyIndex.ts`). */
+  | { type: 'requestReadOnlySkills' }
+  | { type: 'saveReadOnlySkills'; folders: string[]; indexes: { storeId: string; index: string }[] }
+  | { type: 'syncReadOnlySkills' }
   | { type: 'setConnectionRetry'; stallSeconds: number; retries: number }
   /** Folders tools may read outside the workspace. Replaces the whole list. */
   | { type: 'setReadRoots'; roots: string[] }
@@ -1439,7 +1487,8 @@ export type UiToHostMessage =
   /** Fetches one tool's source so the chat can show it before anybody approves it. */
   | { type: 'requestPythonToolSource'; name: string }
   /** Replaces the whole skills folder configuration. Empty `dir` restores the default. */
-  | { type: 'saveSkillDirs'; dir: string; paths: string[] }
+  /** `paths` absent: the read-only folders are left as they are (they are edited under Read-only skills). */
+  | { type: 'saveSkillDirs'; dir: string; paths?: string[] }
   | { type: 'requestPython' }
   /** Pull the team's bucket tool folders and the team repository now, so new tools are offered for approval. */
   | { type: 'checkTeamTools' }
@@ -1534,7 +1583,7 @@ export type UiToHostMessage =
   /** Switches a role in or out of play, keeping everything it was configured with. */
   | { type: 'setRoleEnabled'; role: string; enabled: boolean }
   /** How hard this seat should think. Absent level clears the override. */
-  | { type: 'setRoleThinking'; role: string; level?: 'off' | 'low' | 'medium' | 'high' }
+  | { type: 'setRoleThinking'; role: string; level?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
   | { type: 'requestAgents' }
   /** Sets the plan for the open chat. Empty clears it. */
   | { type: 'setPlan'; plan: string }
@@ -1572,7 +1621,7 @@ export type UiToHostMessage =
   /** The Images box beside the model picker: whether the active profile's current model reads images. */
   | { type: 'setModelImages'; value: boolean }
   /** The Thinking slider beside the model picker: the current model's level, or null to send nothing. */
-  | { type: 'setModelThinking'; level: 'off' | 'low' | 'medium' | 'high' | null }
+  | { type: 'setModelThinking'; level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null }
   /**
    * Fetch the provider's catalogue for the profile currently *in the form* — which may be
    * unsaved — so the user can pick a model before committing. Secrets stay host-side: the
@@ -1628,6 +1677,12 @@ export interface WebChatTestResult {
   shape?: string
 }
 
+/**
+ * Why a skill went to the team pool: not there yet, its text differs, Send all again, a changed embedding model, or the
+ * pool could not be read at all.
+ */
+export type TeamSkillSendReason = 'new' | 'changed' | 'asked' | 'model' | 'unread'
+
 export type HostToUiMessage =
   | { type: 'artifacts'; list?: ArtifactList; error?: string; opens: { open: boolean; reveal: boolean } }
   | { type: 'artifactInfo'; path: string; info?: ArtifactInfo; error?: string }
@@ -1677,7 +1732,7 @@ export type HostToUiMessage =
   | { type: 'diagramError'; message: string }
   | { type: 'chartError'; message: string }
   /** The Anti Hallucinator's note joined the conversation; the chat shows it as the reviewer's. */
-  | { type: 'observerNote'; text: string }
+  | { type: 'observerNote'; text: string; from?: string }
   | ObserversMessage
   | TeamMessage
   | StrategiesMessage
@@ -2074,6 +2129,9 @@ export type HostToUiMessage =
    * took over 90 seconds to start, with nothing saying why). Empty when everything is ready.
    */
   | { type: 'startupProgress'; waiting: { label: string; since: number; full?: string }[] }
+  /** The sub-agents this chat created and what each is doing, for the panel over the message box. */
+  | { type: 'subAgentRuns'; runs: SubAgentRun[] }
+  | { type: 'readOnlySkills'; folders: string[]; indexes: ReadOnlySkillIndexView[]; stores: { id: string; label: string; kind: string }[] }
   | { type: 'handoffProgress'; phase: 'gathering' | 'writing' | 'starting' | 'done' | 'failed' | 'cancelled'; written?: number; message?: string; continuing?: boolean }
   /** The answer to `saveEditorFile`. `conflict` means the file changed on disk after it was opened. */
   | { type: 'editorSaved'; path: string; ok: boolean; mtimeMs?: number; conflict?: boolean; message?: string }
@@ -2138,6 +2196,29 @@ export type HostToUiMessage =
   /** `chatSeesImages`: the chat model reads images itself, so the vision model is not used for the chat now. */
   | { type: 'visionModel'; settings: VisionModelSettings; profiles: { id: string; label: string }[]; label?: string; chatSeesImages?: boolean; error?: string }
   | { type: 'visionModelTest'; result: VisionTestResult }
+  | { type: 'speechModel'; settings: SpeechModelSettings; profiles: { id: string; label: string }[]; label?: string; error?: string }
+  | { type: 'speechModelTest'; result: SpeechTestResult }
+  /** Fire Code's Qdrant on this machine: absent (`available: false`), or where it keeps its files and whether it runs. */
+  | {
+      type: 'localQdrant'
+      available: boolean
+      exe?: string
+      running?: boolean
+      url?: string
+      storageDir?: string
+      defaultStorageDir?: string
+      runningStorageDir?: string
+      lastUsed?: number
+      idleMinutes?: number
+      added?: boolean
+      usedForMail?: boolean
+      error?: string
+      note?: string
+    }
+  /** The sub-agent setting, the providers it may name, and the models the assistant would be offered now. */
+  | { type: 'subAgents'; settings: SubAgentSettingsView; profiles: { id: string; label: string }[]; choices: { id: string; label: string; hint?: string }[]; error?: string }
+  /** The words for a recording, for the message box: tidied into a request when that is switched on. Never sent on its own. */
+  | { type: 'transcription'; id: string; text?: string; tidied?: boolean; error?: string }
   | { type: 'chatSkillToolPicks'; value: 'off' | 'skills' | 'tools' | 'both' }
   | {
       type: 'webChat'
@@ -2198,7 +2279,11 @@ export type HostToUiMessage =
       imagesSetHere?: boolean
       /** The Thinking slider: how this model's thinking can be adjusted ('none' hides it), and the level set now. */
       thinkingControl?: 'levels' | 'onoff' | 'none'
-      thinkingLevel?: 'off' | 'low' | 'medium' | 'high'
+      /** The slider's steps for this model, weakest first; empty or absent hides it. */
+      thinkingSteps?: ('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[]
+      thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+      /** The microphone button: a speech model is set, and this host's page may use a microphone (not VS Code's panel). */
+      speechReady?: boolean
     }
   /** Configured OpenSearch connections, and which one is live for this session. */
   | {
@@ -2474,6 +2559,10 @@ export type HostToUiMessage =
       unchanged?: number
       /** On a publish: every skill was sent because the embedding model changed since the last send. */
       modelChanged?: boolean
+      /** On a publish: each skill sent, and why. */
+      sent?: { name: string; reason: TeamSkillSendReason }[]
+      /** On a publish: the pool could not be read back fully, and what was done instead. */
+      poolNote?: string
       error?: string
     }
   /**
@@ -2757,6 +2846,8 @@ export type HostToUiMessage =
    * restore the task that was in progress. `entries` is empty for a new task.
    */
   | { type: 'taskRestored'; taskId: string | undefined; entries: TranscriptEntry[] }
+  /** Open the Strategy window over the chat (the agentic workspace's "create a new strategy"; hosts without an editor tab). */
+  | { type: 'showStrategyEditor' }
 
 /** What this project is called, and what that name currently decides. */
 /** The Strategy window: saved strategies, the one in use here, and the roles a step can be. */
@@ -2928,4 +3019,40 @@ export interface SchedulerStatus {
   running: boolean
   lastTickAt?: number
   elsewhere?: boolean
+}
+
+/**
+ * One sub-agent of this chat, as the panel over the message box shows it (asked for: "show in the chat ... how sub
+ * agents are created and used"). From what ran - the job it was given, its model, each tool it used - never from what
+ * the assistant said it would do.
+ */
+export interface SubAgentRun {
+  /** Unique per run of a sub-agent; the same name run again is a new entry. */
+  id: string
+  name: string
+  /** The model it runs on, as the Agents tab names it. */
+  model: string
+  job: string
+  canWrite: boolean
+  status: 'running' | 'done' | 'failed'
+  startedAt: number
+  endedAt?: number
+  /** Tool calls so far, and the latest. */
+  steps: number
+  lastTool?: string
+  inputTokens: number
+  outputTokens: number
+  /** The start of its report, or why it failed. */
+  report?: string
+}
+
+/** A read-only skills index and how its last read went (Settings → Skills → Read-only skills). */
+export interface ReadOnlySkillIndexView {
+  storeId: string
+  index: string
+  skills?: number
+  at?: number
+  error?: string
+  duplicates?: string[]
+  syncing?: boolean
 }

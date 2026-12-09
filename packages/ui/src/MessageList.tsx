@@ -549,9 +549,9 @@ export function MessageList(props: MessageListProps): ReactElement {
               whiteSpace: 'pre-wrap',
             }}
           >
-            <strong style={{ color: colors.foreground }}>Anti Hallucinator</strong> (sent to the agent, not from you)
+            <strong style={{ color: colors.foreground }}>{message.from ?? 'Anti Hallucinator'}</strong> (sent to the agent, not from you)
             {'\n'}
-            {observerNoteBody(message.content)}
+            {message.from !== undefined ? message.content.split('\n').slice(1).join('\n').trim() : observerNoteBody(message.content)}
           </div>
         ) : message.kind === 'reasoning' ? (
           <ReasoningBlock

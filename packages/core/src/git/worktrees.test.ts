@@ -143,7 +143,9 @@ describe('a branch folder in the host', () => {
     expect(bridge).toContain('codebaseInstructionsPath({ codebaseDir: services.codebaseDir, storageDir, workspaceRoot: projectRoot })')
     // The marker goes before anything runs, so a failure never runs it twice.
     const setup = bridge.slice(bridge.indexOf('async function prepareBranchFolder('))
-    expect(setup.indexOf('await fs.rm(marker')).toBeLessThan(setup.indexOf('copySetupFiles('))
+    expect(setup.indexOf('await fs.rm(marker')).toBeLessThan(setup.indexOf('copySetupFiles(projectRoot, workspaceRoot, copy)'))
+    // .vscode is not marker-gated: any branch folder without one gets the main checkout's, once it has one it is left alone.
+    expect(setup.indexOf("copySetupFiles(projectRoot, workspaceRoot, ['.vscode'])")).toBeGreaterThan(0)
     const extension = read('..', '..', '..', '..', 'apps', 'vscode', 'src', 'extension.ts')
     expect(extension).toContain('(mainCheckoutOf(workspaceRoot) ?? workspaceRoot)')
   })

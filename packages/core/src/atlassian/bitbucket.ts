@@ -133,10 +133,26 @@ export class BitbucketClient {
   }
 
   async currentUser(signal?: AbortSignal): Promise<string> {
-    // The one endpoint every version has that names the token's owner, as plain text.
-    const name = (await this.rest.text('reading the current user', '/plugins/servlet/applinks/whoami', signal)).trim()
-    if (name.length === 0) throw new AtlassianError('Bitbucket accepted the request but did not recognise the token.')
-    return name
+    /*
+     * The one endpoint every version has that names the token's owner, as plain text. It is a servlet, not REST, and
+     * a project's or repository's HTTP access token - or any token behind single sign-on - often reaches it as
+     * nobody: an empty answer, or a refusal. REST names whoever signed in in its X-AUSERNAME header, so that is asked
+     * next, on a call that needs a signed-in user to list anything private.
+     */
+    let name = ''
+    try {
+      name = (await this.rest.text('reading the current user', '/plugins/servlet/applinks/whoami', signal)).trim()
+    } catch (error) {
+      if (!(error instanceof AtlassianError) || error.status === undefined || error.status >= 500) throw error
+    }
+    if (name.length > 0 && !/^<|anonymous/i.test(name)) return name
+    const response = await this.rest.send('checking the token', '/rest/api/1.0/projects?limit=1', { method: 'GET' }, signal)
+    const header = Object.entries(response.headers).find(([key]) => key.toLowerCase() === 'x-ausername')?.[1]?.trim() ?? ''
+    await response.text().catch(() => '')
+    if (header.length > 0) return header
+    throw new AtlassianError(
+      `Bitbucket answered, but as nobody: the token was not accepted as a sign-in. Check it is a personal access token or an HTTP access token for this project or repository, that it has not expired, and that it was pasted whole - or tick "Use git's sign-in" to use what git push uses.`,
+    )
   }
 
   async pullRequests(repo: BitbucketRepo, state: 'OPEN' | 'MERGED' | 'DECLINED' | 'ALL', limit: number, signal?: AbortSignal): Promise<PullRequestSummary[]> {

@@ -178,8 +178,9 @@ export function securityHeaders(): Record<string, string> {
     ].join('; '),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-    // Nothing here needs a camera, a microphone or a location.
-    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), interest-cohort=()',
+    // No camera or location. The microphone for this page only: the speech-to-text button (speech/speech.ts), used when
+    // the person presses it and the browser has asked them.
+    'Permissions-Policy': 'camera=(), microphone=(self), geolocation=(), interest-cohort=()',
     'Cache-Control': 'no-store',
     // Deliberately no Access-Control-Allow-Origin: no other origin may read these replies.
   }

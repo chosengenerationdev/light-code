@@ -91,6 +91,11 @@ export interface ConsultationOptions {
   signal?: AbortSignal | undefined
   /** Reports each lookup, so a consultation is not a silent gap in the log. */
   onStep?: (name: string) => void
+  /**
+   * Tokens spent on each request, for the work's token record (agentic workspace) and the usage dashboard: the
+   * provider's count when it reports one, else an estimate from the characters sent and received.
+   */
+  onUsage?: (counted: { inputTokens: number; outputTokens: number; cachedTokens?: number; estimated: boolean }) => void
 }
 
 export async function runConsultation(options: ConsultationOptions): Promise<ConsultationResult> {
@@ -103,6 +108,7 @@ export async function runConsultation(options: ConsultationOptions): Promise<Con
     const atCap = steps >= limit
     let text = ''
     let call: { id: string; name: string; arguments: string } | undefined
+    let reported: { inputTokens: number; outputTokens: number; cachedTokens?: number } | undefined
 
     for await (const chunk of options.provider.streamChat(messages, {
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
@@ -122,8 +128,22 @@ export async function runConsultation(options: ConsultationOptions): Promise<Con
           name: chunk.toolCall.name,
           arguments: chunk.toolCall.arguments,
         }
+      } else if (chunk.type === 'usage') {
+        reported = {
+          inputTokens: chunk.inputTokens,
+          outputTokens: chunk.outputTokens ?? 0,
+          ...(chunk.cachedTokens !== undefined ? { cachedTokens: chunk.cachedTokens } : {}),
+        }
       } else if (chunk.type === 'error') {
         throw new Error(chunk.error)
+      }
+    }
+    if (options.onUsage !== undefined) {
+      if (reported !== undefined) options.onUsage({ ...reported, estimated: false })
+      else {
+        const sent = JSON.stringify(messages).length
+        const received = text.length + (call !== undefined ? call.name.length + call.arguments.length : 0)
+        options.onUsage({ inputTokens: Math.ceil(sent / 4), outputTokens: Math.ceil(received / 4), estimated: true })
       }
     }
 

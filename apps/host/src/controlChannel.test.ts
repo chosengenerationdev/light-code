@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { MonitorRequest } from '@light-code/core'
+import { AGENTIC_REQUEST_OPS, type MonitorRequest } from '@light-code/core'
 
 import { StdioControl } from './controlChannel.js'
 
@@ -74,5 +74,58 @@ describe('Fire Code asking for a team monitor to be changed', () => {
     expect(writer).toContain('for (const dir of mirroredSkillsDirs)')
     expect(writer).toContain('team.dirs.skills')
     expect(writer).toContain('is not in a bucket folder or the team repository')
+  })
+})
+
+/**
+ * The agentic workspace (`agentic.rs`, core's `agentic/tools.ts`): Fire Code asks a chat's host to read Jira and start
+ * turns, and the host tells Fire Code when work starts. Both ride this line; nothing new listens anywhere.
+ */
+describe('the agentic workspace on the control line', () => {
+  it('keeps a request that arrives before the session is ready, and answers it under its id', async () => {
+    const written: string[] = []
+    const control = new StdioControl((line) => void written.push(line))
+    const channel = control.agentic()
+    control.feed(`${JSON.stringify({ type: 'agentic', id: 'w1', op: 'poll', args: { config: { jiraProject: 'PAY' } } })}\n`)
+    control.feed(`${JSON.stringify({ type: 'agentic', id: 'w2', op: 'format-disk', args: {} })}\n`)
+    const seen: string[] = []
+    channel.onRequest(async (op, args) => {
+      seen.push(`${op}:${String((args['config'] as { jiraProject?: string } | undefined)?.jiraProject)}`)
+      return { issues: [] }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(seen).toEqual(['poll:PAY'])
+    const answers = written.map((line) => JSON.parse(line.replace('light-code-monitor: ', '')) as Record<string, unknown>)
+    expect(answers).toContainEqual({ type: 'agenticAnswer', id: 'w1', ok: true, data: { issues: [] } })
+    // Only the operations the bridge answers reach it.
+    expect(answers).toContainEqual({ type: 'agenticAnswer', id: 'w2', ok: false, error: '"format-disk" is not something this host answers.' })
+  })
+
+  it('passes every operation core answers - the settings window skill search was once refused here', async () => {
+    const written: string[] = []
+    const control = new StdioControl((line) => void written.push(line))
+    const seen: string[] = []
+    control.agentic().onRequest(async (op) => {
+      seen.push(op)
+      return {}
+    })
+    AGENTIC_REQUEST_OPS.forEach((op, index) => control.feed(`${JSON.stringify({ type: 'agentic', id: `x${String(index)}`, op, args: {} })}\n`))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(seen).toEqual([...AGENTIC_REQUEST_OPS])
+    expect(seen).toEqual(expect.arrayContaining(['skills', 'openStrategy', 'verify', 'message']))
+  })
+
+  it('sends what the session tells Fire Code, and resolves with Fire Code\u2019s reply', async () => {
+    const written: string[] = []
+    const control = new StdioControl((line) => void written.push(line))
+    const reply = control.agentic().ask('start', { kind: 'bug' })
+    const asked = JSON.parse(written[0]!.replace('light-code-monitor: ', '')) as { type: string; id: string; op: string }
+    expect(asked).toMatchObject({ type: 'agenticAsk', op: 'start' })
+    control.feed(`${JSON.stringify({ type: 'agenticReply', id: asked.id, ok: true, data: { chat: 'PAY-9 · Refund' } })}\n`)
+    await expect(reply).resolves.toEqual({ chat: 'PAY-9 · Refund' })
+    const refused = control.agentic().ask('report', {})
+    const second = JSON.parse(written[1]!.replace('light-code-monitor: ', '')) as { id: string }
+    control.feed(`${JSON.stringify({ type: 'agenticReply', id: second.id, ok: false, error: 'The agentic workspace is switched off for this codebase.' })}\n`)
+    await expect(refused).rejects.toThrow('switched off')
   })
 })

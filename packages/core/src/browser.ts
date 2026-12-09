@@ -131,6 +131,7 @@ export type {
   AutosysGatewayView,
   AutosysGatewaySecret,
   TeamSkillState,
+  TeamSkillSendReason,
   TeamRepoSettings,
   TeamRepoStatus,
   TeamRepoRetire,
@@ -173,7 +174,7 @@ export type { Schedule, ScheduleTrigger, Schedules, ScheduleRun } from './schedu
 export { riskyGroupsIn } from './schedule/types.js'
 export { describeTrigger, describeNextRun, nextFireTime, isDue } from './schedule/timing.js'
 export type { AddonPageView, AddonView } from './agent/protocol.js'
-export type { DecisionModelSettings, DecisionTestResult, VisionModelSettings, VisionTestResult, RerankerSettings, RerankerTestResult, DocsIndexHealthInfo, FontSettings, WebChatTestResult } from './agent/protocol.js'
+export type { DecisionModelSettings, DecisionTestResult, VisionModelSettings, VisionTestResult, SpeechModelSettings, SpeechTestResult, SubAgentSettingsView, SubAgentRun, ReadOnlySkillIndexView, RerankerSettings, RerankerTestResult, DocsIndexHealthInfo, FontSettings, WebChatTestResult } from './agent/protocol.js'
 export type { AddonField, AddonPage } from './addons/page.js'
 export { cleanAddonValues, isShown } from './addons/page.js'
 export type { ScheduleToolInfo, SchedulerStatus } from './agent/protocol.js'

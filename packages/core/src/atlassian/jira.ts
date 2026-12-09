@@ -180,6 +180,56 @@ export class JiraClient {
     return (result.issues ?? []).map((raw) => this.summary(raw))
   }
 
+  /**
+   * A search that also returns one more field's value per issue - the agentic workspace's "which kind of work is
+   * this" field (`agentic/workspace.ts`). `field` is a field id (`customfield_10010`) or `issuetype`.
+   */
+  async searchWithField(jql: string, limit: number, field: string | undefined, signal?: AbortSignal): Promise<(JiraIssueSummary & { fieldValue?: string })[]> {
+    const wanted = ['summary', 'status', 'issuetype', 'assignee', 'priority', 'updated', ...(field !== undefined && field !== 'issuetype' ? [field] : [])]
+    const query = new URLSearchParams({ jql, maxResults: String(limit), fields: wanted.join(',') })
+    const result = await this.rest.json<{ issues?: RawIssue[] }>('searching', `/rest/api/2/search?${query.toString()}`, { method: 'GET' }, signal)
+    return (result.issues ?? []).map((raw) => {
+      const summary = this.summary(raw)
+      if (field === undefined || field === 'issuetype') return summary
+      const value = renderValue((raw.fields as Record<string, unknown> | undefined)?.[field])
+      return value === undefined ? summary : { ...summary, fieldValue: value }
+    })
+  }
+
+  /** Every project the token can see, for a picker. */
+  async projects(signal?: AbortSignal): Promise<{ key: string; name: string }[]> {
+    const list = await this.rest.json<{ key?: string; name?: string }[]>('listing projects', '/rest/api/2/project', { method: 'GET' }, signal)
+    return list.filter((p) => typeof p.key === 'string').map((p) => ({ key: p.key ?? '', name: p.name ?? p.key ?? '' }))
+  }
+
+  /** The statuses a project's issues can be in (every issue type's, once each), custom ones included. */
+  async projectStatuses(key: string, signal?: AbortSignal): Promise<string[]> {
+    if (!isProjectKey(key)) throw new AtlassianError(`"${key}" is not a project key.`)
+    const types = await this.rest.json<{ statuses?: { name?: string }[] }[]>(`reading the statuses of ${key}`, `/rest/api/2/project/${key}/statuses`, { method: 'GET' }, signal)
+    const names = new Set<string>()
+    for (const type of types) for (const status of type.statuses ?? []) if (typeof status.name === 'string') names.add(status.name)
+    return [...names].sort((a, b) => a.localeCompare(b))
+  }
+
+  /** Every status this Jira knows, whichever project uses it: the list offered when a project's own cannot be read. */
+  async allStatuses(signal?: AbortSignal): Promise<string[]> {
+    const list = await this.rest.json<{ name?: string }[]>('listing statuses', '/rest/api/2/status', { method: 'GET' }, signal)
+    return [...new Set(list.map((s) => s.name).filter((n): n is string => typeof n === 'string' && n.length > 0))].sort((a, b) => a.localeCompare(b))
+  }
+
+  /** Every field, with its value type (`number`, `string`, `array`...) and, for a custom one, its plugin type. */
+  async fields(signal?: AbortSignal): Promise<{ id: string; name: string; type?: string; custom?: string }[]> {
+    const list = await this.rest.json<{ id?: string; name?: string; schema?: { type?: string; custom?: string } }[]>('listing fields', '/rest/api/2/field', { method: 'GET' }, signal)
+    return list
+      .filter((f) => typeof f.id === 'string')
+      .map((f) => ({
+        id: f.id ?? '',
+        name: f.name ?? f.id ?? '',
+        ...(typeof f.schema?.type === 'string' ? { type: f.schema.type } : {}),
+        ...(typeof f.schema?.custom === 'string' ? { custom: f.schema.custom } : {}),
+      }))
+  }
+
   async getIssue(key: string, signal?: AbortSignal): Promise<JiraIssue> {
     if (!isIssueKey(key)) throw new AtlassianError(`"${key}" is not an issue key — those look like ABC-123.`)
     // Every field, with display names, so a custom field is readable rather than `customfield_10010`.

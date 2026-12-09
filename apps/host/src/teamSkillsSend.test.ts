@@ -32,8 +32,11 @@ afterEach(async () => {
 type Message = { type: string } & Record<string, unknown>
 interface Point { id: string | number; vector: number[]; payload: Record<string, unknown> }
 
-async function standIn(): Promise<{ baseUrl: string; embedded: string[] }> {
+async function standIn(): Promise<{ baseUrl: string; embedded: string[]; fail: { fullRead: boolean } }> {
   const embedded: string[] = []
+  // The full read (text and vectors) refused, the path list still answered: how OpenSearch looks when it refuses the
+  // `_id` sort, reported as "some times it still send all the skills".
+  const fail = { fullRead: false }
   const collections = new Map<string, { size: number; points: Map<string, Point> }>()
   standInServer = createServer((request, response) => {
     let raw = ''
@@ -74,6 +77,10 @@ async function standIn(): Promise<{ baseUrl: string; embedded: string[] }> {
         return
       }
       if (match[3] === 'scroll') {
+        if (fail.fullRead && body['with_vector'] !== false) {
+          json(500, { status: { error: 'sorting on _id is not allowed' } })
+          return
+        }
         json(200, { result: { points: [...collection.points.values()], next_page_offset: null } })
         return
       }
@@ -93,14 +100,14 @@ async function standIn(): Promise<{ baseUrl: string; embedded: string[] }> {
     })
   })
   await new Promise<void>((resolve) => standInServer?.listen(0, '127.0.0.1', () => resolve()))
-  return { baseUrl: `http://127.0.0.1:${String((standInServer.address() as AddressInfo).port)}`, embedded }
+  return { baseUrl: `http://127.0.0.1:${String((standInServer.address() as AddressInfo).port)}`, embedded, fail }
 }
 
 const skill = (name: string, description: string): string => `---\nname: ${name}\ndescription: ${description}\n---\n\nBody of ${name}.\n`
 
 describe('sending skills to the team', () => {
   it('sends only new and edited skills, and everything when asked', async () => {
-    const { baseUrl, embedded } = await standIn()
+    const { baseUrl, embedded, fail } = await standIn()
     const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-team-data-'))
     const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-team-ws-'))
     folders.push(dataDir, workspace)
@@ -172,6 +179,20 @@ describe('sending skills to the team', () => {
     expect(third.embeddedNow.some((text) => text.includes('to production'))).toBe(true)
     expect(third.embeddedNow.some((text) => text.includes('new joiner'))).toBe(true)
     expect(third.embeddedNow.some((text) => text.includes('commit messages'))).toBe(false)
+
+    // The pool's text cannot be read back: nothing changed, so still nothing sent, and the panel is told why.
+    fail.fullRead = true
+    const unreadable = await send()
+    expect(unreadable.result['count']).toBe(0)
+    expect(unreadable.result['unchanged']).toBe(3)
+    expect(String(unreadable.result['poolNote'])).toContain('compared with what this machine last sent')
+    // ...and an edit is still noticed, named with its reason.
+    await fs.writeFile(path.join(skills, 'house-style.md'), skill('house-style', 'How we write commit messages and branch names'))
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const edited = await send()
+    expect(edited.result['count']).toBe(1)
+    expect(edited.result['sent']).toEqual([{ name: 'house-style', reason: 'changed' }])
+    fail.fullRead = false
 
     // Send all again: every skill, changed or not.
     const all = await send(true)

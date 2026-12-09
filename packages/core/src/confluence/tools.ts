@@ -9,6 +9,7 @@ import {
   type PreparedFile,
 } from '../atlassian/uploads.js'
 import { markdownToStorage } from '../markdown/confluence.js'
+import { featurePageStorage, type SetupSummary } from '../overview/featurePage.js'
 import type { Tool, ToolPreview, ToolResult } from '../tools/types.js'
 import type { ConfluenceClient } from './client.js'
 
@@ -43,6 +44,16 @@ export interface ConfluenceToolOptions {
   client: () => Promise<ConfluenceClient>
   /** Space key used when a new page names none. */
   defaultSpace?: string | undefined
+  /** This computer's providers and connections - names and addresses, never a credential - for the overview page. */
+  setupSummary?: () => Promise<SetupSummary>
+}
+
+/** The two built-in pages: one about Light Code, one about Fire Code. */
+export const OVERVIEW_TEMPLATES = { 'light-code-overview': 'light', 'fire-code-overview': 'fire' } as const
+type OverviewTemplate = keyof typeof OVERVIEW_TEMPLATES
+const OVERVIEW_TITLES: Record<OverviewTemplate, string> = {
+  'light-code-overview': 'Light Code: features and getting started',
+  'fire-code-overview': 'Fire Code: features and getting started',
 }
 
 /** At most this many pictures per read, each no larger than this: providers cap both. */
@@ -263,14 +274,60 @@ const writeSchema = z.object({
     ),
   attachments: attachmentsSchema('page', 'Refer to them in the body by name.'),
   diagrams: diagramsSchema,
+  /*
+   * Flat on purpose: several models send a nested object as JSON text, and a template that worked with one model and
+   * not another is exactly the compatibility problem a built-in page must not have.
+   */
+  template: z
+    .enum(['light-code-overview', 'fire-code-overview'])
+    .optional()
+    .describe(
+      'A built-in page about Light Code (light-code-overview) or Fire Code (fire-code-overview): what it does, what only it ' +
+        'does, and how to start, from its own handbook and designed for Confluence. Use it - instead of body or markdown - ' +
+        'whenever asked for a page describing Light Code or Fire Code or onboarding people to it. The title defaults to ' +
+        '"Light Code: features and getting started" (or Fire Code).',
+    ),
+  includeMySetup: z
+    .boolean()
+    .optional()
+    .describe('With template: list this computer’s model providers (name, address, model, kind of sign-in - never a key) and connections, so colleagues can set up the same.'),
+  notes: z
+    .string()
+    .max(20_000)
+    .optional()
+    .describe('With template: Markdown for the "In our organisation" box - install sources, gateway and certificate steps, who to ask - taken from the internal wiki pages you read or from the user. Only facts from those sources.'),
+  sources: z.array(z.string().max(1000)).max(10).optional().describe('With template: the wiki pages the notes came from, each a title and its link, as "Title | link".'),
+  contact: z.string().max(300).optional().describe('With template: who to ask, if the user said.'),
+  onboarding: z.boolean().optional().describe('With template: include "Get started" (default true).'),
 })
 
 type WriteParams = z.infer<typeof writeSchema>
 
-/** The page as storage format: `markdown` converted, or `body` as written. Both at once is refused. */
-function withStorageBody(input: WriteParams): WriteParams {
+/** "Title | https://..." (or just an address, or just a title) as a link for the page's sources line. */
+function parseSource(text: string): { title: string; url: string } {
+  const [left = '', right] = text.split('|').map((part) => part.trim())
+  if (right !== undefined) return { title: left || right, url: right }
+  return /^https?:\/\//i.test(left) ? { title: left, url: left } : { title: left, url: '' }
+}
+
+/** The page as storage format: the overview template built, `markdown` converted, or `body` as written. Only one. */
+async function withStorageBody(input: WriteParams, setupSummary: (() => Promise<SetupSummary>) | undefined): Promise<WriteParams> {
+  const given = [input.body, input.markdown, input.template].filter((x) => x !== undefined).length
+  if (given > 1) throw new Error(input.template === undefined ? 'Give the page as markdown or as body, not both.' : 'Give the page as one of template, markdown or body - not more than one.')
+  if (input.template !== undefined) {
+    const { template, includeMySetup, notes, sources, contact, onboarding, ...rest } = input
+    const setup = includeMySetup === true && setupSummary !== undefined ? await setupSummary() : undefined
+    const body = featurePageStorage({
+      products: OVERVIEW_TEMPLATES[template],
+      ...(onboarding !== undefined ? { onboarding } : {}),
+      ...(setup !== undefined ? { setup } : {}),
+      ...(notes !== undefined ? { notes } : {}),
+      ...(sources !== undefined ? { sources: sources.map(parseSource) } : {}),
+      ...(contact !== undefined ? { contact } : {}),
+    })
+    return { ...rest, body, ...(rest.pageId === undefined && rest.title === undefined ? { title: OVERVIEW_TITLES[template] } : {}) }
+  }
   if (input.markdown === undefined) return input
-  if (input.body !== undefined) throw new Error('Give the page as markdown or as body, not both.')
   const { markdown, ...rest } = input
   return { ...rest, body: markdownToStorage(markdown) }
 }
@@ -294,7 +351,10 @@ export function createConfluenceWritePageTool(options: ConfluenceToolOptions): T
       'Make pages easy to scan: a short summary first, headings, tables for settings, info/note ' +
       'panels for warnings (those need `body`), code blocks for anything to copy, and a diagram where a picture ' +
       'explains the structure faster than prose. Always shown to the user before anything is ' +
-      'published.' +
+      'published. For a page about Light Code or Fire Code themselves - features, or onboarding colleagues - give ' +
+      'template "light-code-overview" or "fire-code-overview" instead of a body: it is built from their own handbook. For onboarding, ' +
+      'read the internal wiki pages the user names (confluence_read_page) and pass what matters as notes, and set ' +
+      'includeMySetup to list this computer’s providers.' +
       /*
        * The default space is stated, not only applied. A model that does not know one is set asks
        * the user which space to use — a question the user already answered in Settings. Fixed for
@@ -307,7 +367,7 @@ export function createConfluenceWritePageTool(options: ConfluenceToolOptions): T
 
     async preview(input, context): Promise<ToolPreview> {
       // The converted page, so what is approved is what is published.
-      const params = withStorageBody(input)
+      const params = await withStorageBody(input, options.setupSummary)
       const prepared = await prepareUploads(params, context)
       if (params.pageId !== undefined) {
         // The real current page, so the user approves a change to what is actually there.
@@ -351,7 +411,7 @@ export function createConfluenceWritePageTool(options: ConfluenceToolOptions): T
 
     async execute(input, context): Promise<ToolResult> {
       try {
-        const params = withStorageBody(input)
+        const params = await withStorageBody(input, options.setupSummary)
         const prepared = await prepareUploads(params, context)
         if (!prepared.ok) return { content: prepared.message, isError: true }
         const client = await options.client()

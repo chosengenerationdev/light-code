@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Acceptance tests</title>
+    <link rel="stylesheet" href="acceptance.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="a-head">
+        <div class="a-title">
+          <span id="a-orb" class="orb st-notRun"></span>
+          <div class="a-title-text">
+            <h1>Acceptance tests <span id="a-chat" class="a-chat"></span></h1>
+            <p id="a-sub" class="a-sub">Reading the feature files…</p>
+          </div>
+        </div>
+        <div class="a-totals" id="a-totals"></div>
+        <div class="a-actions" id="a-actions"></div>
+      </header>
+      <div class="a-progress" id="a-progress" hidden></div>
+      <div class="a-banner" id="a-banner" hidden></div>
+      <main class="a-body" id="a-body">
+        <aside class="a-list">
+          <div class="a-list-tools">
+            <label class="a-search">
+              <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" /></svg>
+              <input id="a-search" type="search" placeholder="Search features, scenarios, tags  ( / )" spellcheck="false" />
+            </label>
+            <div class="a-filters" id="a-filters" role="tablist"></div>
+            <div class="a-grouping" id="a-grouping"></div>
+          </div>
+          <div class="a-features" id="a-features" role="listbox" tabindex="0"></div>
+        </aside>
+        <section class="a-detail" id="a-detail"></section>
+      </main>
+      <div class="a-empty" id="a-empty" hidden></div>
+    </div>
+    <div id="a-notice" class="a-notice" hidden></div>
+    <div id="a-sheet" class="a-sheet" hidden></div>
+    <script src="acceptance.js"></script>
+  </body>
+</html>

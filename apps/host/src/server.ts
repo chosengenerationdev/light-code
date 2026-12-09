@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises'
 import { watchFile } from 'node:fs'
-import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel } from '@light-code/core'
+import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import {
@@ -125,6 +125,8 @@ export interface ServerOptions {
   monitorExecutor?: MonitorExecutorChannel
   /** Fire Code's relay between codebases' agents (`controlChannel.ts`): see `HostServices.codebaseAgents`. */
   codebaseAgents?: CodebaseAgentChannel
+  /** Fire Code's agentic workspace (`agentic/workspace.ts`): see `HostServices.agentic`. */
+  agentic?: AgenticChannel
   extraToolDirs?: string[]
   /**
    * Opens the one user's session at start, with no browser attached: Fire Code's monitoring executor has no
@@ -157,6 +159,8 @@ export interface ServerOptions {
   personalDir?: string
   /** See `SessionOptions.fastFs`. */
   fastFs?: string
+  /** See `HostServices.qdrant`. */
+  qdrant?: string
   /** See `SessionOptions.secretsKey`. */
   secretsKey?: Buffer
   /**
@@ -494,6 +498,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.desktopNotify === true ? { desktopNotify: true } : {}),
       ...(options.monitoring !== undefined ? { monitoring: options.monitoring } : {}),
       ...(options.codebaseAgents !== undefined ? { codebaseAgents: options.codebaseAgents } : {}),
+      ...(options.agentic !== undefined ? { agentic: options.agentic } : {}),
       ...(options.monitorExecutor !== undefined ? { monitorExecutor: options.monitorExecutor } : {}),
       ...(options.extraToolDirs !== undefined ? { extraToolDirs: options.extraToolDirs } : {}),
       ...(options.secretsKey !== undefined ? { secretsKey: options.secretsKey } : {}),
@@ -512,6 +517,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // Fire Code's saved credentials, for Python tools that declare one (names only; values stay in the vault).
       ...(options.credentialsFile !== undefined ? { savedCredentials: readCredentials } : {}),
       ...(options.fastFs !== undefined ? { fastFs: options.fastFs } : {}),
+      ...(options.qdrant !== undefined ? { qdrant: options.qdrant } : {}),
       ripgrepPath: options.ripgrepPath,
       logSink: log,
       /*

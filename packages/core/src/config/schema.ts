@@ -199,7 +199,7 @@ export const agentAssignmentSchema = z
      * quickly as the librarian, where it is reading back what is written down. One profile, two
      * seats, two settings.
      */
-    thinking: z.enum(['off', 'low', 'medium', 'high']).optional(),
+    thinking: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).optional(),
   })
   .strict()
 
@@ -434,6 +434,11 @@ export const vectorStoreSchema = z.object({
   /** Used when the model names no index. */
   defaultIndex: z.string().optional(),
   /**
+   * Fire Code's bundled Qdrant on this machine (`platform/node/localQdrant.ts`): started on first use, its address and
+   * key found at each use, so `url` is only a placeholder. Only with `kind: qdrant`.
+   */
+  local: z.boolean().optional(),
+  /**
    * Per-cluster TLS, layered over the global block. Usually empty: a corporate cluster sits
    * behind the same intercepting proxy the gateway does, so the global CA already covers it.
    */
@@ -524,6 +529,14 @@ export const skillsConfigSchema = z
      * cannot be edited by one person's assistant on everyone else's behalf.
      */
     paths: z.array(z.string()),
+    /**
+     * Read-only skills from vector-store indexes - a connection in `vectorStores` and the index on it (asked for:
+     * read-only skills from "another index from opensearch (could be a different connection too)"). Mirrored into
+     * Light Code's storage and read like `paths`: available to this user's agent, never written, never re-published.
+     */
+    readOnlyIndexes: z
+      .array(z.object({ storeId: z.string().min(1).max(200), index: z.string().min(1).max(255) }))
+      .max(10),
   })
   .partial()
 export type SkillsConfig = z.infer<typeof skillsConfigSchema>
@@ -1329,7 +1342,8 @@ export const configSchema = z
     /**
      * Branch folders - several branches of one repository open at once (git worktrees, git/worktrees.ts).
      * `folder`: where they go (default beside the repository, `<repo>.worktrees`); `setupCommand`: run once in a
-     * new one (`pnpm install`); `copyFiles`: untracked files copied from the main checkout (`.env`).
+     * new one (`pnpm install`); `copyFiles`: untracked files copied from the main checkout (`.env`);
+     * `copyVscode` (on unless false): the main checkout's `.vscode` copied into a branch folder that has none.
      * **User-scope only** - the command runs on this machine - and per project.
      */
     branches: z
@@ -1337,6 +1351,7 @@ export const configSchema = z
         folder: z.string(),
         setupCommand: z.string(),
         copyFiles: z.array(z.string()),
+        copyVscode: z.boolean(),
       })
       .partial(),
     teamRepo: z
@@ -1358,6 +1373,11 @@ export const configSchema = z
         /** Project key and repository slug used when a request does not name a repository. */
         defaultProject: z.string().min(1),
         defaultRepo: z.string().min(1),
+        /**
+         * Sign in with the access git already has for this site (`git credential fill`: Git Credential Manager, the
+         * Windows credential store) instead of a token. Read when needed, never stored here.
+         */
+        useGitCredentials: z.boolean(),
       })
       .partial(),
     filesystem: z
@@ -1597,6 +1617,52 @@ export const configSchema = z
         model: z.string().min(1).max(200).optional(),
         observerCheck: z.boolean().optional(),
         checksPerTurn: z.number().int().min(1).max(20).optional(),
+      })
+      .optional(),
+    /**
+     * The speech model (speech/speech.ts): a provider profile that turns a recording into text, for the microphone
+     * button under the message box. Nothing happens until `profileId` names a profile. `endpoint`: `auto` (Whisper's
+     * `/audio/transcriptions`, then chat completions with the audio), `transcriptions` or `chat`. `language`: a hint
+     * ("en"). `tidy`: the chat model rewrites what was said as a clear request before it is put in the box. User-scope
+     * only: it is sent everything the user says into the microphone.
+     */
+    /**
+     * Sub-agents (agents/subAgents.ts): helpers the assistant creates for itself with `run_subagents`, each with one job,
+     * its own context and a model, in any chat. On unless `enabled` is false. `models`: `choose` (the assistant picks per sub-agent from the
+     * chat's model, the role seats under Agents and the allowed providers' models), `main` (always the chat's model) or
+     * `roles` (a role seat each). `profiles`: the providers `choose` may use (absent: all). `maxAtOnce` (4, at most 8).
+     * `canWrite`: whether one may change files and run commands, each change approved (absent: yes). `maxSteps` (30).
+     * User-scope only: it decides which models are sent the workspace and whether they may change it.
+     */
+    subAgents: z
+      .object({
+        enabled: z.boolean().optional(),
+        models: z.enum(['choose', 'main', 'roles']).optional(),
+        profiles: z.array(z.string().min(1)).max(50).optional(),
+        maxAtOnce: z.number().int().min(1).max(8).optional(),
+        canWrite: z.boolean().optional(),
+        maxSteps: z.number().int().min(5).max(100).optional(),
+      })
+      .optional(),
+    /**
+     * Fire Code's bundled Qdrant (`platform/node/localQdrant.ts`). `storageDir`: where it keeps its vector files
+     * (default `%LOCALAPPDATA%\light-code\qdrant\storage`); changing it starts Qdrant on the new folder at the next
+     * use, the old one is left as it is. `idleMinutes`: stopped when nothing has used it this long (30). User-scope
+     * only: it names a folder and a program this machine runs.
+     */
+    localQdrant: z
+      .object({
+        storageDir: z.string().max(1000).optional(),
+        idleMinutes: z.number().int().min(5).max(1440).optional(),
+      })
+      .optional(),
+    speechModel: z
+      .object({
+        profileId: z.string().min(1).optional(),
+        model: z.string().min(1).max(200).optional(),
+        endpoint: z.enum(['auto', 'transcriptions', 'chat']).optional(),
+        language: z.string().max(20).optional(),
+        tidy: z.boolean().optional(),
       })
       .optional(),
     /**

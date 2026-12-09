@@ -142,6 +142,8 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
 - **A vision model** (such as Qwen VL) reads images for a chat model that cannot (such as GLM): attach a
   screenshot and the chat model asks it questions with `look_at_image`, and the Anti Hallucinator checks a
   reading against the picture before the agent acts on its text or numbers. Specialists can read images too.
+- **Speech to text** with a speech model (Whisper, Gemma 4 E4B, a Qwen audio model): a microphone button under the message
+  box puts what you say into the box, optionally tidied into a clear request (Fire Code and the browser version).
 - **Tuned for self-hosted GLM, Kimi and Qwen** (vLLM or SGLang): their windows and image support are known, tool
   calls a misconfigured server leaves in the reply as text are still run, thinking is switched in each model's own
   way, and GLM and Kimi get their reasoning back between tool calls.

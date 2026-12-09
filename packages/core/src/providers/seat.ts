@@ -25,7 +25,14 @@ export function withProfileModel(profile: ProviderProfile, model: string): Provi
   const overrides = { ...(profile.modelOverrides ?? {}) }
   if (profile.modelCapabilities !== undefined && Object.keys(profile.modelCapabilities).length > 0) overrides[profile.model] = profile.modelCapabilities
   const thinkingByModel = { ...(profile.modelThinking ?? {}) }
-  if (profile.thinking !== undefined) thinkingByModel[profile.model] = profile.thinking
+  /*
+   * Filed under the model being left only when it is that model's own choice - set on it (it is in the map), or a
+   * profile from before levels were kept per model. A level it merely carried over from the model chosen before is not
+   * its own, and filing it made a model "remember" a level nobody chose for it.
+   */
+  if (profile.thinking !== undefined && (profile.modelThinking === undefined || profile.modelThinking[profile.model] !== undefined)) {
+    thinkingByModel[profile.model] = profile.thinking
+  }
   const { modelCapabilities: _own, thinking: _thinking, modelThinking: _map, ...rest } = profile
   void _own
   void _thinking
@@ -47,7 +54,7 @@ export function withProfileModel(profile: ProviderProfile, model: string): Provi
  * Sets the current model's thinking level (the slider), or `undefined` to send nothing for it. Keeps the parameter
  * style already chosen; with none, the model family's own switch is used (`thinking.ts`).
  */
-export function withThinkingLevel(profile: ProviderProfile, level: 'off' | 'low' | 'medium' | 'high' | undefined): ProviderProfile {
+export function withThinkingLevel(profile: ProviderProfile, level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | undefined): ProviderProfile {
   const byModel = { ...(profile.modelThinking ?? {}) }
   const { thinking: _old, modelThinking: _map, ...rest } = profile
   void _old

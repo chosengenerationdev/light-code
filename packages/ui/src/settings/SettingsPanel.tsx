@@ -18,6 +18,9 @@ import { ApprovalsTab, Toggle } from './ApprovalsTab.js'
 import { Panel } from './Panel.js'
 import { DecisionModelSection } from './DecisionModelSection.js'
 import { VisionModelSection } from './VisionModelSection.js'
+import { SpeechModelSection } from './SpeechModelSection.js'
+import { SubAgentsSection } from './SubAgentsSection.js'
+import { LocalQdrantSection } from './LocalQdrantSection.js'
 import { RerankerSection } from './RerankerSection.js'
 import { MemorySection } from './MemorySection.js'
 import { SuggestionModel } from './SuggestionModel.js'
@@ -490,6 +493,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           <>
             {props.transport !== undefined && <DocsIndexStatus transport={props.transport} />}
             <SearchTab {...props.search} />
+            {props.transport !== undefined && <LocalQdrantSection transport={props.transport} />}
             {props.transport !== undefined && <RerankerSection transport={props.transport} />}
           </>
         ) : shown === 'schedules' ? (
@@ -578,8 +582,10 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
               />
             }
           />
+          {transport !== undefined && <SubAgentsSection transport={transport} />}
           {transport !== undefined && <DecisionModelSection transport={transport} />}
           {transport !== undefined && <VisionModelSection transport={transport} />}
+          {transport !== undefined && <SpeechModelSection transport={transport} />}
           {transport !== undefined && <WebChatSection transport={transport} />}
           </>
         ) : (

@@ -30,3 +30,4 @@ apps/sun/native/target/
 apps/sun/package/
 
 __pycache__/
+.qdrant-cache/

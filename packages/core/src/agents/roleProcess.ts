@@ -38,6 +38,8 @@ export interface RoleAnswer {
   text: string
   steps: number
   truncated: boolean
+  /** What answering spent, every call counted (fire-fs 1.6.0 and later; absent from an older helper). */
+  spent?: { input: number; output: number; estimated: boolean }
 }
 
 export interface RoleAsk {
@@ -228,7 +230,13 @@ export class RoleProcess {
       case 'answer':
         if (pending !== undefined && message['id'] === pending.id) {
           this.current = undefined
-          pending.resolve({ text: typeof message['text'] === 'string' ? message['text'] : '', steps: Number(message['steps'] ?? 0), truncated: message['truncated'] === true })
+          const spent = message['spent'] as { input?: unknown; output?: unknown; estimated?: unknown } | undefined
+          pending.resolve({
+            text: typeof message['text'] === 'string' ? message['text'] : '',
+            steps: Number(message['steps'] ?? 0),
+            truncated: message['truncated'] === true,
+            ...(spent !== undefined && typeof spent.input === 'number' && typeof spent.output === 'number' ? { spent: { input: spent.input, output: spent.output, estimated: spent.estimated === true } } : {}),
+          })
         }
         break
       case 'usage':

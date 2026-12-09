@@ -108,6 +108,8 @@ pub struct LaunchSpec {
     /// Reach beyond the codebase (Settings); and the parallel file helper, when it is beside Fire Code.
     pub reach_anywhere: bool,
     pub fast_fs: Option<PathBuf>,
+    /// The bundled qdrant.exe, for the host's local vector store (started on first need, shared per user).
+    pub qdrant: Option<PathBuf>,
     /// Fire Code's environment (Settings → Environment): variables, and the whole PATH when folders are
     /// put in front of it. Applied before Fire Code's own variables, so neither can replace those.
     pub env: Vec<(String, String)>,
@@ -140,6 +142,8 @@ pub struct LaunchSpec {
     pub monitoring: bool,
     /// This host is monitoring's executor: it runs the tools monitors name, and has no chat (`--monitor-executor`).
     pub monitor_executor: bool,
+    /// Open the chat's session at once, with no page: an agentic workspace's chats are given work before anyone looks.
+    pub eager_session: bool,
     /// More Python tool folders, read only (`--extra-tool-folder`): for the executor, every codebase's
     /// own, so a monitor can use a tool that lives in any codebase. Still approved per machine.
     pub extra_tool_folders: Vec<PathBuf>,
@@ -200,6 +204,9 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     if spec.monitoring {
         command.arg("--monitoring");
     }
+    if spec.eager_session && !spec.monitor_executor {
+        command.arg("--eager-session");
+    }
     if spec.monitor_executor {
         command.arg("--monitor-executor");
     }
@@ -222,6 +229,9 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     }
     if let Some(helper) = &spec.fast_fs {
         command.arg("--fast-fs").arg(helper);
+    }
+    if let Some(qdrant) = &spec.qdrant {
+        command.arg("--qdrant").arg(qdrant);
     }
     for (name, value) in &spec.env {
         command.env(name, value);
@@ -592,5 +602,53 @@ mod reader_tests {
         assert!(resolved.is_absolute(), "found on PATH: {}", resolved.display());
         let given = std::path::Path::new(r"C:\tools\node\node.exe");
         assert_eq!(resolve_node(given), given.to_path_buf());
+    }
+}
+
+/// A Windows job holding one child and everything it starts - a test run's Python, and whatever the tests
+/// spawn. Terminated as a whole on Stop or timeout; KILL_ON_JOB_CLOSE ends the tree if Fire Code goes.
+pub struct Job(HANDLE);
+
+// Only thread-safe kernel calls are made on the handle.
+unsafe impl Send for Job {}
+unsafe impl Sync for Job {}
+
+impl Job {
+    pub fn for_child(child: &std::process::Child) -> Option<Job> {
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const _,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            let process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, 0, child.id());
+            if !process.is_null() {
+                AssignProcessToJobObject(job, process);
+                CloseHandle(process);
+            }
+        }
+        Some(Job(job))
+    }
+
+    pub fn terminate(&self) {
+        unsafe {
+            TerminateJobObject(self.0, 1);
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        unsafe {
+            TerminateJobObject(self.0, 1);
+            CloseHandle(self.0);
+        }
     }
 }

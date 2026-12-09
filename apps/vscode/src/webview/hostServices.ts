@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { findFireCodeHelper, personalLibraryDir, sharedMachineApprovalsFile, Logger, foldersOf, mentionExcludeGlob, mentionGlob, type HostServices, type HostUi, type OpenDialogOptions } from '@light-code/core'
+import { findFireCodeHelper, findFireCodeQdrant, personalLibraryDir, sharedMachineApprovalsFile, Logger, foldersOf, mentionExcludeGlob, mentionGlob, type HostServices, type HostUi, type OpenDialogOptions } from '@light-code/core'
 import { VSCodeConfigStore } from '../platform/config.js'
 import { createVSCodeDiagnostics } from '../platform/diagnostics.js'
 import { evaluateInDebugSession, readDebugSession, startTrackingDebugSessions } from '../platform/debugSession.js'
@@ -236,6 +236,12 @@ export function createVSCodeHostServices(
         return { fastFs: bundled }
       }
       return {}
+    })(),
+    // Fire Code's qdrant.exe, when Fire Code is installed: the local vector store (platform/node/localQdrant.ts).
+    ...(() => {
+      const qdrant = findFireCodeQdrant()
+      if (qdrant !== undefined) logger.info(`Fire Code's Qdrant is available: ${qdrant}`)
+      return qdrant !== undefined ? { qdrant } : {}
     })(),
     // GitHub Copilot as signed in to here, for a profile using the Copilot preset (providers/hostModels.ts).
     ...(vscodeLanguageModels() !== undefined ? { languageModels: vscodeLanguageModels()! } : {}),

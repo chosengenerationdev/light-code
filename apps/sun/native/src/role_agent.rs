@@ -39,6 +39,8 @@ pub(crate) struct Reply {
     /// The reply as the wire wants it back in the conversation.
     pub message: Value,
     pub prompt_tokens: Option<u64>,
+    /// What the reply itself cost, as the server reported it - for the agentic workspace's token record.
+    pub output_tokens: Option<u64>,
 }
 
 pub(crate) fn user_message(wire: Wire, text: &str) -> Value {
@@ -102,7 +104,7 @@ pub(crate) fn read_agent_reply(wire: Wire, body: &Value, call_seq: &mut u64) -> 
             if !calls.is_empty() {
                 back["tool_calls"] = json!(calls.iter().map(|(id, name, args)| json!({ "id": id, "type": "function", "function": { "name": name, "arguments": args } })).collect::<Vec<_>>());
             }
-            Reply { text, calls, message: back, prompt_tokens: body["usage"]["prompt_tokens"].as_u64() }
+            Reply { text, calls, message: back, prompt_tokens: body["usage"]["prompt_tokens"].as_u64(), output_tokens: body["usage"]["completion_tokens"].as_u64() }
         }
         Wire::Anthropic => {
             let blocks: Vec<Value> = body["content"].as_array().cloned().unwrap_or_default().into_iter().filter(|b| matches!(s(b, "type"), "text" | "tool_use")).collect();
@@ -110,7 +112,7 @@ pub(crate) fn read_agent_reply(wire: Wire, body: &Value, call_seq: &mut u64) -> 
             let calls = blocks.iter().filter(|b| s(b, "type") == "tool_use").map(|b| (s(b, "id").to_string(), s(b, "name").to_string(), b["input"].to_string())).collect();
             let usage = &body["usage"];
             let prompt = usage["input_tokens"].as_u64().map(|n| n + usage["cache_read_input_tokens"].as_u64().unwrap_or(0) + usage["cache_creation_input_tokens"].as_u64().unwrap_or(0));
-            Reply { text, calls, message: json!({ "role": "assistant", "content": blocks }), prompt_tokens: prompt }
+            Reply { text, calls, message: json!({ "role": "assistant", "content": blocks }), prompt_tokens: prompt, output_tokens: usage["output_tokens"].as_u64() }
         }
         Wire::Gemini => {
             let parts: Vec<Value> = body["candidates"][0]["content"]["parts"].as_array().cloned().unwrap_or_default();
@@ -124,7 +126,13 @@ pub(crate) fn read_agent_reply(wire: Wire, body: &Value, call_seq: &mut u64) -> 
                     (format!("g{call_seq}"), s(c, "name").to_string(), c["args"].to_string())
                 })
                 .collect();
-            Reply { text, calls, message: json!({ "role": "model", "parts": parts }), prompt_tokens: body["usageMetadata"]["promptTokenCount"].as_u64() }
+            Reply {
+                text,
+                calls,
+                message: json!({ "role": "model", "parts": parts }),
+                prompt_tokens: body["usageMetadata"]["promptTokenCount"].as_u64(),
+                output_tokens: body["usageMetadata"]["candidatesTokenCount"].as_u64().map(|n| n + body["usageMetadata"]["thoughtsTokenCount"].as_u64().unwrap_or(0)),
+            }
         }
     }
 }
@@ -255,10 +263,20 @@ impl Session {
         conv.push(user_message(self.model.wire, s(ask, "prompt")));
         let mut steps = 0u64;
         let mut tokens = None;
+        // What this question spent, every call counted (the server's figures, else estimated from the text).
+        let (mut spent_in, mut spent_out, mut spent_estimated) = (0u64, 0u64, false);
         loop {
             let at_cap = steps >= max_steps || !tools_allowed;
             let reply = self.call(rx, id, &conv, at_cap)?;
             tokens = reply.prompt_tokens.or(tokens);
+            spent_in += reply.prompt_tokens.unwrap_or_else(|| {
+                spent_estimated = true;
+                estimate(&self.system, &conv)
+            });
+            spent_out += reply.output_tokens.unwrap_or_else(|| {
+                spent_estimated = true;
+                (reply.message.to_string().len() / 4) as u64
+            });
             conv.push(reply.message.clone());
             if reply.calls.is_empty() || at_cap {
                 // Kept only once answered: a cancelled or failed question leaves the context as it was.
@@ -269,7 +287,7 @@ impl Session {
                 }
                 let used = tokens.unwrap_or_else(|| estimate(&self.system, &self.conv));
                 out(json!({ "type": "usage", "tokens": used, "window": self.window, "estimated": tokens.is_none() }));
-                return Ok(json!({ "type": "answer", "id": id, "text": reply.text, "steps": steps, "truncated": at_cap && steps > 0 && tools_allowed, "tokens": used }));
+                return Ok(json!({ "type": "answer", "id": id, "text": reply.text, "steps": steps, "truncated": at_cap && steps > 0 && tools_allowed, "tokens": used, "spent": { "input": spent_in, "output": spent_out, "estimated": spent_estimated } }));
             }
             let mut results = Vec::new();
             for (call_id, name, arguments) in &reply.calls {

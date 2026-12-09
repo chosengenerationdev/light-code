@@ -3,30 +3,41 @@ import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { colors, fs, secondaryButtonStyle } from './theme.js'
 import { disabledWhen } from './disabledWhen.js'
 
-type Level = 'off' | 'low' | 'medium' | 'high'
+type Level = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
-const NAMES: Record<Level, string> = { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' }
+const NAMES: Record<Level, string> = { off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+const ORDER: Level[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+/** The step a level shows as: itself, else the nearest step (upward on a tie) - core's `clampThinking`, the same rule. */
+function nearest(level: Level, steps: Level[]): number {
+  if (steps.includes(level)) return steps.indexOf(level)
+  const at = ORDER.indexOf(level)
+  let best = 0
+  steps.forEach((step, index) => {
+    const d = Math.abs(ORDER.indexOf(step) - at)
+    const bestD = Math.abs(ORDER.indexOf(steps[best]!) - at)
+    if (d < bestD || (d === bestD && ORDER.indexOf(step) > ORDER.indexOf(steps[best]!))) best = index
+  })
+  return best
+}
 
 /**
  * The Thinking control beside the model picker (asked for: "a vertical slider, shown when the user clicks a button, to
  * choose the thinking effort for that model", hidden for models with nothing to adjust).
  *
- * A button shows the level in use; clicking it opens a small panel with a vertical slider - Off / Low / Medium / High
- * for a model with depths, Off / On for one that only switches thinking on or off - and "Model default" to send nothing.
- * The choice is kept for the selected model only. The caller does not render this at all for `none`.
+ * A button shows the level in use; clicking it opens a small panel with a vertical slider over the model's own steps
+ * (core's `thinkingStepsFor`: Gemini's, GLM's and Qwen's levels differ - asked for: "show more options to increase the
+ * effort ... according to how the model name starts with"), Off / On for one that only switches thinking on or off, and
+ * "Model default" to send nothing. The choice is kept for the selected model only. Not rendered for no steps.
  */
-export function ThinkingSlider(props: {
-  control: 'levels' | 'onoff'
-  level: Level | undefined
-  busy: boolean
-  onChange: (level: Level | null) => void
-}): ReactElement {
+export function ThinkingSlider(props: { steps: Level[]; level: Level | undefined; busy: boolean; onChange: (level: Level | null) => void }): ReactElement {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-  const steps: Level[] = props.control === 'levels' ? ['off', 'low', 'medium', 'high'] : ['off', 'high']
-  const name = (level: Level): string => (props.control === 'onoff' ? (level === 'off' ? 'Off' : 'On') : NAMES[level])
-  // A level the model's steps do not have (Medium on an on/off model) reads as the nearest: anything above off is on.
-  const index = props.level === undefined ? -1 : props.control === 'onoff' ? (props.level === 'off' ? 0 : 1) : steps.indexOf(props.level)
+  const steps = props.steps
+  const onOff = steps.length === 2 && steps[0] === 'off' && steps[1] === 'high'
+  const name = (level: Level): string => (onOff ? (level === 'off' ? 'Off' : 'On') : NAMES[level])
+  // A level the model's steps do not have (Medium on a Low/High model) reads as the nearest, as core sends it.
+  const index = props.level === undefined ? -1 : nearest(props.level, steps)
 
   useEffect(() => {
     if (!open) return

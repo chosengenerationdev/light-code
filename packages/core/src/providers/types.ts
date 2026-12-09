@@ -152,7 +152,7 @@ const modelCapabilitiesSchema = z.object({
 })
 
 const thinkingSettingsSchema = z.object({
-  level: z.enum(['off', 'low', 'medium', 'high']),
+  level: z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']),
   /** Only consulted for the OpenAI wire format, where the parameter is genuinely ambiguous. */
   style: z.enum(['effort', 'qwen']).optional(),
 })

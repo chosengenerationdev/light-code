@@ -286,6 +286,11 @@ if (embedder !== undefined) {
       transport.post({ type: 'requestStrategies' })
       return
     }
+    // The agentic workspace's settings: "New strategy" opens the Strategy window in this (the master) chat.
+    if (data.ask === 'openStrategy') {
+      transport.redeliver({ type: 'showStrategyEditor' })
+      return
+    }
     if (data.ask === 'useStrategy') {
       if (data.strategy !== null && typeof data.strategy === 'object') transport.post({ type: 'useStrategy', strategy: data.strategy })
       // The decision model's skill-and-tool picks, if the chat it came from had them on.
@@ -334,6 +339,10 @@ if (embedder !== undefined) {
     if (lastSettings !== undefined) transport.redeliver(lastSettings)
   })
   // Asks for the appearance at once, so it is in hand before the first settings reply arrives.
+  // A flow chart needs room: while the Strategy window is open, Fire Code gives this page the whole window.
+  window.addEventListener('lc-strategy-window', (event) => {
+    window.parent.postMessage({ source: 'light-code', strategyWindow: (event as CustomEvent<boolean>).detail === true }, embedder)
+  })
   window.parent.postMessage({ source: 'light-code', ready: true }, embedder)
 }
 

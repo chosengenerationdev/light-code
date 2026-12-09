@@ -4,7 +4,7 @@
 //   node apps/sun/scripts/build.mjs --skip-host  # reuse apps/host/dist/cli.cjs as it is
 //
 // The package carries everything prebuilt - the exe, the Light Code host built from this same
-// commit (CLAUDE.md §17), rg.exe and the source archive - and has no install scripts and no
+// commit (CLAUDE.md §17), rg.exe, Qdrant (pinned, checked by SHA-256) and the source archive - and has no install scripts and no
 // dependencies, so `npm i -g` only copies files. That is the point: installs that compile or
 // download (Electron's) fail on locked-down office networks.
 import { execFileSync } from 'node:child_process'
@@ -12,6 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { writeSourceArchive } from '../../../scripts/source-archive.mjs'
+import { fetchQdrant, QDRANT_VERSION } from '../../../scripts/fetch-qdrant.mjs'
 
 const sun = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repo = path.resolve(sun, '../..')
@@ -70,6 +71,13 @@ fs.copyFileSync(exe, path.join(stage, 'dist', 'fire-code.exe'))
 fs.copyFileSync(path.join(native, 'target', 'release', 'fire-fs.exe'), path.join(stage, 'dist', 'fire-fs.exe'))
 fs.copyFileSync(host, path.join(stage, 'dist', 'host', 'light-code.cjs'))
 fs.copyFileSync(ripgrep, path.join(stage, 'dist', 'rg.exe'))
+// Qdrant for local vector search (mail indexing and the rest), shared with Light Code on this machine. Fetched once
+// into .qdrant-cache at build time - nothing downloads at install or run time.
+const qdrant = fetchQdrant()
+fs.mkdirSync(path.join(stage, 'dist', 'qdrant'), { recursive: true })
+fs.copyFileSync(qdrant.exe, path.join(stage, 'dist', 'qdrant', 'qdrant.exe'))
+fs.copyFileSync(qdrant.license, path.join(stage, 'dist', 'qdrant', 'LICENSE'))
+console.log(`  qdrant ${QDRANT_VERSION}`)
 const archive = writeSourceArchive(repo, path.join(stage, 'dist', 'source.zip'), `sun-${version}`)
 console.log(`  source.zip: ${archive.files} files, ${Math.round(archive.bytes / 1024)} KB`)
 

@@ -262,6 +262,8 @@ export {
   type TeamContext,
 } from './agents/team.js'
 export { DEFAULT_TEAM_GUIDANCE, buildTeamGuidance } from './agents/guidance.js'
+export { type AgenticChannel, type AgenticContext, type AgenticRequestOp, AGENTIC_REQUEST_OPS, agenticPoll, agenticSetup, isAgenticRequestOp } from './agentic/tools.js'
+export { buildJql as buildAgenticJql, classifyWork, branchNameFor, isAgenticMessage, AGENTIC_PREFIX, type AgenticConfig, type AgenticItem, type WorkKind } from './agentic/workspace.js'
 export { MAX_DEPTH as CODEBASE_AGENT_MAX_DEPTH, type CodebaseAgentChannel, type CodebaseAgentReply, type CodebaseAgentTask } from './agents/codebaseAgents.js'
 export { buildAgentBriefing, type AgentBriefingInput } from './agents/briefing.js'
 export { CONSULT_MAX_STEPS, runConsultation, toolsForConsultation } from './agents/consult.js'
@@ -709,7 +711,8 @@ export type { HostServices, HostUi, OpenDialogOptions, WorkspaceState } from './
 export { NodeFileSystem } from './platform/node/filesystem.js'
 export { NodeTerminal } from './platform/node/terminal.js'
 export { JsonTaskStore } from './platform/node/taskStore.js'
-export { findFireCodeHelper, fastFsCapabilities } from './platform/node/fireHelper.js'
+export { findFireCodeHelper, findFireCodeQdrant, fastFsCapabilities } from './platform/node/fireHelper.js'
+export { LocalQdrant, localQdrantHome, type LocalQdrantStatus } from './platform/node/localQdrant.js'
 export { personalLibraryDir, sharedMachineApprovalsFile } from './platform/node/sharedApprovals.js'
 
 export { taskSummary, type Task, type TaskSummary, type TaskStore } from './history/types.js'
@@ -877,3 +880,5 @@ export { branchLabel } from './git/branchLabel.js'
 export { monitorToolRefusal, type MonitoringChannel, type MonitorExecutorChannel, type MonitorRequest, type MonitorAnswer } from './monitoring/channel.js'
 // The vision model's plain test picture (vision/vision.ts), for hosts' tests.
 export { solidColourPng } from './vision/vision.js'
+// Speech to text: the plain test recording (speech/speech.ts), for hosts' tests.
+export { silentWav } from './speech/speech.js'

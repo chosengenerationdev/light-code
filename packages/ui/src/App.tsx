@@ -1,7 +1,7 @@
 import type { DatasetStatus } from './settings/CustomDataTab.js'
 import { localDraft, setDraftSink } from './Composer.js'
 import { CUSTOM_ROLE_LIMIT, composeUserText, skillAliases, type MessageQuote, type Reaction, branchLabel } from '@light-code/core/browser'
-import type { CredentialSummary, SchedulerStatus, FontSettings, DocsIndexHealthInfo } from '@light-code/core/browser'
+import type { CredentialSummary, SchedulerStatus, FontSettings, DocsIndexHealthInfo, SubAgentRun } from '@light-code/core/browser'
 import type { LanguageServersState } from './settings/LanguageServersSection.js'
 import type { S3Mirror } from './settings/S3Section.js'
 import type {
@@ -71,7 +71,7 @@ import { Guide } from './guide/Guide.js'
 import type { ReviewItem } from './settings/ReviewsTab.js'
 import { SettingsPanel } from './settings/SettingsPanel.js'
 import { CredentialsContext } from './settings/CredentialPicker.js'
-import type { SkillsTabProps } from './settings/SkillsTab.js'
+import type { SkillsTabProps, TeamSkillsResult } from './settings/SkillsTab.js'
 import type { ExpertState } from './settings/ExpertTab.js'
 import type { SearchIndex } from './settings/SearchTab.js'
 import type { EmbedderState } from './settings/IndexingSection.js'
@@ -203,6 +203,7 @@ export function App(props: AppProps): ReactElement {
   const [autoCompact, setAutoCompact] = useState(false)
   const [autoHandoff, setAutoHandoff] = useState(false)
   const [startupWaiting, setStartupWaiting] = useState<{ label: string; since: number; full?: string | undefined }[]>([])
+  const [subAgents, setSubAgents] = useState<SubAgentRun[]>([])
   const [docsHealth, setDocsHealth] = useState<DocsIndexHealthInfo | undefined>(undefined)
   const [connectionRetry, setConnectionRetry] = useState({ stallSeconds: 300, retries: 3 })
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT)
@@ -334,7 +335,10 @@ export function App(props: AppProps): ReactElement {
   // The Images box beside the model picker (per model): what the model itself does, and whether the user set it.
   const [modelImages, setModelImages] = useState<{ sees: boolean; setHere: boolean } | undefined>(undefined)
   // The Thinking slider beside the model picker (per model): what can be adjusted, and the level set now.
-  const [modelThinking, setModelThinking] = useState<{ control: 'levels' | 'onoff' | 'none'; level?: 'off' | 'low' | 'medium' | 'high' } | undefined>(undefined)
+  // Speech to text: a speech model is set and this window may record (the microphone button).
+  const [speechReady, setSpeechReady] = useState(false)
+  const transcriptions = useRef(new Map<string, (answer: { text?: string; error?: string; tidied?: boolean }) => void>())
+  const [modelThinking, setModelThinking] = useState<{ control: 'levels' | 'onoff' | 'none'; steps: ('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[]; level?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' } | undefined>(undefined)
   const [expertEnabled, setExpertEnabled] = useState(false)
   const [expert, setExpert] = useState<ExpertState | undefined>(undefined)
   const [network, setNetwork] = useState<NetworkSettingsSummary | undefined>(undefined)
@@ -400,7 +404,7 @@ export function App(props: AppProps): ReactElement {
   )
   /** The outcome of publishing this machine's skills to the team collection. */
   const [teamSkillsResult, setTeamSkillsResult] = useState<
-    { count?: number; collection?: string; error?: string; unchanged?: number; modelChanged?: boolean } | undefined
+    TeamSkillsResult | undefined
   >(undefined)
   /**
    * A live check of which locally-authored skills currently have a matching document in the
@@ -825,6 +829,8 @@ export function App(props: AppProps): ReactElement {
         setDecisionRoute(message.role === undefined && message.note === undefined ? undefined : message)
       } else if (message.type === 'startupProgress') {
         setStartupWaiting(message.waiting)
+      } else if (message.type === 'subAgentRuns') {
+        setSubAgents(message.runs)
       } else if (message.type === 'docsIndexHealth') {
         setDocsHealth(message.health)
       } else if (message.type === 'mentionCandidates') {
@@ -835,7 +841,17 @@ export function App(props: AppProps): ReactElement {
       } else if (message.type === 'capabilities') {
         setSupportsVision(message.supportsVision)
         setModelImages(message.modelSeesImages === undefined ? undefined : { sees: message.modelSeesImages, setHere: message.imagesSetHere === true })
-        setModelThinking(message.thinkingControl === undefined ? undefined : { control: message.thinkingControl, ...(message.thinkingLevel !== undefined ? { level: message.thinkingLevel } : {}) })
+        setSpeechReady(message.speechReady === true)
+        setModelThinking(
+          message.thinkingControl === undefined
+            ? undefined
+            : {
+                control: message.thinkingControl,
+                // An older host sends no steps: the control's own.
+                steps: message.thinkingSteps ?? (message.thinkingControl === 'levels' ? ['off', 'low', 'medium', 'high'] : message.thinkingControl === 'onoff' ? ['off', 'high'] : []),
+                ...(message.thinkingLevel !== undefined ? { level: message.thinkingLevel } : {}),
+              },
+        )
       } else if (message.type === 'pathPicked') {
         setPickedPath({ purpose: message.purpose, path: message.path })
       } else if (message.type === 'pythonEnvProbe') {
@@ -886,7 +902,7 @@ export function App(props: AppProps): ReactElement {
       } else if (message.type === 'chartError') {
         setMessages((prev) => [...prev, { kind: 'chartError', message: message.message }])
       } else if (message.type === 'observerNote') {
-        setMessages((prev) => [...prev, { kind: 'observerNote', content: message.text }])
+        setMessages((prev) => [...prev, { kind: 'observerNote', content: message.text, ...(message.from !== undefined ? { from: message.from } : {}) }])
       } else if (message.type === 'diagram') {
         // Placed exactly as a chart is, and for the same reason: the host decided this was a
         // diagram with the same function the transcript uses, so this only puts it on screen.
@@ -1072,16 +1088,19 @@ export function App(props: AppProps): ReactElement {
           ...(message.busy !== undefined ? { busy: message.busy } : {}),
           ...(message.lastResult !== undefined ? { lastResult: message.lastResult } : {}),
         })
-      } else if (message.type === 'teamSkillsPublished') {
-        setTeamSkillsResult({
-          ...(message.count !== undefined ? { count: message.count } : {}),
-          ...(message.collection !== undefined ? { collection: message.collection } : {}),
-          ...(message.cleared !== undefined ? { cleared: message.cleared } : {}),
-          ...(message.withdrawn !== undefined ? { withdrawn: message.withdrawn } : {}),
-          ...(message.unchanged !== undefined ? { unchanged: message.unchanged } : {}),
-          ...(message.modelChanged === true ? { modelChanged: true } : {}),
+      } else if (message.type === 'transcription') {
+        const resolve = transcriptions.current.get(message.id)
+        transcriptions.current.delete(message.id)
+        resolve?.({
+          ...(message.text !== undefined ? { text: message.text } : {}),
           ...(message.error !== undefined ? { error: message.error } : {}),
+          ...(message.tidied === true ? { tidied: true } : {}),
         })
+      } else if (message.type === 'teamSkillsPublished') {
+        // Whole, so a field added to the report reaches the panel.
+        const { type: _type, ...result } = message
+        void _type
+        setTeamSkillsResult(result)
       } else if (message.type === 'project') {
         setProject(message)
       } else if (message.type === 'projectStamp') {
@@ -1202,6 +1221,7 @@ export function App(props: AppProps): ReactElement {
     props.transport.post({ type: 'requestProfiles' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestSettings' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestStartupProgress' } satisfies UiToHostMessage)
+    props.transport.post({ type: 'requestSubAgentRuns' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestDocsIndexHealth' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestChatSkillToolPicks' } satisfies UiToHostMessage)
     props.transport.post({ type: 'requestMcp' } satisfies UiToHostMessage)
@@ -2433,12 +2453,12 @@ export function App(props: AppProps): ReactElement {
                     : `Indexed ${String(docsResult.indexed ?? 0)} entries.`,
               onDelete: (name) =>
                 props.transport.post({ type: 'deleteSkillFile', name } satisfies UiToHostMessage),
-              onSaveDirs: (dir: string, paths: string[]) => {
+              onSaveDirs: (dir: string, paths: string[] | undefined) => {
                 setSkillConfiguredDir(dir)
                 props.transport.post({
                   type: 'saveSkillDirs',
                   dir,
-                  paths,
+                  ...(paths !== undefined ? { paths } : {}),
                 } satisfies UiToHostMessage)
               },
             }}
@@ -2959,6 +2979,7 @@ export function App(props: AppProps): ReactElement {
               props.transport.post({ type: 'setAutoHandoff', value } satisfies UiToHostMessage)
             }}
             startupWaiting={startupWaiting}
+            subAgents={subAgents}
             docsHealth={docsHealth}
             onRetryDocsIndex={() => props.transport.post({ type: 'retryDocsIndex' } satisfies UiToHostMessage)}
             onOpenSearchSettings={() => {
@@ -2991,9 +3012,23 @@ export function App(props: AppProps): ReactElement {
             modelSeesImages={modelImages?.sees}
             imagesSetHere={modelImages?.setHere}
             onSetModelImages={(value) => props.transport.post({ type: 'setModelImages', value } satisfies UiToHostMessage)}
-            thinkingControl={modelThinking?.control}
+            thinkingSteps={modelThinking?.steps}
             thinkingLevel={modelThinking?.level}
             onSetThinking={(level) => props.transport.post({ type: 'setModelThinking', level } satisfies UiToHostMessage)}
+            onTranscribe={
+              speechReady
+                ? (data) =>
+                    new Promise((resolve) => {
+                      const id = `speech-${String(Date.now())}-${String(Math.random()).slice(2, 8)}`
+                      transcriptions.current.set(id, resolve)
+                      // A host that never answers must not leave the button spinning.
+                      setTimeout(() => {
+                        if (transcriptions.current.delete(id)) resolve({ error: 'The speech model did not answer within three minutes.' })
+                      }, 180_000)
+                      props.transport.post({ type: 'transcribeAudio', id, data } satisfies UiToHostMessage)
+                    })
+                : undefined
+            }
             expertEnabled={expertEnabled}
             queued={queued}
             onUnqueue={unqueue}

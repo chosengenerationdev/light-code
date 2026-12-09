@@ -22,6 +22,7 @@ import type { StageFile } from './stagedFiles.js'
 import { remainingSuggestion, type Complete } from './completions.js'
 import { Select } from './Select.js'
 import { ThinkingSlider } from './ThinkingSlider.js'
+import { MicButton } from './speech/MicButton.js'
 import {
   badgeStyle,
   colors,
@@ -82,9 +83,14 @@ export interface ComposerProps {
   imagesSetHere?: boolean | undefined
   onSetModelImages?: (value: boolean) => void
   /** The Thinking button and slider: how this model's thinking can be adjusted ('none' hides it), and its level. */
-  thinkingControl?: 'levels' | 'onoff' | 'none' | undefined
-  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | undefined
-  onSetThinking?: (level: 'off' | 'low' | 'medium' | 'high' | null) => void
+  thinkingSteps?: ('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[] | undefined
+  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | undefined
+  onSetThinking?: (level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null) => void
+  /**
+   * Speech to text: shown when a speech model is set and this window may record (Settings → Agents → Speech model).
+   * Resolves with the words for the box, or why there are none.
+   */
+  onTranscribe?: ((data: string) => Promise<{ text?: string; error?: string; tidied?: boolean }>) | undefined
   /** Whether the Claude CLI expert is configured and runnable. */
   expertEnabled: boolean
   /** Messages typed during the current turn, waiting to be folded in. */
@@ -1015,6 +1021,13 @@ export function Composer(props: ComposerProps): ReactElement {
         >
           <AttachIcon />
         </button>
+        {props.onTranscribe !== undefined && (
+          <MicButton
+            iconStyle={iconButtonStyle('secondary', false)}
+            transcribe={props.onTranscribe}
+            insert={(spoken) => setText((previous) => (previous.trim().length > 0 ? `${previous.replace(/\s+$/, '')} ${spoken}` : spoken))}
+          />
+        )}
         {props.onPickFiles !== undefined && (
           <button
             type="button"
@@ -1231,8 +1244,8 @@ export function Composer(props: ComposerProps): ReactElement {
               />
             )
           })()}
-          {props.onSetThinking !== undefined && (props.thinkingControl === 'levels' || props.thinkingControl === 'onoff') && (
-            <ThinkingSlider control={props.thinkingControl} level={props.thinkingLevel} busy={props.isStreaming} onChange={props.onSetThinking} />
+          {props.onSetThinking !== undefined && props.thinkingSteps !== undefined && props.thinkingSteps.length > 0 && (
+            <ThinkingSlider steps={props.thinkingSteps} level={props.thinkingLevel} busy={props.isStreaming} onChange={props.onSetThinking} />
           )}
           {props.onSetModelImages !== undefined && props.modelSeesImages !== undefined && (
             <label

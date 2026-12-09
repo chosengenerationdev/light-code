@@ -1,4 +1,15 @@
-import type { CodebaseAgentChannel, CodebaseAgentReply, CodebaseAgentTask, MonitorAnswer, MonitorExecutorChannel, MonitoringChannel, MonitorRequest } from '@light-code/core'
+import {
+  isAgenticRequestOp,
+  type AgenticChannel,
+  type AgenticRequestOp,
+  type CodebaseAgentChannel,
+  type CodebaseAgentReply,
+  type CodebaseAgentTask,
+  type MonitorAnswer,
+  type MonitorExecutorChannel,
+  type MonitoringChannel,
+  type MonitorRequest,
+} from '@light-code/core'
 
 /**
  * Fire Code's control channel (`--control-stdin`): this host's stdin, after the vault key, carries Fire
@@ -92,6 +103,34 @@ export class StdioControl {
       }
       if (this.taskHandler !== undefined) this.taskHandler(task)
       else this.queuedTasks.push(task)
+      return
+    }
+    // The agentic workspace: Fire Code asks (context, setup, poll, assess, work), and answers what this host told it.
+    if (message.type === 'agentic' && typeof message.id === 'string') {
+      const id = message.id
+      const op = message['op']
+      const args = (typeof message['args'] === 'object' && message['args'] !== null ? message['args'] : {}) as Record<string, unknown>
+      if (!isAgenticRequestOp(op)) {
+        this.send({ type: 'agenticAnswer', id, ok: false, error: `"${String(op)}" is not something this host answers.` })
+        return
+      }
+      const answer = (handler: (op: AgenticRequestOp, args: Record<string, unknown>) => Promise<unknown>): void => {
+        void handler(op, args).then(
+          (data) => this.send({ type: 'agenticAnswer', id, ok: true, data: data ?? null }),
+          (error: unknown) => this.send({ type: 'agenticAnswer', id, ok: false, error: error instanceof Error ? error.message : String(error) }),
+        )
+      }
+      if (this.agenticHandler !== undefined) answer(this.agenticHandler)
+      else this.agenticQueued.push(answer)
+      return
+    }
+    if (message.type === 'agenticReply' && typeof message.id === 'string') {
+      const w = this.waiting.get(message.id)
+      if (w === undefined) return
+      this.waiting.delete(message.id)
+      clearTimeout(w.timer)
+      if (message.ok === true) w.resolve(message.data ?? {})
+      else w.reject(new Error(message.error ?? 'Fire Code refused.'))
       return
     }
     if (message.type === 'monitorReply' && typeof message.id === 'string') {
@@ -195,6 +234,30 @@ export class StdioControl {
         for (const task of this.queuedTasks.splice(0)) handler(task)
       },
       done: (id, reply) => this.send({ type: 'agentDone', id, ok: reply.ok, text: reply.text, ...(reply.waiting === true ? { waiting: true } : {}) }),
+    }
+  }
+
+  private agenticHandler: ((op: AgenticRequestOp, args: Record<string, unknown>) => Promise<unknown>) | undefined
+  /** Requests that arrived before the session registered its handler. */
+  private readonly agenticQueued: ((handler: (op: AgenticRequestOp, args: Record<string, unknown>) => Promise<unknown>) => void)[] = []
+
+  /** The agentic workspace (`agentic/tools.ts`): Fire Code's requests in, this chat's news out. */
+  agentic(): AgenticChannel {
+    return {
+      onRequest: (handler) => {
+        this.agenticHandler = handler
+        for (const run of this.agenticQueued.splice(0)) run(handler)
+      },
+      ask: (op, args) =>
+        new Promise((resolve, reject) => {
+          const id = `g${String(++this.next)}`
+          const timer = setTimeout(() => {
+            this.waiting.delete(id)
+            reject(new Error('Fire Code did not answer.'))
+          }, REPLY_TIMEOUT_MS * 4)
+          this.waiting.set(id, { resolve: (value) => resolve((value ?? {}) as Record<string, unknown>), reject, timer })
+          this.send({ type: 'agenticAsk', id, op, args })
+        }),
     }
   }
 

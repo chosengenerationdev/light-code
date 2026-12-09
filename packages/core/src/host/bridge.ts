@@ -1,9 +1,9 @@
 import { createHash, createPrivateKey, randomBytes, randomUUID } from 'node:crypto'
 import { ApigeeMtlsAuthStrategy } from '../providers/auth/apigeeMtls.js'
 import { AUTOSYS_BASIC_VALUE_REF, AUTOSYS_CLIENT_SECRET_REF, AUTOSYS_PASSPHRASE_REF, gatewayFromSettings, gatewayView, withBasicCredentials, withHeader } from '../atlassian/autosysGateway.js'
-import type { WebChatTestResult, AddonView, AutosysGatewaySecret, AutosysGatewaySettings, DeleteEverywherePlan, TeamRepoRetire, TeamRepoSettings, TeamRepoStatus, TeamSkillState } from '../agent/protocol.js'
+import type { WebChatTestResult, AddonView, AutosysGatewaySecret, AutosysGatewaySettings, DeleteEverywherePlan, TeamRepoRetire, TeamRepoSettings, TeamRepoStatus, TeamSkillState, TeamSkillSendReason } from '../agent/protocol.js'
 import type { HttpClient, TlsOptions } from '../platform/http.js'
-import { watch as watchPath, type FSWatcher } from 'node:fs'
+import { constants as fsConstants, watch as watchPath, type FSWatcher } from 'node:fs'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { listSkillImages, skillImageDataUri, SKILL_IMAGE_DIR } from '../skills/images.js'
@@ -22,7 +22,9 @@ import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inp
 import { createAskWebChatTool } from '../webchat/tool.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
 import { seatLabel, seatProfile as withSeatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
-import { thinkingControlFor } from '../providers/thinkingControl.js'
+import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
+import { MAX_SPEECH_BYTES, silentWav, tidyPrompt, transcribe, type SpeechModel } from '../speech/speech.js'
+import { askThroughWebChatRelay, startWebChatRelay, webChatRelayOffered, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
 import { DEFAULT_CANDIDATES, DEFAULT_MIN_SCORE, rerank, rerankEndpointProblem, reorder, type Reranking, type RerankerModel } from '../rerank/rerank.js'
 import { decide, decisionEndpointProblem, DEFAULT_LOOP_THRESHOLD, DEFAULT_ROUTE_THRESHOLD, loopVerdict, type Decision, type DecisionModel, type DecisionQuestion } from '../decision/decide.js'
 import { describeRoute, routedRole, routeQuestion } from '../decision/route.js'
@@ -97,6 +99,7 @@ import { createPythonLibraryTool } from '../tools/pythonLibrary.js'
 import { isOffloadable, offloadedCatalogue } from '../tools/offload.js'
 import { createHttpTool } from '../tools/http.js'
 import { negotiateRequest } from '../platform/node/negotiateHttp.js'
+import { forgetGitCredential, gitCredentialFor } from '../platform/node/gitCredential.js'
 import { CONTINUE_PROMPT } from '../agent/unfinished.js'
 import { composeHandoff, handoffFacts, handoffTranscript, HANDOFF_PROMPT } from '../agent/handoff.js'
 import { searchMentions, type MentionIndex } from '../context/mentionSearch.js'
@@ -135,6 +138,10 @@ import { CONSULT_MAX_STEPS, runConsultation, runConsultTool, toolsForConsultatio
 import { toAnthropicTools, toGeminiTools, toOpenAITools } from '../providers/schema.js'
 import { isGeminiModel } from '../providers/geminiCompat.js'
 import { answerFromConversation, composeTaskMessage, createAskCodebaseAgentTool } from '../agents/codebaseAgents.js'
+import { agenticGuidance, agenticPoll, agenticSetup, createAgenticTools, inflightFrom, tokenFieldId, verifyAgenticSetup, type AgenticContext, type SkillRefLike, type WorkTokenReport } from '../agentic/tools.js'
+import type { SetupSummary } from '../overview/featurePage.js'
+import { compactUsageJson, describeUsage, totalTokens, workIndexName, WorkUsageIndex, WorkUsageStore, type Counted } from '../agentic/workUsage.js'
+import { AGENTIC_PRE_APPROVED, composeAgentMessage, composeAssessMessage, composeConflictMessage, isAgenticMessage, type AgenticConfig, type AgenticItem, type TalkState } from '../agentic/workspace.js'
 import { toToolDefinitions } from '../tools/registry.js'
 import {
   allRoles,
@@ -156,7 +163,13 @@ import {
 } from '../rag/indexNaming.js'
 import { EXPERT_GUIDANCE, SEAT_FITS } from '../agents/seats.js'
 import { ASK_CLAUDE_TOOL } from '../tools/askExpert.js'
-import type { Tool } from '../tools/types.js'
+import type { Tool, ToolGroup } from '../tools/types.js'
+import { applyModelChoice, ModelChoiceStore, modelChoicesFile } from '../providers/modelChoices.js'
+import { LocalQdrant, localQdrantHome } from '../platform/node/localQdrant.js'
+import { SubAgentRunLog } from '../agents/subAgentRuns.js'
+import { forSharing, forThisCodebase, SharedSetupStore } from '../agentic/sharedSetups.js'
+import { readOnlyIndexFolder, syncReadOnlyIndex, type ReadOnlySkillIndex, type ReadOnlySyncResult } from '../skills/readOnlyIndex.js'
+import { createRunSubAgentsTool, describeSubAgents, subAgentChoices, subAgentsEnabled, type SubAgentChoice, type SubAgentSettings } from '../agents/subAgents.js'
 import { createEvaluateInDebugSessionTool, createReadDebugSessionTool } from '../tools/debugSession.js'
 import { createExportConfigTool } from '../tools/exportConfig.js'
 import { ConfluenceClient } from '../confluence/client.js'
@@ -735,6 +748,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * the same variable every other tool on that machine already needs.
    */
   const httpClient = services.httpClient ?? new FetchHttpClient({ useEnvProxy: true })
+  /** Fire Code's bundled Qdrant on this machine, when Fire Code is installed (platform/node/localQdrant.ts). */
+  let cachedLocalQdrant: LightCodeConfig['localQdrant']
+  const localQdrant =
+    services.qdrant !== undefined
+      ? new LocalQdrant({ exe: services.qdrant, home: localQdrantHome(), http: httpClient, log: (message) => logger.info(message), storageDir: () => cachedLocalQdrant?.storageDir })
+      : undefined
+  // Stopped once nothing has used it for a while; any Light Code of this user may do it, and the next use starts it again.
+  if (localQdrant !== undefined) {
+    const idleCheck = setInterval(() => {
+      void localQdrant.stopIfIdle((cachedLocalQdrant?.idleMinutes ?? 30) * 60_000).catch(() => undefined)
+    }, 5 * 60_000)
+    idleCheck.unref?.()
+  }
   const conversation = new Conversation(
     workspaceRoot !== undefined ? buildSystemPrompt(workspaceRoot) : undefined,
   )
@@ -1089,6 +1115,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** The mirrored bucket folders in the skill search path, one per configured source. */
   let mirroredSkillsDirs: string[] = []
   /**
+   * Read-only skills (asked for): the folders in `skills.paths` and the folders vector-store indexes are mirrored into
+   * (`skills/readOnlyIndex.ts`). Nothing here writes to them - the panel editor refuses, the team pool never gets them.
+   */
+  let readOnlySkillDirs: string[] = []
+  let readOnlyIndexDirs: string[] = []
+  let cachedReadOnlyIndexes: ReadOnlySkillIndex[] = []
+  const readOnlyIndexStatus = new Map<string, Partial<ReadOnlySyncResult> & { error?: string; syncing?: boolean }>()
+  let readOnlyIndexSignature = ''
+  let readOnlyIndexTimer: ReturnType<typeof setInterval> | undefined
+  /**
    * Who new skills and tools are labelled with, and which project. Refreshed with the rest of
    * config each turn, so every writer reads the same answer — see `sharing/attribution.ts`.
    */
@@ -1284,7 +1320,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       issues: skillIssues,
       ...(skillsDir !== undefined ? { skillsDir } : {}),
       extraDirs: extraSkillDirs,
-      keepPrivate: [...new Set([...(skillsConfig.teamSkills?.keepPrivate ?? []), ...skills.filter(isPersonalSkill).map((skill) => skill.name)])],
+      keepPrivate: [...new Set([...(skillsConfig.teamSkills?.keepPrivate ?? []), ...skills.filter((skill) => isPersonalSkill(skill) || isReadOnlySkill(skill)).map((skill) => skill.name)])],
       skillDefaults: skillsConfig.skillDefaults ?? {},
     })
     // Skills are part of the corpus, so a written, deleted or relocated one makes the index
@@ -1366,6 +1402,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function handleSaveEditorFile(filePath: string, content: string, mtimeMs: number): Promise<void> {
     try {
       const real = await confineToAny(path.resolve(filePath), managedRoots())
+      if (readOnlySkillDirs.some((dir) => isWithin(real, dir))) {
+        post({ type: 'editorSaved', path: real, ok: false, message: `${path.basename(real)} is a read-only skill (Settings → Skills → Read-only skills). Copy it into your own skills to change it.` })
+        return
+      }
       const current = await fs.stat(real).catch(() => undefined)
       if (current !== undefined && Math.abs(current.mtimeMs - mtimeMs) > 1) {
         post({
@@ -2625,6 +2665,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedDecisionLabel: string | undefined
   /** The mode of the turn running now: role suggestions are made in Agent team only. */
   let turnModeId: string | undefined
+  /** Whether this turn's mode includes a tool group - Ask mode lets a sub-agent change nothing. */
+  function currentModeAllows(group: ToolGroup): boolean {
+    return findMode(turnModeId).groups.includes(group)
+  }
+  let cachedSubAgents: SubAgentSettings | undefined
+  let cachedSubAgentChoices: SubAgentChoice[] = []
   /** This chat: what the decision model picks for each request - skills, tools or both. Saved with the chat, carried on. */
   let chatPicks: SkillToolPicks | undefined
   /** The suggestion being worked out for the chat box; a newer request stops it. */
@@ -2707,10 +2753,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * what starts the process.
    */
   let officeBridge: OfficeBridge | undefined
+  /**
+   * Outlook belongs to the Windows user, not to a chat: the turn lock and the folder tree live where every Light Code of
+   * this user sees them (the personal folder), so Fire Code's chats stop each walking the mailbox for themselves.
+   */
+  const outlookSharedDir = path.join(services.personalDir ?? services.codebaseDir ?? storageDir, 'outlook')
+  const outlookFoldersCache = path.join(outlookSharedDir, 'outlook-folders.json')
   function office(): OfficeBridge {
     officeBridge ??= new OfficeBridge({
       storageDir,
       logger,
+      // Every chat and window of this user takes turns with Outlook (office/outlookTurn.ts).
+      turnDir: outlookSharedDir,
       // Read per request, so raising the limit applies to the next call rather than after a
       // restart — which matters most when someone is raising it *because* a call just timed out.
       timeoutMs: () =>
@@ -3114,6 +3168,160 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * same answer, and two resolutions of "who is the reviewer" would be two chances to disagree.
    */
   let cachedTeam: ResolvedAgent[] = []
+  /** This chat's part in an agentic workspace, as Fire Code last said (`agentic/tools.ts`). Early: the tool registry reads it. */
+  let agenticContext: AgenticContext | undefined
+  /** This chat's sub-agents and what each did, for the panel over the message box; sent at most every 400 ms. */
+  let subAgentsPostTimer: ReturnType<typeof setTimeout> | undefined
+  const subAgentRuns = new SubAgentRunLog(() => {
+    if (subAgentsPostTimer !== undefined) return
+    subAgentsPostTimer = setTimeout(() => {
+      subAgentsPostTimer = undefined
+      post({ type: 'subAgentRuns', runs: subAgentRuns.runs() })
+    }, 400)
+  })
+  /**
+   * An agentic chat's own choices (asked for: "all agent work chats should by default open in auto mode, also handoff
+   * should be enabled by default"). An issue's chat runs in Auto and every agentic chat hands off at a full context
+   * unless the user changed it in that chat; the change stays with the chat (a file in its own data folder) and never
+   * reaches the codebase's settings, which every other chat shares.
+   */
+  const chatChoicesFile = path.join(storageDir, 'agentic-chat-choices.json')
+  let chatChoices: { modeId?: string; autoHandoff?: boolean; autoCompact?: boolean } = (() => {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(chatChoicesFile, 'utf8'))
+      return raw !== null && typeof raw === 'object' ? (raw as typeof chatChoices) : {}
+    } catch {
+      return {}
+    }
+  })()
+  function saveChatChoices(change: Partial<typeof chatChoices>): void {
+    chatChoices = { ...chatChoices, ...change }
+    void writeFileAtomically(chatChoicesFile, JSON.stringify(chatChoices)).catch((error: unknown) => logger.warn(`Could not keep this chat's own choices: ${String(error)}`))
+  }
+  function modeIdHere(stored: string | undefined): string | undefined {
+    return agenticContext?.role === 'item' ? (chatChoices.modeId ?? AUTO_MODE.id) : stored
+  }
+  function autoHandoffHere(): boolean {
+    return agenticContext !== undefined ? (chatChoices.autoHandoff ?? true) : cachedAutoHandoff
+  }
+  function autoCompactHere(): boolean {
+    return agenticContext !== undefined ? (chatChoices.autoCompact ?? (autoHandoffHere() ? false : cachedAutoCompact)) : cachedAutoCompact
+  }
+
+  /**
+   * This computer's setup for the overview page's "Get started" (`overview/featurePage.ts`): each provider's name,
+   * address, model and kind of sign-in, and the names of the other connections. Never a key, token or secret reference -
+   * the page is published to colleagues, and the approval shows every value before it is.
+   */
+  async function overviewSetupSummary(): Promise<SetupSummary> {
+    const { config } = await configManager.load()
+    const signIn = (auth: { type?: string } | undefined): string =>
+      auth?.type === 'apigeeMtls' ? 'Apigee with a client certificate' : auth?.type === 'none' ? 'none' : auth?.type === 'apiKey' ? 'API key' : (auth?.type ?? 'API key')
+    const wire = (format: string): string =>
+      format === 'openai' ? 'OpenAI-compatible' : format === 'anthropic' ? 'Anthropic' : format === 'gemini' ? 'Gemini' : format === 'vscode-lm' ? 'GitHub Copilot (VS Code)' : format
+    const devops = (
+      [
+        ['Jira', config.jira],
+        ['Confluence', config.confluence],
+        ['Bitbucket', config.bitbucket],
+        ['Jenkins', config.jenkins],
+        ['AutoSys', config.autosys],
+      ] as [string, { enabled?: boolean; baseUrl?: string } | undefined][]
+    )
+      .filter(([, block]) => block?.enabled === true && block.baseUrl !== undefined)
+      .map(([label, block]) => `${label} (${block?.baseUrl ?? ''})`)
+    return {
+      providers: (config.profiles ?? []).map((profile) => ({
+        label: profile.label,
+        wire: wire(profile.wireFormat),
+        baseUrl: profile.wireFormat === 'vscode-lm' ? 'VS Code' : profile.baseUrl,
+        model: profile.model,
+        signIn: profile.wireFormat === 'vscode-lm' ? 'Copilot in VS Code' : signIn(profile.auth as { type?: string } | undefined),
+      })),
+      mcpServers: Object.keys(config.mcpServers ?? {}).filter((name) => (config.mcpServers?.[name] as { addon?: unknown } | undefined)?.addon === undefined),
+      search: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({ label: store.label || id, kind: store.kind })),
+      devops,
+    }
+  }
+  /** The master chat's support issue while it answers one: its tokens are counted for that issue. */
+  let supportWorkKey: string | undefined
+  /** Tokens per agentic issue, by model and agent, for the Jira record with the done report (`agentic/workUsage.ts`). */
+  const workUsage = new WorkUsageStore(path.join(services.storageDir, 'agentic-usage.json'))
+
+  /** Which issue this chat's tokens go to now: an item chat's own, or the support issue the master chat is answering. */
+  function currentWorkKey(): string | undefined {
+    if (agenticContext === undefined || services.agentic === undefined) return undefined
+    return agenticContext.role === 'item' ? agenticContext.item?.key : supportWorkKey
+  }
+
+  function recordWork(agent: string, model: string, counted: Counted): void {
+    const key = currentWorkKey()
+    if (key === undefined) return
+    void workUsage.record(key, agent, model, counted).catch((error: unknown) => logger.warn(`agentic: could not count tokens for ${key}: ${String(error)}`))
+  }
+
+  /**
+   * The token record offered with an issue's done report, when the workspace names Jira fields for it. With OpenSearch
+   * in the project the full record goes there and its id to the text field; otherwise the text field holds the JSON.
+   */
+  async function agenticWorkTokens(key: string): Promise<WorkTokenReport | undefined> {
+    if (supportWorkKey === key) supportWorkKey = undefined
+    const settings = agenticContext?.config
+    const numberField = settings?.tokenField?.trim()
+    const detailField = settings?.tokenDetailField?.trim()
+    if ((numberField === undefined || numberField === '') && (detailField === undefined || detailField === '')) return undefined
+    const usage = await workUsage.get(key)
+    if (usage === undefined) return undefined
+    const jira = await jiraClient()
+    const numberId = numberField !== undefined && numberField !== '' ? await tokenFieldId(jira, numberField, 'number') : undefined
+    const detailId = detailField !== undefined && detailField !== '' ? await tokenFieldId(jira, detailField, 'text') : undefined
+    const { config } = await configManager.load()
+    const stores = config.vectorStores ?? {}
+    const active = config.activeVectorStoreId !== undefined && stores[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : undefined
+    const storeId = active ?? Object.keys(stores).find((id) => stores[id]?.kind === 'opensearch')
+    const store = storeId !== undefined ? stores[storeId] : undefined
+    const project = projectName(config, workspaceRoot)
+    const index = workIndexName(projectSlug(project))
+    const total = totalTokens(usage)
+    let json = compactUsageJson(usage)
+    // A Jira text field holds about 32,000 characters; a very long piece of work keeps the totals by model.
+    if (json.length > 30_000) {
+      const parsed = JSON.parse(json) as Record<string, unknown>
+      delete parsed['agents']
+      json = JSON.stringify(parsed).slice(0, 30_000)
+    }
+    const detailText = detailId === undefined ? undefined : store !== undefined ? `the id of the full record in OpenSearch (${store.label || storeId}, index ${index})` : json
+    const preview = [
+      describeUsage(usage),
+      '',
+      `Written to ${key}:`,
+      ...(numberId !== undefined ? [`- ${numberField ?? ''}: ${String(total)}`] : []),
+      ...(detailText !== undefined ? [`- ${detailField ?? ''}: ${detailText}`] : []),
+      ...(store !== undefined ? [`The full record, by model and agent, goes to OpenSearch (${store.label || storeId}, index ${index}).`] : []),
+    ].join('\n')
+    return {
+      preview,
+      write: async () => {
+        let detail = json
+        let recorded = ''
+        if (store !== undefined && storeId !== undefined) {
+          const writer = new WorkUsageIndex(httpClient, await vectorStoreConnectionFor(store, storeId), index, cachedAttribution.author ?? os.userInfo().username)
+          const id = await writer.write(usage, { project })
+          detail = `opensearch:${id}`
+          recorded = ` The full record is ${id} in OpenSearch.`
+        }
+        const fields: Record<string, unknown> = {
+          ...(numberId !== undefined ? { [numberId]: total } : {}),
+          ...(detailId !== undefined ? { [detailId]: detail } : {}),
+        }
+        await jira.updateIssue(key, fields, undefined)
+        await workUsage.clear(key)
+        return `Recorded ${total.toLocaleString('en-US')} tokens on ${key}.${recorded}`
+      },
+    }
+  }
+  /** Messages from other issues' chats (`message`) waiting for this chat's next step or next turn. */
+  const agenticInbox: string[] = []
   let cachedTeamGuidance: string | undefined
   let cachedAgentRoles: NonNullable<LightCodeConfig['agents']>['roles']
   let cachedAgentDefinitions: CustomRoleDefinition[] = []
@@ -3160,7 +3368,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    */
   let datasetSummaryForPrompt: { name: string; records: number }[] = []
   let cachedPythonEnabled = false
-  const mailStore = new MailStore(storageDir)
+  /*
+   * A codebase's chats share one mail index (Fire Code passes the codebase folder): each chat used to harvest the same
+   * mailbox into its own copy, on its own timer. An index from before is moved over once (`adoptMailIndex`).
+   */
+  const mailDir = services.codebaseDir ?? storageDir
+  const mailStore = new MailStore(mailDir)
   /** Set while a sync or prune runs, so two cannot overlap on one mailbox. */
   let mailBusy = false
   let mailTimer: ReturnType<typeof setInterval> | undefined
@@ -3248,6 +3461,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       cliAvailable: expertCli?.available === true,
     }
     cachedTeam = resolveTeam(teamContext)
+    cachedLocalQdrant = config.localQdrant
+    // Sub-agents (agents/subAgents.ts): the setting, and the models it lets the assistant give them.
+    cachedSubAgents = subAgentsEnabled(config.subAgents) ? config.subAgents : undefined
+    cachedSubAgentChoices = (() => {
+      if (cachedSubAgents === undefined) return []
+      let main: ProviderProfile | undefined
+      try {
+        main = resolveActiveProfile(config)
+      } catch {
+        main = undefined
+      }
+      return subAgentChoices({ settings: cachedSubAgents, main, profiles: config.profiles ?? [], team: cachedTeam })
+    })()
     /*
      * The raw blocks as well as the resolved team, because the role-prompt tools need two things
      * `ResolvedAgent` deliberately loses: whether a prompt is the *user's* or the default (the
@@ -3452,6 +3678,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     // The user's own skills, right after the save folder: theirs win a name over anything shared.
     if (personalSkillsDir !== undefined) extraSkillDirs.unshift(personalSkillsDir)
+    // Read-only skills from indexes come last: any skill of the user's own, or the team's, wins a name over them.
+    cachedReadOnlyIndexes = config.skills?.readOnlyIndexes ?? []
+    readOnlyIndexDirs = cachedReadOnlyIndexes.map((source) => readOnlyIndexFolder(mirrorRoot, source))
+    extraSkillDirs.push(...readOnlyIndexDirs)
+    readOnlySkillDirs = [...(config.skills?.paths ?? []).map(resolveSkillDir).filter((dir): dir is string => dir !== undefined), ...readOnlyIndexDirs]
+    const indexSignature = JSON.stringify(cachedReadOnlyIndexes)
+    if (indexSignature !== readOnlyIndexSignature) {
+      readOnlyIndexSignature = indexSignature
+      // New or changed indexes are read now; then every 30 minutes, so an edit in the index reaches this agent.
+      if (cachedReadOnlyIndexes.length > 0) void syncReadOnlySkills(false)
+      if (readOnlyIndexTimer === undefined && cachedReadOnlyIndexes.length > 0) {
+        readOnlyIndexTimer = setInterval(() => void syncReadOnlySkills(false), 30 * 60_000)
+        readOnlyIndexTimer.unref?.()
+      }
+    }
 
     // Starts, stops or restarts the Auditor and the Anti Hallucinator to match; nothing when unchanged.
     void applyObserverSettings(config).catch((error: unknown) => logger.warn(`observers: ${error instanceof Error ? error.message : String(error)}`))
@@ -3496,11 +3737,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   ): Extract<HostToUiMessage, { type: 'settings' }> {
     return {
       type: 'settings',
-      modeId: findMode(cachedModeId).id,
+      modeId: findMode(modeIdHere(cachedModeId)).id,
       approvals,
       maxIterations: cachedMaxIterations,
-      autoCompact: cachedAutoCompact,
-      autoHandoff: cachedAutoHandoff,
+      autoCompact: autoCompactHere(),
+      autoHandoff: autoHandoffHere(),
       unlimitedSteps: cachedUnlimitedSteps,
       composerCompletion: cachedComposerCompletion,
       ...(cachedDecisionLabel !== undefined ? { decisionLabel: cachedDecisionLabel } : {}),
@@ -3687,12 +3928,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      */
     () => ({
       // `cachedModeId` rather than the turn-local mode: this closure outlives any one turn.
-      enabled: findMode(cachedModeId).autoApproveSafeCommands === true,
+      enabled: findMode(modeIdHere(cachedModeId)).autoApproveSafeCommands === true,
       ...(cachedSafeCommands.extra !== undefined ? { extra: cachedSafeCommands.extra } : {}),
       ...(cachedSafeCommands.builtin !== undefined
         ? { builtin: cachedSafeCommands.builtin }
         : {}),
     }),
+    // A chat doing agentic work (master or issue chat): its plan and Outlook drafts go ahead unasked.
+    () => (agenticContext !== undefined && services.agentic !== undefined ? AGENTIC_PRE_APPROVED : undefined),
   )
 
   let mcpJson = '{\n  "mcpServers": {}\n}'
@@ -3946,8 +4189,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const chrome = webChatServer()
     mcp.reserve(chrome !== undefined ? [chrome] : [])
     for (const tool of mcp.enabledTools()) combined.register(tool, { dispatchOnly: dispatcher })
-    // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server.
+    // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server - or, when it is
+    // not connected here, while another chat on this machine shares its web chat session (platform/node/webChatRelay.ts).
+    syncWebChatRelay()
     if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(webChatTool))
+    else if (webChatFile !== undefined && cachedWebChat !== undefined && webChatRelayOffered({ ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) })) {
+      combined.register(createAskWebChatTool(relayedWebChatTool))
+    }
     // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts).
     if (cachedVisionTool) combined.register(lookAtImageTool)
     /*
@@ -4067,6 +4315,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     if (services.codebaseAgents !== undefined && (services.siblings?.length ?? 0) > 0) {
       combined.register(createAskCodebaseAgentTool({ channel: services.codebaseAgents, codebases: services.siblings ?? [], depth: () => workingForDepth }))
+    }
+    // The agentic workspace's two tools, in a chat Fire Code has told its part (`agentic/tools.ts`).
+    if (services.agentic !== undefined && agenticContext !== undefined) {
+      for (const tool of createAgenticTools({
+        channel: services.agentic,
+        context: () => agenticContext,
+        clients: { jira: () => jiraClient(), bitbucket: () => bitbucketClient() },
+        tester: () => cachedTeam.some((agent) => agent.role === 'tester' && agent.available),
+        strategies: agenticStrategies,
+        openStrategyEditor: openStrategyEditor,
+        useStrategy: async (id) => useStrategy(id === undefined ? undefined : ((await configManager.load()).config.strategies ?? []).find((each) => each.id === id)),
+        workStarted: (key) => {
+          if (agenticContext?.role === 'master') supportWorkKey = key
+        },
+        workTokens: agenticWorkTokens,
+      })) {
+        combined.register(tool)
+      }
     }
     const hubBrowse = createHubBrowseTool(browsableHubs)
     if (hubBrowse !== undefined) combined.register(hubBrowse)
@@ -4437,6 +4703,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const confluenceOptions = {
         client: confluenceClient,
         ...(cachedConfluence.defaultSpace !== undefined ? { defaultSpace: cachedConfluence.defaultSpace } : {}),
+        setupSummary: overviewSetupSummary,
       }
       // A read-only connection registers its readers alone, each saying so (`atlassian/readOnly.ts`).
       for (const tool of toolsForAccess(
@@ -4584,6 +4851,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           agents: () => cachedTeam,
           onAdvice: (record) => expertAdvice.push(record),
           consult: async (agent, request) => consultAgent(agent, request),
+        }) as unknown as Tool<never>,
+      )
+    }
+    // Sub-agents the assistant creates for itself, consulted through the same path as a specialist (agents/subAgents.ts).
+    if (cachedSubAgents !== undefined && cachedSubAgentChoices.length > 0) {
+      combined.register(
+        createRunSubAgentsTool({
+          settings: () => cachedSubAgents,
+          choices: () => cachedSubAgentChoices,
+          modeAllowsWrite: () => currentModeAllows('edit'),
+          consult: async (agent, request) => consultAgentNow(agent, request, false),
+          onStart: (agent, job) => subAgentRuns.start(agent, job),
+          onEnd: (id, ok, report) => subAgentRuns.end(id, ok, report),
         }) as unknown as Tool<never>,
       )
     }
@@ -5093,6 +5373,27 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   /** One per Windows user, beside the personal skills and tools; none on a shared server. */
   const webChatFile = services.personalDir !== undefined ? webChatSetupFile(services.personalDir) : undefined
+  /** The Images box and Thinking level per provider and model, shared by every Light Code of this user (providers/modelChoices.ts). */
+  const modelChoices = new ModelChoiceStore(modelChoicesFile(services.personalDir ?? storageDir))
+
+  /**
+   * Puts the remembered choice for the active profile's current model back into the profile, saving only when it
+   * differs - a codebase with its own config, or a profile an older window saved, gets what was chosen elsewhere.
+   */
+  async function restoreModelChoice(config: LightCodeConfig): Promise<LightCodeConfig> {
+    let active: ProviderProfile
+    try {
+      active = resolveActiveProfile(config)
+    } catch {
+      return config
+    }
+    const restored = applyModelChoice(active, await modelChoices.lookup(active.baseUrl, active.model).catch(() => undefined))
+    if (restored === active) return config
+    const profiles = (config.profiles ?? []).map((p) => (p.id === active.id ? restored : p))
+    await configManager.save('user', { profiles })
+    cachedAuth = undefined
+    return { ...config, profiles }
+  }
   let cachedWebChat: WebChatSetup | undefined
   /** The capture under way: the phrase looked for, and what was found, until approved or cancelled. */
   let webChatCapture: { pageUrl: string; server: string; pageId: number | undefined; phrase: string; startedAt: number; candidates: CaptureCandidate[]; timer?: ReturnType<typeof setInterval> } | undefined
@@ -5217,6 +5518,45 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         return throughWindow(message)
       }
     },
+  }
+
+  /**
+   * One web chat session for every chat on this machine (asked for: "all the chats, even the light code should be able to
+   * [use] one opened session"). Only one chat can hold the Chrome session, so the chat whose web chat server is connected
+   * shares it on a local pipe, and the others ask through it. The owner checks its own rules before every question, as
+   * for its own; the asking chat has shown the exact text and had it approved.
+   */
+  let webChatRelay: WebChatRelayServer | undefined
+  function syncWebChatRelay(): void {
+    const serving = webChatFile !== undefined && cachedWebChat !== undefined && webChatServer() !== undefined
+    if (serving && webChatRelay === undefined) {
+      webChatRelay = startWebChatRelay(
+        async (question) => {
+          const problem = await webChatTool.problem()
+          if (problem !== undefined && problem.length > 0) throw new Error(problem)
+          return webChatTool.ask(question)
+        },
+        { log: (line) => logger.info(line) },
+      )
+    } else if (!serving && webChatRelay !== undefined) {
+      webChatRelay.dispose()
+      webChatRelay = undefined
+    }
+  }
+  // Followed as the Chrome server connects and disconnects, not only when a message is sent: another chat may be waiting.
+  const webChatRelayTimer = setInterval(() => syncWebChatRelay(), 15_000)
+  webChatRelayTimer.unref?.()
+
+  /** The web chat through another chat's session on this machine: the same tool, asked through the pipe. */
+  const relayedWebChatTool = {
+    destination: webChatTool.destination,
+    // The chat holding the session checks the rules for its Chrome before answering.
+    problem: async (): Promise<string | undefined> => undefined,
+    ask: (question: string, signal?: AbortSignal) =>
+      askThroughWebChatRelay(question, {
+        ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+      }),
   }
 
   /**
@@ -5636,6 +5976,107 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         severity: 'high',
         note: `The reading of ${name} may be wrong. A second look with ${checker.label} found: ${(check.problems ?? '').slice(0, 1500)}\nAsk look_at_image again, more specifically, before acting on that detail.`,
       })
+    }
+  }
+
+  // ─── The speech model (Settings → Agents → Speech model; `speech/`) ─────────────────────────────
+
+  /** The speech model, or undefined when none is set or its profile is gone. Auth through its own strategy. */
+  function speechModelFrom(config: LightCodeConfig): SpeechModel | undefined {
+    const id = config.speechModel?.profileId
+    if (id === undefined) return undefined
+    const found = (config.profiles ?? []).find((candidate) => candidate.id === id)
+    if (found === undefined || found.wireFormat !== 'openai') return undefined
+    const profile = withSeatModel(found, config.speechModel?.model)
+    return {
+      profile,
+      http: httpClient,
+      auth: observerStrategy(config, found),
+      label: seatLabel(found, config.speechModel?.model),
+      ...(config.speechModel?.endpoint !== undefined ? { endpoint: config.speechModel.endpoint } : {}),
+      ...(config.speechModel?.language !== undefined && config.speechModel.language.trim() !== '' ? { language: config.speechModel.language.trim() } : {}),
+    }
+  }
+
+  /** Settings → Agents → Sub-agents: the setting, and the models the assistant would be offered under it now. */
+  async function postSubAgents(error?: string): Promise<void> {
+    const config = (await configManager.load()).config
+    let main: ProviderProfile | undefined
+    try {
+      main = resolveActiveProfile(config)
+    } catch {
+      main = undefined
+    }
+    // Listed as they would be with the feature on, so the panel shows what switching it on gives.
+    const choices = subAgentChoices({ settings: { ...config.subAgents, enabled: true }, main, profiles: config.profiles ?? [], team: cachedTeam })
+    post({
+      type: 'subAgents',
+      settings: config.subAgents ?? {},
+      profiles: (config.profiles ?? []).map((profile) => ({ id: profile.id, label: profile.label })),
+      choices: choices.map((choice) => ({ id: choice.id, label: choice.label, ...(choice.hint !== undefined ? { hint: choice.hint } : {}) })),
+      ...(error !== undefined ? { error } : {}),
+    })
+  }
+
+  async function postSpeechModel(error?: string): Promise<void> {
+    const config = await loadSettings()
+    const found = speechModelFrom(config)
+    post({
+      type: 'speechModel',
+      settings: config.speechModel ?? {},
+      profiles: (config.profiles ?? []).filter((profile) => profile.wireFormat === 'openai').map((profile) => ({ id: profile.id, label: profile.label })),
+      ...(found !== undefined ? { label: found.label } : {}),
+      ...(error !== undefined ? { error } : {}),
+    })
+  }
+
+  /**
+   * A recording from the microphone button, to text for the message box. Kept in memory only: the audio is sent to the
+   * speech model and dropped. With `tidy`, the chat model rewrites the words as a request first; the person still reads
+   * and sends it themselves.
+   */
+  async function handleTranscribeAudio(id: string, data: string): Promise<void> {
+    const config = await loadSettings()
+    const speech = speechModelFrom(config)
+    if (speech === undefined) {
+      post({ type: 'transcription', id, error: 'No speech model is set (Settings → Agents → Speech model).' })
+      return
+    }
+    const wav = Buffer.from(data, 'base64')
+    if (wav.length === 0 || wav.length > MAX_SPEECH_BYTES) {
+      post({ type: 'transcription', id, error: wav.length === 0 ? 'The recording was empty.' : 'The recording is too long (over five minutes).' })
+      return
+    }
+    const heard = await transcribe(speech, new Uint8Array(wav))
+    observerHub.event({
+      kind: 'behind',
+      at: Date.now(),
+      area: 'speech',
+      summary: heard.ok
+        ? `${speech.label} transcribed ${String(Math.round(wav.length / 32_000))}s of speech in ${String(Math.round(heard.ms / 1000))}s (${heard.via ?? 'unknown'})`
+        : `${speech.label} could not transcribe: ${heard.error ?? 'no answer'}`,
+    })
+    if (!heard.ok) {
+      post({ type: 'transcription', id, error: heard.error ?? 'The speech model did not answer.' })
+      return
+    }
+    if (heard.text.trim().length === 0) {
+      post({ type: 'transcription', id, error: 'Nothing was heard. Check the microphone and speak a little louder.' })
+      return
+    }
+    if (config.speechModel?.tidy !== true) {
+      post({ type: 'transcription', id, text: heard.text })
+      return
+    }
+    try {
+      const chat = resolveActiveProfile(config)
+      const provider = createChatProvider(chat, httpClient, authStrategyFor(config, chat), logger, services.languageModels)
+      const tidied = await tidyPrompt(provider, heard.text)
+      if (tidied.error !== undefined) logger.info(`speech: could not tidy the transcript - ${tidied.error}`)
+      post({ type: 'transcription', id, text: tidied.text, ...(tidied.tidied ? { tidied: true } : {}) })
+    } catch (error) {
+      logger.info(`speech: could not tidy the transcript - ${error instanceof Error ? error.message : String(error)}`)
+      post({ type: 'transcription', id, text: heard.text })
     }
   }
 
@@ -6800,6 +7241,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // The current task is already saved after each turn, so nothing needs flushing here.
     conversation.reset()
     crashResumes = 0
+    subAgentRuns.clear()
     readFiles.clear()
     readStamps.clear()
     changedFiles.clear()
@@ -6907,6 +7349,262 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     post({ type: 'taskRestored', taskId: activeTaskId, entries: toTranscript([...conversation.toArray(), { role: 'user', content: text }]) })
     post({ type: 'hostTurnStarted' })
     startUserTurn(text, undefined, () => channel.done(task.id, answerFromConversation(conversation.toArray())))
+  })
+
+  /*
+   * The agentic workspace (Fire Code; `agentic/workspace.ts`). Fire Code tells this chat its part (`context`) whenever
+   * the host starts, asks it to check the connections (`setup`) and to read the queue (`poll`), and starts its turns:
+   * an assessment in the master chat, the approved work in a branch chat. Each turn is an ordinary one - approvals,
+   * the step cap, saving as it goes.
+   */
+  const agenticClients = { jira: () => jiraClient(), bitbucket: () => bitbucketClient() }
+  /** The strategy library for the start-work form, and whether a strategy can be followed here (it needs a specialist). */
+  async function agenticStrategies(): Promise<{ list: { id: string; name: string }[]; usable: boolean }> {
+    const config = (await configManager.load()).config
+    return { list: (config.strategies ?? []).map((each) => ({ id: each.id, name: each.name })), usable: cachedTeam.some((agent) => agent.available) }
+  }
+  /** The Strategy window: an editor tab in VS Code, over the chat elsewhere (Fire Code gives it the whole window). */
+  function openStrategyEditor(): void {
+    if (ui.openStrategyWindow !== undefined) reportFailure('openStrategyWindow', ui.openStrategyWindow())
+    else post({ type: 'showStrategyEditor' })
+  }
+  /**
+   * Skills to choose from for the agentic workspace's settings: this codebase's own (matched on name and description)
+   * and the team pool's, found by meaning through the vector index. Names and short descriptions only.
+   */
+  async function agenticSkillSearch(query: string): Promise<Record<string, unknown>> {
+    await refreshSkills()
+    const words = query.toLowerCase().split(/\s+/).filter((w) => w.length > 1)
+    const score = (text: string): number => words.reduce((sum, w) => sum + (text.includes(w) ? 1 : 0), 0)
+    const local = skills
+      .map((skill) => ({ skill, score: words.length === 0 ? 1 : score(`${skill.name} ${skill.description}`.toLowerCase()) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name))
+      .slice(0, 12)
+      .map(({ skill }) => ({ name: skill.name, description: skill.description, path: skill.filePath, source: 'local' }))
+    let team: Record<string, unknown>[] = []
+    let teamNote: string | undefined
+    if (query.trim().length > 0) {
+      try {
+        const { config } = await configManager.load()
+        const resolved = resolveTeamSkills(config, await resolveSearch(config), await resolveEmbedder(config))
+        if ('options' in resolved) {
+          const found = await searchTeamSkills(resolved.options, query, 12)
+          team = found.hits
+            .filter((hit) => !local.some((l) => l.name.toLowerCase() === hit.name.toLowerCase()) || !hit.isMine)
+            .map((hit) => ({ name: hit.name, description: hit.text.replace(/^---[\s\S]*?---/, '').trim().slice(0, 200), owner: hit.isMine ? 'you' : (hit.owner ?? 'a colleague'), source: 'team' }))
+        } else {
+          teamNote = resolved.reason
+        }
+      } catch (error) {
+        teamNote = `Team skills could not be searched: ${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+    return { local, team, ...(teamNote !== undefined ? { teamNote } : {}) }
+  }
+  function agenticBusy(): boolean {
+    return userTurnRunning || activeAbortController !== undefined || scheduledRunInFlight !== undefined
+  }
+  /** Messages that arrived while this chat was busy: a turn of their own once it is free, if no step took them first. */
+  let inboxTimer: ReturnType<typeof setTimeout> | undefined
+  function flushAgenticInbox(): void {
+    inboxTimer = undefined
+    if (agenticInbox.length === 0) return
+    const key = agenticContext?.item?.key
+    if (agenticBusy() || key === undefined) {
+      inboxTimer = setTimeout(flushAgenticInbox, 4000)
+      return
+    }
+    startAgenticTurn(agenticInbox.splice(0).join('\n\n'), key)
+  }
+  /** Whether a chosen skill can be read: its file here, else the team pool by name. */
+  async function agenticSkillProblem(skill: SkillRefLike): Promise<string | undefined> {
+    if (skill.path !== undefined && skill.path.length > 0) {
+      try {
+        await fs.stat(skill.path)
+        return undefined
+      } catch {
+        return `"${skill.name}" was chosen from ${skill.path}, and that file cannot be read here now. Choose it again.`
+      }
+    }
+    await refreshSkills()
+    if (skills.some((each) => each.name.toLowerCase() === skill.name.toLowerCase())) return undefined
+    try {
+      const { config } = await configManager.load()
+      const resolved = resolveTeamSkills(config, await resolveSearch(config), await resolveEmbedder(config))
+      if (!('options' in resolved)) return `"${skill.name}" is not a skill here, and team skills cannot be searched: ${resolved.reason}`
+      const found = await searchTeamSkills(resolved.options, skill.name, 10)
+      return found.hits.some((hit) => hit.name.toLowerCase() === skill.name.toLowerCase()) ? undefined : `No skill called "${skill.name}" here or in the team pool.`
+    } catch (error) {
+      return `"${skill.name}" could not be looked up in the team pool: ${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+  /** The master chat's model answers: its profile, sign-in and model list (Test Connection's steps). */
+  async function agenticModelCheck(): Promise<{ ok: boolean; detail: string }> {
+    const { config } = await configManager.load()
+    let profile: ProviderProfile
+    try {
+      profile = resolveActiveProfile(config)
+    } catch (error) {
+      return { ok: false, detail: `No model is chosen for this chat: ${error instanceof Error ? error.message : String(error)}` }
+    }
+    if (profile.model.trim().length === 0) return { ok: false, detail: `The profile "${profile.label}" names no model.` }
+    const label = `${profile.label} · ${profile.model}`
+    if (profile.baseUrl.startsWith('vscode://')) return { ok: true, detail: `${label} (through VS Code).` }
+    let result: { ok: boolean; steps: readonly { status: string; detail?: string }[] }
+    try {
+      result = await testConnection(profile, buildAuthContext(config, profile), httpClient)
+    } catch (error) {
+      return { ok: false, detail: `${label}: ${error instanceof Error ? error.message : String(error)}` }
+    }
+    if (result.ok) return { ok: true, detail: `${label} answers.` }
+    const failed = result.steps.find((step) => step.status === 'failed')
+    return { ok: false, detail: `${label}: ${failed?.detail ?? 'the connection test failed'}. Fix it in Settings → Providers (Test connection says which step).` }
+  }
+  function startAgenticTurn(text: string, key: string): void {
+    post({ type: 'taskRestored', taskId: activeTaskId, entries: toTranscript([...conversation.toArray(), { role: 'user', content: text }]) })
+    post({ type: 'hostTurnStarted' })
+    startUserTurn(text, undefined, () => {
+      void services.agentic?.ask('settled', { key }).catch(() => undefined)
+    })
+  }
+  services.agentic?.onRequest(async (op, args) => {
+    const config = args['config'] as AgenticConfig | undefined
+    switch (op) {
+      case 'context': {
+        const role = args['role'] === 'item' ? 'item' : 'master'
+        if (config === undefined || typeof config.jiraProject !== 'string') {
+          agenticContext = undefined
+          return { ok: true }
+        }
+        const item = args['item'] as AgenticItem | undefined
+        agenticContext = { role, config, ...(role === 'item' && item !== undefined ? { item } : {}) }
+        // The chat's own mode and handoff (Auto and on, for an issue's chat) reach the panel now.
+        void postSettings().catch(() => undefined)
+        return { ok: true }
+      }
+      case 'setup': {
+        const [found, strategies] = await Promise.all([
+          agenticSetup(agenticClients, {
+            ...(typeof args['jiraProject'] === 'string' ? { jiraProject: args['jiraProject'] } : {}),
+            ...(typeof args['repo'] === 'object' && args['repo'] !== null ? { repo: args['repo'] as AgenticConfig['repo'] } : {}),
+          }),
+          agenticStrategies(),
+        ])
+        return { ...found, strategies: strategies.list, specialists: strategies.usable }
+      }
+      case 'skills':
+        return agenticSkillSearch(typeof args['query'] === 'string' ? args['query'] : '')
+      // Named setups the team shares through OpenSearch (agentic/sharedSetups.ts): list, save, remove.
+      case 'shared': {
+        const settings = await loadSettings()
+        const stores = settings.vectorStores ?? {}
+        const active = settings.activeVectorStoreId !== undefined && stores[settings.activeVectorStoreId]?.kind === 'opensearch' ? settings.activeVectorStoreId : undefined
+        const storeId = active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
+        const store = storeId !== undefined ? stores[storeId] : undefined
+        if (storeId === undefined || store === undefined) {
+          return { available: false, reason: 'Shared setups are kept in OpenSearch: add an OpenSearch connection in this codebase’s chat, Settings → Search.' }
+        }
+        if (workspaceRoot === undefined) throw new Error('This chat has no codebase folder.')
+        const codebase = workspaceRoot
+        const shared = new SharedSetupStore(httpClient, await vectorStoreConnectionFor(store, storeId))
+        const action = args['action']
+        if (action === 'save') {
+          const name = typeof args['name'] === 'string' ? args['name'] : ''
+          const result = await shared.save(name, forSharing((config ?? {}) as Partial<AgenticConfig>, codebase), windowsUserId())
+          return { available: true, store: store.label, saved: name.trim(), ...result }
+        }
+        if (action === 'remove') {
+          await shared.remove(typeof args['name'] === 'string' ? args['name'] : '')
+        }
+        const setups = await shared.list()
+        return { available: true, store: store.label, setups: setups.map((setup) => ({ ...setup, config: forThisCodebase(setup.config, codebase) })) }
+      }
+      // Everything needed before Turn On, checked against the settings being saved.
+      case 'verify': {
+        if (config === undefined || typeof config.jiraProject !== 'string') throw new Error('No settings were sent to check.')
+        return verifyAgenticSetup({ clients: agenticClients, skillProblem: agenticSkillProblem, strategies: agenticStrategies, model: agenticModelCheck }, config)
+      }
+      // Another issue's chat wrote about files you both change (or Fire Code saw from git that you do, or the user decided).
+      case 'message': {
+        const item = args['item'] as AgenticItem | undefined
+        if (item === undefined || config === undefined) throw new Error('No issue was named.')
+        agenticContext = { role: 'item', config, item }
+        void postSettings().catch(() => undefined)
+        const text = composeAgentMessage({
+          item,
+          from: typeof args['from'] === 'string' ? args['from'] : 'another issue',
+          ...(typeof args['fromSummary'] === 'string' ? { fromSummary: args['fromSummary'] } : {}),
+          ...(typeof args['fromBranch'] === 'string' ? { fromBranch: args['fromBranch'] } : {}),
+          kind: typeof args['kind'] === 'string' ? args['kind'] : 'message',
+          ...(typeof args['text'] === 'string' ? { text: args['text'] } : {}),
+          files: Array.isArray(args['files']) ? (args['files'] as unknown[]).filter((f): f is string => typeof f === 'string') : [],
+          theirIntents: Array.isArray(args['theirIntents'])
+            ? (args['theirIntents'] as unknown[]).filter((i): i is { file: string; change: string } => typeof i === 'object' && i !== null && typeof (i as { file?: unknown }).file === 'string')
+            : [],
+          talk: (typeof args['talk'] === 'object' && args['talk'] !== null ? args['talk'] : { status: 'open' }) as TalkState,
+        })
+        if (agenticBusy()) {
+          // Mid-turn: given at its next step; if the turn ends first, a turn of its own.
+          agenticInbox.push(text)
+          if (inboxTimer === undefined) inboxTimer = setTimeout(flushAgenticInbox, 4000)
+          return { delivered: 'queued' }
+        }
+        startAgenticTurn(text, item.key)
+        return { delivered: 'now' }
+      }
+      case 'openStrategy':
+        openStrategyEditor()
+        return { ok: true }
+      case 'poll': {
+        if (config === undefined) throw new Error('No agentic workspace settings were sent.')
+        // Issues with a branch: their pull requests are read too - merged, declined, or conflicting with the base.
+        const branches = Array.isArray(args['branches'])
+          ? (args['branches'] as unknown[])
+              .filter((entry): entry is { key: string; branch: string } => typeof entry === 'object' && entry !== null && typeof (entry as { key?: unknown }).key === 'string' && typeof (entry as { branch?: unknown }).branch === 'string')
+              .slice(0, 50)
+          : []
+        return agenticPoll(agenticClients, config, branches)
+      }
+      case 'assess': {
+        const item = args['item'] as AgenticItem | undefined
+        if (item === undefined || config === undefined) throw new Error('Nothing to assess.')
+        if (agenticBusy()) return { started: false, busy: true }
+        // What other branches are changing, so the assessment and the form can see an overlap coming.
+        const inflight = inflightFrom(args['inflight'])
+        agenticContext = { role: 'master', config, inflight }
+        startAgenticTurn(composeAssessMessage(item, config, inflight), item.key)
+        return { started: true }
+      }
+      // The user pressed "Ask its chat to resolve": this chat's pull request now conflicts with the base branch.
+      case 'resolve': {
+        const item = args['item'] as AgenticItem | undefined
+        const pr = args['pr'] as { id?: unknown; url?: unknown } | undefined
+        const base = typeof args['base'] === 'string' && args['base'].length > 0 ? args['base'] : 'main'
+        if (item === undefined || config === undefined || typeof pr?.id !== 'number') throw new Error('No pull request was named.')
+        if (agenticBusy()) return { started: false, busy: true }
+        agenticContext = { role: 'item', config, item }
+        void postSettings().catch(() => undefined)
+        startAgenticTurn(composeConflictMessage({ item, config, base, pr: { id: pr.id, url: typeof pr.url === 'string' ? pr.url : '' } }), item.key)
+        return { started: true }
+      }
+      case 'work': {
+        const item = args['item'] as AgenticItem | undefined
+        const text = args['text']
+        if (item === undefined || config === undefined || typeof text !== 'string') throw new Error('No work was sent.')
+        if (agenticBusy()) return { started: false, busy: true }
+        agenticContext = { role: 'item', config, item }
+        void postSettings().catch(() => undefined)
+        // The strategy the user chose on the form is this chat's from its first message.
+        const strategyId = typeof args['strategyId'] === 'string' ? args['strategyId'] : undefined
+        if (strategyId !== undefined) {
+          const chosen = ((await configManager.load()).config.strategies ?? []).find((each) => each.id === strategyId)
+          if (chosen !== undefined) await useStrategy(chosen)
+        }
+        startAgenticTurn(text, item.key)
+        return { started: true }
+      }
+    }
   })
 
   async function handleHandoff(): Promise<void> {
@@ -7193,7 +7891,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * and system-prompt guidance, and those two must agree — a prompt telling the model to
        * consult an expert whose tool was filtered out would be worse than either alone.
        */
-      const activeMode = findMode(config.modeId)
+      const activeMode = findMode(modeIdHere(config.modeId))
       turnModeId = activeMode.id
       // A scheduled run is nobody's junior: it has no expert budget and no one delegating to it.
       juniorTurnWithoutExpert = activeMode.id === 'junior' && schedule === undefined
@@ -7357,7 +8055,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             parts.push(activeMode.guidance)
           }
           if (scheduledGuidance !== undefined) parts.push(scheduledGuidance)
+          // Sub-agents and the models they may be given; fixed until settings change, so the prefix stays stable (§12).
+          if (schedule === undefined && cachedSubAgents !== undefined && cachedSubAgentChoices.length > 0) {
+            parts.push(describeSubAgents(cachedSubAgents, cachedSubAgentChoices))
+          }
           if (hub !== undefined) parts.push(hubGuidance(hub))
+          if (agenticContext !== undefined && services.agentic !== undefined) parts.push(agenticGuidance(agenticContext))
           // Registered is not enough: a model reaches for read_file and the shell unless told (`fastFsGuidance`).
           if (services.fastFs !== undefined) parts.push(fastFsGuidance(fastFsOps))
           /*
@@ -7479,13 +8182,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         userText: () =>
           conversation
             .toArray()
-            .filter((message) => message.role === 'user' && !message.content.startsWith('[Images returned by ') && message.content !== CONTINUE_PROMPT && !isObserverNote(message.content))
+            .filter((message) => message.role === 'user' && !message.content.startsWith('[Images returned by ') && message.content !== CONTINUE_PROMPT && !isObserverNote(message.content) && !isAgenticMessage(message.content))
             .map((message) => message.content)
             .join('\n'),
         lastUserText: () =>
           conversation
             .toArray()
-            .filter((message) => message.role === 'user' && !message.content.startsWith('[Images returned by ') && message.content !== CONTINUE_PROMPT && !isObserverNote(message.content))
+            .filter((message) => message.role === 'user' && !message.content.startsWith('[Images returned by ') && message.content !== CONTINUE_PROMPT && !isObserverNote(message.content) && !isAgenticMessage(message.content))
             .at(-1)?.content ?? '',
         signal: activeAbortController.signal,
         /*
@@ -7579,14 +8282,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
          * run always may, because nobody is there to press "Compact now" and a run that stops at
          * the limit overnight reports nothing useful in the morning.
          */
-        autoCompact: cachedAutoCompact || schedule !== undefined,
+        autoCompact: autoCompactHere() || schedule !== undefined,
         // A chat at its limit hands off by itself, when that is switched on (never a scheduled run: nobody is there).
         /*
          * Only once the chat holds an earlier message of the user's: a chat that is full on its first message (a handoff's
          * own opening, or one enormous paste) would hand off into a chat just as full, and again, for ever. That case
          * gets the ordinary message saying what to do.
          */
-        ...(cachedAutoHandoff && !cachedAutoCompact && schedule === undefined && conversation.toArray().filter((m) => m.role === 'user' && !isObserverNote(m.content)).length >= 1
+        ...(autoHandoffHere() && !autoCompactHere() && schedule === undefined && conversation.toArray().filter((m) => m.role === 'user' && !isObserverNote(m.content)).length >= 1
           ? {
               onContextFull: () => {
                 handoffAtLimit = true
@@ -7819,6 +8522,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         const notes = observerHub.takeNotes()
         return notes.length > 0 ? noteForAgent(notes) : undefined
       }
+      // Messages from other issues' chats that arrived while this turn ran: given at the next step, not after it.
+      turnOptions.drainAgentMessages = () => (agenticInbox.length > 0 ? agenticInbox.splice(0).join('\n\n') : undefined)
 
       await runAgentTurn(
         provider,
@@ -7836,7 +8541,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             observerHub.event({ kind: 'behind', at: Date.now(), area: 'context', summary: `Conversation compacted: ${String(summarisedCount)} older messages summarised to fit the model's window.` })
             post({ type: 'compacted', summarisedCount })
           },
-          onUsage: (counted) => recordTokens(profile.model, counted),
+          onUsage: (counted) => {
+            recordTokens(profile.model, counted)
+            recordWork('main', profile.model, counted)
+          },
           onContextWindowLearned: (tokens) => {
             if (profile.modelCapabilities?.contextWindow !== undefined) return
             reportedWindows.set(`${profile.baseUrl}|${profile.model}`, tokens)
@@ -8016,6 +8724,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           },
           onToolRefused: (toolCall, reason) => observerHub.event({ kind: 'refused', at: Date.now(), tool: toolCall.name, reason }),
           onObserverNote: (text) => post({ type: 'observerNote', text }),
+          onAgentMessage: (text) => post({ type: 'observerNote', text, from: 'Another agent' }),
           onDone: (ending) => {
             observeStep()
             observeEnd(ending === 'question' ? 'question' : 'done')
@@ -8294,6 +9003,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // The very first profile ever created becomes active automatically.
       const activeProfileId = config.activeProfileId ?? (nextProfiles.length === 1 ? id : undefined)
       await configManager.save('user', { profiles: nextProfiles, activeProfileId })
+      // The form's Images and Thinking for its model are this model's choice everywhere on this computer too.
+      await modelChoices
+        .remember(saved.baseUrl, saved.model, { images: saved.modelCapabilities?.supportsVision ?? null, thinking: saved.thinking?.level ?? null })
+        .catch(() => undefined)
       // The cache key can't see a *rotated* secret — the ref is unchanged — so any save
       // drops the cached strategy rather than leaving a token minted from the old one.
       cachedAuth = undefined
@@ -8411,8 +9124,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         post({ type: 'error', message: `Profile "${id}" no longer exists.` })
         return
       }
-      // The capability corrections follow the model: the old model's are kept for it, the new one's applied.
-      await configManager.save('user', { profiles: profiles.map((p) => (p.id === id ? withProfileModel(p, next) : p)) })
+      // The capability corrections follow the model: the old model's are kept for it, the new one's applied - and what
+      // was last chosen for that model anywhere on this computer (providers/modelChoices.ts).
+      const switched = async (p: ProviderProfile): Promise<ProviderProfile> => {
+        const moved = withProfileModel(p, next)
+        return applyModelChoice(moved, await modelChoices.lookup(moved.baseUrl, next).catch(() => undefined))
+      }
+      await configManager.save('user', { profiles: await Promise.all(profiles.map(async (p) => (p.id === id ? switched(p) : p))) })
       cachedAuth = undefined
       await postProfiles()
       await postAgents()
@@ -8435,6 +9153,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       await configManager.save('user', {
         profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withCapability(p, 'supportsVision', value, known) : p)),
       })
+      await modelChoices.remember(active.baseUrl, active.model, { images: value === known ? null : value }).catch((error: unknown) => logger.warn(`Could not remember the Images choice: ${String(error)}`))
       await loadSettings()
       await postProfiles()
       await postAgents()
@@ -8445,13 +9164,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /** The Thinking slider beside the model picker: the active profile's current model, kept for that model. */
-  async function handleSetModelThinking(level: 'off' | 'low' | 'medium' | 'high' | null): Promise<void> {
+  async function handleSetModelThinking(level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null): Promise<void> {
+    // Only a level there is: the page is a client like any other.
+    if (level !== null && !THINKING_ORDER.includes(level)) return
     try {
       const { config } = await configManager.load()
       const active = resolveActiveProfile(config)
       await configManager.save('user', {
         profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withThinkingLevel(p, level ?? undefined) : p)),
       })
+      await modelChoices.remember(active.baseUrl, active.model, { thinking: level }).catch((error: unknown) => logger.warn(`Could not remember the Thinking choice: ${String(error)}`))
       await loadSettings()
       await postProfiles()
       await postAgents()
@@ -8731,7 +9453,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * profile already says so) - and if the gateway refuses that, asked again exactly as the profile is.
        */
       const style = profile.thinking?.style ?? (/qwen/i.test(profile.model) ? 'qwen' : undefined)
-      // Gemini 2.5 and later think by default too (reported again with a Gemini model): thinkingBudget 0 there.
+      // Gemini 2.5 and later think by default too (reported again with a Gemini model): a budget of 0 for 2.5 Flash; Gemini 3
+      // and later cannot be switched off, so `off` becomes their lowest level (providers/thinking.ts clamps it).
       const quick = { ...profile, ...(style !== undefined || profile.thinking !== undefined || profile.wireFormat === 'gemini' ? { thinking: { level: 'off' as const, ...(style !== undefined ? { style } : {}) } } : {}) }
       const messages = typeAheadMessages(redact(typed, cachedSecretValues), conversation.toArray())
       const ask = async (asked: typeof profile): Promise<string | undefined> => {
@@ -9692,6 +10415,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     store: VectorStoreConfig,
     id: string,
   ): Promise<OpenSearchConnection> {
+    // Fire Code's Qdrant: started here when it is not running, and its address and key found now (they can change).
+    if (store.local === true) {
+      if (localQdrant === undefined) {
+        throw new Error(`"${store.label}" is Fire Code's local Qdrant, and Fire Code is not installed on this computer (or is older than 0.124). Install Fire Code, or choose another connection.`)
+      }
+      const running = await localQdrant.ensure()
+      return { url: running.url, password: running.apiKey, label: store.label }
+    }
     const connection: OpenSearchConnection = { url: store.url, label: store.label }
 
     const username =
@@ -9938,6 +10669,64 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (config.mail?.enabled !== true || cachedOffice.outlook !== true || !officeAvailable()) return
     const chosen = config.mail.folders ?? []
     if (chosen.length === 0) return
+    await adoptMailIndex()
+    // One sync at a time for the shared index: another chat of this codebase holding it is doing this very work.
+    const lease = await claimMailSync()
+    if (lease === undefined) {
+      logger.info(`Mail sync (${reason}) skipped: another chat of this codebase is syncing the same mailbox now.`)
+      return
+    }
+    try {
+      await runMailSyncHeld(reason, config, chosen)
+    } finally {
+      await lease()
+    }
+  }
+
+  /** Moves a chat's own mail index into the shared folder once, when the shared one has none yet. */
+  async function adoptMailIndex(): Promise<void> {
+    if (mailDir === storageDir) return
+    await fs.mkdir(mailDir, { recursive: true }).catch(() => undefined)
+    for (const name of ['mail-index.jsonl', 'mail-progress.json']) {
+      await fs.copyFile(path.join(storageDir, name), path.join(mailDir, name), fsConstants.COPYFILE_EXCL).catch(() => undefined)
+    }
+  }
+
+  /**
+   * A lease on the shared mail index (`wx`, one winner), returning its release; undefined when another live chat holds
+   * it. A lease whose process has gone, or older than three hours, is taken over.
+   */
+  async function claimMailSync(): Promise<(() => Promise<void>) | undefined> {
+    const file = path.join(mailDir, 'mail-sync.lease')
+    const token = `${String(process.pid)} ${String(Date.now())}`
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        await fs.mkdir(mailDir, { recursive: true })
+        await fs.writeFile(file, token, { flag: 'wx' })
+        return async () => {
+          if ((await fs.readFile(file, 'utf8').catch(() => '')) === token) await fs.rm(file, { force: true }).catch(() => undefined)
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined
+        const [pid, at] = (await fs.readFile(file, 'utf8').catch(() => '')).split(' ').map(Number)
+        let alive = false
+        try {
+          if (pid !== undefined && Number.isFinite(pid)) {
+            process.kill(pid, 0)
+            alive = true
+          }
+        } catch (killError) {
+          alive = (killError as NodeJS.ErrnoException).code === 'EPERM'
+        }
+        if (alive && at !== undefined && Date.now() - at < 3 * 60 * 60 * 1000) return undefined
+        await fs.rm(file, { force: true }).catch(() => undefined)
+      }
+    }
+    return undefined
+  }
+
+  async function runMailSyncHeld(reason: string, config: LightCodeConfig, chosen: string[]): Promise<void> {
+    if (config.mail === undefined) return
     /*
      * Subfolders are expanded here, at sync time, rather than when they were ticked. A subfolder
      * created since then is picked up automatically, which is what "include subfolders" has to
@@ -10432,11 +11221,22 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** Every folder at or beneath the chosen ones, as Outlook currently has them. */
   async function expandSubfolders(chosen: readonly string[]): Promise<string[]> {
     try {
-      const result = await office().request<{ folders: { path: string }[] }>({
-        op: 'outlook.folders',
-        depth: 8,
-      })
-      const all = result.folders.map((entry) => entry.path)
+      /*
+       * The shared tree when it is recent: every chat and window used to walk the whole mailbox before each sync, at the
+       * same time, which is most of what made Outlook busy. Walked again (and shared) only when a day old or missing.
+       */
+      let all: string[] | undefined
+      try {
+        const cached = JSON.parse(await fs.readFile(outlookFoldersCache, 'utf8')) as { scannedAt: number; depth?: number; folders: { path: string }[] }
+        if (Date.now() - cached.scannedAt < 24 * 60 * 60 * 1000 && (cached.depth ?? 6) >= 8) all = cached.folders.map((entry) => entry.path)
+      } catch {
+        // No shared tree yet.
+      }
+      if (all === undefined) {
+        const result = await office().request<{ folders: { name: string; path: string; depth: number }[] }>({ op: 'outlook.folders', depth: 8 })
+        all = result.folders.map((entry) => entry.path)
+        await writeFileAtomically(outlookFoldersCache, JSON.stringify({ scannedAt: Date.now(), depth: 8, folders: result.folders })).catch(() => undefined)
+      }
       const wanted = new Set<string>(chosen)
       for (const path of all) {
         if (chosen.some((root) => path === root || path.startsWith(`${root}\\`))) wanted.add(path)
@@ -10460,7 +11260,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * updates underneath rather than showing an empty box while a mailbox is walked.
    */
   async function handleRequestOutlookFolders(depth?: number, force = false): Promise<void> {
-    const cachePath = path.join(storageDir, 'outlook-folders.json')
+    const cachePath = outlookFoldersCache
+    // A cache from before it was shared is moved over once, so nobody's tree is walked again for nothing.
+    await fs.mkdir(outlookSharedDir, { recursive: true }).catch(() => undefined)
+    await fs.copyFile(path.join(storageDir, 'outlook-folders.json'), cachePath, fsConstants.COPYFILE_EXCL).catch(() => undefined)
 
     let served = false
     try {
@@ -10487,12 +11290,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const scannedAt = Date.now()
       post({ type: 'outlookFolders', folders: result.folders, scannedAt })
       try {
-        await fs.mkdir(path.dirname(cachePath), { recursive: true })
-        await fs.writeFile(
-          cachePath,
-          JSON.stringify({ scannedAt, folders: result.folders }),
-          'utf8',
-        )
+        await writeFileAtomically(cachePath, JSON.stringify({ scannedAt, depth: depth ?? 6, folders: result.folders }))
       } catch {
         // A cache that will not write costs a rescan next time, never the answer.
       }
@@ -11012,7 +11810,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ...(tls !== undefined ? { tls } : {}),
       }
     }
-    const token = settings.tokenRef !== undefined ? await secrets.get(settings.tokenRef) : undefined
+    // Bitbucket with git's own sign-in: what `git push` uses for this site, read from git's credential helpers.
+    const viaGit = product === 'bitbucket' && config.bitbucket?.useGitCredentials === true
+    const gitSignIn = viaGit ? await gitCredentialFor(settings.baseUrl) : undefined
+    if (viaGit && gitSignIn === undefined) {
+      throw new AtlassianError(
+        `git has no saved sign-in for ${settings.baseUrl}, or would only ask for one in a window. Push or fetch once with git so it is saved (Git Credential Manager), or untick "Use git's sign-in" in Settings → DevOps → Bitbucket and use a token.`,
+      )
+    }
+    const token = gitSignIn !== undefined ? gitSignIn.password : settings.tokenRef !== undefined ? await secrets.get(settings.tokenRef) : undefined
     if (token === undefined || token.length === 0) {
       throw new AtlassianError(
         `No ${info.label} personal access token is stored. Settings → DevOps → ${info.label}: paste one and save.`,
@@ -11035,7 +11841,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     })
     // Jenkins sends its token with the user id; the Atlassian products and an SSO bearer token do not.
     const username =
-      product === 'jenkins' ? config.jenkins?.username?.trim() : product === 'autosys' ? config.autosys?.username?.trim() : undefined
+      gitSignIn !== undefined
+        ? gitSignIn.username
+        : product === 'jenkins'
+          ? config.jenkins?.username?.trim()
+          : product === 'autosys'
+            ? config.autosys?.username?.trim()
+            : undefined
     if (product === 'autosys' && (username === undefined || username.length === 0)) {
       throw new AtlassianError('AutoSys needs a username. Settings → DevOps → AutoSys: enter it and save.')
     }
@@ -11285,6 +12097,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         caFile?: string
         rejectUnauthorized?: boolean
         readOnly?: boolean
+        useGitCredentials?: boolean
       } & Record<string, unknown>
       const hasToken = settings.tokenRef !== undefined && ((await secrets.get(settings.tokenRef)) ?? '').length > 0
       const defaults: Record<string, string> = {}
@@ -11299,6 +12112,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           caFile: settings.caFile ?? '',
           rejectUnauthorized: settings.rejectUnauthorized !== false,
           readOnly: settings.readOnly === true,
+          ...(info.id === 'bitbucket' ? { useGitCredentials: settings.useGitCredentials === true } : {}),
           defaults,
         },
         hasToken,
@@ -11363,6 +12177,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (input.enabled && baseUrl.length === 0) {
         return `Enter the ${info.label} site address before switching it on.`
       }
+      if (product === 'bitbucket') forgetGitCredential(baseUrl)
       if (token !== undefined && token.trim().length > 0) {
         await secrets.set(info.tokenRef, token.trim())
       }
@@ -11392,6 +12207,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ...(input.rejectUnauthorized ? {} : { rejectUnauthorized: false }),
           // Stored only when ticked; an older panel that sends no value keeps full access.
           ...(input.readOnly === true ? { readOnly: true } : {}),
+          ...(product === 'bitbucket' && input.useGitCredentials === true ? { useGitCredentials: true } : {}),
         },
       } as never)
       // After the site settings, in the same handler: two messages saving one block concurrently
@@ -11543,6 +12359,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ...(product === 'autosys' ? [config.autosys?.auth?.clientSecretRef, config.autosys?.auth?.basicHeaderValueRef, config.autosys?.auth?.passphraseRef] : []),
     ].filter((ref): ref is string => ref !== undefined)
     const knownSecrets = (await Promise.all(refs.map(async (ref) => (await secrets.get(ref)) ?? ''))).filter((value) => value.length >= 4)
+    // git's sign-in, read afresh for the test, is blanked in the record like a stored token.
+    if (product === 'bitbucket' && config.bitbucket?.useGitCredentials === true && config.bitbucket.baseUrl !== undefined) {
+      forgetGitCredential(config.bitbucket.baseUrl)
+      const fromGit = await gitCredentialFor(config.bitbucket.baseUrl)
+      if (fromGit !== undefined && fromGit.password.length >= 4) knownSecrets.push(fromGit.password)
+    }
     const http = tracingHttpClient(httpClient, entries, knownSecrets)
     try {
       const who =
@@ -12138,6 +12960,94 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return parts.length > 0 ? parts.join(', and ') : "saved in this project's folder - no team sharing is set up, so nobody else gets it yet"
   }
 
+  /** A skill from a read-only folder or index: never sent to the team pool, never saved over. */
+  function isReadOnlySkill(skill: { filePath: string }): boolean {
+    return readOnlySkillDirs.some((dir) => isWithin(skill.filePath, dir))
+  }
+  function isWithin(file: string, dir: string): boolean {
+    const norm = (value: string): string => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value))
+    return norm(file).startsWith(norm(dir) + path.sep)
+  }
+
+  /** Reads every configured read-only index into its folder, then reloads the skills. One at a time. */
+  let readOnlySyncing: Promise<void> | undefined
+  async function syncReadOnlySkills(force: boolean): Promise<void> {
+    if (readOnlySyncing !== undefined) return readOnlySyncing
+    readOnlySyncing = (async () => {
+      const config = await loadSettings()
+      const stores = config.vectorStores ?? {}
+      for (const source of cachedReadOnlyIndexes) {
+        const key = `${source.storeId}\u0000${source.index}`
+        const last = readOnlyIndexStatus.get(key)
+        if (!force && last?.at !== undefined && last.error === undefined && Date.now() - last.at < 10 * 60_000) continue
+        const store = stores[source.storeId]
+        if (store === undefined) {
+          readOnlyIndexStatus.set(key, { ...last, error: `No search connection "${source.storeId}" - add it in Settings → Search, or choose another.` })
+          continue
+        }
+        readOnlyIndexStatus.set(key, { ...last, syncing: true })
+        postReadOnlySkills()
+        try {
+          const writer = createVectorIndexWriter(httpClient, store, await vectorStoreConnectionFor(store, source.storeId))
+          const result = await syncReadOnlyIndex({ writer, source, folder: readOnlyIndexFolder(mirrorRoot, source), sourceLabel: `index ${source.index} on ${store.label}` })
+          readOnlyIndexStatus.set(key, result)
+        } catch (error) {
+          // The last good copy stays in use; the panel says why this read failed.
+          readOnlyIndexStatus.set(key, { ...last, syncing: false, error: error instanceof Error ? error.message : String(error) })
+          logger.warn(`Read-only skills from ${source.index} on ${store.label}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      await refreshSkills().catch(() => undefined)
+      await postSkills().catch(() => undefined)
+      postReadOnlySkills()
+    })().finally(() => (readOnlySyncing = undefined))
+    return readOnlySyncing
+  }
+
+  function postReadOnlySkills(): void {
+    void loadSettings()
+      .then((config) =>
+        post({
+          type: 'readOnlySkills',
+          folders: config.skills?.paths ?? [],
+          indexes: cachedReadOnlyIndexes.map((source) => {
+            const status = readOnlyIndexStatus.get(`${source.storeId}\u0000${source.index}`)
+            return {
+              ...source,
+              ...(status?.skills !== undefined ? { skills: status.skills } : {}),
+              ...(status?.at !== undefined ? { at: status.at } : {}),
+              ...(status?.error !== undefined ? { error: status.error } : {}),
+              ...(status?.duplicates !== undefined && status.duplicates.length > 0 ? { duplicates: status.duplicates } : {}),
+              ...(status?.syncing === true ? { syncing: true } : {}),
+            }
+          }),
+          stores: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({ id, label: store.label, kind: store.kind })),
+        }),
+      )
+      .catch(() => undefined)
+  }
+
+  async function handleSaveReadOnlySkills(folders: readonly string[], indexes: readonly ReadOnlySkillIndex[]): Promise<void> {
+    const config = await loadSettings()
+    const clean = indexes
+      .map((each) => ({ storeId: each.storeId.trim(), index: each.index.trim() }))
+      .filter((each) => each.storeId !== '' && each.index !== '')
+      .filter((each, at, all) => all.findIndex((other) => other.storeId === each.storeId && other.index === each.index) === at)
+      .slice(0, 10)
+    await configManager.save('user', {
+      skills: {
+        ...(config.skills ?? {}),
+        paths: folders.map((folder) => folder.trim()).filter((folder) => folder !== ''),
+        readOnlyIndexes: clean,
+      },
+    })
+    await loadSettings()
+    await refreshSkills().catch(() => undefined)
+    await postSkills().catch(() => undefined)
+    postReadOnlySkills()
+    if (clean.length > 0) void syncReadOnlySkills(true)
+  }
+
   /** A skill kept in the user's personal folder: never sent to the team pool. */
   function isPersonalSkill(skill: { filePath: string }): boolean {
     if (personalSkillsDir === undefined) return false
@@ -12423,6 +13333,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         branchEnv['LIGHT_CODE_PORT_OFFSET'] = String(Math.max(index, 1))
       } else if (workspaceBranch !== undefined) {
         branchEnv['LIGHT_CODE_PORT_OFFSET'] = '0'
+      }
+      const isBranchFolder = projectRoot !== undefined && projectRoot !== workspaceRoot
+      const { config: current } = await configManager.load()
+      // VS Code's settings (.vscode) are often not committed, so a new branch folder starts without them. Copied
+      // whenever a branch folder has no .vscode at all - every session, not only the first, so folders made before
+      // this existed get them too - and never into one that has any: its own (or committed) settings win.
+      if (isBranchFolder && current.branches?.copyVscode !== false) {
+        const has = (folder: string): Promise<boolean> => fs.stat(path.join(folder, '.vscode')).then((s) => s.isDirectory(), () => false)
+        if ((await has(projectRoot)) && !(await has(workspaceRoot))) {
+          const result = await copySetupFiles(projectRoot, workspaceRoot, ['.vscode'])
+          if (result.copied.length > 0) {
+            logger.info('branch folder setup: copied .vscode from the main checkout')
+            ui.showInfo('Copied VS Code settings (.vscode) from the main checkout into this branch folder.')
+          } else if (result.skipped.length > 0) {
+            logger.warn('branch folder setup: .vscode not copied', result.skipped.join(', '))
+          }
+        }
       }
       const marker = setupMarkerFor(workspaceRoot)
       if (marker === undefined || !(await fs.stat(marker).then(() => true, () => false))) return
@@ -12807,27 +13734,47 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const name = `${collection}@${storeId}`.replace(/[^A-Za-z0-9_.@-]+/g, '_')
     return path.join(manifestsRoot, `${name}.team-skills.json`)
   }
-  async function readTeamSkillsModel(collection: string, storeId: string): Promise<string | undefined> {
+  /**
+   * The record of the last send from here: the model, and the hash of each skill's text as sent (by its pool path). Used
+   * when the pool's own copy cannot be read back - reported: "some times it still send all the skills". OpenSearch's read
+   * sorts by `_id`, which some clusters refuse, and skips documents whose stored source leaves out the vector; either way
+   * the pool looked empty and everything went again.
+   */
+  interface TeamSkillsRecord {
+    model?: string
+    sent: Record<string, string>
+  }
+  async function readTeamSkillsRecord(collection: string, storeId: string): Promise<TeamSkillsRecord> {
     try {
-      const parsed = JSON.parse(await fs.readFile(teamSkillsModelPath(collection, storeId), 'utf8')) as { model?: unknown }
-      return typeof parsed.model === 'string' ? parsed.model : undefined
+      const parsed = JSON.parse(await fs.readFile(teamSkillsModelPath(collection, storeId), 'utf8')) as { model?: unknown; sent?: unknown }
+      const sent: Record<string, string> = {}
+      if (typeof parsed.sent === 'object' && parsed.sent !== null) {
+        for (const [key, value] of Object.entries(parsed.sent)) if (typeof value === 'string') sent[key] = value
+      }
+      return { ...(typeof parsed.model === 'string' ? { model: parsed.model } : {}), sent }
     } catch {
-      return undefined
+      return { sent: {} }
     }
   }
-  async function writeTeamSkillsModel(collection: string, storeId: string, model: string): Promise<void> {
+  async function writeTeamSkillsRecord(collection: string, storeId: string, record: TeamSkillsRecord): Promise<void> {
     try {
       await fs.mkdir(manifestsRoot, { recursive: true })
-      await fs.writeFile(teamSkillsModelPath(collection, storeId), JSON.stringify({ model }), 'utf8')
+      const file = teamSkillsModelPath(collection, storeId)
+      const temporary = `${file}.${randomBytes(4).toString('hex')}.tmp`
+      await fs.writeFile(temporary, JSON.stringify(record), 'utf8')
+      await fs.rename(temporary, file)
     } catch {
-      // Only costs a full send next time.
+      // Only costs a fuller send next time.
     }
+  }
+  function teamSkillHash(text: string): string {
+    return createHash('sha256').update(text).digest('hex')
   }
 
   async function handlePublishTeamSkills(keepPrivateNow?: readonly string[], sendAll = false): Promise<void> {
     if (keepPrivateNow !== undefined) await saveKeepPrivate(keepPrivateNow)
     const config = await loadSettings()
-    const keepPrivate = new Set([...(config.teamSkills?.keepPrivate ?? []), ...skills.filter(isPersonalSkill).map((skill) => skill.name)])
+    const keepPrivate = new Set([...(config.teamSkills?.keepPrivate ?? []), ...skills.filter((skill) => isPersonalSkill(skill) || isReadOnlySkill(skill)).map((skill) => skill.name)])
     const collection = skillsIndexName(config)
     const search = await resolveSearch(config)
     const embedder = await resolveEmbedder(config)
@@ -12874,13 +13821,22 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * half-way, is judged by what is really there. Everything goes when asked (`sendAll`) or when the embedding model
        * changed since the last send here: old vectors from another model do not compare with new ones.
        */
-      const sentWith = await readTeamSkillsModel(collection, search.id)
-      const modelChanged = sentWith !== undefined && sentWith !== embedder.model
-      let toSend = withBodies
-      let unchanged = 0
-      if (!sendAll && !modelChanged) {
+      const record = await readTeamSkillsRecord(collection, search.id)
+      const modelChanged = record.model !== undefined && record.model !== embedder.model
+      /*
+       * Two reads of the pool, each able to fail on its own: the stored text (decisive when it is there) and the list of
+       * paths (light: no sort, `path` only). Where the text cannot be read, a skill counts as unchanged when the pool has
+       * it and its text hashes to what this machine last sent - so a pool that cannot be read back no longer means
+       * sending everything. A skill missing from the pool is always sent, whatever the record says.
+       */
+      const reasons = new Map<string, TeamSkillSendReason>()
+      let poolNote: string | undefined
+      if (sendAll || modelChanged) {
+        for (const { skill } of withBodies) reasons.set(skill.name, sendAll ? 'asked' : 'model')
+      } else {
         reportIndexing('teamSkills', 'Checking what the team already has')
         const stored = new Map<string, string>()
+        let scanProblem: string | undefined
         try {
           let cursor: unknown
           do {
@@ -12889,13 +13845,35 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             cursor = page.next
           } while (cursor !== undefined)
         } catch (error) {
-          // Could not read the pool: send everything, as before, rather than guess what is there.
           if (signal.aborted) throw error
+          scanProblem = error instanceof Error ? error.message : String(error)
           stored.clear()
         }
-        toSend = withBodies.filter(({ skill, body }) => stored.get(teamSkillPath(skill)) !== teamSkillText(skill, body))
-        unchanged = withBodies.length - toSend.length
+        let present: Set<string> | undefined
+        try {
+          present = new Set(await writer.listPaths(collection, { limit: 10_000, signal }))
+        } catch (error) {
+          if (signal.aborted) throw error
+          if (scanProblem === undefined) scanProblem = error instanceof Error ? error.message : String(error)
+        }
+        for (const { skill, body } of withBodies) {
+          const where = teamSkillPath(skill)
+          const text = teamSkillText(skill, body)
+          const storedText = stored.get(where)
+          if (storedText !== undefined) {
+            if (storedText !== text) reasons.set(skill.name, 'changed')
+          } else if (present !== undefined) {
+            if (!present.has(where)) reasons.set(skill.name, 'new')
+            else if (record.sent[where] !== teamSkillHash(text)) reasons.set(skill.name, 'changed')
+          } else {
+            reasons.set(skill.name, 'unread')
+          }
+        }
+        if (present === undefined) poolNote = `Could not read what the team pool holds (${scanProblem ?? 'no answer'}), so every skill was sent.`
+        else if (scanProblem !== undefined) poolNote = `The pool's stored text could not be read (${scanProblem}); skills were compared with what this machine last sent.`
       }
+      const toSend = withBodies.filter(({ skill }) => reasons.has(skill.name))
+      const unchanged = withBodies.length - toSend.length
       const count = await indexTeamSkills({
         writer,
         embedder,
@@ -12923,7 +13901,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
       }
 
-      await writeTeamSkillsModel(collection, search.id, embedder.model)
+      // Recorded only now everything went: the text of every skill the pool holds as it is here.
+      const sentNow: Record<string, string> = { ...record.sent }
+      for (const { skill, body } of withBodies) sentNow[teamSkillPath(skill)] = teamSkillHash(teamSkillText(skill, body))
+      for (const name of keepPrivate) delete sentNow[teamSkillPath({ name })]
+      await writeTeamSkillsRecord(collection, search.id, { model: embedder.model, sent: sentNow })
       post({
         type: 'teamSkillsPublished',
         count,
@@ -12931,6 +13913,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ...(withdrawn > 0 ? { withdrawn } : {}),
         ...(unchanged > 0 ? { unchanged } : {}),
         ...(modelChanged ? { modelChanged: true } : {}),
+        ...(toSend.length > 0 ? { sent: toSend.map(({ skill }) => ({ name: skill.name, reason: reasons.get(skill.name) ?? 'changed' })) } : {}),
+        ...(poolNote !== undefined ? { poolNote } : {}),
       })
       reportIndexing('teamSkills', 'Finished', {
         detail: `Sent ${String(count)} skill(s)${unchanged > 0 ? `, ${String(unchanged)} already up to date` : ''}${withdrawn > 0 ? `, took back ${String(withdrawn)} kept private` : ''}.`,
@@ -13071,7 +14055,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         cursor = page.next
       } while (cursor !== undefined)
 
-      const keepPrivate = new Set([...(config.teamSkills?.keepPrivate ?? []), ...skills.filter(isPersonalSkill).map((skill) => skill.name)])
+      const keepPrivate = new Set([...(config.teamSkills?.keepPrivate ?? []), ...skills.filter((skill) => isPersonalSkill(skill) || isReadOnlySkill(skill)).map((skill) => skill.name)])
       const entries = await Promise.all(
         skills.map(async (skill): Promise<{ name: string; state: TeamSkillState }> => {
           const sent = stored.get(teamSkillPath(skill))
@@ -16041,6 +17025,80 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
+  /** The id a local Qdrant connection is saved under. */
+  const LOCAL_QDRANT_ID = 'local-qdrant'
+
+  /** Settings → Search → Local Qdrant: whether Fire Code's is here, whether it runs, where it keeps its files. */
+  async function postLocalQdrant(error?: string, note?: string): Promise<void> {
+    const { config } = await configManager.load()
+    if (localQdrant === undefined) {
+      post({ type: 'localQdrant', available: false, ...(error !== undefined ? { error } : {}) })
+      return
+    }
+    const status = await localQdrant.status()
+    const ids = Object.entries(config.vectorStores ?? {}).filter(([, store]) => store.local === true).map(([id]) => id)
+    post({
+      type: 'localQdrant',
+      available: true,
+      exe: services.qdrant ?? '',
+      running: status.running,
+      ...(status.url !== undefined ? { url: status.url } : {}),
+      storageDir: status.storageDir,
+      defaultStorageDir: localQdrant.defaultStorageDir(),
+      ...(status.runningStorageDir !== undefined ? { runningStorageDir: status.runningStorageDir } : {}),
+      ...(status.lastUsed !== undefined ? { lastUsed: status.lastUsed } : {}),
+      idleMinutes: config.localQdrant?.idleMinutes ?? 30,
+      added: ids.length > 0,
+      usedForMail: ids.some((id) => (config.retrieval?.stores?.mail ?? config.activeVectorStoreId) === id),
+      ...(error !== undefined ? { error } : {}),
+      ...(note !== undefined ? { note } : {}),
+    })
+  }
+
+  async function handleLocalQdrant(message: Extract<UiToHostMessage, { type: 'localQdrantAction' }>): Promise<void> {
+    if (localQdrant === undefined) return postLocalQdrant('Fire Code is not installed on this computer, so there is no Qdrant to use.')
+    try {
+      const { config } = await configManager.load()
+      if (message.action === 'saveSettings') {
+        const storageDir = message.storageDir?.trim()
+        if (storageDir !== undefined && storageDir !== '' && !path.isAbsolute(storageDir)) return postLocalQdrant('The storage folder must be a full path, such as D:\\qdrant.')
+        await configManager.save('user', {
+          localQdrant: {
+            ...(storageDir !== undefined && storageDir !== '' ? { storageDir } : {}),
+            ...(message.idleMinutes !== undefined ? { idleMinutes: message.idleMinutes } : config.localQdrant?.idleMinutes !== undefined ? { idleMinutes: config.localQdrant.idleMinutes } : {}),
+          },
+        })
+        await loadSettings()
+        const moved = (await localQdrant.status()).runningStorageDir !== undefined
+        return postLocalQdrant(undefined, moved ? 'Saved. Qdrant moves to the new folder at its next use; what is in the old folder stays there, and mail is indexed again into the new one.' : 'Saved.')
+      }
+      if (message.action === 'start') {
+        await localQdrant.ensure()
+        return postLocalQdrant(undefined, 'Running.')
+      }
+      if (message.action === 'stop') {
+        await localQdrant.stop()
+        return postLocalQdrant(undefined, 'Stopped. It starts again by itself when something uses it.')
+      }
+      // Add it as a search connection, and optionally make it the store mail is indexed into.
+      const stores = { ...(config.vectorStores ?? {}) }
+      if (!Object.values(stores).some((store) => store.local === true)) {
+        stores[LOCAL_QDRANT_ID] = { kind: 'qdrant', label: 'Local Qdrant (Fire Code)', url: 'http://127.0.0.1', local: true }
+      }
+      const id = Object.entries(stores).find(([, store]) => store.local === true)?.[0] ?? LOCAL_QDRANT_ID
+      await configManager.save('user', {
+        vectorStores: stores,
+        ...(config.activeVectorStoreId === undefined ? { activeVectorStoreId: id } : {}),
+        ...(message.action === 'useForMail' ? { retrieval: { ...config.retrieval, stores: { ...config.retrieval?.stores, mail: id } } } : {}),
+      })
+      await loadSettings()
+      await postSearch()
+      return postLocalQdrant(undefined, message.action === 'useForMail' ? 'Mail is now indexed into the local Qdrant. Run a mail sync, or wait for the next one.' : 'Added as a search connection.')
+    } catch (error) {
+      return postLocalQdrant(error instanceof Error ? error.message : String(error))
+    }
+  }
+
   async function postSearch(): Promise<void> {
     const { config } = await configManager.load()
     const connections: SearchConnectionSummary[] = []
@@ -16056,6 +17114,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? { rejectUnauthorized: store.rejectUnauthorized }
           : {}),
         ...(store.limits !== undefined ? { limits: store.limits } : {}),
+        ...(store.local === true ? { local: true } : {}),
         // Booleans only — the values never cross the bridge (invariant 7).
         hasUsername: (await secrets.get(searchUserRefFor(id))) !== undefined,
         hasPassword: (await secrets.get(searchPasswordRefFor(id))) !== undefined,
@@ -16094,6 +17153,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ? { rejectUnauthorized: input.rejectUnauthorized }
         : {}),
     }
+    // Editing Fire Code's local Qdrant keeps it local: the form has no field for it.
+    if ((await configManager.load()).config.vectorStores?.[id]?.local === true) store.local = true
     return { store, id }
   }
 
@@ -16232,7 +17293,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** Tells the composer whether to offer image attachment for the active model (§9). */
   async function postCapabilities(): Promise<void> {
     try {
-      const { config } = await configManager.load()
+      const config = await restoreModelChoice((await configManager.load()).config)
       const profile = resolveActiveProfile(config)
       const capabilities = withReportedWindow(
         resolveModelCapabilities(profile.model, profile.modelCapabilities),
@@ -16247,6 +17308,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         modelSeesImages: capabilities.supportsVision,
         imagesSetHere: profile.modelCapabilities?.supportsVision !== undefined,
         thinkingControl: thinkingControlFor(profile.model, profile.wireFormat, profile.modelCapabilities?.thinking),
+        // The slider's own steps for this model (Gemini's, GLM's and Qwen's levels differ), weakest first.
+        thinkingSteps: thinkingStepsFor(profile.model, profile.wireFormat, profile.modelCapabilities?.thinking),
+        // The microphone button: a speech model is set and this host's page may record (never VS Code's panel).
+        speechReady: services.recordsAudio === true && speechModelFrom(config) !== undefined,
         ...(profile.thinking !== undefined ? { thinkingLevel: profile.thinking.level } : {}),
         supportsTools: capabilities.supportsTools,
         contextWindow: capabilities.contextWindow,
@@ -17109,6 +18174,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       extraTools.add('write_to_file')
       extraTools.add('apply_diff')
       extraTools.add('write_skill')
+      // A sub-agent that may write does the work, and work includes running the tests - each command asked like any other.
+      if (agent.subAgent === true && currentModeAllows('command')) extraTools.add('execute_command')
     }
 
     const consultTools = agent.usesTools ? toolsForConsultation(agentBriefingTools?.() ?? [], extraTools) : []
@@ -17165,14 +18232,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const byName = new Map(allowedTools.map((tool) => [tool.name, tool]))
       const answer = await process.consult({
         prompt: question,
-        maxSteps: CONSULT_MAX_STEPS,
+        maxSteps: agent.maxSteps ?? CONSULT_MAX_STEPS,
         tools: context !== undefined && allowedTools.length > 0,
         runTool: (name, argumentsText) =>
           runConsultTool(name, argumentsText, byName, { approve: approveForAgent, context: context ?? ({} as ToolExecutionContext) }),
-        onStep: (name) => logger.info(`${agent.role} looked up ${name}`),
+        onStep: (name) => {
+          logger.info(`${agent.role} looked up ${name}`)
+          subAgentRuns.step(agent.role, name)
+        },
         signal: request.signal,
       })
       if (answer.truncated) logger.info(`${agent.role} reached its lookup limit and answered with what it had`)
+      if (answer.spent !== undefined) {
+        const counted = { inputTokens: answer.spent.input, outputTokens: answer.spent.output, estimated: answer.spent.estimated }
+        recordTokens(seatProfile.model, counted)
+        recordWork(agent.label, seatProfile.model, counted)
+        subAgentRuns.usage(agent.role, counted)
+      }
       return { advice: answer.text, label: agent.label }
     }
 
@@ -17190,8 +18266,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * always-ask rule. A second approval path would be a second place for the rule to be wrong.
        */
       approve: approveForAgent,
+      ...(agent.maxSteps !== undefined ? { maxSteps: agent.maxSteps } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
-      onStep: (name) => logger.info(`${agent.role} looked up ${name}`),
+      onStep: (name) => {
+        logger.info(`${agent.role} looked up ${name}`)
+        subAgentRuns.step(agent.role, name)
+      },
+      onUsage: (counted) => {
+        recordTokens(seatProfile.model, counted)
+        recordWork(agent.label, seatProfile.model, counted)
+        subAgentRuns.usage(agent.role, counted)
+      },
     })
     if (result.truncated) {
       logger.info(`${agent.role} reached its lookup limit and answered with what it had`)
@@ -17340,6 +18425,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   async function handleSetMode(modeId: string): Promise<void> {
+    if (agenticContext?.role === 'item') {
+      saveChatChoices({ modeId: findMode(modeId).id })
+      await postSettings()
+      return
+    }
     await configManager.save('user', { modeId: findMode(modeId).id })
     await postSettings()
   }
@@ -17922,6 +19012,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         .save('user', { connection: { stallSeconds: message.stallSeconds, retries: message.retries } })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
+    } else if (message.type === 'setAutoCompact' && agenticContext !== undefined) {
+      saveChatChoices({ autoCompact: message.value, ...(message.value ? { autoHandoff: false } : {}) })
+      void postSettings()
+    } else if (message.type === 'setAutoHandoff' && agenticContext !== undefined) {
+      saveChatChoices({ autoHandoff: message.value, ...(message.value ? { autoCompact: false } : {}) })
+      void postSettings()
     } else if (message.type === 'setAutoCompact') {
       void configManager
         .save('user', { autoCompact: message.value })
@@ -18095,6 +19191,57 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({ type: 'chatSkillToolPicks', value: chatPicks ?? 'off' })
     } else if (message.type === 'testDecisionModel') {
       reportFailure('testDecisionModel', testDecisionModel())
+    } else if (message.type === 'requestLocalQdrant') {
+      reportFailure('postLocalQdrant', postLocalQdrant())
+    } else if (message.type === 'localQdrantAction') {
+      reportFailure('localQdrantAction', handleLocalQdrant(message))
+    } else if (message.type === 'requestSubAgents') {
+      reportFailure('postSubAgents', postSubAgents())
+    } else if (message.type === 'saveSubAgents') {
+      const settings = message.settings
+      reportFailure(
+        'saveSubAgents',
+        configManager
+          .save('user', { subAgents: settings })
+          .then(async () => {
+            await loadSettings()
+            await postSubAgents()
+          })
+          .catch((error: unknown) => void postSubAgents(error instanceof Error ? error.message : String(error))),
+      )
+    } else if (message.type === 'requestSpeechModel') {
+      reportFailure('postSpeechModel', postSpeechModel())
+    } else if (message.type === 'saveSpeechModel') {
+      const settings = message.settings
+      void configManager
+        .save('user', { speechModel: settings.profileId === undefined ? undefined : settings })
+        .then(async () => {
+          await loadSettings()
+          await postCapabilities()
+          await postSpeechModel()
+        })
+        .catch((error: unknown) => void postSpeechModel(error instanceof Error ? error.message : String(error)))
+    } else if (message.type === 'testSpeechModel') {
+      reportFailure('testSpeechModel', (async () => {
+        const speech = speechModelFrom(await loadSettings())
+        if (speech === undefined) {
+          post({ type: 'speechModelTest', result: { ok: false, error: 'Choose a speech model first.', ms: 0 } })
+          return
+        }
+        const heard = await transcribe(speech, silentWav(1), { timeoutMs: 60_000 })
+        post({
+          type: 'speechModelTest',
+          result: {
+            ok: heard.ok,
+            ms: heard.ms,
+            ...(heard.via !== undefined ? { via: heard.via } : {}),
+            ...(heard.ok ? { text: heard.text } : {}),
+            ...(heard.error !== undefined ? { error: heard.error } : {}),
+          },
+        })
+      })())
+    } else if (message.type === 'transcribeAudio') {
+      reportFailure('transcribeAudio', handleTranscribeAudio(message.id, message.data))
     } else if (message.type === 'requestVisionModel') {
       reportFailure('postVisionModel', postVisionModel())
     } else if (message.type === 'saveVisionModel') {
@@ -18124,6 +19271,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         .save('user', { unlimitedSteps: message.value })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
+    } else if (message.type === 'requestReadOnlySkills') {
+      postReadOnlySkills()
+    } else if (message.type === 'saveReadOnlySkills') {
+      reportFailure('handleSaveReadOnlySkills', handleSaveReadOnlySkills(message.folders, message.indexes))
+    } else if (message.type === 'syncReadOnlySkills') {
+      void syncReadOnlySkills(true)
+    } else if (message.type === 'requestSubAgentRuns') {
+      post({ type: 'subAgentRuns', runs: subAgentRuns.runs() })
     } else if (message.type === 'requestStartupProgress') {
       postStartupProgress(true)
     } else if (message.type === 'setAutoHandoff') {
@@ -18658,12 +19813,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'requestSkills') {
       reportFailure('postSkills', postSkills())
     } else if (message.type === 'saveSkillDirs') {
-      void configManager
-        .save('user', {
-          skills: {
-            ...(message.dir.trim().length > 0 ? { dir: message.dir.trim() } : {}),
-            paths: message.paths.map((entry) => entry.trim()).filter((entry) => entry.length > 0),
-          },
+      // The rest of the skills block (read-only indexes) is kept; it used to be replaced by these two fields.
+      void loadSettings()
+        .then(async (config) => {
+          const { dir: _dir, ...rest } = config.skills ?? {}
+          void _dir
+          await configManager.save('user', {
+            skills: {
+              ...rest,
+              ...(message.dir.trim().length > 0 ? { dir: message.dir.trim() } : {}),
+              ...(message.paths !== undefined ? { paths: message.paths.map((entry) => entry.trim()).filter((entry) => entry.length > 0) } : {}),
+            },
+          })
         })
         .then(() => postSkills())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
@@ -19982,6 +21143,9 @@ ${contents}
       if (docsReindexTimer !== undefined) clearTimeout(docsReindexTimer)
       if (docsRetryTimer !== undefined) clearTimeout(docsRetryTimer)
       if (scheduleTimer !== undefined) clearInterval(scheduleTimer)
+      clearInterval(webChatRelayTimer)
+      webChatRelay?.dispose()
+      webChatRelay = undefined
       // A mail sync reads the user's mailbox. Nothing that does that may outlive the bridge.
       if (mailTimer !== undefined) clearInterval(mailTimer)
       // Nor a bucket sync, which would post to a dead webview and hold a connection open.

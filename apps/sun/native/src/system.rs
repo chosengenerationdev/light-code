@@ -145,6 +145,19 @@ pub fn open_in_vscode(path: &str) -> bool {
         .is_ok()
 }
 
+/// A file in VS Code at a line (`code -g file:line`). The caller refuses names cmd would read as syntax.
+pub fn open_in_vscode_at(path: &str, line: u64) -> bool {
+    Command::new("cmd.exe")
+        .arg("/d")
+        .arg("/c")
+        .arg("code")
+        .arg("-g")
+        .arg(format!("{path}:{line}"))
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .is_ok()
+}
+
 /// Node: the one npm used to install Fire Code when the launcher says so, otherwise whatever is on PATH.
 pub fn node_executable() -> PathBuf {
     std::env::var_os("FIRE_CODE_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node.exe"))
@@ -179,12 +192,22 @@ pub fn fast_fs() -> Option<PathBuf> {
 /// is picked up; written atomically, because the extension may read it at any moment.
 pub fn record_helper(data_dir: &std::path::Path) {
     let Some(helper) = fast_fs() else { return };
-    let record = serde_json::json!({ "fireFs": helper, "version": env!("CARGO_PKG_VERSION") });
+    // qdrant.exe too, so VS Code and the Node host use Fire Code's instead of shipping their own (asked for).
+    let mut record = serde_json::json!({ "fireFs": helper, "version": env!("CARGO_PKG_VERSION") });
+    if let Some(qdrant) = bundled_qdrant() {
+        record["qdrant"] = serde_json::json!(qdrant);
+    }
     let target = data_dir.join("helper.json");
     let temp = data_dir.join("helper.json.tmp");
     if std::fs::write(&temp, record.to_string()).is_ok() {
         let _ = std::fs::rename(&temp, &target);
     }
+}
+
+/// Qdrant, packed by the build in `qdrant\qdrant.exe` beside the exe (with its Apache-2.0 LICENSE).
+pub fn bundled_qdrant() -> Option<PathBuf> {
+    let qdrant = std::env::current_exe().ok()?.parent()?.join("qdrant").join("qdrant.exe");
+    qdrant.is_file().then_some(qdrant)
 }
 
 /// rg.exe packed beside the exe by the build.

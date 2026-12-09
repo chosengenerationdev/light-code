@@ -9,6 +9,19 @@
 'use strict'
 
 const $ = (selector, root = document) => root.querySelector(selector)
+/*
+ * `append`, `prepend` and `replaceChildren` write a null child as the text "null". Helpers here return null for
+ * "nothing to show", and one passed straight through put "null" and "nullnull" beside the + button (reported), so
+ * the three skip absent children everywhere on this page rather than at each call.
+ */
+for (const proto of [Element.prototype, DocumentFragment.prototype]) {
+  for (const name of ['append', 'prepend', 'replaceChildren']) {
+    const original = proto[name]
+    proto[name] = function (...kids) {
+      return original.apply(this, kids.filter((k) => k !== null && k !== undefined && k !== false))
+    }
+  }
+}
 const el = (tag, props = {}, ...children) => {
   const node = document.createElement(tag)
   for (const [key, value] of Object.entries(props)) {
@@ -61,6 +74,8 @@ const ICONS = {
   copy: '<rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.5"/><path d="M10.75 5.25v-1.5c0-.83-.67-1.5-1.5-1.5h-5.5c-.83 0-1.5.67-1.5 1.5v5.5c0 .83.67 1.5 1.5 1.5h1.5"/>',
   plus: '<path d="M8 3.5v9M3.5 8h9"/>',
   close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+  bolt: '<path d="M9 1.75 3.25 9h4.25L7 14.25 12.75 7H8.5z"/>',
+  flask: '<path d="M6.25 1.75h3.5M6.75 1.75v4L3 12.6c-.5.9.15 1.65 1.1 1.65h7.8c.95 0 1.6-.75 1.1-1.65L9.25 5.75v-4"/><path d="M4.6 9.75h6.8"/>',
   up: '<path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/>',
   push: '<circle cx="8" cy="11" r="2.25"/><path d="M8 8.75V2.5M5.5 5 8 2.5 10.5 5"/>',
   pull: '<path d="M8 2.5v7M5 6.5l3 3 3-3M3 12.5h10"/>',
@@ -99,6 +114,11 @@ window.__sun = {
 }
 
 const HANDLERS = {
+  /** Each chat's acceptance tests, as its last look found them: for the pill in the tab bar. */
+  acceptance(m) {
+    model.acceptance = m.summaries ?? {}
+    renderTabs()
+  },
   init(m) {
     Object.assign(model, {
       projects: m.projects,
@@ -544,6 +564,8 @@ function renderTabs() {
   const p = key === undefined ? undefined : model.projects.find((x) => x.id === projectOf(key))
   tabs.hidden = p === undefined
   $('#main').classList.toggle('with-tabs', p !== undefined)
+  // The board belongs to one codebase: moving to another puts it away.
+  if (agBoard.open && (p === undefined || agBoard.project !== p.id)) closeAgenticBoard()
   if (p === undefined) return tabs.replaceChildren()
   tabs.replaceChildren(
     ...chatKeys(p).map((k) => {
@@ -551,12 +573,14 @@ function renderTabs() {
       const tab = el(
         'button',
         {
-          class: `tab${k === key ? ' active' : ''}${s.phase === 'running' && s.agent === 'attention' ? ' waiting' : ''}`,
+          class: `tab${k === key ? ' active' : ''}${s.phase === 'running' && s.agent === 'attention' ? ' waiting' : ''}${!k.includes('~') && agenticOn(p.id) ? ' master' : ''}${itemChat(k) ? ` ag-item k-${itemChat(k).kind}` : ''}`,
           role: 'tab',
           'aria-selected': String(k === key),
           title: k.includes('~')
-            ? 'Double-click or right-click to rename · middle-click to close'
-            : "The first chat, which runs this codebase's schedules · double-click or right-click to rename",
+            ? `${itemChat(k) ? `Works on ${itemChat(k).key} on its own branch · ` : ''}Double-click or right-click to rename · middle-click to close`
+            : agenticOn(p.id)
+              ? `The master chat: it watches Jira ${boardOf(p.id).config.jiraProject}, assesses each new issue and asks you before work starts · double-click or right-click to rename`
+              : "The first chat, which runs this codebase's schedules · double-click or right-click to rename",
           'data-key': k,
           /*
            * Clicking the tab already open does nothing. It used to select it again, and selecting moves
@@ -574,10 +598,11 @@ function renderTabs() {
           },
         },
         el('span', { class: `dot ${dotClass(k)}` }),
+        !k.includes('~') && agenticOn(p.id) ? el('span', { class: 'tab-badge', html: svg(ICONS.bolt), title: 'Master chat' }) : null,
         el(
           'span',
           { class: 'tab-text' },
-          el('span', { class: 'tab-name', text: chatName(k) }),
+          el('span', { class: 'tab-name', text: !k.includes('~') && agenticOn(p.id) && chatName(k) === 'Chat 1' ? 'Master' : chatName(k) }),
           chatBranch(k) !== undefined
             ? el('span', { class: 'tab-branch', text: branchLabel(chatBranch(k)), title: `Branch ${chatBranch(k)}${isBranchChat(k) ? ' - in its own folder' : ''}` })
             : null,
@@ -606,7 +631,10 @@ function renderTabs() {
       html: svg(ICONS.plus),
       onclick: (e) => newChat(p, e.currentTarget),
     }),
+    // replaceChildren writes a null child as the text "null" (seen as "nullnull" beside +).
+    ...[acceptancePill(key), agenticPill(p)].filter((x) => x != null),
   )
+  askAcceptance(key)
 }
 
 /**
@@ -721,6 +749,7 @@ function showChatMenu(project, key, tab, x, y) {
     item('rename', 'Rename chat', () => renameChat(key, tab)),
     item('plus', 'New chat', () => newChat(project, tabs.querySelector('.tab-new') ?? undefined)),
     item('plus', 'New chat on a branch…', () => openBranchDialog(project)),
+    item('flask', 'Acceptance tests…', () => send('acceptance', { id: key })),
     item('log', 'View agent log', () => send('openLog', { id: key })),
     // This chat's own folder - a branch chat's branch folder - to run and debug it in VS Code.
     item('vscode', isBranchChat(key) ? 'Open this branch in VS Code' : 'Open in VS Code', () => send('openVsCode', { id: key })),
@@ -987,6 +1016,13 @@ function renderList() {
         gitButtons(p),
         s.phase === 'sleeping' ? el('span', { class: 'moon', html: svg(ICONS.moon), title: 'Sleeping' }) : null,
         p.keepAwake ? el('span', { class: 'pin', html: svg(ICONS.pin), title: 'Kept awake' }) : null,
+        agenticOn(p.id)
+          ? el('span', {
+              class: `ag-side${agCounts(boardOf(p.id)).you > 0 ? ' attention' : ''}`,
+              html: svg(ICONS.bolt),
+              title: `Agentic workspace: Jira ${boardOf(p.id).config.jiraProject}${agCounts(boardOf(p.id)).you > 0 ? ` - ${agCounts(boardOf(p.id)).you} waiting for you` : ''}`,
+            })
+          : null,
       )
       return row
     }),
@@ -1428,7 +1464,8 @@ function renderPanes() {
       if (frame === null) {
         frame = el('iframe', {
           title: `Light Code — ${project.name}${key.includes('~') || project.firstChatName ? ` — ${chatName(key)}` : ''}`,
-          allow: 'clipboard-read; clipboard-write',
+          // The microphone, for a chat's speech-to-text button; granted by the window's permission handler.
+          allow: 'clipboard-read; clipboard-write; microphone',
           src: url,
         })
         frame.dataset.url = url
@@ -1569,6 +1606,15 @@ window.addEventListener('message', (event) => {
     send('settings', { patch: { font: next } })
   }
   if (data.connected === true) frame.dataset.connected = 'true'
+  // The Strategy window is a flow chart: while it is open, the chat gets the whole Fire Code window.
+  if (typeof data.strategyWindow === 'boolean' && key === model.active) {
+    document.body.classList.toggle('strategy-focus', data.strategyWindow)
+    // Closed after "New strategy…" in the agentic settings: they come back, with the new strategy to choose.
+    if (!data.strategyWindow && agenticReturn === project.id) {
+      agenticReturn = undefined
+      setTimeout(() => openAgenticSettings(project), 150)
+    }
+  }
   // A Browse button: the page's agent has no dialog of its own, so Fire Code opens one.
   if (data.pick !== null && typeof data.pick === 'object' && typeof data.pick.purpose === 'string') {
     const kind = data.pick.kind === 'folder' ? 'folder' : 'file'
@@ -2026,6 +2072,8 @@ function showMenu(project, x, y) {
     el('hr'),
     item('settings', 'Settings source…', () => openConfigChooser(project)),
     item('rename', 'Codebase instructions…', () => openInstructions(project)),
+    project.hub ? null : item('bolt', agenticOn(project.id) ? 'Agentic workspace settings…' : 'Enable agentic workspace…', () => openAgenticSettings(project), { checked: agenticOn(project.id) }),
+    boardOf(project.id)?.config ? item('log', 'Agentic board', () => (openProject(project.id), openAgenticBoard(project.id))) : null,
     project.hub ? item('link', 'JupyterHub settings…', () => openHubSettings(project)) : null,
     item('rename', 'Rename', () => startRename(project)),
     item('log', 'Reports…', () => openReportList(project)),
@@ -4222,9 +4270,11 @@ HANDLERS.showMonitoring = () => openDashboard()
  */
 HANDLERS.prefillChat = (m) => {
   if (dash.open) closeDashboard()
+  // An existing chat (the acceptance tests window's "Ask the agent") is brought on screen first.
+  if (m.select && m.id !== model.active) select(m.id)
   pendingAsks[m.id] = { ask: 'prefill', text: m.text }
   deliverPendingAsk(m.id)
-  notice('The chat is open with what is known about the alert - press Enter to send it.')
+  notice(m.notice ?? 'The chat is open with what is known about the alert - press Enter to send it.')
 }
 
 /**
@@ -4360,6 +4410,1175 @@ function confirmDeleteMonitor(m) {
 setInterval(() => dash.open && !$('.menu') && renderDashboard(), 30_000)
 
 // ─── Notices ─────────────────────────────────────────────────────────────────
+
+// ─── Agentic workspace ─────────────────────────────────────────────────────────────
+//
+// A codebase whose agent takes its work from Jira (`agentic.rs`, core's `agentic/workspace.ts`). The first chat is
+// the master chat: it assesses each new issue and asks you, on a form, before anything starts. Here: the settings
+// (right-click a codebase → Agentic workspace…), the master tab, the pill in the tab bar and the board it opens.
+
+const agenticOp = (id, op, args = {}) => send('agentic', { id, op, args })
+const AG_KINDS = [
+  ['new', 'New', 'New Feature, Feature, Story, Epic'],
+  ['enhancement', 'Enhancement', 'Improvement, Enhancement, Change, Task'],
+  ['bug', 'Bug fix', 'Bug, Defect, Incident'],
+  ['support', 'Support', 'Support, Question, Service Request'],
+]
+const AG_KIND_LABEL = { new: 'New', enhancement: 'Enhancement', bug: 'Bug fix', support: 'Support', unknown: 'Not classified' }
+/** Each phase's words on the board, and its tone. */
+const AG_PHASES = {
+  new: ['Queued', 'queued'],
+  assessing: ['Assessing', 'busy'],
+  asking: ['Waiting for you', 'you'],
+  undecided: ['No decision', 'muted'],
+  later: ['Not now', 'muted'],
+  working: ['Working', 'busy'],
+  needsInfo: ['Needs information', 'others'],
+  review: ['In review', 'others'],
+  blocked: ['Blocked', 'bad'],
+  done: ['Done', 'ok'],
+  cannot: ['Cannot do here', 'muted'],
+  declined: ['Declined', 'muted'],
+  waiting: ['Waiting for a merge', 'queued'],
+  taken: ['Taken elsewhere', 'muted'],
+}
+const AG_GROUPS = [
+  ['Waiting for you', ['asking'], true],
+  ['In progress', ['assessing', 'working'], true],
+  ['Queued', ['new'], true],
+  ['Waiting on others', ['needsInfo', 'review', 'blocked', 'waiting'], true],
+  ['Closed', ['done', 'cannot', 'declined', 'later', 'undecided', 'taken'], false],
+]
+const AG_WHO = [
+  ['me', 'Assigned to me'],
+  ['unassigned', 'Unassigned'],
+  ['meOrUnassigned', 'Mine or unassigned'],
+  ['anyone', 'Anyone'],
+]
+model.agentic = {}
+/** A settings draft per codebase, kept while you go and draw a strategy or write a skill, until it is saved. */
+const agenticDrafts = {}
+/** The codebase whose settings come back when the Strategy window closes. */
+let agenticReturn
+const agBoard = { open: false, project: undefined, node: undefined, showClosed: false }
+
+const boardOf = (projectId) => model.agentic?.[projectId]
+const agenticOn = (projectId) => boardOf(projectId)?.config?.enabled === true
+const itemChat = (key) => {
+  const board = boardOf(projectOf(key))
+  return board?.config?.enabled ? (board.items ?? []).find((i) => i.chat === key && key.includes('~')) : undefined
+}
+
+function agAgo(ms) {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000))
+  return s < 10 ? 'just now' : s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`
+}
+function agIn(ms) {
+  const s = Math.max(0, Math.round((ms - Date.now()) / 1000))
+  return s <= 0 ? 'now' : s < 60 ? `in ${s} s` : `in ${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`
+}
+const agEvery = (s) => (s < 60 ? `${s} s` : s % 60 === 0 ? `${s / 60} min` : `${Math.round(s / 60)} min`)
+
+/** The JQL the workspace runs, shown as you choose - core's `buildJql`, the same rules. */
+function agJql(cfg) {
+  const q = (v) => `"${String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  const parts = [`project = ${q(cfg.jiraProject || '…')}`]
+  const statuses = (cfg.statuses ?? []).filter((s) => s.trim())
+  if (statuses.length > 0) parts.push(`status in (${statuses.map(q).join(', ')})`)
+  if (cfg.who === 'me') parts.push('assignee = currentUser()')
+  else if (cfg.who === 'unassigned') parts.push('assignee is EMPTY')
+  else if (cfg.who === 'meOrUnassigned') parts.push('(assignee = currentUser() OR assignee is EMPTY)')
+  if ((cfg.extraJql ?? '').trim()) parts.push(`(${cfg.extraJql.trim()})`)
+  return `${parts.join(' AND ')} ORDER BY priority DESC, created ASC`
+}
+
+function agCounts(board) {
+  const items = board?.items ?? []
+  const count = (...phases) => items.filter((i) => phases.includes(i.phase)).length
+  // A pair of chats that could not agree on shared files waits for you too.
+  const stuck = (board?.talks ?? []).filter((t) => t.status === 'stuck').length
+  return { you: count('asking') + stuck, busy: count('assessing', 'working'), queued: count('new'), others: count('needsInfo', 'review', 'blocked', 'waiting') }
+}
+
+HANDLERS.agentic = (m) => {
+  model.agentic = m.boards ?? {}
+  renderTabs()
+  // Not while a codebase is being renamed or dragged: the board changes every few seconds.
+  if (!busyEditing()) renderList()
+  if (agBoard.open) renderAgenticBoard()
+}
+HANDLERS.agenticCheck = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onCheck?.(m)
+HANDLERS.agenticSetup = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onSetup?.(m)
+HANDLERS.agenticVerify = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onVerify?.(m)
+HANDLERS.agenticBranches = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onBranches?.(m)
+HANDLERS.agenticShared = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onShared?.(m)
+HANDLERS.agenticSkills = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onSkills?.(m)
+HANDLERS.agenticSkill = (m) => {
+  if (openModal?.kind === 'agentic' && openModal.projectId === m.id) openModal.onSkillCreated?.(m)
+}
+HANDLERS.agenticSaved = (m) => {
+  if (openModal?.kind === 'agentic' && openModal.projectId === m.id) openModal.onSaved?.(m)
+}
+
+/** The pill at the right of the tab bar: what the workspace is doing, and the way to its board. */
+/**
+ * The chat's acceptance tests at a glance (asked for: "which features are broken after a change"). Shown once the
+ * chat has feature files; a click opens its window. Fire Code looks when a chat is first shown, then the window keeps it current.
+ */
+const acceptanceAsked = new Map()
+function askAcceptance(key) {
+  if (key === undefined) return
+  const last = acceptanceAsked.get(key) ?? 0
+  if (Date.now() - last < 60_000) return
+  acceptanceAsked.set(key, Date.now())
+  send('acceptanceSummary', { id: key })
+}
+function acceptancePill(key) {
+  const s = key === undefined ? undefined : model.acceptance?.[key]
+  if (!s) return null
+  const t = s.totals ?? {}
+  const running = s.running
+  if (!running && !(s.features > 0)) return null
+  const failing = (t.failed ?? 0) + (t.error ?? 0)
+  const toRun = (t.stale ?? 0) + (t.notRun ?? 0)
+  const passing = t.passed ?? 0
+  const kind = running ? 'running' : failing > 0 ? 'failing' : toRun > 0 ? 'stale' : 'passing'
+  const text = running
+    ? `Testing ${Math.min(running.done + 1, running.total)}/${running.total}`
+    : failing > 0
+      ? `${failing} failing`
+      : toRun > 0
+        ? `${toRun} to run`
+        : `${passing} passing`
+  return el(
+    'button',
+    {
+      class: `acc-pill ${kind}`,
+      title: `Acceptance tests in this chat: ${passing} passing, ${failing} failing, ${toRun} needing a run.
+Click to see features, scenarios and steps.`,
+      onclick: () => send('acceptance', { id: key }),
+    },
+    el('span', { class: 'acc-dot' }),
+    el('span', { html: svg(ICONS.flask) }),
+    el('span', { text }),
+  )
+}
+
+function agenticPill(p) {
+  const board = boardOf(p.id)
+  if (!board?.config) return null
+  const on = board.config.enabled === true
+  const c = agCounts(board)
+  const bits = []
+  if (c.you > 0) bits.push(el('span', { class: 'ag-count you', text: `${c.you} waiting for you` }))
+  if (c.busy > 0) bits.push(el('span', { class: 'ag-count', text: `${c.busy} working` }))
+  if (c.queued > 0) bits.push(el('span', { class: 'ag-count', text: `${c.queued} queued` }))
+  return el(
+    'button',
+    {
+      class: `agentic-pill${on ? '' : ' off'}${c.you > 0 ? ' attention' : ''}${board.lastError || (on && board.masterDown) ? ' failing' : ''}`,
+      title: on
+        ? `Agentic workspace: watching Jira ${board.config.jiraProject} every ${agEvery(board.config.pollSeconds)}.${board.lastError ? `\nLast check failed: ${board.lastError}` : ''}\nClick for the board.`
+        : 'Agentic workspace is paused. Click for the board.',
+      onclick: () => (agBoard.open && agBoard.project === p.id ? closeAgenticBoard() : openAgenticBoard(p.id)),
+    },
+    el('span', { class: `ag-pulse${on && !board.lastError ? ' live' : ''}` }),
+    el('span', { class: 'ag-pill-key', text: board.config.jiraProject }),
+    ...(on ? (bits.length > 0 ? bits : [el('span', { class: 'ag-count muted', text: 'watching' })]) : [el('span', { class: 'ag-count muted', text: 'paused' })]),
+  )
+}
+
+// ─── The board ─────────────────────────────────────────────────────────────────────
+
+function openAgenticBoard(projectId) {
+  agBoard.open = true
+  agBoard.project = projectId
+  if (agBoard.node === undefined) {
+    agBoard.node = el('aside', { class: 'ag-board', 'aria-label': 'Agentic workspace board' })
+    $('#main').append(agBoard.node)
+  }
+  agBoard.node.hidden = false
+  renderAgenticBoard()
+}
+function closeAgenticBoard() {
+  agBoard.open = false
+  if (agBoard.node) agBoard.node.hidden = true
+}
+
+function agCard(p, item) {
+  const [phaseBase, tone] = AG_PHASES[item.phase] ?? [item.phase, 'muted']
+  const phaseWord = item.phase === 'waiting' && item.waitsFor ? `Waiting for ${item.waitsFor}` : phaseBase
+  const pr = item.pr
+  const prChip = pr
+    ? el(
+        'button',
+        {
+          class: `ag-link ag-pr${pr.state === 'OPEN' && pr.conflicted ? ' conflict' : ''}`,
+          title: pr.url ? `Open pull request #${pr.id}` : '',
+          onclick: () => pr.url && send('openExternal', { url: pr.url }),
+        },
+        `PR #${pr.id} · ${pr.state === 'OPEN' ? (pr.conflicted ? `conflicts with ${pr.to || 'the base'}` : 'open') : pr.state.toLowerCase()} ↗`,
+      )
+    : null
+  const talks = (boardOf(p.id)?.talks ?? []).filter((t) => (t.a === item.key || t.b === item.key) && ['working', 'review', 'blocked', 'needsInfo'].includes(item.phase))
+  const talkLine =
+    talks.length > 0
+      ? el(
+          'div',
+          { class: 'ag-facts' },
+          ...talks.map((t) => {
+            const other = t.a === item.key ? t.b : t.a
+            const word = t.status === 'agreed' ? 'agreed' : t.status === 'proposed' ? 'proposed' : t.status === 'stuck' ? 'needs you' : 'talking'
+            return el('span', { class: t.status === 'stuck' ? 'form-error-soft' : 'muted', title: (t.files ?? []).join(', '), text: `Shares ${t.files?.length ?? 0} file(s) with ${other} · ${word}` })
+          }),
+        )
+      : null
+  const action = (label, run, extra = {}) => el('button', { class: `ag-act${extra.primary ? ' primary-lite' : ''}`, text: label, title: extra.title ?? '', onclick: (e) => (e.stopPropagation(), run()) })
+  const itemOp = (act) => agenticOp(p.id, 'item', { key: item.key, action: act })
+  const actions = []
+  if (item.chat && (item.chat === p.id || p.chats?.some((c) => `${p.id}~${c.id}` === item.chat))) {
+    actions.push(
+      action(item.phase === 'asking' ? 'Decide now' : 'Open chat', () => {
+        closeAgenticBoard()
+        select(item.chat)
+      }, { primary: item.phase === 'asking', title: item.chat === p.id ? 'In the master chat' : 'Its own chat, on its branch' }),
+    )
+  }
+  if (['new', 'undecided', 'later', 'cannot', 'declined', 'needsInfo', 'blocked'].includes(item.phase)) {
+    actions.push(action(item.phase === 'new' ? 'Assess next' : 'Assess again', () => itemOp('assess'), { title: 'The master chat assesses it next and asks you before anything starts.' }))
+  }
+  if (['new', 'undecided', 'later'].includes(item.phase)) actions.push(action('Skip', () => itemOp('skip'), { title: 'Not assessed unless you queue it again.' }))
+  if (item.pr?.state === 'OPEN' && item.pr.conflicted) {
+    actions.unshift(action('Ask its chat to resolve', () => itemOp('resolve'), { primary: true, title: `Its chat merges ${item.pr.to || 'the base branch'} in, resolves the conflict, runs the tests and pushes - asking you as it goes.` }))
+  }
+  if (item.phase === 'waiting') actions.push(action('Start now', () => itemOp('release'), { title: `Assess it now instead of waiting for ${item.waitsFor ?? 'the other issue'} to be merged.` }))
+  if (['working', 'review', 'needsInfo', 'blocked'].includes(item.phase)) actions.push(action('Mark done', () => itemOp('done')))
+  if (['done', 'cannot', 'declined'].includes(item.phase)) actions.push(action('Remove', () => itemOp('forget'), { title: 'Off the board. It comes back only if Jira shows it as ready again.' }))
+  return el(
+    'div',
+    { class: `ag-card tone-${tone}` },
+    el(
+      'div',
+      { class: 'ag-card-top' },
+      el('button', { class: 'ag-key', text: item.key, title: `Open ${item.key} in Jira`, onclick: () => item.url && send('openExternal', { url: item.url }) }),
+      el('span', { class: `ag-kind k-${item.kind}`, text: AG_KIND_LABEL[item.kind] ?? item.kind }),
+      el('span', { class: 'spacer' }),
+      el('span', { class: `ag-phase tone-${tone}` }, tone === 'busy' ? el('span', { class: 'ag-spin' }) : null, phaseWord),
+    ),
+    el('div', { class: 'ag-summary', text: item.summary || '(no summary)' }),
+    el(
+      'div',
+      { class: 'ag-facts' },
+      el('span', { text: `${item.type}${item.status ? ` · ${item.status}` : ''}` }),
+      item.branch ? el('span', { class: 'ag-branch', text: item.branch, title: `Branch ${item.branch}` }) : null,
+      item.strategy ? el('span', { class: 'ag-strategy', text: `Strategy: ${item.strategy}` }) : null,
+      el('span', { class: 'muted', text: agAgo(item.updatedAt || item.foundAt) }),
+    ),
+    item.note ? el('div', { class: 'ag-note', text: item.note }) : null,
+    talkLine,
+    prChip ?? (item.link ? el('button', { class: 'ag-link', text: 'Pull request ↗', onclick: () => send('openExternal', { url: item.link }) }) : null),
+    actions.length > 0 ? el('div', { class: 'ag-actions' }, ...actions) : null,
+  )
+}
+
+/** The files two issues' branches both change, and what their chats settled - or the decision they need from you. */
+function agTalks(p, board) {
+  const live = new Set((board.items ?? []).filter((i) => ['working', 'review', 'blocked', 'needsInfo'].includes(i.phase)).map((i) => i.key))
+  const talks = (board.talks ?? []).filter((t) => live.has(t.a) && live.has(t.b) && (t.status !== 'open' || (t.messages ?? []).length > 0 || (t.noticed ?? []).length > 0))
+  if (talks.length === 0) return null
+  talks.sort((x, y) => (x.status === 'stuck' ? 0 : 1) - (y.status === 'stuck' ? 0 : 1) || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
+  const card = (t) => {
+    const decide = el('input', { type: 'text', placeholder: 'Or say how they share the files…', spellcheck: 'false' })
+    const decideWith = (args) => agenticOp(p.id, 'talk', { a: t.a, b: t.b, ...args })
+    const word = { open: 'Talking', proposed: `${t.proposedBy ?? 'One'} proposed - waiting for the other`, agreed: t.decidedBy === 'you' ? 'Decided by you' : `Agreed (${t.decidedBy ?? ''} accepted)`, stuck: 'Could not agree - decide' }[t.status] ?? t.status
+    return el(
+      'div',
+      { class: `ag-talk ${t.status}` },
+      el('div', { class: 'ag-talk-head' }, el('b', { text: `${t.a} ↔ ${t.b}` }), el('span', { class: t.status === 'stuck' ? 'form-error-soft' : 'muted', text: word })),
+      el('div', { class: 'ag-talk-files', text: (t.files ?? []).join(', ') }),
+      t.terms ? el('div', { class: 'ag-talk-terms', text: t.terms }) : null,
+      (t.messages ?? []).length > 0
+        ? el(
+            'details',
+            { open: t.status === 'stuck' ? '' : undefined },
+            el('summary', { class: 'muted', text: `${t.messages.length} message(s)` }),
+            el('div', { class: 'ag-talk-log' }, ...t.messages.map((m) => el('div', { class: 'ag-talk-msg' }, el('b', { text: `${m.from} ${m.kind === 'propose' ? 'proposed' : m.kind === 'accept' ? 'accepted' : m.kind === 'decided' ? 'decided' : 'wrote'}: ` }), m.text))),
+          )
+        : null,
+      t.status !== 'agreed'
+        ? el(
+            'div',
+            { class: 'ag-talk-decide' },
+            el('button', { class: 'ag-act', text: `${t.a} first`, title: `${t.a} changes these files as it planned and is merged first; ${t.b} builds on it.`, onclick: () => decideWith({ first: t.a }) }),
+            el('button', { class: 'ag-act', text: `${t.b} first`, title: `${t.b} changes these files as it planned and is merged first; ${t.a} builds on it.`, onclick: () => decideWith({ first: t.b }) }),
+            decide,
+            el('button', { class: 'ag-act', text: 'Decide', onclick: () => decide.value.trim() && decideWith({ terms: decide.value.trim() }) }),
+          )
+        : null,
+    )
+  }
+  return el('section', { class: 'ag-group' }, el('div', { class: 'ag-group-head' }, el('span', { text: 'Shared files' }), el('span', { class: 'ag-group-count', text: String(talks.length) })), el('div', { class: 'ag-talks' }, ...talks.map(card)))
+}
+
+function renderAgenticBoard() {
+  const node = agBoard.node
+  const p = model.projects.find((x) => x.id === agBoard.project)
+  const board = p === undefined ? undefined : boardOf(p.id)
+  if (node === undefined || p === undefined) return closeAgenticBoard()
+  // Just enabled: the board arrives with Fire Code's next message. Until then it says so, and can still be closed.
+  if (!board?.config) {
+    return node.replaceChildren(
+      el(
+        'header',
+        { class: 'ag-head' },
+        el('div', { class: 'ag-title' }, el('span', { class: 'ag-bolt', html: svg(ICONS.bolt) }), el('div', {}, el('h2', { text: 'Agentic workspace' }), el('p', { class: 'sub', text: p.name }))),
+        el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', html: svg(ICONS.close), onclick: closeAgenticBoard }),
+      ),
+      el('div', { class: 'ag-status' }, el('span', { class: 'ag-spin' }), el('span', { text: ' Loading the board…' })),
+    )
+  }
+  const cfg = board.config
+  const on = cfg.enabled === true
+  const items = board.items ?? []
+  const groups = AG_GROUPS.map(([title, phases, open]) => [title, items.filter((i) => phases.includes(i.phase)), open])
+  const status = !on
+    ? el('div', { class: 'ag-status paused' }, el('b', { text: 'Paused' }), el('span', { text: ' - Jira is not being read.' }))
+    : board.masterDown
+      ? el(
+          'div',
+          { class: 'ag-status failing' },
+          el('b', { text: 'The master chat’s agent stopped, ' }),
+          el('span', { text: 'so Jira is not being read. ' }),
+          el('button', { class: 'ag-act', text: 'Restart it', onclick: () => send('restart', { id: p.id }) }),
+        )
+      : board.lastError
+      ? el('div', { class: 'ag-status failing' }, el('b', { text: 'The last check failed. ' }), el('span', { text: board.lastError }))
+      : el(
+          'div',
+          { class: 'ag-status' },
+          el('span', { class: 'ag-pulse live' }),
+          el('span', { text: `Watching ${cfg.jiraProject} every ${agEvery(cfg.pollSeconds)}` }),
+          el('span', { class: 'muted ag-when', 'data-last': String(board.lastPoll ?? 0), 'data-next': String(board.nextPoll ?? 0), text: '' }),
+        )
+  // The codebase folder against the remote, kept current by Fire Code (asked for: "make sure master is up to date").
+  const m = board.master
+  const masterLine =
+    !on || m === undefined || m === null
+      ? null
+      : el(
+          'div',
+          { class: `ag-master${m.note && (m.behind > 0 || !m.fetched) ? ' behind' : ''}` },
+          el('span', { class: 'ag-master-dot' }),
+          m.updated > 0
+            ? el('span', { text: `Master brought up to date: ${m.updated} new commit${m.updated === 1 ? '' : 's'} from origin/${m.base}, now at ${m.commit}.` })
+            : m.behind > 0
+              ? el('span', { text: `Master is ${m.behind} commit${m.behind === 1 ? '' : 's'} behind origin/${m.base}. ${m.note ?? ''}` })
+              : el('span', { text: m.fetched ? `Master is up to date with origin/${m.base} (${m.commit}).` : (m.note ?? '') }),
+          el('span', { class: 'muted', text: ` Checked ${agAgo(m.at)}.` }),
+        )
+  node.replaceChildren(
+    el(
+      'header',
+      { class: 'ag-head' },
+      el('div', { class: 'ag-title' }, el('span', { class: 'ag-bolt', html: svg(ICONS.bolt) }), el('div', {}, el('h2', { text: 'Agentic workspace' }), el('p', { class: 'sub', text: `${p.name} · Jira ${cfg.jiraProject} · ${cfg.repo?.project ?? ''}/${cfg.repo?.repo ?? ''}` }))),
+      el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', html: svg(ICONS.close), onclick: closeAgenticBoard }),
+    ),
+    status,
+    masterLine,
+    el(
+      'div',
+      { class: 'ag-toolbar' },
+      on ? el('button', { class: 'secondary', text: 'Check Jira now', onclick: () => agenticOp(p.id, 'pollNow') }) : null,
+      el('button', { class: 'secondary', text: on ? 'Pause' : 'Resume', onclick: () => agenticOp(p.id, on ? 'disable' : 'enable') }),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'secondary', text: 'Settings…', onclick: () => openAgenticSettings(p) }),
+    ),
+    items.length === 0
+      ? el(
+          'div',
+          { class: 'ag-empty' },
+          el('span', { class: 'ag-bolt big', html: svg(ICONS.bolt) }),
+          el('b', { text: on ? 'Nothing waiting in Jira' : 'Nothing on the board yet' }),
+          el('p', { text: `Issues in ${cfg.jiraProject} with status ${(cfg.statuses ?? []).map((s) => `"${s}"`).join(' or ')} appear here. The master chat assesses each one and asks you before any work starts.` }),
+          el('code', { class: 'ag-jql', text: board.jql ?? agJql(cfg) }),
+        )
+      : el(
+          'div',
+          { class: 'ag-groups' },
+          agTalks(p, board),
+          ...groups
+            .filter(([, list]) => list.length > 0)
+            .map(([title, list, open]) => {
+              const shown = open || agBoard.showClosed
+              return el(
+                'section',
+                { class: 'ag-group' },
+                el(
+                  'button',
+                  { class: 'ag-group-head', onclick: () => !open && ((agBoard.showClosed = !agBoard.showClosed), renderAgenticBoard()) },
+                  el('span', { text: title }),
+                  el('span', { class: 'ag-group-count', text: String(list.length) }),
+                  !open ? el('span', { class: 'muted', text: agBoard.showClosed ? 'Hide' : 'Show' }) : null,
+                ),
+                shown ? el('div', { class: 'ag-cards' }, ...list.map((item) => agCard(p, item))) : null,
+              )
+            }),
+        ),
+  )
+  agTickTimes()
+}
+
+/** The "checked … · next …" line keeps counting while the board is open. */
+function agTickTimes() {
+  for (const node of document.querySelectorAll('.ag-when')) {
+    const last = Number(node.dataset.last)
+    const next = Number(node.dataset.next)
+    node.textContent = `${last > 0 ? ` · checked ${agAgo(last)}` : ''}${next > 0 ? ` · next ${agIn(next)}` : ''}`
+  }
+}
+setInterval(() => agBoard.open && agTickTimes(), 1000)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && agBoard.open && openModal === undefined) closeAgenticBoard()
+})
+
+// ─── Settings ─────────────────────────────────────────────────────────────────────
+
+/**
+ * A text box with a searchable list under it: what you type filters the options (every word, in any order), the arrow
+ * keys and Enter choose, and a value that is not in the list can still be typed. `options()` is read each time the list
+ * is drawn, so choices that arrive later - from Jira, or git - are there without rebuilding the box.
+ * `multi`: a comma-separated list - the part after the last comma is what is searched, and a choice replaces it.
+ */
+function searchPick({ value = '', placeholder = '', options, onPick, width, upper = false, multi = false, emptyText, label }) {
+  const wrap = el('div', { class: 'spick', style: width ? `width: ${width}` : '' })
+  const input = el('input', { type: 'text', value, placeholder, spellcheck: 'false', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'false', 'aria-label': label ?? placeholder })
+  const list = el('div', { class: 'spick-list', role: 'listbox' })
+  list.hidden = true
+  let shown = []
+  let at = -1
+  const norm = (o) => (typeof o === 'string' ? { value: o, label: o } : o)
+  const term = () => (multi ? input.value.split(',').pop() : input.value).trim().toLowerCase()
+  const draw = () => {
+    const words = term().split(/\s+/).filter(Boolean)
+    const all = (options() ?? []).map(norm)
+    shown = all.filter((o) => words.every((w) => `${o.value} ${o.label} ${o.hint ?? ''}`.toLowerCase().includes(w))).slice(0, 100)
+    list.replaceChildren(
+      ...(shown.length === 0
+        ? [el('div', { class: 'spick-empty', text: all.length === 0 ? (emptyText ?? 'Nothing to choose from yet - type it.') : 'No match - press Enter to keep what you typed.' })]
+        : shown.map((o, i) =>
+            el(
+              'div',
+              { class: `spick-opt${i === at ? ' on' : ''}`, role: 'option', 'aria-selected': String(i === at), onmousedown: (e) => (e.preventDefault(), choose(o)) },
+              el('span', { text: o.label }),
+              o.hint ? el('span', { class: 'spick-hint', text: o.hint }) : null,
+            ),
+          )),
+    )
+    list.querySelector('.spick-opt.on')?.scrollIntoView?.({ block: 'nearest' })
+  }
+  const open = () => {
+    list.hidden = false
+    input.setAttribute('aria-expanded', 'true')
+    draw()
+  }
+  const close = () => {
+    list.hidden = true
+    input.setAttribute('aria-expanded', 'false')
+    at = -1
+  }
+  const choose = (o) => {
+    if (multi) {
+      const parts = input.value.split(',').map((x) => x.trim())
+      parts[parts.length - 1] = o.value
+      input.value = `${parts.filter(Boolean).join(', ')}, `
+      at = -1
+      draw()
+      onPick(input.value)
+      return
+    }
+    input.value = o.value
+    close()
+    onPick(o.value)
+  }
+  input.addEventListener('focus', open)
+  input.addEventListener('input', () => {
+    if (upper) input.value = input.value.toUpperCase()
+    at = -1
+    open()
+    if (multi) onPick(input.value)
+  })
+  input.addEventListener('blur', () => setTimeout(close, 150))
+  input.addEventListener('change', () => onPick(input.value.trim()))
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (list.hidden) open()
+      at = e.key === 'ArrowDown' ? Math.min(shown.length - 1, at + 1) : Math.max(-1, at - 1)
+      draw()
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (at >= 0 && shown[at]) choose(shown[at])
+      else {
+        close()
+        onPick(input.value.trim())
+      }
+    } else if (e.key === 'Escape' && !list.hidden) {
+      e.stopPropagation()
+      close()
+    }
+  })
+  wrap.append(input, list)
+  wrap.input = input
+  wrap.redraw = () => !list.hidden && draw()
+  return wrap
+}
+
+function openAgenticSettings(project, carried) {
+  showModal('agentic', (scrim, modal) => {
+    modal.projectId = project.id
+    const saved = boardOf(project.id)?.config
+    const cfg = JSON.parse(JSON.stringify(carried ?? agenticDrafts[project.id] ?? saved ?? {}))
+    cfg.who ??= 'meOrUnassigned'
+    cfg.statuses ??= ['Ready for Work']
+    cfg.pollSeconds ??= 120
+    cfg.maxActive ??= 2
+    cfg.strategies ??= {}
+    // The kind of work is the agent's call now: a field and values saved by an earlier version are dropped on save.
+    delete cfg.workTypeField
+    for (const [k] of AG_KINDS) delete cfg[`${k}Values`]
+    if (saved === undefined && cfg.statusInProgress === undefined) cfg.statusInProgress = 'In Progress'
+    const state = { checks: undefined, setup: undefined, saving: false, queries: {}, timers: {}, verify: undefined }
+    /*
+     * The readiness check: the master chat's host checks these exact settings - both sign-ins, the project, every status
+     * and field, the query, the repository and base branch, the skills, the strategies and its own model. Turn On waits
+     * for it to pass, and Fire Code saves nothing that has not.
+     */
+    const cfgText = () => JSON.stringify(cfg)
+    const requestVerify = () => {
+      clearTimeout(state.timers.verify)
+      if (state.checks?.ok !== true || !cfg.jiraProject || !cfg.projectSkill?.name || cfg.statuses.length === 0) {
+        state.verify = undefined
+        renderReady()
+        return
+      }
+      state.verify = { for: cfgText(), pending: true }
+      renderReady()
+      state.timers.verify = setTimeout(() => agenticOp(project.id, 'verify', { config: cfg }), 700)
+    }
+    const remember = () => {
+      agenticDrafts[project.id] = JSON.parse(JSON.stringify(cfg))
+      requestVerify()
+    }
+    modal.keepOpen = () => JSON.stringify(cfg) !== JSON.stringify(saved ?? {})
+
+    const card = el('div', { class: 'modal agentic-modal', style: 'width: min(780px, calc(100vw - 48px))' })
+    scrim.append(card)
+
+    // The checks: what must be true before the workspace can be switched on, each said in words.
+    const checksBox = el('div', { class: 'ag-checks' })
+    const checkRow = (ok, title, detail) =>
+      el(
+        'div',
+        { class: `ag-check ${ok === undefined ? 'pending' : ok ? 'ok' : 'bad'}` },
+        ok === undefined ? el('span', { class: 'ag-spin' }) : el('span', { class: 'ag-check-mark', html: svg(ok ? ICONS.check : ICONS.close) }),
+        el('span', { class: 'ag-check-text' }, el('b', { text: title }), detail ? el('span', { text: detail }) : null),
+      )
+    const renderChecks = () => {
+      const c = state.checks
+      const s = state.setup
+      if (c === undefined) return checksBox.replaceChildren(checkRow(undefined, 'Checking this codebase…'))
+      const jiraLocal = c.jiraProblem === null || c.jiraProblem === undefined
+      const bbLocal = c.bitbucketProblem === null || c.bitbucketProblem === undefined
+      const live = (part) => (s === undefined ? undefined : s.error ? false : s.data?.[part]?.ok === true)
+      const liveText = (part, ok) => (s === undefined ? 'Signing in…' : s.error ? s.error : ok ? `Signed in as ${s.data[part].user}` : s.data?.[part]?.error ?? '')
+      const jiraOk = jiraLocal ? live('jira') : false
+      const bbOk = bbLocal ? live('bitbucket') : false
+      const repo = c.repo
+      checksBox.replaceChildren(
+        checkRow(jiraOk, 'Jira', jiraLocal ? `${c.jira} · ${liveText('jira', jiraOk)}` : c.jiraProblem),
+        checkRow(bbOk, 'Bitbucket', bbLocal ? `${c.bitbucket} · ${liveText('bitbucket', bbOk)}${bbOk && s?.data?.bitbucket?.defaultBranch ? ` · default branch ${s.data.bitbucket.defaultBranch}` : ''}` : c.bitbucketProblem),
+        checkRow(c.originProblem ? false : repo ? true : undefined, 'Git origin', c.originProblem ?? (repo ? `${repo.project}/${repo.repo} on ${repo.host}` : '')),
+      )
+      if (c.ok === false) {
+        checksBox.append(
+          el(
+            'div',
+            { class: 'ag-fix' },
+            el('span', { text: 'Set these up first - in this codebase’s chat, Settings → DevOps - then check again.' }),
+            el('button', { class: 'secondary', text: 'Check again', onclick: () => ((state.checks = undefined), (state.setup = undefined), renderChecks(), agenticOp(project.id, 'check', { jiraProject: cfg.jiraProject })) }),
+          ),
+        )
+      }
+      refresh()
+    }
+
+    // ─ Jira
+    const knownProjects = () => (Array.isArray(state.setup?.data?.projects) ? state.setup.data.projects : []).map((x) => ({ value: x.key, label: x.key, hint: x.name }))
+    const projectInput = searchPick({
+      value: cfg.jiraProject ?? '',
+      placeholder: 'Search the projects…',
+      label: 'Jira project',
+      upper: true,
+      width: '260px',
+      options: knownProjects,
+      emptyText: 'Jira has not answered yet - type the project key.',
+      onPick: (v) => {
+        const key = v.trim().toUpperCase()
+        if (key === (cfg.jiraProject ?? '')) return
+        cfg.jiraProject = key
+        remember()
+        if (key) agenticOp(project.id, 'lookup', { jiraProject: key })
+        refresh()
+      },
+    })
+    const projectName = el('span', { class: 'muted' })
+    const whoBox = el('div', { class: 'segmented small' })
+    const renderWho = () =>
+      whoBox.replaceChildren(...AG_WHO.map(([v, label]) => el('button', { class: cfg.who === v ? 'on' : '', text: label, onclick: () => ((cfg.who = v), remember(), renderWho(), refresh()) })))
+    const statusChips = el('div', { class: 'ag-chips' })
+    const projectStatuses = () => (Array.isArray(state.setup?.data?.statuses) ? state.setup.data.statuses : [])
+    const addStatus = (value) => {
+      const v = value.trim()
+      if (!v) return
+      if (!cfg.statuses.some((s) => s.toLowerCase() === v.toLowerCase())) cfg.statuses.push(v)
+      statusAdd.input.value = ''
+      remember()
+      renderStatuses()
+      refresh()
+      statusAdd.input.focus()
+    }
+    const statusAdd = searchPick({
+      placeholder: 'Add a status - search…',
+      label: 'Add a status',
+      width: '220px',
+      options: () => projectStatuses().filter((s) => !cfg.statuses.some((c) => c.toLowerCase() === s.toLowerCase())),
+      emptyText: 'Choose the project first, or type the status.',
+      onPick: addStatus,
+    })
+    const suggestions = el('div', { class: 'ag-suggest' })
+    const renderStatuses = () => {
+      statusChips.replaceChildren(
+        ...cfg.statuses.map((s) =>
+          el('span', { class: 'ag-chip' }, s, el('button', { title: `Remove ${s}`, 'aria-label': `Remove ${s}`, html: svg(ICONS.close), onclick: () => ((cfg.statuses = cfg.statuses.filter((x) => x !== s)), remember(), renderStatuses(), refresh()) })),
+        ),
+        statusAdd,
+      )
+      const known = Array.isArray(state.setup?.data?.statuses) ? state.setup.data.statuses : []
+      const offered = known.filter((s) => !cfg.statuses.some((c) => c.toLowerCase() === s.toLowerCase())).slice(0, 14)
+      const fromAll = state.setup?.data?.statusesFrom === 'all'
+      const problem = state.setup?.data?.statusesProblem
+      suggestions.replaceChildren(
+        ...(offered.length > 0 ? [el('span', { class: 'muted', text: fromAll ? 'In Jira:' : 'In this project:' }), ...offered.map((s) => el('button', { class: 'ag-suggestion', text: `+ ${s}`, onclick: () => addStatus(s) }))] : []),
+        ...(fromAll && known.length > 0 ? [el('span', { class: 'ag-hint', text: cfg.jiraProject ? `Every Jira status is offered - the project’s own could not be read${problem ? ` (${problem})` : ''}.` : 'Every Jira status is offered until a project is chosen.' })] : []),
+        ...(known.length === 0 && problem ? [el('span', { class: 'ag-hint', text: `Jira’s statuses could not be read: ${problem}. Type the status instead.` })] : []),
+      )
+    }
+    const extraJql = el('input', { type: 'text', placeholder: 'labels = agent   (optional)', value: cfg.extraJql ?? '', spellcheck: 'false', style: 'flex: 1' })
+    extraJql.addEventListener('input', () => ((cfg.extraJql = extraJql.value), remember(), refresh()))
+    const pollBox = el('div', { class: 'segmented small' })
+    const renderPoll = () =>
+      pollBox.replaceChildren(...[[30, '30 s'], [60, '1 min'], [120, '2 min'], [300, '5 min'], [900, '15 min']].map(([v, label]) => el('button', { class: cfg.pollSeconds === v ? 'on' : '', text: label, onclick: () => ((cfg.pollSeconds = v), remember(), renderPoll()) })))
+    // 1 to 20: the common counts as buttons, any other in the box. Each issue being worked is its own chat - an agent
+    // process of its own, about 100-150 MB - and its own branch folder, so the note says what more costs.
+    const maxBox = el('div', { class: 'ag-max' })
+    const renderMax = () => {
+      const presets = [1, 2, 3, 5, 8]
+      const box = el('input', { type: 'number', min: '1', max: '20', value: String(cfg.maxActive), class: 'ag-max-n', 'aria-label': 'Issues at the same time' })
+      box.addEventListener('change', () => {
+        const v = Math.min(20, Math.max(1, Math.round(Number(box.value) || 1)))
+        cfg.maxActive = v
+        remember()
+        renderMax()
+      })
+      const cost = cfg.maxActive > 5 ? el('span', { class: 'ag-hint', text: `${cfg.maxActive} chats can run at once - each is its own agent (about 100-150 MB) and branch folder, and each asks you for approvals.` }) : null
+      maxBox.replaceChildren(
+        el('div', { class: 'segmented small' }, ...presets.map((v) => el('button', { class: cfg.maxActive === v ? 'on' : '', text: String(v), onclick: () => ((cfg.maxActive = v), remember(), renderMax()) }))),
+        box,
+        ...(cost ? [cost] : []),
+      )
+    }
+    const jql = el('code', { class: 'ag-jql' })
+
+    // ─ A name, and the team's setups (asked for: shareable through OpenSearch, reusable by name)
+    const nameInput = el('input', { type: 'text', placeholder: 'e.g. Payments - bugs and support', value: cfg.name ?? '', maxlength: '80', spellcheck: 'false', 'aria-label': 'Setup name', style: 'flex: 1' })
+    nameInput.addEventListener('input', () => {
+      cfg.name = nameInput.value.trim() ? nameInput.value : undefined
+      remember()
+      renderShared()
+    })
+    const sharedBox = el('div', { class: 'ag-shared' })
+    const shareState = { pending: false, data: undefined, error: undefined, note: undefined }
+    const askShared = (action, extra = {}) => {
+      shareState.pending = true
+      renderShared()
+      agenticOp(project.id, 'shared', { action, ...extra })
+    }
+    function renderShared() {
+      const d = shareState.data
+      const setups = Array.isArray(d?.setups) ? d.setups : []
+      const shareBtn = el('button', {
+        class: 'secondary',
+        text: 'Share with the team',
+        title: 'Saves these settings under the name in OpenSearch, so colleagues can choose them here. No sign-in or token is stored.',
+        onclick: () => askShared('save', { name: cfg.name ?? '', config: cfg }),
+      })
+      why(
+        shareBtn,
+        shareState.pending ? 'Working.' : d?.available === false ? d.reason : !cfg.name?.trim() ? 'Give the setup a name first.' : !cfg.jiraProject ? 'Choose the Jira project first.' : undefined,
+      )
+      sharedBox.replaceChildren(
+        el('div', { class: 'inline' }, nameInput, shareBtn),
+        shareState.error ? el('div', { class: 'hint form-error', text: shareState.error }) : null,
+        shareState.note ? el('div', { class: 'hint', text: shareState.note }) : null,
+        d?.available === false
+          ? el('div', { class: 'hint', text: d.reason })
+          : d === undefined
+            ? el('div', { class: 'ag-skill-searching' }, el('span', { class: 'ag-spin' }), 'Reading the team’s setups…')
+            : setups.length === 0
+              ? el('div', { class: 'hint', text: `No shared setups yet in ${d.store}. Name this one and share it.` })
+              : el(
+                  'div',
+                  { class: 'ag-shared-list' },
+                  el('span', { class: 'muted', text: `The team’s setups (${d.store}) - choose one to fill this window:` }),
+                  ...setups.map((x) =>
+                    el(
+                      'div',
+                      { class: 'ag-shared-row' },
+                      el(
+                        'button',
+                        {
+                          class: 'ag-skill-hit',
+                          title: 'Fill this window with it. Nothing is saved or turned on until you press Turn on.',
+                          onclick: () => {
+                            const next = { ...JSON.parse(JSON.stringify(x.config ?? {})), name: x.name, repo: cfg.repo, enabled: saved?.enabled }
+                            agenticDrafts[project.id] = next
+                            openAgenticSettings(project, next)
+                            notice(`Loaded "${x.name}". Check it, then press ${saved?.enabled ? 'Save' : 'Turn on'}.`)
+                          },
+                        },
+                        el('span', { class: 'ag-skill-name' }, el('b', { text: x.name }), el('span', { class: 'ag-src team', text: `${x.config?.jiraProject ?? ''}${x.config?.repo?.repo ? ` · ${x.config.repo.repo}` : ''}` })),
+                        el('span', { class: 'ag-skill-desc', text: `Saved by ${x.savedBy || 'someone'}${x.savedAt ? `, ${new Date(x.savedAt).toLocaleString()}` : ''}` }),
+                      ),
+                      el('button', {
+                        class: 'icon-btn',
+                        title: `Remove "${x.name}" from the team's setups (press twice)`,
+                        'aria-label': `Remove ${x.name}`,
+                        html: svg(ICONS.close),
+                        onclick: (e) => {
+                          const b = e.currentTarget
+                          if (b.dataset.armed !== '1') {
+                            b.dataset.armed = '1'
+                            b.title = 'Press again to remove it for everybody'
+                            return
+                          }
+                          askShared('remove', { name: x.name })
+                        },
+                      }),
+                    ),
+                  ),
+                ),
+      )
+    }
+
+    // ─ A strategy per kind of work. The kind itself is the agent's call from the issue (asked for: the "kind of work"
+    // mapping is not needed - it reads Jira and reasons it), so no field or values are configured here any more.
+    const strategySelects = {}
+    const kindRows = AG_KINDS.map(([k, label]) => {
+      const select = el('select', { class: 'env-select ag-strategy-select' })
+      select.addEventListener('change', () => {
+        if (select.value) cfg.strategies[k] = select.value
+        else delete cfg.strategies[k]
+        remember()
+      })
+      strategySelects[k] = select
+      return el('div', { class: 'ag-kind-row two' }, el('span', { class: `ag-kind k-${k}`, text: label }), select)
+    })
+    const newStrategy = el('button', {
+      class: 'secondary',
+      text: 'New strategy…',
+      title: 'Opens the Strategy window in the master chat. Save it there; these settings come back when you close it.',
+      onclick: () => {
+        remember()
+        agenticReturn = project.id
+        closeModal()
+        pendingAsks[project.id] = 'openStrategy'
+        if (model.active !== project.id) select(project.id)
+        deliverPendingAsk(project.id)
+        notice('Draw the strategy and save it. These settings come back when you close the Strategy window.')
+      },
+    })
+    const strategyNote = el('p', { class: 'hint' })
+    const renderStrategies = () => {
+      const list = Array.isArray(state.setup?.data?.strategies) ? state.setup.data.strategies : []
+      const usable = state.setup?.data?.specialists === true
+      for (const [k] of AG_KINDS) {
+        const select = strategySelects[k]
+        const current = cfg.strategies[k]
+        select.replaceChildren(
+          el('option', { value: '', text: 'No strategy - the agent plans it' }),
+          ...list.map((s) => el('option', { value: s.id, text: s.name })),
+          ...(current && !list.some((s) => s.id === current) ? [el('option', { value: current, text: state.setup ? '(a strategy that no longer exists)' : 'Loading…' })] : []),
+        )
+        select.value = current ?? ''
+        select.disabled = state.setup !== undefined && !usable
+      }
+      why(newStrategy, state.setup === undefined ? 'Still reading the strategy library.' : !usable ? 'Strategies need at least one specialist: assign one in this codebase’s chat, Settings → Agents.' : undefined)
+      strategyNote.textContent =
+        state.setup === undefined
+          ? ''
+          : !usable
+            ? 'Strategies need a specialist (Settings → Agents in the chat). Without one, the agent plans each piece of work itself.'
+            : 'The start-work form preselects the strategy for the issue’s kind - you can change it there, or create a new one.'
+    }
+
+    // ─ Skills: searched by meaning across this codebase's skills and the team's
+    const skillPicker = (which, label, about, required) => {
+      const key = which === 'final' ? 'finalSkill' : 'projectSkill'
+      const input = el('input', { type: 'text', placeholder: which === 'final' ? 'Search: how we deploy, release, reply to requesters…' : 'Search: how this project is built, tested, what we take on…', spellcheck: 'false', style: 'flex: 1' })
+      const results = el('div', { class: 'ag-skill-results' })
+      const chosen = el('div', { class: 'ag-skill-chosen' })
+      const renderChosen = () => {
+        const s = cfg[key]
+        chosen.replaceChildren(
+          s?.name
+            ? el(
+                'span',
+                { class: 'ag-skill-pick' },
+                el('span', { html: svg(ICONS.check) }),
+                el('b', { text: s.name }),
+                el('span', { class: 'muted', text: s.path ? 'this codebase' : `team${s.owner ? ` · ${s.owner}` : ''}` }),
+                el('button', { title: 'Choose another', 'aria-label': 'Remove', html: svg(ICONS.close), onclick: () => ((cfg[key] = undefined), remember(), renderChosen(), refresh()) }),
+              )
+            : el('span', { class: required ? 'form-error-soft' : 'muted', text: required ? 'None chosen yet' : 'None - optional' }),
+        )
+      }
+      const search = () => {
+        clearTimeout(state.timers[which])
+        const query = input.value.trim()
+        state.queries[which] = query
+        if (query.length < 2) return results.replaceChildren()
+        results.replaceChildren(el('div', { class: 'ag-skill-searching' }, el('span', { class: 'ag-spin' }), 'Searching this codebase’s and the team’s skills…'))
+        state.timers[which] = setTimeout(() => agenticOp(project.id, 'skills', { query }), 300)
+      }
+      input.addEventListener('input', search)
+      input.addEventListener('focus', () => input.value.trim().length >= 2 && search())
+      const choose = (hit) => {
+        cfg[key] = { name: hit.name, ...(hit.path ? { path: hit.path } : {}), ...(hit.owner ? { owner: hit.owner } : {}) }
+        remember()
+        input.value = ''
+        results.replaceChildren()
+        renderChosen()
+        refresh()
+      }
+      const showResults = (data, error) => {
+        if (error) return results.replaceChildren(el('div', { class: 'hint form-error', text: error }))
+        const hits = [...(data.local ?? []).map((h) => ({ ...h, from: 'This codebase' })), ...(data.team ?? []).map((h) => ({ ...h, from: `Team${h.owner ? ` · ${h.owner}` : ''}` }))]
+        results.replaceChildren(
+          ...(hits.length === 0 ? [el('div', { class: 'hint', text: 'No skill matches. Try other words, or create one from the template.' })] : []),
+          ...hits.map((h) => el('button', { class: 'ag-skill-hit', onclick: () => choose(h) }, el('span', { class: 'ag-skill-name' }, el('b', { text: h.name }), el('span', { class: `ag-src ${h.source}`, text: h.from })), h.description ? el('span', { class: 'ag-skill-desc', text: h.description }) : null)),
+          ...(data.teamNote ? [el('div', { class: 'hint', text: `Team skills: ${data.teamNote}` })] : []),
+        )
+      }
+      const create = el('button', {
+        class: 'secondary',
+        text: 'Create from template',
+        title: which === 'final' ? 'Writes .lightcode/skills/agentic-final-steps.md in this codebase (never replaces one) and chooses it.' : 'Writes .lightcode/skills/agentic-workspace.md in this codebase (never replaces one) and chooses it.',
+        onclick: () => agenticOp(project.id, 'createSkill', { which }),
+      })
+      const draft = el('button', {
+        class: 'secondary',
+        text: 'Write it with the agent',
+        title: 'Asks the master chat to write this skill with you - these settings are kept and come back when you open them again.',
+        onclick: () => {
+          remember()
+          closeModal()
+          const text =
+            which === 'final'
+              ? 'Help me write the final steps skill for this codebase’s agentic workspace: what happens once work is finished - for code (review, deploying, release notes, the Jira status) and for support questions (how to reply to the requester, when to close the issue). Ask me what you need, then propose it with write_skill.'
+              : 'Help me write the project skill for this codebase’s agentic workspace: what the codebase is, which kinds of Jira work you may take on and which not, how to build and run the tests, conventions, and when to ask the requester. Look at the code first, ask me what you cannot find, then propose it with write_skill.'
+          pendingAsks[project.id] = { ask: 'prefill', text }
+          if (model.active !== project.id) select(project.id)
+          deliverPendingAsk(project.id)
+        },
+      })
+      renderChosen()
+      // The user's own instructions on top of the chosen skill (asked for: "add more instructions apart from given skills").
+      const extraKey = which === 'final' ? 'finalSkillExtra' : 'projectSkillExtra'
+      const extra = el('textarea', {
+        class: 'ag-extra',
+        rows: '3',
+        spellcheck: 'true',
+        placeholder: which === 'final' ? 'Optional: more final steps, e.g. "Add release notes to CHANGELOG.md" or "Mention the team lead in the Jira comment".' : 'Optional: more instructions, e.g. "Never touch the legacy/ folder" or "Run make lint before committing".',
+        'aria-label': `More instructions for the ${label.toLowerCase()}`,
+      })
+      extra.value = cfg[extraKey] ?? ''
+      extra.addEventListener('input', () => {
+        cfg[extraKey] = extra.value.trim() ? extra.value : undefined
+        remember()
+      })
+      return {
+        node: el(
+          'div',
+          { class: 'row stacked' },
+          el('span', { class: 'meta' }, el('b', { text: label }), el('span', { text: about })),
+          chosen,
+          el('div', { class: 'inline' }, input),
+          results,
+          el('div', { class: 'inline' }, create, draft),
+          el('span', { class: 'meta' }, el('b', { text: 'Your own additions' }), el('span', { text: 'Given to the agent with the skill; where the two differ, these win.' })),
+          extra,
+        ),
+        onResults: (query, data, error) => query === state.queries[which] && showResults(data ?? {}, error),
+        onCreated: (m) => {
+          cfg[key] = { name: m.name, path: m.path }
+          remember()
+          renderChosen()
+          refresh()
+          notice(`Created ${m.path}. Fill it in - or press "Write it with the agent".`)
+        },
+      }
+    }
+    const projectSkill = skillPicker('project', 'Project skill', 'How things are built and tested here, and which kinds of work the agent may take on. Read before every assessment.', true)
+    const finalSkill = skillPicker('final', 'Final steps skill', 'What happens once work is finished: deploying a change, or replying to the requester for support. Optional.', false)
+
+    // ─ Statuses to move to, and branches
+    const moveBoxes = []
+    const moveInput = (field, placeholder) => {
+      const box = searchPick({
+        value: cfg[field] ?? '',
+        placeholder,
+        label: placeholder,
+        width: '210px',
+        options: () => [{ value: '', label: 'Leave it as it is', hint: 'no move' }, ...projectStatuses()],
+        emptyText: 'Choose the project first, or type the status.',
+        onPick: (v) => {
+          const next = v.trim() || undefined
+          if (next === cfg[field]) return
+          cfg[field] = next
+          remember()
+        },
+      })
+      moveBoxes.push(box)
+      return box
+    }
+    // The repository's branches, read here with git (local, and the remote's not checked out).
+    const branchState = { list: [], defaultBranch: undefined }
+    const baseBranch = searchPick({
+      value: cfg.baseBranch ?? '',
+      placeholder: 'the default branch',
+      label: 'New branches start from',
+      width: '240px',
+      options: () => [{ value: '', label: branchState.defaultBranch ? `${branchState.defaultBranch}` : 'The default branch', hint: 'the repository’s default' }, ...branchState.list.map((b) => ({ value: b, label: b, hint: b === branchState.defaultBranch ? 'default' : '' }))],
+      emptyText: 'Reading the branches…',
+      onPick: (v) => {
+        const next = v.trim() || undefined
+        if (next === cfg.baseBranch) return
+        cfg.baseBranch = next
+        remember()
+      },
+    })
+
+    // Jira fields for the tokens a finished issue took: a number field for the total, a text field for the detail.
+    const tokenPick = (key, kind, placeholder) =>
+      searchPick({
+        value: cfg[key] ?? '',
+        placeholder,
+        label: key === 'tokenField' ? 'Field for the token total' : 'Field for the token detail',
+        width: '280px',
+        options: () => [{ value: '', label: 'Not recorded', hint: 'no field' }, ...(Array.isArray(state.setup?.data?.[kind]) ? state.setup.data[kind] : [])],
+        emptyText: kind === 'numberFields' ? 'No number fields found - type the field’s name.' : 'No text fields found - type the field’s name.',
+        onPick: (v) => {
+          const next = v.trim() || undefined
+          if (next === cfg[key]) return
+          cfg[key] = next
+          remember()
+        },
+      })
+    const tokenTotal = tokenPick('tokenField', 'numberFields', 'not recorded - search number fields…')
+    const tokenDetail = tokenPick('tokenDetailField', 'textFields', 'not recorded - search text fields…')
+
+    const readyBox = el('div', { class: 'ag-ready' })
+    function renderReady() {
+      const v = state.verify
+      if (v === undefined) {
+        readyBox.replaceChildren(el('div', { class: 'hint', text: 'Once the project, a status and the project skill are chosen, the master chat checks everything the workspace needs before it can be turned on.' }))
+      } else if (v.pending || v.for !== cfgText()) {
+        readyBox.replaceChildren(el('div', { class: 'ag-check pending' }, el('span', { class: 'ag-spin' }), el('span', { class: 'ag-check-text' }, el('b', { text: 'The master chat is checking these settings…' }), el('span', { text: 'Jira, Bitbucket, the statuses and fields, the skills, the strategies and its model.' }))))
+      } else if (v.error) {
+        readyBox.replaceChildren(checkRow(false, 'Could not check', v.error), el('div', { class: 'ag-fix' }, el('button', { class: 'secondary', text: 'Check again', onclick: requestVerify })))
+      } else {
+        const list = v.data?.checks ?? []
+        const failing = list.filter((c) => !c.ok && !c.optional).length
+        readyBox.replaceChildren(
+          el('div', { class: `ag-ready-head ${failing === 0 ? 'ok' : 'bad'}` }, failing === 0 ? 'Ready - everything the workspace needs is in place.' : `${failing} thing${failing === 1 ? '' : 's'} to fix before it can be turned on:`),
+          ...list.map((c) => checkRow(c.ok ? true : c.optional ? undefined : false, c.label, c.detail)),
+          el('div', { class: 'ag-fix' }, el('button', { class: 'secondary', text: 'Check again', onclick: requestVerify })),
+        )
+      }
+      refresh()
+    }
+    const readyNow = () => state.verify !== undefined && !state.verify.pending && state.verify.for === cfgText() && state.verify.data?.ok === true
+    const save = el('button', {
+      class: 'primary',
+      text: saved?.enabled ? 'Save' : 'Turn on',
+      onclick: () => {
+        state.saving = true
+        save.textContent = 'Saving…'
+        refresh()
+        agenticOp(project.id, 'save', { config: cfg })
+      },
+    })
+    const off = saved?.enabled
+      ? el('button', {
+          class: 'secondary danger-text',
+          text: 'Turn off',
+          title: 'Stops reading Jira. The board and chats are kept; turn it on again any time.',
+          onclick: () => {
+            agenticOp(project.id, 'disable')
+            closeModal()
+            notice(`Agentic workspace off for ${project.name}. The board and its chats are kept.`)
+          },
+        })
+      : null
+    function refresh() {
+      jql.textContent = agJql(cfg)
+      const known = Array.isArray(state.setup?.data?.projects) ? state.setup.data.projects : []
+      const named = known.find((x) => x.key === cfg.jiraProject)
+      projectName.textContent = named ? named.name : ''
+      why(
+        save,
+        state.saving
+          ? 'Saving.'
+          : state.checks?.ok !== true
+            ? 'Fix the checks at the top first.'
+            : !cfg.jiraProject
+              ? 'Choose the Jira project.'
+              : cfg.statuses.length === 0
+                ? 'Add at least one status that means "ready for the agent".'
+                : !cfg.projectSkill?.name
+                  ? 'Choose the project skill - search for it, or create one from the template.'
+                  : !readyNow()
+                    ? state.verify?.data && state.verify.for === cfgText()
+                      ? 'Fix what the readiness check names first.'
+                      : 'Waiting for the master chat to check these settings.'
+                    : undefined,
+      )
+    }
+
+    card.append(
+      el(
+        'header',
+        {},
+        el('div', { class: 'ag-title' }, el('span', { class: 'ag-bolt', html: svg(ICONS.bolt) }), el('h2', { text: `Agentic workspace — ${project.name}` })),
+        el('p', {
+          class: 'sub',
+          text: 'Jira becomes this codebase’s work queue. The first chat - the master chat - assesses each new issue against the project skill and asks you before anything starts. Code work gets its own branch in Bitbucket and its own chat, tests first; support questions are answered in the master chat.',
+        }),
+      ),
+      el(
+        'div',
+        { class: 'body' },
+        checksBox,
+        el('h3', { class: 'group', text: 'Name and team setups' }),
+        el('p', { class: 'hint', text: 'Name this setup to reuse it. Shared setups live in OpenSearch: a colleague chooses one here and gets the same settings - with their own sign-ins.' }),
+        sharedBox,
+        el('h3', { class: 'group', text: 'Which issues' }),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Jira project' }), projectName), projectInput),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Whose issues' })), whoBox),
+        el('div', { class: 'row stacked' }, el('span', { class: 'meta' }, el('b', { text: 'Ready for the agent when the status is' }), el('span', { text: 'Custom statuses work too.' })), statusChips, suggestions),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'More JQL' }), el('span', { text: 'Optional - labels, components.' })), extraJql),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Check Jira every' })), pollBox),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Work on at most' }), el('span', { text: 'Issues being assessed or worked on at the same time.' })), maxBox),
+        el('div', { class: 'row stacked' }, el('span', { class: 'meta' }, el('span', { text: 'Jira is asked:' })), jql),
+        el('h3', { class: 'group', text: 'Strategies' }),
+        el('p', { class: 'hint', text: 'The master chat decides the kind of work from the issue itself. Choose the strategy each kind follows.' }),
+        el('div', { class: 'ag-kind-head two' }, el('span', { text: 'Kind' }), el('span', { text: 'Strategy to follow' })),
+        ...kindRows,
+        el('div', { class: 'inline', style: 'margin-top: 8px' }, newStrategy, strategyNote),
+        el('h3', { class: 'group', text: 'Skills' }),
+        projectSkill.node,
+        finalSkill.node,
+        el('h3', { class: 'group', text: 'Jira statuses to move to' }),
+        el('div', { class: 'ag-moves' }, el('label', {}, 'When work starts', moveInput('statusInProgress', 'In Progress')), el('label', {}, 'Needs information', moveInput('statusNeedsInfo', 'leave as it is')), el('label', {}, 'Pull request open', moveInput('statusInReview', 'leave as it is')), el('label', {}, 'Done or answered', moveInput('statusDone', 'leave as it is'))),
+        el('p', { class: 'hint', text: 'Moves after the start, and every comment, are proposed by the agent and asked of you first.' }),
+        el('h3', { class: 'group', text: 'Branches' }),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'New branches start from' }), el('span', { text: 'bugfix/KEY-summary for bug fixes, feature/KEY-summary for the rest.' })), baseBranch),
+        el('h3', { class: 'group', text: 'Token use' }),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Total tokens' }), el('span', { text: 'A number field: everything the work took, specialists and sub-agents included.' })), tokenTotal),
+        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Detail by model and agent' }), el('span', { text: 'A text field: the detail as JSON - or, with OpenSearch in the project, the id of the full record there.' })), tokenDetail),
+        el('p', { class: 'hint', text: 'Written with the done report, after you see the values.' }),
+        el('h3', { class: 'group', text: 'Ready to turn on?' }),
+        readyBox,
+      ),
+      el('footer', {}, off, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }), save),
+    )
+    renderShared()
+    renderWho()
+    renderStatuses()
+    renderPoll()
+    renderMax()
+    renderStrategies()
+    renderChecks()
+    renderReady()
+
+    modal.onCheck = (m) => {
+      state.checks = m.checks
+      if (m.checks?.ok !== true) state.setup = undefined
+      renderChecks()
+    }
+    modal.onSetup = (m) => {
+      state.setup = m
+      if (!baseBranch.input.value && m.data?.bitbucket?.defaultBranch) {
+        branchState.defaultBranch ??= m.data.bitbucket.defaultBranch
+        baseBranch.input.placeholder = `${m.data.bitbucket.defaultBranch} (the default branch)`
+      }
+      for (const box of [projectInput, statusAdd, baseBranch, tokenTotal, tokenDetail, ...moveBoxes]) box.redraw()
+      if (m.data?.jira?.ok && m.data?.bitbucket?.ok) requestVerify()
+      renderChecks()
+      renderStatuses()
+      renderStrategies()
+    }
+    modal.onVerify = (m) => {
+      if (state.verify?.for !== cfgText()) return
+      state.verify = { for: state.verify.for, data: m.data, error: m.error }
+      renderReady()
+    }
+    modal.onBranches = (m) => {
+      branchState.list = Array.isArray(m.branches) ? m.branches : []
+      branchState.defaultBranch = m.defaultBranch ?? branchState.defaultBranch
+      baseBranch.redraw()
+    }
+    modal.onSkills = (m) => {
+      projectSkill.onResults(m.query, m.data, m.error)
+      finalSkill.onResults(m.query, m.data, m.error)
+    }
+    modal.onShared = (m) => {
+      shareState.pending = false
+      shareState.error = m.error
+      shareState.note = m.data?.saved ? `Shared as "${m.data.saved}"${m.data.replaced ? ` - it replaced the one ${m.data.replaced} saved` : ''}. Colleagues see it here.` : undefined
+      if (m.data?.saved) askShared('list')
+      else if (m.data) shareState.data = m.data
+      renderShared()
+    }
+    modal.onSkillCreated = (m) => (m.which === 'final' ? finalSkill : projectSkill).onCreated(m)
+    modal.onSaved = (m) => {
+      state.saving = false
+      save.textContent = saved?.enabled ? 'Save' : 'Turn on'
+      if (m.ok) {
+        delete agenticDrafts[project.id]
+        closeModal()
+        notice(`Agentic workspace on for ${project.name}: watching ${cfg.jiraProject} every ${agEvery(cfg.pollSeconds)}. The first chat is the master chat.`)
+        openAgenticBoard(project.id)
+      } else {
+        notice(m.error || 'The settings could not be saved.', 'error')
+        refresh()
+      }
+    }
+    refresh()
+    agenticOp(project.id, 'check', cfg.jiraProject ? { jiraProject: cfg.jiraProject } : {})
+    agenticOp(project.id, 'shared', { action: 'list' })
+  })
+}
 
 function notice(text, level = 'info') {
   const node = el('div', { class: `notice ${level}`, text })

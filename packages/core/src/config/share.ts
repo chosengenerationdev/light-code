@@ -185,12 +185,12 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
     id: 'agents',
     label: 'Agents and expert',
     description: 'Specialist roles and their prompts, and which model holds each seat.',
-    keys: ['agents', 'expert', 'decisionModel', 'visionModel'],
+    keys: ['agents', 'expert', 'decisionModel', 'visionModel', 'speechModel', 'subAgents'],
   },
   {
     id: 'skills',
     label: 'Skills folders',
-    description: 'Where skills are read from and written to. Not the skills themselves.',
+    description: 'Where skills are read from and written to, read-only folders and indexes included. Not the skills themselves.',
     keys: ['skills'],
     machineSpecific: true,
   },
@@ -342,6 +342,8 @@ export const NEVER_SHARED: readonly (keyof LightCodeConfig)[] = [
   // Labels everything this machine writes to a shared index. Importing one attributes your work
   // to somebody else, and nothing downstream would ever question it (§12e).
   'identity',
+  // A storage folder on this machine's disk for Fire Code's Qdrant: another machine has its own.
+  'localQdrant',
   // Language-server programs found on this machine, by path - another machine has its own.
   'lsp',
   // Folders on this machine where add-ons are installed. The add-ons themselves travel as
@@ -430,8 +432,8 @@ function detailFor(section: ShareSection, config: LightCodeConfig): string {
       return count((config.mail?.folders ?? []).length, 'folder')
     case 'skills':
       return count(
-        (config.skills?.dir === undefined ? 0 : 1) + (config.skills?.paths ?? []).length,
-        'folder',
+        (config.skills?.dir === undefined ? 0 : 1) + (config.skills?.paths ?? []).length + (config.skills?.readOnlyIndexes ?? []).length,
+        'folder or index',
       )
     default:
       return section.keys.filter((key) => has(config, key)).length > 0 ? 'set' : 'not set'

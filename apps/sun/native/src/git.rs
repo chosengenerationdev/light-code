@@ -95,6 +95,11 @@ pub fn parse(output: &[u8]) -> GitCounts {
 }
 
 /// Runs git in a folder with no prompt and a time limit; the combined output, and whether it worked.
+/// `run` for the agentic workspace (`agentic.rs`): the same no-prompt, time-limited git.
+pub fn run_git(folder: &str, args: &[&str], limit: Duration) -> (bool, String) {
+    run(folder, args, limit)
+}
+
 fn run(folder: &str, args: &[&str], limit: Duration) -> (bool, String) {
     let child = Command::new("git")
         .arg("-C")

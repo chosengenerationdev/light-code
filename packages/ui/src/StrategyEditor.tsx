@@ -112,6 +112,11 @@ export function StrategyEditor(props: StrategyEditorProps): ReactElement {
   const [saved, setSaved] = useState('')
   const [selection, setSelection] = useState<Selection>(undefined)
   const [drag, setDrag] = useState<Drag>(undefined)
+  // Said to whoever embeds the page (Fire Code), which gives a flow chart the whole window while it is open.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('lc-strategy-window', { detail: true }))
+    return () => void window.dispatchEvent(new CustomEvent('lc-strategy-window', { detail: false }))
+  }, [])
   const [result, setResult] = useState<{ ok: boolean; message: string } | undefined>(undefined)
   /**
    * Connecting by clicks: the step "Connect to…" was pressed on; the next step clicked becomes the other end.
@@ -1077,6 +1082,11 @@ export function StrategyButton(props: { transport: Transport; onAsk?: (text: str
   useEffect(() => {
     const unsubscribe = props.transport.onMessage((raw) => {
       const message = raw as HostToUiMessage
+      // The agentic workspace asked for a new strategy: open the window (in VS Code it is an editor tab instead).
+      if (message.type === 'showStrategyEditor') {
+        setOpen(true)
+        return
+      }
       if (message.type !== 'strategies') return
       setActive(message.active?.name)
       const role = message.current?.running === true ? message.roles.find((r) => r.id === message.current?.role)?.name : undefined

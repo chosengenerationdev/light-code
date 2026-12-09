@@ -6,7 +6,7 @@ import { openModelFamily } from './families.js'
 import { resolveModelCapabilities } from './models.js'
 import { OpenAIProvider } from './openai.js'
 import { recoverTextToolCalls } from './textToolCalls.js'
-import { applyThinking } from './thinking.js'
+import { applyThinking, type ThinkingLevel } from './thinking.js'
 import type { ChatMessage, ProviderProfile, StreamChunk, ToolDefinition } from './types.js'
 
 /*
@@ -52,11 +52,16 @@ describe('which family a model id is', () => {
     expect(openModelFamily(' Qwen3.8 ')).toBe('Qwen')
   })
 
-  it('does not match a name that only contains them', () => {
+  it('reads a family’s name anywhere at a word boundary, in any case or spelling (asked for: fuzzy, not exact)', () => {
     expect(openModelFamily('gpt-4o')).toBeUndefined()
     expect(openModelFamily('deepseek-chat')).toBeUndefined()
-    expect(openModelFamily('office-qwen')).toBeUndefined()
-    expect(openModelFamily('my-glm-proxy')).toBeUndefined()
+    expect(openModelFamily('office-qwen')).toBe('Qwen')
+    expect(openModelFamily('my-glm-proxy')).toBe('GLM')
+    expect(openModelFamily('qwen3:32b')).toBe('Qwen')
+    expect(openModelFamily('local:GLM_5_3')).toBe('GLM')
+    // Inside another word is not a match; the first family named wins.
+    expect(openModelFamily('aqwenix')).toBeUndefined()
+    expect(openModelFamily('DeepSeek-R1-Distill-Qwen-32B')).toBeUndefined()
   })
 
   it('has their windows and image support in the capability table', () => {
@@ -145,17 +150,45 @@ describe('tool calls written into the reply', () => {
 })
 
 describe('thinking', () => {
-  const body = (model: string, level: 'off' | 'high', style?: 'effort' | 'qwen'): Record<string, unknown> => {
+  const body = (model: string, level: ThinkingLevel, style?: 'effort' | 'qwen'): Record<string, unknown> => {
     const out: Record<string, unknown> = {}
     applyThinking(out, 'openai', { level, ...(style !== undefined ? { style } : {}) }, undefined, model)
     return out
   }
   it('uses each family\'s own switch when no style is chosen', () => {
-    expect(body('glm-5.3', 'high')).toEqual({ chat_template_kwargs: { enable_thinking: true } })
-    expect(body('glm-5.3', 'off')).toEqual({ chat_template_kwargs: { enable_thinking: false } })
+    // GLM to 5.1: the switch. 5.2: the switch and reasoning_effort. 5.3 and later always think: reasoning_effort only.
+    expect(body('glm-5.1', 'high')).toEqual({ chat_template_kwargs: { enable_thinking: true } })
+    expect(body('glm-5.1', 'off')).toEqual({ chat_template_kwargs: { enable_thinking: false } })
+    expect(body('glm-5.2', 'max')).toEqual({ chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'max' })
+    expect(body('glm-5.2', 'off')).toEqual({ chat_template_kwargs: { enable_thinking: false } })
+    expect(body('glm-5.3', 'high')).toEqual({ reasoning_effort: 'high' })
+    // A level GLM 5.3 does not take (Z.ai refuses it) is sent as its nearest: Medium becomes High, Off becomes Low.
+    expect(body('glm-5.3', 'medium')).toEqual({ reasoning_effort: 'high' })
+    expect(body('glm-5.3', 'off')).toEqual({ reasoning_effort: 'low' })
+    // Qwen: the switch, and a thinking budget below High; the Thinking builds always think, so only the budget.
     expect(body('qwen3.8', 'high')).toEqual({ chat_template_kwargs: { enable_thinking: true } })
-    expect(body('kimi-k2.5', 'off')).toEqual({ chat_template_kwargs: { thinking: false } })
+    expect(body('qwen3.8', 'low')).toEqual({ chat_template_kwargs: { enable_thinking: true }, thinking_token_budget: 2048 })
+    expect(body('qwen3-30b-a3b-thinking-2507', 'medium')).toEqual({ thinking_token_budget: 8192 })
+    // Kimi K2.x: both spellings of the switch (vLLM's template and parser read different ones); K3: the effort only.
+    expect(body('kimi-k2.5', 'off')).toEqual({ chat_template_kwargs: { thinking: false, enable_thinking: false } })
+    expect(body('kimi-k3', 'max')).toEqual({ reasoning_effort: 'max' })
+    expect(body('Kimi-K3.1-Pro', 'off')).toEqual({ reasoning_effort: 'low' })
+    expect(body('kimi-k2-thinking', 'high')).toEqual({})
+    // A GLM or Kimi with no version (glm-latest): the switch and the effort, either generation's way.
+    expect(body('glm-latest', 'max')).toEqual({ chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'max' })
+    expect(body('glm-latest', 'off')).toEqual({ chat_template_kwargs: { enable_thinking: false } })
+    expect(body('kimi-latest', 'low')).toEqual({ chat_template_kwargs: { thinking: true, enable_thinking: true }, reasoning_effort: 'low' })
+    // Read loosely: a gateway's spelling is still its family.
+    expect(body('office/GLM_5_3', 'max')).toEqual({ reasoning_effort: 'max' })
     expect(body('gpt-5', 'high')).toEqual({ reasoning_effort: 'high' })
+    // Gemini through an OpenAI-compatible gateway: Google maps reasoning_effort to its levels; none switches 2.5 off.
+    expect(body('gemini-4-neon', 'xhigh')).toEqual({ reasoning_effort: 'xhigh' })
+    expect(body('gemini-3-flash-preview', 'minimal')).toEqual({ reasoning_effort: 'minimal' })
+    expect(body('gemini-2.5-flash', 'off')).toEqual({ reasoning_effort: 'none' })
+    expect(body('gemini-3-pro-preview', 'medium')).toEqual({ reasoning_effort: 'high' })
+    // A model nothing here knows: On or Off, both spellings.
+    expect(body('office-coder', 'high')).toEqual({ chat_template_kwargs: { enable_thinking: true }, reasoning_effort: 'high' })
+    expect(body('office-coder', 'off')).toEqual({ chat_template_kwargs: { enable_thinking: false } })
     // A chosen style still wins.
     expect(body('glm-5.3', 'high', 'effort')).toEqual({ reasoning_effort: 'high' })
   })
@@ -186,6 +219,19 @@ describe('reasoning sent back within a turn', () => {
     for (const [model, extra] of [['qwen3.8', thinkingOn], ['gpt-4o', thinkingOn], ['glm-5.3', { thinking: { level: 'off' as const } }], ['glm-5.3', {}]] as const) {
       const { body } = await run(model, ['[DONE]'], history, tools, extra)
       expect(assistants(body).some((m) => 'reasoning_content' in m)).toBe(false)
+    }
+  })
+
+  /*
+   * The HTTP 400 GLM gave must not come back now the slider shows for any GLM spelling (VS Code 0.246.0): with Thinking at
+   * Model default nothing extra is sent - no reasoning_content, no chat_template_kwargs - however the name is spelled.
+   */
+  it('sends nothing extra with Thinking at Model default, for every spelling the slider now recognises', async () => {
+    for (const model of ['GLM_5.3', 'glm 5.3', 'glm-latest', 'zai-org/GLM-5', 'gemma-4-31b-it', 'kimi-k2.5', 'qwen-3.8']) {
+      const { body } = await run(model, ['[DONE]'], history, tools, {})
+      expect([model, assistants(body).some((m) => 'reasoning_content' in m)]).toEqual([model, false])
+      expect([model, body.chat_template_kwargs]).toEqual([model, undefined])
+      expect([model, body.reasoning_effort]).toEqual([model, undefined])
     }
   })
 })
@@ -233,7 +279,7 @@ describe('a server that refuses what was added for GLM', () => {
   })
 
   it('then drops the thinking switch it chose, if that is refused too', async () => {
-    const result = await scripted('https://glm-b.example/v1', 'glm-5.3', [400, 400, 200], history, { thinking: { level: 'high' } })
+    const result = await scripted('https://glm-b.example/v1', 'glm-5.1', [400, 400, 200], history, { thinking: { level: 'high' } })
     expect(result.bodies).toHaveLength(3)
     expect(result.bodies[1]?.chat_template_kwargs).toEqual({ enable_thinking: true })
     expect(result.bodies[2]?.chat_template_kwargs).toBeUndefined()
@@ -244,5 +290,70 @@ describe('a server that refuses what was added for GLM', () => {
     const result = await scripted('https://glm-c.example/v1', 'glm-5.3', [400], [{ role: 'user', content: 'hi' }], {})
     expect(result.bodies).toHaveLength(1)
     expect(result.chunks.find((c) => c.type === 'error')).toBeDefined()
+  })
+})
+
+/*
+ * The levels the Thinking slider now offers per family (VS Code 0.247.0): a server that does not know one - an older vLLM
+ * accepts only low, medium and high for reasoning_effort, and may not know Qwen's thinking_token_budget - names the
+ * field in its refusal; the request is asked again without it, and the server and model remembered.
+ */
+describe('a server that refuses a thinking level it does not know', () => {
+  async function refusing(baseUrl: string, model: string, level: ThinkingLevel, refusal: string) {
+    const bodies: Record<string, unknown>[] = []
+    const http: HttpClient = {
+      async request(_url: string, options?: HttpRequestOptions): Promise<HttpResponse> {
+        const sent = JSON.parse(options?.body ?? '{}') as Record<string, unknown>
+        bodies.push(sent)
+        const refused = refusal.split('|').some((field) => field in sent)
+        return {
+          status: refused ? 400 : 200,
+          headers: {},
+          text: async () => (refused ? `{"detail":[{"loc":["body","${refusal.split('|')[0] ?? ''}"],"msg":"Input should be 'low', 'medium' or 'high'"}]}` : ''),
+          json: async <T>() => ({}) as T,
+          body: sse([{ choices: [{ delta: { content: 'ok' } }] }, '[DONE]']),
+        }
+      },
+    }
+    const chunks: StreamChunk[] = []
+    for await (const chunk of new OpenAIProvider(http, profile(model, { baseUrl, thinking: { level } }), new NoAuthStrategy()).streamChat([{ role: 'user', content: 'hi' }], {})) chunks.push(chunk)
+    return { bodies, chunks }
+  }
+
+  it('drops reasoning_effort "max" for an older vLLM, keeps thinking on, and does not send it again', async () => {
+    const first = await refusing('https://old-vllm.example/v1', 'glm-5.2', 'max', 'reasoning_effort')
+    expect(first.bodies).toHaveLength(2)
+    expect(first.bodies[0]?.reasoning_effort).toBe('max')
+    expect(first.bodies[1]?.reasoning_effort).toBeUndefined()
+    expect(first.bodies[1]?.chat_template_kwargs).toEqual({ enable_thinking: true })
+    expect(first.chunks.some((c) => c.type === 'error')).toBe(false)
+    const again = await refusing('https://old-vllm.example/v1', 'glm-5.2', 'max', 'reasoning_effort')
+    expect(again.bodies).toHaveLength(1)
+    expect(again.bodies[0]?.reasoning_effort).toBeUndefined()
+  })
+
+  it('drops Qwen\u2019s thinking budget for a server that does not know it', async () => {
+    const result = await refusing('https://no-budget.example/v1', 'qwen3.6-35b-a3b', 'low', 'thinking_token_budget')
+    expect(result.bodies).toHaveLength(2)
+    expect(result.bodies[0]?.thinking_token_budget).toBe(2048)
+    expect(result.bodies[1]?.thinking_token_budget).toBeUndefined()
+    expect(result.bodies[1]?.chat_template_kwargs).toEqual({ enable_thinking: true })
+    expect(result.chunks.some((c) => c.type === 'error')).toBe(false)
+  })
+})
+
+describe('Gemini\u2019s own API', () => {
+  it('names the level for Gemini 3 and later, and gives 2.5 a budget', () => {
+    const native = (model: string, level: ThinkingLevel): Record<string, unknown> => {
+      const out: Record<string, unknown> = {}
+      applyThinking(out, 'gemini', { level }, undefined, model)
+      return out
+    }
+    expect(native('gemini-3-flash-preview', 'minimal')).toEqual({ thinkingConfig: { thinkingLevel: 'minimal' } })
+    expect(native('gemini-4-neon', 'xhigh')).toEqual({ thinkingConfig: { thinkingLevel: 'xhigh' } })
+    // Gemini 3 Pro has Low and High only: Medium is sent as High.
+    expect(native('gemini-3-pro-preview', 'medium')).toEqual({ thinkingConfig: { thinkingLevel: 'high' } })
+    expect(native('gemini-2.5-flash', 'off')).toEqual({ thinkingConfig: { thinkingBudget: 0 } })
+    expect(native('gemini-2.5-pro', 'medium')).toEqual({ thinkingConfig: { thinkingBudget: 8192 } })
   })
 })

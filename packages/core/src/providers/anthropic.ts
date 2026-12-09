@@ -63,7 +63,7 @@ export class AnthropicProvider implements ChatProvider {
      * After `max_tokens` is set, because the budget has to fit inside it and the clamp reads it.
      * Anthropic rejects a budget that is not smaller, and the two are edited in different places.
      */
-    applyThinking(body, 'anthropic', this.profile.thinking, this.profile.maxTokens ?? DEFAULT_MAX_TOKENS)
+    applyThinking(body, 'anthropic', this.profile.thinking, this.profile.maxTokens ?? DEFAULT_MAX_TOKENS, this.profile.model)
     if (options.tools !== undefined && options.tools.length > 0) {
       body.tools = toAnthropicTools(options.tools)
     }

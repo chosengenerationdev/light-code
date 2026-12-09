@@ -1,4 +1,5 @@
 import type { CodebaseAgentChannel } from '../agents/codebaseAgents.js'
+import type { AgenticChannel } from '../agentic/tools.js'
 import type { DiagnosticsProvider } from '../lsp/manager.js'
 import type { ConfigStore } from '../platform/config.js'
 import type { HttpClient } from '../platform/http.js'
@@ -249,6 +250,11 @@ export interface HostServices {
    */
   codebaseAgents?: CodebaseAgentChannel
   /**
+   * The agentic workspace (Fire Code): this chat's part in a codebase that takes its work from Jira - the master chat
+   * or a chat working one issue - and Fire Code's requests to read the queue. See `agentic/workspace.ts`.
+   */
+  agentic?: AgenticChannel
+  /**
    * This codebase's own short name in Fire Code, so `@tyj:src/main.rs` works in tyj's own chat as it
    * does in every other one. Used for mentions only - it is not another codebase.
    */
@@ -293,8 +299,18 @@ export interface HostServices {
   diagnostics?: DiagnosticsProvider
   /** Start installed language servers itself (Node host, Fire Code, PyCharm). Ignored when `diagnostics` is set. */
   languageServers?: boolean
+  /**
+   * The page this host serves may record from a microphone (the browser host, Fire Code). VS Code's extension panels
+   * cannot, so it leaves this unset and the microphone button is not offered there.
+   */
+  recordsAudio?: boolean
   /** Path to `fire-fs`, the parallel Rust file helper; its four tools are registered only when set. */
   fastFs?: string
+  /**
+   * Fire Code's bundled qdrant.exe (`platform/node/localQdrant.ts`): with it, Settings → Search offers a local Qdrant,
+   * started on first need on this machine and shared by every Light Code of this user. Absent: no local Qdrant.
+   */
+  qdrant?: string
   /**
    * GitHub Copilot (and any other model VS Code offers) for a `vscode-lm` profile: VS Code's own
    * Language Model API in the extension, the relay to a running VS Code window elsewhere on Windows.

@@ -1,5 +1,5 @@
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
-import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel } from '@light-code/core'
+import type { CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
 import { CredentialPointerStore, createRelayDebugEvaluator, createRelayDebugReader, createRelayLanguageModels, openWithDefaultApp, replaceFile, revealInFolder, runFastFs } from '@light-code/core'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -361,6 +361,7 @@ export interface SessionOptions {
   monitoring?: MonitoringChannel
   /** Fire Code's relay between codebases' agents: asking theirs, and answering their requests. */
   codebaseAgents?: CodebaseAgentChannel
+  agentic?: AgenticChannel
   monitorExecutor?: MonitorExecutorChannel
   /** More Python tool folders, read only: the executor reads every codebase's. */
   extraToolDirs?: string[]
@@ -397,6 +398,8 @@ export interface SessionOptions {
   savedCredentials?: () => Promise<readonly CredentialSummary[]>
   /** Fire Code's parallel Rust file helper; adds find_files, read_many_files, big_file, query_table. */
   fastFs?: string
+  /** Fire Code's qdrant.exe, for the local vector store (`HostServices.qdrant`). */
+  qdrant?: string
   ripgrepPath: () => string | undefined
   logSink: (line: string) => void
   /**
@@ -536,9 +539,13 @@ export async function createSession(
     offersOffice: options.shared !== true,
     // Installed language servers, started when a file in their language is first checked.
     languageServers: true,
+    // A browser page, or Fire Code's window: the microphone button may record (speech/speech.ts).
+    recordsAudio: true,
     // One person's own machine only: on a shared server the account reaching everywhere is the service's.
     ...(options.reachAnywhere === true && options.shared !== true ? { fileReach: 'anywhere' as const } : {}),
     ...(options.fastFs !== undefined ? { fastFs: options.fastFs } : {}),
+    // Never on a shared server: one person's Qdrant and storage folder are not every user's.
+    ...(options.qdrant !== undefined && options.shared !== true ? { qdrant: options.qdrant } : {}),
     /*
      * GitHub Copilot through a VS Code window on this machine (platform/node/lmRelay.ts). One person's
      * own machine only: on a shared server it would be whoever runs VS Code there spending their Copilot
@@ -556,6 +563,7 @@ export async function createSession(
     // Fire Code's monitoring - one person's own machine only, like the rest of what Fire Code passes.
     ...(options.monitoring !== undefined && options.shared !== true ? { monitoring: options.monitoring } : {}),
     ...(options.codebaseAgents !== undefined && options.shared !== true ? { codebaseAgents: options.codebaseAgents } : {}),
+    ...(options.agentic !== undefined && options.shared !== true ? { agentic: options.agentic } : {}),
     ...(options.monitorExecutor !== undefined && options.shared !== true ? { monitorExecutor: options.monitorExecutor } : {}),
     ...(options.extraToolDirs !== undefined && options.extraToolDirs.length > 0 ? { extraToolDirs: options.extraToolDirs } : {}),
     ...(options.noSchedules === true ? { runsSchedules: false } : {}),

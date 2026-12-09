@@ -32,6 +32,29 @@ export function findFireCodeHelper(env: NodeJS.ProcessEnv = process.env, platfor
   return candidates.find((candidate) => path.isAbsolute(candidate) && candidate.toLowerCase().endsWith('fire-fs.exe') && existsSync(candidate))
 }
 
+/**
+ * Fire Code's bundled qdrant.exe (asked for: "bundle qdrant.exe with fire code, light code can get it from fire code
+ * when it is installed"), found the same way as its helper: `helper.json` first, then npm's default global folder.
+ */
+export function findFireCodeQdrant(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | undefined {
+  if (platform !== 'win32') return undefined
+  const candidates: string[] = []
+  const dataDirs = [env['FIRE_CODE_HOME'], env['LOCALAPPDATA'] !== undefined ? path.join(env['LOCALAPPDATA'], 'fire-code') : undefined]
+  for (const dir of dataDirs) {
+    if (dir === undefined) continue
+    try {
+      const record = JSON.parse(readFileSync(path.join(dir, 'helper.json'), 'utf8')) as { qdrant?: unknown }
+      if (typeof record.qdrant === 'string') candidates.push(record.qdrant)
+    } catch {
+      // No record.
+    }
+  }
+  if (env['APPDATA'] !== undefined) {
+    candidates.push(path.join(env['APPDATA'], 'npm', 'node_modules', '@chosengeneration', 'fire-code', 'dist', 'qdrant', 'qdrant.exe'))
+  }
+  return candidates.find((candidate) => path.isAbsolute(candidate) && path.basename(candidate).toLowerCase() === 'qdrant.exe' && existsSync(candidate))
+}
+
 /** The operations a helper answers. Helpers before `capabilities` existed had exactly these. */
 export const LEGACY_FAST_FS_OPS: ReadonlySet<string> = new Set(['find', 'summary', 'duplicates', 'readMany', 'inspect', 'lines', 'tail', 'grep', 'table', 'transfer', 'archive', 'names'])
 

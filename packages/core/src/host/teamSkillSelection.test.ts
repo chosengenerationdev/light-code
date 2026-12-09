@@ -54,10 +54,23 @@ describe('sending skills to the team', () => {
    */
   it('sends only new and edited skills, unless asked for all or the embedding model changed', () => {
     expect(publish).toContain('writer.scan(collection')
-    expect(publish).toContain('stored.get(teamSkillPath(skill)) !== teamSkillText(skill, body)')
-    expect(publish).toContain('if (!sendAll && !modelChanged)')
+    expect(publish).toContain("if (storedText !== text) reasons.set(skill.name, 'changed')")
+    expect(publish).toContain('if (sendAll || modelChanged)')
     expect(publish).toContain('skills: toSend')
     expect(publish).not.toContain('skills: withBodies')
-    expect(publish).toContain('writeTeamSkillsModel(collection, search.id, embedder.model)')
+    expect(publish).toContain('writeTeamSkillsRecord(collection, search.id, { model: embedder.model, sent: sentNow })')
+  })
+
+  /*
+   * Reported: "some times it still send all the skills". A pool whose text cannot be read back (OpenSearch refusing the
+   * `_id` sort, or a source without the vector) must not mean sending everything: the path list and this machine's record
+   * of what it sent decide, and a skill missing from the pool is still sent.
+   */
+  it('falls back to the path list and the record of what was sent, and says why each skill went', () => {
+    expect(publish).toContain('present = new Set(await writer.listPaths(collection, { limit: 10_000, signal }))')
+    expect(publish).toContain("if (!present.has(where)) reasons.set(skill.name, 'new')")
+    expect(publish).toContain("else if (record.sent[where] !== teamSkillHash(text)) reasons.set(skill.name, 'changed')")
+    expect(publish).toContain('sent: toSend.map(')
+    expect(publish).toContain('poolNote')
   })
 })

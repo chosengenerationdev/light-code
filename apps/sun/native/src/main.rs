@@ -8,8 +8,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod acceptance;
+mod acceptance_app;
 mod configs;
 mod environment;
+mod gherkin;
 mod files;
 mod branches;
 mod git;
@@ -17,6 +20,7 @@ mod hub;
 mod reports;
 mod host;
 mod agents;
+mod agentic;
 mod monitor;
 mod monitoring;
 mod state;
@@ -39,7 +43,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::IconExtWindows;
 use tao::window::{Icon, Theme, Window, WindowBuilder};
 use wry::http::{header, Request, Response, StatusCode};
-use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
+use wry::{NewWindowResponse, PermissionKind, PermissionResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows};
 
 use host::{HostEvent, HostProcess, LaunchSpec};
 use state::{ConfigMode, Paths, Project, State};
@@ -57,6 +61,9 @@ const SHELL_JS: &str = include_str!("../ui/shell.js");
 const MONITOR_HTML: &str = include_str!("../ui/monitor.html");
 const MONITOR_CSS: &str = include_str!("../ui/monitor.css");
 const MONITOR_JS: &str = include_str!("../ui/monitor.js");
+const ACCEPTANCE_HTML: &str = include_str!("../ui/acceptance.html");
+const ACCEPTANCE_CSS: &str = include_str!("../ui/acceptance.css");
+const ACCEPTANCE_JS: &str = include_str!("../ui/acceptance.js");
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
 
 enum UserEvent {
@@ -81,6 +88,23 @@ enum UserEvent {
     MonitorToast { name: String, action: Option<String> },
     /// A message from a monitor's grid window.
     GridIpc { window: tao::window::WindowId, body: String },
+    /// A branch folder for approved agentic work is ready (or failed): made off the window's thread (`agentic.rs`).
+    AgenticBranch(Box<agentic::BranchDone>),
+    AgenticInflight(Box<agentic::InflightDone>),
+    /// The codebase folder fetched and, when safe, fast-forwarded for the agentic workspace.
+    AgenticMaster(Box<(String, agentic::MasterSync)>),
+    /// The acceptance tests engine: a view worked out, a run's progress (`acceptance_app.rs`).
+    Acceptance(Box<acceptance_app::Event>),
+    AcceptanceIpc { window: tao::window::WindowId, body: String },
+    /// Something worked out off the window's thread for the page (the repository's branches for the agentic settings).
+    Page(Value),
+}
+
+/// One chat's acceptance tests, in a window of its own.
+struct AcceptanceWindow {
+    key: String,
+    window: Window,
+    webview: WebView,
 }
 
 /// One monitor's grid, in a window of its own.
@@ -194,6 +218,10 @@ struct App {
     appearance_changed: bool,
     /// One codebase's agent asking another's (`agents.rs`).
     agents: agents::Agents,
+    /// The agentic workspace: the Jira queue each codebase works from (`agentic.rs`).
+    agentic: agentic::Agentic,
+    /// Acceptance tests per chat: windows, runs and cached results (`acceptance_app.rs`).
+    acceptance: acceptance_app::Engine,
 }
 
 /// One codebase from a setup file being imported, as the import dialog chose it.
@@ -243,6 +271,10 @@ enum Command {
     GitCommitPush { id: String, message: String },
     GitPull { id: String },
     OpenLog { id: String },
+    /// The chat's acceptance tests window.
+    Acceptance { id: String },
+    /// The chat's acceptance tests looked at without a window, for the tab bar's pill.
+    AcceptanceSummary { id: String },
     OpenDataFolder,
     ExportSource,
     OpenExternal { url: String },
@@ -319,6 +351,8 @@ enum Command {
     SaveInstructions { id: String, text: String },
     /// The dashboard: one monitoring operation (`monitoring::monitor_op`), answered as `monitorReply`.
     Monitor { op: String, #[serde(default)] args: Value },
+    /// The agentic workspace's settings and board (`agentic.rs`).
+    Agentic { id: String, op: String, #[serde(default)] args: Value },
 }
 
 /// The 3-second timer everything periodic hangs off - monitoring's scheduler among it. Started once; started
@@ -453,6 +487,14 @@ fn main() {
         })
         // The shell itself never navigates away. Links a chat opens in a new window go to the browser.
         .with_navigation_handler(|url| url.starts_with(SHELL_ORIGIN) || url.starts_with("sun:") || url == "about:blank")
+        // The microphone, for the speech-to-text button in a chat (asked for). This window loads only Fire Code's own
+        // pages and the chats' own hosts on this machine - links go to the browser - and a chat asks for it only when the
+        // person presses the button. Allowed here so WebView2 does not ask again each time a host's port changes.
+        // Everything else keeps WebView2's own handling.
+        .with_permission_handler(|kind| match kind {
+            PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .with_new_window_req_handler(|url, _features| {
             // A link in a chat: the default browser, or the mail app for mailto (both schemes the chat allows).
             if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:") {
@@ -495,6 +537,8 @@ fn main() {
         monitoring: monitoring::Monitoring::new(monitoring_root),
         appearance_changed: false,
         agents: agents::Agents::default(),
+        agentic: agentic::Agentic::default(),
+        acceptance: acceptance_app::Engine::default(),
     };
     // Before anything can start, so the first agent already has what the script sets.
     app.update_report_roots();
@@ -518,6 +562,7 @@ fn main() {
 
     let mut shown = false;
     let mut grids: Vec<GridWindow> = Vec::new();
+    let mut accs: Vec<AcceptanceWindow> = Vec::new();
     let main_id = window.id();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -537,6 +582,43 @@ fn main() {
                     } else if let Some(answer) = monitoring::grid_command(&mut app, &name, &body, &webview) {
                         send(&grids[at].webview, answer);
                     }
+                }
+            }
+            Event::UserEvent(UserEvent::AcceptanceIpc { window: from, body }) => {
+                if let Some(at) = accs.iter().position(|a| a.window.id() == from) {
+                    let key = accs[at].key.clone();
+                    if body.contains("\"cmd\":\"close\"") {
+                        accs.remove(at);
+                        app.acceptance_closed(&key);
+                    } else if body.contains("\"cmd\":\"browsePython\"") {
+                        // A Windows dialog over that window; only what the user chose goes back.
+                        let mut dialog = rfd::FileDialog::new().set_parent(&accs[at].window).set_title("Choose the Python to run behave with").add_filter("Python", &["exe"]);
+                        if let Some(project) = app.state.project(&key) {
+                            if Path::new(&project.path).is_dir() {
+                                dialog = dialog.set_directory(&project.path);
+                            }
+                        }
+                        if let Some(path) = dialog.pick_file() {
+                            send(&accs[at].webview, json!({ "type": "pythonPicked", "path": path.to_string_lossy() }));
+                        }
+                    } else if let Some(answer) = app.acceptance_command(&key, &body) {
+                        send(&accs[at].webview, answer);
+                    }
+                }
+            }
+            Event::UserEvent(UserEvent::Acceptance(event)) => app.acceptance_event(*event, &webview),
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if accs.iter().any(|a| a.window.id() == window_id) => {
+                if let Some(at) = accs.iter().position(|a| a.window.id() == window_id) {
+                    let gone = accs.remove(at);
+                    app.acceptance_closed(&gone.key);
+                }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(focused), .. } if accs.iter().any(|a| a.window.id() == window_id) => {
+                let key = accs.iter().find(|a| a.window.id() == window_id).map(|a| a.key.clone());
+                if focused {
+                    app.acceptance.focused = key;
+                } else if app.acceptance.focused == key {
+                    app.acceptance.focused = None;
                 }
             }
             Event::WindowEvent { window_id, event, .. } if window_id != main_id => {
@@ -566,6 +648,13 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::Tick) => app.tick(&window, &webview),
+            Event::UserEvent(UserEvent::AgenticBranch(done)) => app.agentic_branch_done(*done, &webview),
+            Event::UserEvent(UserEvent::AgenticInflight(done)) => app.agentic_inflight_done(*done, &webview),
+            Event::UserEvent(UserEvent::AgenticMaster(done)) => {
+                let (project, sync) = *done;
+                app.agentic_master_done(project, sync, &webview);
+            }
+            Event::UserEvent(UserEvent::Page(message)) => send(&webview, message),
             Event::UserEvent(UserEvent::Shared { from, labels }) => {
                 let text = if labels.is_empty() {
                     format!("{from} sent no keys - nothing it holds was set.")
@@ -611,6 +700,7 @@ fn main() {
                     app.runtime.clear();
                     app.monitoring.executor = None;
                     grids.clear();
+                    accs.clear();
                     *control_flow = ControlFlow::Exit;
                 }
                 WindowEvent::Focused(focused) => app.focused = focused,
@@ -635,6 +725,22 @@ fn main() {
                 Err(text) => send(&webview, json!({ "type": "notice", "level": "error", "text": text })),
             }
         }
+        for key in std::mem::take(&mut app.acceptance.open) {
+            if let Some(open) = accs.iter().find(|a| a.key == key) {
+                open.window.set_minimized(false);
+                open.window.set_focus();
+                continue;
+            }
+            match open_acceptance_window(target, &mut web_context, &proxy, &app, &key) {
+                Ok(win) => accs.push(win),
+                Err(text) => send(&webview, json!({ "type": "notice", "level": "error", "text": text })),
+            }
+        }
+        for (key, message) in std::mem::take(&mut app.acceptance.out) {
+            for acc in accs.iter().filter(|a| a.key == key) {
+                send(&acc.webview, message.clone());
+            }
+        }
         for message in std::mem::take(&mut app.monitoring.shell_out) {
             window.set_minimized(false);
             window.set_focus();
@@ -646,6 +752,10 @@ fn main() {
             }
         }
         if std::mem::take(&mut app.appearance_changed) {
+            for acc in &accs {
+                apply_theme(&acc.window, &app.state.settings.theme);
+                send(&acc.webview, json!({ "type": "appearance", "theme": app.state.settings.theme, "accent": app.state.settings.accent }));
+            }
             for grid in &grids {
                 apply_theme(&grid.window, &app.state.settings.theme);
                 send(&grid.webview, json!({ "type": "appearance", "theme": app.state.settings.theme, "accent": app.state.settings.accent }));
@@ -699,6 +809,42 @@ fn open_grid(
     Ok(GridWindow { name: name.to_string(), window, webview })
 }
 
+/// A chat's acceptance tests, in their own Fire Code window, beside the chat.
+fn open_acceptance_window(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    web_context: &mut WebContext,
+    proxy: &EventLoopProxy<UserEvent>,
+    app: &App,
+    key: &str,
+) -> Result<AcceptanceWindow, String> {
+    let title = app.state.chat_title(key).unwrap_or_else(|| "Chat".into());
+    let mut builder = WindowBuilder::new()
+        .with_title(format!("{title} — Acceptance tests"))
+        .with_min_inner_size(LogicalSize::new(640.0, 400.0))
+        .with_inner_size(LogicalSize::new(1240.0, 780.0));
+    if let Ok(icon) = Icon::from_resource(1, None) {
+        builder = builder.with_window_icon(Some(icon));
+    }
+    let window = builder.build(target).map_err(|e| format!("Could not open the acceptance tests window: {e}"))?;
+    apply_theme(&window, &app.state.settings.theme);
+    let (from, proxy) = (window.id(), proxy.clone());
+    let webview = WebViewBuilder::new_with_web_context(web_context)
+        .with_url("sun://localhost/acceptance.html")
+        .with_additional_browser_args(BROWSER_ARGS)
+        .with_devtools(cfg!(debug_assertions))
+        .with_browser_accelerator_keys(false)
+        .with_default_context_menus(cfg!(debug_assertions))
+        .with_custom_protocol("sun".into(), |_id, request| serve(request))
+        .with_ipc_handler(move |request: Request<String>| {
+            let _ = proxy.send_event(UserEvent::AcceptanceIpc { window: from, body: request.body().clone() });
+        })
+        .with_navigation_handler(|url| url.starts_with(SHELL_ORIGIN) || url.starts_with("sun:") || url == "about:blank")
+        .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
+        .build(&window)
+        .map_err(|e| format!("Could not show the acceptance tests window: {e}"))?;
+    Ok(AcceptanceWindow { key: key.to_string(), window, webview })
+}
+
 /// The shell's own files, from inside the exe. Nothing is fetched (invariant 4).
 /// Where reports may be read from: Fire Code's data folder and every codebase's folder. Kept current
 /// as codebases are added and removed; read by the frame that shows HTML reports.
@@ -729,6 +875,9 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/monitor.html" => (MONITOR_HTML, "text/html; charset=utf-8"),
         "/monitor.css" => (MONITOR_CSS, "text/css; charset=utf-8"),
         "/monitor.js" => (MONITOR_JS, "text/javascript; charset=utf-8"),
+        "/acceptance.html" => (ACCEPTANCE_HTML, "text/html; charset=utf-8"),
+        "/acceptance.css" => (ACCEPTANCE_CSS, "text/css; charset=utf-8"),
+        "/acceptance.js" => (ACCEPTANCE_JS, "text/javascript; charset=utf-8"),
         "/icon.png" => {
             return Response::builder()
                 .header(header::CONTENT_TYPE, "image/png")
@@ -902,6 +1051,8 @@ impl App {
                     self.monitor_scan();
                 }
                 self.push_monitors(webview);
+                self.push_agentic(webview);
+                send(webview, json!({ "type": "acceptance", "summaries": self.acceptance.summaries() }));
                 self.refresh_git(None);
                 self.start_on_launch();
             }
@@ -1138,6 +1289,7 @@ impl App {
                 }
                 send(webview, json!({ "type": "settings", "settings": self.state.settings }));
             }
+            Command::Agentic { id, op, args } => self.agentic_command(&id, &op, &args, webview),
             Command::Monitor { op, args } => {
                 let was_on = self.monitoring.settings.enabled;
                 let answer = self.monitor_op(&op, &args, monitoring::Origin::User, webview);
@@ -1219,6 +1371,12 @@ impl App {
             Command::OpenExplorer { id } => {
                 if let Some(folder) = self.state.chat_folder(&id) {
                     system::open_in_explorer(&folder);
+                }
+            }
+            Command::Acceptance { id } => self.open_acceptance(&id),
+            Command::AcceptanceSummary { id } => {
+                if self.state.has_chat(&id) {
+                    self.acceptance_refresh(&id);
                 }
             }
             Command::OpenLog { id } => {
@@ -1673,6 +1831,16 @@ impl App {
                 serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok().filter(Value::is_object)
             },
         );
+        let mut file = file;
+        // The agentic workspace's settings travel with their codebase (never its board): same order as the projects.
+        let ids: Vec<String> = self.state.projects.iter().map(|p| p.id.clone()).collect();
+        for (codebase, id) in file.codebases.iter_mut().zip(ids) {
+            codebase.agentic = self.agentic_export(&id);
+            let acceptance = self.paths.codebase_dir(&id).join("acceptance");
+            if acceptance.join("settings.json").is_file() {
+                codebase.acceptance = serde_json::to_value(acceptance::load_settings(&acceptance)).ok();
+            }
+        }
         let Ok(text) = serde_json::to_string_pretty(&file) else { return };
         let target = rfd::FileDialog::new()
             .set_title("Save the Fire Code setup")
@@ -1812,6 +1980,18 @@ impl App {
             archived: Vec::new(),
             last_chat,
         });
+        if let Some(agentic) = &c.agentic {
+            let new_root = self.state.project(&id).map(|p| p.path.clone()).unwrap_or_default();
+            self.agentic_import(&id, agentic, &c.path, &new_root);
+        }
+        if let Some(settings) = c.acceptance.clone().and_then(|v| serde_json::from_value::<acceptance::Settings>(v).ok()).and_then(|s| s.clean().ok()) {
+            // A Python named by a path from the other computer that is not here: back to finding one.
+            let mut settings = settings;
+            if std::path::Path::new(&settings.python).is_absolute() && !std::path::Path::new(&settings.python).is_file() {
+                settings.python.clear();
+            }
+            let _ = acceptance::save_settings(&self.paths.codebase_dir(&id).join("acceptance"), &settings);
+        }
         Ok(id)
     }
 
@@ -1867,6 +2047,7 @@ impl App {
 
     fn start(&mut self, id: &str, webview: &WebView) {
         let Some(project) = self.state.project(id).cloned() else { return };
+        let eager_session = self.agentic_chat(id);
         let rt = self.runtime.entry(id.to_string()).or_insert_with(Runtime::new);
         if rt.process.is_some() {
             return;
@@ -1926,6 +2107,7 @@ impl App {
             credentials_file: self.vault.credentials_file().clone(),
             reach_anywhere: self.state.settings.reach_anywhere,
             fast_fs: system::fast_fs(),
+            qdrant: system::bundled_qdrant(),
             env: environment.vars,
             path: environment.path,
             no_schedules: state::chat_of(id).is_some(),
@@ -1994,6 +2176,7 @@ impl App {
             },
             monitoring: self.monitoring.settings.enabled,
             monitor_executor: false,
+            eager_session,
             extra_tool_folders: Vec::new(),
         };
         match host::launch(spec, move |event| {
@@ -2133,10 +2316,18 @@ impl App {
                 send(webview, json!({ "type": "url", "id": id, "url": url }));
                 send(webview, self.statuses());
                 self.flush_agent_tasks(&id);
+                self.agentic_host_up(&id);
+                if self.agentic_keeps_awake(&id) {
+                    // The master chat is back: the board stops saying it stopped.
+                    self.push_agentic(webview);
+                }
             }
             HostEvent::Exited { id, generation, code, tail } => {
                 // Whatever this host was asked by another agent will not be answered now; what it asked is dropped.
                 self.agent_host_exited(&id, webview);
+                // An assessment it was in the middle of goes back in the agentic queue; the board says the master stopped.
+                self.agentic_host_exited(&id);
+                self.push_agentic(webview);
                 let Some(rt) = self.runtime.get_mut(&id) else { return };
                 if rt.generation != generation {
                     return;
@@ -2263,6 +2454,8 @@ impl App {
     fn tick(&mut self, window: &Window, webview: &WebView) {
         self.update_title(window);
         self.monitor_tick(webview);
+        self.agentic_tick(webview);
+        self.acceptance_tick();
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;
         for rt in self.runtime.values_mut() {
@@ -2279,6 +2472,9 @@ impl App {
         // Every 30 seconds: put idle codebases to sleep.
         if self.ticks % 10 == 0 {
             let limit = Duration::from_secs(self.state.settings.sleep_minutes as u64 * 60);
+            // An agentic workspace's master chat reads Jira: it stays up while the workspace is on.
+            let ids: Vec<String> = self.runtime.keys().cloned().collect();
+            let agentic_awake: Vec<String> = ids.into_iter().filter(|id| self.agentic_keeps_awake(id)).collect();
             let now = state::now_millis();
             let sleepy: Vec<String> = self
                 .runtime
@@ -2295,7 +2491,7 @@ impl App {
                 })
                 .filter(|(id, _)| {
                     let Some(p) = self.state.project(id) else { return false };
-                    if p.keep_awake {
+                    if p.keep_awake || agentic_awake.contains(id) {
                         return false;
                     }
                     // A schedule's first chat stays up while a run is going or one is near.

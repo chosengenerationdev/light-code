@@ -135,6 +135,7 @@ describe('the personal folder', () => {
     const bridge = fs.readFileSync(path.join(__dirname, '..', 'host', 'bridge.ts'), 'utf8')
     const sources = bridge.slice(bridge.indexOf('        local: {\n          skills: ['), bridge.indexOf('        local: {\n          skills: [') + 400)
     expect(sources).not.toContain('personal')
-    expect(bridge).toContain('...skills.filter(isPersonalSkill).map((skill) => skill.name)])\n    const collection = skillsIndexName(config)')
+    // Personal and read-only skills (folders, indexes) are both kept out of the pool.
+    expect(bridge).toContain('...skills.filter((skill) => isPersonalSkill(skill) || isReadOnlySkill(skill)).map((skill) => skill.name)])\n    const collection = skillsIndexName(config)')
   })
 })

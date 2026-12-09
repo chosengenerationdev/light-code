@@ -53,6 +53,12 @@ pub struct SetupCodebase {
     /// Its Light Code settings (`config.json`), when the export included them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
+    /// Its agentic workspace settings (`agentic.rs`), never the board. Imported paused, to be checked there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agentic: Option<Value>,
+    /// Its acceptance tests settings (`acceptance.rs`): Python, behave arguments, parallel runs. Never results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acceptance: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -102,6 +108,8 @@ pub fn export(
             accent: p.accent.clone(),
             keep_awake: p.keep_awake,
             settings: settings_of(p),
+            agentic: None,
+            acceptance: None,
         })
         .collect();
     SetupFile { format: FORMAT.into(), version: VERSION, exported_at: now, codebases }

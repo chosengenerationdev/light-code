@@ -36,6 +36,16 @@ Every codebase you work on, in one Windows window — each with its own
   personal, a grid for each with filters and history, and Windows notifications at the levels you choose.
 - **Several branches at once**: a chat on its own branch folder (git worktree), runnable and testable side by
   side; right-click its tab to open that branch in VS Code.
+- **Agentic workspace — Jira as the agent's work queue**: right-click a codebase → Enable agentic workspace. People
+  create Jira issues for the agent; the codebase's master chat assesses each against your project skill and asks you on
+  a form — with the strategy for that kind of work (new, enhancement, bug fix, support) — before anything starts. Code
+  work gets its own Bitbucket branch and its own chat tab, tests first, then a pull request; support questions are
+  answered in the master chat. A board shows every issue and who it is waiting for, and the
+  codebase's folder is kept up to date with origin while it is safe to move it.
+- **Acceptance tests per chat**: a window listing every Gherkin feature file with its behave results - features,
+  collapsible scenarios and steps, each with its status, the failing step's error, and the feature file with
+  highlighting. Main runs every feature; a branch chat reuses main's results and re-runs only the features whose code
+  it changed (mapped with coverage), so you see which features a change broke and exactly where.
 - **Agents asking each other**: one codebase's agent can ask another's for help, in a tab of its own.
 - **Moving to a new computer**: Settings → Setup exports every codebase and its chats, and imports them there.
 - **Picks up after a crash**: a chat that was mid-reply when its agent stopped carries on by itself when it
@@ -48,8 +58,11 @@ Every codebase you work on, in one Windows window — each with its own
 - **A vision model, if your chat model cannot see images** (Qwen VL for GLM, say): attach a screenshot and the
   agent asks the vision model about it; the Anti Hallucinator checks what was read before it is acted on.
   Specialists can read images too.
+- **Speak your message**: with a speech model set, a microphone button turns what you say into the prompt.
 - **Tuned for self-hosted GLM, Kimi and Qwen**: tool calls a misconfigured server leaves in the reply are still run,
   thinking is switched in each model's own way, and their windows and image support are known.
+- **Thinking levels per model**: the Thinking slider shows each model's own levels — Gemini's Minimal to Extra high,
+  GLM's Low/High/Max, Qwen's thinking budget — and Off/On for any other model.
 - **Everything Light Code does**: the same tools, MCP, Python tools, skills, Excel and Outlook,
   Confluence, Jira, Bitbucket, Jenkins, AutoSys, search and schedules — it is the same agent.
 

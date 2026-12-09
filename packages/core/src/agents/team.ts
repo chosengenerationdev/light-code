@@ -96,6 +96,10 @@ export interface ResolvedAgent {
   thinking?: ThinkingLevel | undefined
   /** Why not, when it is not. */
   reason?: string
+  /** A sub-agent the assistant created (agents/subAgents.ts): may run commands when it may write. */
+  subAgent?: boolean
+  /** Tool calls it may make before it must answer. Absent: a consultation's `CONSULT_MAX_STEPS`. */
+  maxSteps?: number
 }
 
 export interface TeamContext {

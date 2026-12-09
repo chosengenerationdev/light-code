@@ -1,3 +1,5 @@
+import { SubAgentsPanel } from './SubAgentsPanel.js'
+import type { SubAgentRun } from '@light-code/core/browser'
 import { StartupProgress } from './StartupProgress.js'
 import { IndexHealthNotice } from './IndexHealthNotice.js'
 import {
@@ -86,6 +88,8 @@ export interface ChatProps {
   onSetAutoHandoff?: ((value: boolean) => void) | undefined
   /** What the chat is still getting ready, for the bar over the message box. */
   startupWaiting?: readonly { label: string; since: number; full?: string | undefined }[] | undefined
+  /** This chat's sub-agents, shown over the message box once one has been used. */
+  subAgents?: readonly SubAgentRun[] | undefined
   /** The tool and skill search index's last update, shown when it failed (`IndexHealthNotice`). */
   docsHealth?: DocsIndexHealthInfo | undefined
   onRetryDocsIndex?: () => void
@@ -123,9 +127,11 @@ export interface ChatProps {
   modelSeesImages?: boolean | undefined
   imagesSetHere?: boolean | undefined
   onSetModelImages?: (value: boolean) => void
-  thinkingControl?: 'levels' | 'onoff' | 'none' | undefined
-  thinkingLevel?: 'off' | 'low' | 'medium' | 'high' | undefined
-  onSetThinking?: (level: 'off' | 'low' | 'medium' | 'high' | null) => void
+  /** The Thinking slider's steps for the selected model, weakest first; empty or absent hides it. */
+  thinkingSteps?: ('off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max')[] | undefined
+  thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | undefined
+  onSetThinking?: (level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | null) => void
+  onTranscribe?: ((data: string) => Promise<{ text?: string; error?: string; tidied?: boolean }>) | undefined
   expertEnabled: boolean
   /** Waiting to be folded into the turn, passed straight to the composer. */
   queued: { text: string; images?: number }[]
@@ -385,6 +391,7 @@ export function Chat(props: ChatProps): ReactElement {
         onSetAutoHandoff={props.onSetAutoHandoff}
       />
       <StartupProgress waiting={props.startupWaiting ?? []} />
+      <SubAgentsPanel runs={props.subAgents ?? []} />
       <IndexHealthNotice health={props.docsHealth} onRetry={() => props.onRetryDocsIndex?.()} {...(props.onOpenSearchSettings !== undefined ? { onOpenSettings: props.onOpenSearchSettings } : {})} />
       <DecisionRouteNote route={props.decisionRoute} busy={props.isStreaming} onAnswerYourself={(role) => props.onAnswerYourself?.(role)} onDismiss={() => props.onDismissRoute?.()} />
       <FeedbackBanner
@@ -413,9 +420,10 @@ export function Chat(props: ChatProps): ReactElement {
         modelSeesImages={props.modelSeesImages}
         imagesSetHere={props.imagesSetHere}
         {...(props.onSetModelImages !== undefined ? { onSetModelImages: props.onSetModelImages } : {})}
-        thinkingControl={props.thinkingControl}
+        thinkingSteps={props.thinkingSteps}
         thinkingLevel={props.thinkingLevel}
         {...(props.onSetThinking !== undefined ? { onSetThinking: props.onSetThinking } : {})}
+        onTranscribe={props.onTranscribe}
         expertEnabled={props.expertEnabled}
         queued={props.queued}
         onUnqueue={props.onUnqueue}

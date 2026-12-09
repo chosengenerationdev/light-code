@@ -123,9 +123,13 @@ describe('suggestions while typing with a thinking model', () => {
     expect(bodies.some((body) => body.chat_template_kwargs === undefined)).toBe(true)
   })
 
-  // Reported again with a Gemini model (native wire format): Gemini 2.5 and later think by default too.
-  it('asks a Gemini model with thinkingBudget 0', async () => {
-    const asked: { generationConfig?: { thinkingConfig?: { thinkingBudget?: number } } }[] = []
+  /*
+   * Reported again with a Gemini model (native wire format): Gemini 2.5 and later think by default too. Gemini 2.5 Flash
+   * is switched off with a budget of 0; Gemini 3 and later cannot be switched off (Google's thinking docs, December 2026),
+   * so they are asked for their lowest level - a budget of 0 is refused by the models that always think.
+   */
+  it('asks a Gemini model to think as little as it can', async () => {
+    const asked: { generationConfig?: { thinkingConfig?: { thinkingBudget?: number; thinkingLevel?: string } } }[] = []
     model = createServer((request, response) => {
       let raw = ''
       request.on('data', (chunk: Buffer) => (raw += chunk.toString('utf8')))
@@ -137,7 +141,8 @@ describe('suggestions while typing with a thinking model', () => {
         const body = JSON.parse(raw) as (typeof asked)[number]
         asked.push(body)
         response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-        if (body.generationConfig?.thinkingConfig?.thinkingBudget !== 0) return // thinks for ever
+        const config = body.generationConfig?.thinkingConfig
+        if (config?.thinkingBudget !== 0 && config?.thinkingLevel !== 'low' && config?.thinkingLevel !== 'minimal') return // thinks for ever
         response.end(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts: [{ text: ' tests for the date parser' }] } }] })}
 
 `)
@@ -151,7 +156,8 @@ describe('suggestions while typing with a thinking model', () => {
     await post({ type: 'requestCompletion', id: 'g', text: 'Please write unit' })
     const completion = await until((m) => m.type === 'completion' && m['id'] === 'g')
     expect(String(completion['text']).trim()).toBe('tests for the date parser')
-    expect(asked[0]?.generationConfig?.thinkingConfig?.thinkingBudget).toBe(0)
+    // Gemini 4 Pro's lowest level.
+    expect(asked[0]?.generationConfig?.thinkingConfig).toEqual({ thinkingLevel: 'low' })
   })
 
   // Reported: no suggestion with a large Gemini model - it never started answering within the time limit. Said in the panel,

@@ -72,7 +72,7 @@ export class GeminiProvider implements ChatProvider {
         ...(this.profile.topP !== undefined ? { topP: this.profile.topP } : {}),
       }
     }
-    applyThinking(body, 'gemini', this.profile.thinking, this.profile.maxTokens)
+    applyThinking(body, 'gemini', this.profile.thinking, this.profile.maxTokens, this.profile.model)
     if (body.thinkingConfig !== undefined) {
       body.generationConfig = {
         ...((body.generationConfig as Record<string, unknown> | undefined) ?? {}),

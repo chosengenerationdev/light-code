@@ -23,7 +23,7 @@ interface Recorded {
 }
 
 /** A site that answers from a table keyed by "METHOD path-without-query". */
-function fakeSite(routes: Record<string, { status?: number; json?: unknown; text?: string }>) {
+function fakeSite(routes: Record<string, { status?: number; json?: unknown; text?: string; headers?: Record<string, string> }>) {
   const calls: Recorded[] = []
   const http: HttpClient = {
     async request(url, options = {}) {
@@ -33,7 +33,7 @@ function fakeSite(routes: Record<string, { status?: number; json?: unknown; text
       const bytes = new TextEncoder().encode(route.text ?? JSON.stringify(route.json ?? {}))
       const response: HttpResponse = {
         status: route.status ?? 200,
-        headers: {},
+        headers: route.headers ?? {},
         text: async () => new TextDecoder().decode(bytes),
         json: async <T>() => JSON.parse(new TextDecoder().decode(bytes)) as T,
         body: new ReadableStream({
@@ -339,5 +339,24 @@ describe('the rules around them', () => {
     expect(exported).not.toContain('jsmith')
     const summary = describeSections(config).find((entry) => entry.id === 'atlassian')
     expect(summary?.secretRefs).toEqual(['Confluence: personal access token', 'Jira: personal access token', 'Jenkins: API token and user id'])
+  })
+})
+
+describe('who a Bitbucket token signs in as', () => {
+  it('reads the owner from whoami, and from REST when whoami answers as nobody (an HTTP access token)', async () => {
+    const person = fakeSite({ 'GET /plugins/servlet/applinks/whoami': { text: 'a.person' } })
+    expect(await new BitbucketClient(person.http, { baseUrl: 'https://git.test', token: 't' }).currentUser()).toBe('a.person')
+    // A project or repository token: the servlet says nothing, REST names the token's own user.
+    const projectToken = fakeSite({
+      'GET /plugins/servlet/applinks/whoami': { text: '' },
+      'GET /rest/api/1.0/projects': { json: { values: [] }, headers: { 'X-AUSERNAME': 'bot-pay-payments' } },
+    })
+    expect(await new BitbucketClient(projectToken.http, { baseUrl: 'https://git.test', token: 't' }).currentUser()).toBe('bot-pay-payments')
+    // Nobody either way: the token was not taken as a sign-in, and the message says what to check.
+    const nobody = fakeSite({ 'GET /plugins/servlet/applinks/whoami': { text: '' }, 'GET /rest/api/1.0/projects': { json: { values: [] } } })
+    await expect(new BitbucketClient(nobody.http, { baseUrl: 'https://git.test', token: 't' }).currentUser()).rejects.toThrow(/answered, but as nobody.*Use git's sign-in/)
+    // A refused token is still a refusal, not a fallback.
+    const refused = fakeSite({ 'GET /plugins/servlet/applinks/whoami': { text: '' }, 'GET /rest/api/1.0/projects': { status: 401, json: { errors: [{ message: 'Authentication failed' }] } } })
+    await expect(new BitbucketClient(refused.http, { baseUrl: 'https://git.test', token: 't' }).currentUser()).rejects.toThrow(/401|Authentication failed|not accepted/i)
   })
 })

@@ -126,8 +126,10 @@ export class OpenAIProvider implements ChatProvider {
     if (this.profile.temperature !== undefined) body.temperature = this.profile.temperature
     if (this.profile.topP !== undefined) body.top_p = this.profile.topP
     applyThinking(body, 'openai', this.profile.thinking, this.profile.maxTokens, NO_TEMPLATE_SWITCH.has(familyKey) ? undefined : this.profile.model)
-    // What was added for GLM, Kimi or Qwen rather than chosen by the user: dropped on a refusal (below).
-    const autoTemplateSwitch = this.profile.thinking?.style === undefined && family !== undefined && body.chat_template_kwargs !== undefined
+    // A thinking field this server refused once (an older vLLM refusing reasoning_effort "max", say) is not sent again.
+    for (const field of THINKING_FIELDS) if (NO_THINKING_FIELD.has(`${familyKey}|${field}`)) delete body[field]
+    // The chat-template switch added by model rather than chosen by the user: dropped on a refusal (below).
+    const autoTemplateSwitch = this.profile.thinking?.style === undefined && body.chat_template_kwargs !== undefined
     /*
      * Gemini thinks with `reasoning_effort` like any reasoning model, but shows nothing of it unless
      * asked. Asked only when thinking is switched on for the profile, and dropped for good if the
@@ -139,11 +141,37 @@ export class OpenAIProvider implements ChatProvider {
     }
 
     let response: HttpResponse
+    // An error's text is read once per response and shared by every check below (a body can be read only once).
+    let errorFor: HttpResponse | undefined
+    let errorText = ''
+    const readError = async (): Promise<string> => {
+      if (errorFor !== response) {
+        errorFor = response
+        errorText = await response.text().catch(() => '')
+      }
+      return errorText
+    }
     try {
       // A token that expires mid-generation aborts the response with no way to resume, so
       // it is replaced up front rather than discovered halfway through (§10).
       await this.auth.ensureTokenForStream?.()
       response = await this.send(url, body, options.signal)
+
+      /*
+       * A thinking field the server names in its refusal - reasoning_effort with a level it does not know (an older
+       * vLLM accepts only low, medium and high), or Qwen's thinking_token_budget - is dropped, remembered for this
+       * server and model, and the request asked again: the chat goes on thinking at the server's default.
+       */
+      if (response.status >= 400 && response.status < 500 && response.status !== 401) {
+        const text = await readError()
+        const named = THINKING_FIELDS.find((field) => body[field] !== undefined && text.includes(field))
+        if (named !== undefined) {
+          this.logger?.warn(`${this.profile.model} refused ${named}=${JSON.stringify(body[named])} (HTTP ${String(response.status)}): ${text.slice(0, 300)} - asking again without it, and not sending it to this server again.`)
+          NO_THINKING_FIELD.add(`${familyKey}|${named}`)
+          delete body[named]
+          response = await this.send(url, body, options.signal)
+        }
+      }
 
       /*
        * GLM and Kimi: their reasoning sent back, and the thinking switch Light Code chose for them, are fields some
@@ -152,14 +180,14 @@ export class OpenAIProvider implements ChatProvider {
        */
       const sentReasoning = (body.messages as Record<string, unknown>[]).some((message) => 'reasoning_content' in message)
       if (response.status >= 400 && response.status < 500 && response.status !== 401 && sentReasoning) {
-        const text = await response.text().catch(() => '')
+        const text = await readError()
         this.logger?.warn(`${this.profile.model} refused its reasoning sent back (HTTP ${String(response.status)}): ${text.slice(0, 300)} - asking again without it, and not sending it to this server again.`)
         NO_REASONING_BACK.add(familyKey)
         for (const message of body.messages as Record<string, unknown>[]) delete message.reasoning_content
         response = await this.send(url, body, options.signal)
       }
-      if (response.status >= 400 && response.status < 500 && response.status !== 401 && autoTemplateSwitch) {
-        const text = await response.text().catch(() => '')
+      if (response.status >= 400 && response.status < 500 && response.status !== 401 && autoTemplateSwitch && body.chat_template_kwargs !== undefined) {
+        const text = await readError()
         this.logger?.warn(`${this.profile.model} refused chat_template_kwargs (HTTP ${String(response.status)}): ${text.slice(0, 300)} - asking again without it; choose a thinking style on the profile to set it yourself.`)
         NO_TEMPLATE_SWITCH.add(familyKey)
         delete body.chat_template_kwargs
@@ -167,7 +195,7 @@ export class OpenAIProvider implements ChatProvider {
       }
 
       if (response.status >= 400 && response.status < 500 && response.status !== 401 && (body.stream_options !== undefined || body.extra_body !== undefined)) {
-        const text = await response.text().catch(() => '')
+        const text = await readError()
         if (body.stream_options !== undefined && /stream_options|include_usage/i.test(text)) {
           NO_STREAM_USAGE.add(usageKey)
           delete body.stream_options
@@ -197,7 +225,7 @@ export class OpenAIProvider implements ChatProvider {
     this.logger?.debug('response status', String(response.status))
 
     if (response.status < 200 || response.status >= 300) {
-      const bodyText = await response.text().catch(() => '')
+      const bodyText = await readError()
       yield {
         type: 'error',
         error: `Request to ${url} failed with HTTP ${response.status}${bodyText ? `: ${bodyText.slice(0, 500)}` : ''}`,
@@ -240,6 +268,9 @@ const NO_STREAM_USAGE = new Set<string>()
 const NO_REASONING_BACK = new Set<string>()
 /** Servers that refused the thinking switch Light Code chose for GLM, Kimi or Qwen: left to the profile's own style. */
 const NO_TEMPLATE_SWITCH = new Set<string>()
+/** Thinking fields added for a model's levels, and the servers (base URL and model) that refused one by name. */
+const THINKING_FIELDS = ['reasoning_effort', 'thinking_token_budget'] as const
+const NO_THINKING_FIELD = new Set<string>()
 
 /** The usage an OpenAI-style chunk carries, if any. */
 export function usageFrom(parsed: unknown): Extract<StreamChunk, { type: 'usage' }> | undefined {

@@ -154,13 +154,15 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
 
   // Through a gateway the password is not used; what has to be stored is the client secret.
   const viaGateway = props.gateway?.enabled === true
-  const credentialStored = viaGateway ? props.gateway?.hasClientSecret === true : props.hasToken
+  // Bitbucket with git's own sign-in: no token to store.
+  const viaGit = info.id === 'bitbucket' && props.settings.useGitCredentials === true
+  const credentialStored = viaGateway ? props.gateway?.hasClientSecret === true : viaGit || props.hasToken
   const summary = !props.settings.enabled
     ? 'Off'
     : props.settings.baseUrl.length === 0
       ? 'No site set'
       : credentialStored
-        ? `${props.settings.baseUrl}${viaGateway ? ' (via gateway)' : ''}`
+        ? `${props.settings.baseUrl}${viaGateway ? ' (via gateway)' : viaGit ? " (git's sign-in)" : ''}`
         : viaGateway
           ? 'No consumer secret stored'
           : `No ${info.tokenLabel.toLowerCase()} stored`
@@ -178,7 +180,7 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
               (!props.hasToken || (props.settings.defaults['username'] ?? '').trim().length === 0)
             ? 'Enter the AutoSys username and password, or paste the sign-in header value, and save — the gateway is set to pass a sign-in on.'
             : undefined
-        : props.hasToken
+        : props.hasToken || viaGit
           ? undefined
           : props.gateway !== undefined
             ? 'Enter the password and save — or, for the API gateway, tick "Sign in through the gateway" below and save.'
@@ -251,6 +253,23 @@ export function AtlassianSection(props: AtlassianSectionProps): ReactElement {
         </span>
       )}
       {info.defaults.filter((field) => field.signIn !== undefined).map(defaultField)}
+      {info.id === 'bitbucket' && (
+        <>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '6px 0 4px', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={draft.useGitCredentials === true}
+              onChange={(event) => set({ useGitCredentials: event.target.checked })}
+            />
+            <span>Use git's sign-in instead of a token</span>
+          </label>
+          <span style={{ ...hintStyle, marginTop: 0 }}>
+            The access you already use for git push and fetch to this site (Git Credential Manager, the Windows credential
+            store), read from git when needed - never stored here, never shown. Push or fetch once with git if nothing is
+            saved yet; no sign-in window is opened from here.
+          </span>
+        </>
+      )}
       <label htmlFor={id('token')} style={labelStyle()}>
         {info.tokenLabel}
       </label>

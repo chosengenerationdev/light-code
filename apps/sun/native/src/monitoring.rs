@@ -770,6 +770,7 @@ impl App {
             credentials_file: self.vault.credentials_file().clone(),
             reach_anywhere: self.state.settings.reach_anywhere,
             fast_fs: system::fast_fs(),
+            qdrant: system::bundled_qdrant(),
             env: environment.vars,
             path: environment.path,
             no_schedules: true,
@@ -785,6 +786,7 @@ impl App {
             chat_label: "Monitoring".into(),
             monitoring: false,
             monitor_executor: true,
+            eager_session: false,
             extra_tool_folders: self.state.projects.iter().map(|p| PathBuf::from(&p.path).join(".lightcode").join("tools")).filter(|p| p.is_dir()).collect(),
         };
         let process = crate::host::launch(spec, move |event| {
@@ -1621,6 +1623,10 @@ impl App {
         }
         // Agents asking each other share this line (`agents.rs`); everything else here is monitoring.
         if self.agent_line(from, generation, &payload, webview) {
+            return;
+        }
+        // The agentic workspace shares it too (`agentic.rs`).
+        if self.agentic_line(from, generation, &payload, webview) {
             return;
         }
         if kind != "request" {

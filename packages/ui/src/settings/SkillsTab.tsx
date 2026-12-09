@@ -1,9 +1,21 @@
-import { aliasProblem, formatAliases, parseAliases, type ProbeTarget, type TeamSkillState } from '@light-code/core/browser'
+import { aliasProblem, formatAliases, parseAliases, type HostToUiMessage, type ProbeTarget, type TeamSkillState } from '@light-code/core/browser'
+
+/** The whole publish report, as the host sent it (never copied field by field - a new field would be dropped). */
+export type TeamSkillsResult = Omit<Extract<HostToUiMessage, { type: 'teamSkillsPublished' }>, 'type'>
+
+const SEND_REASON: Record<string, string> = {
+  new: 'new',
+  changed: 'changed',
+  asked: 'sent again',
+  model: 'new embedding model',
+  unread: 'pool unreadable',
+}
 import { IndexProbe } from './IndexProbe.js'
 import { IndexingProgress, type IndexingProgressState } from './IndexingProgress.js'
 import { useEffect, useState, type ReactElement } from 'react'
 import { badgeStyle, colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { FolderListEditor } from './FolderListEditor.js'
+import { ReadOnlySkillsSection } from './ReadOnlySkillsSection.js'
 import { MigrateFolder, type MigrateFolderProps } from './MigrateFolder.js'
 import { S3Section, type S3SectionProps } from './S3Section.js'
 import { DismissableProblems } from './DismissableProblems.js'
@@ -122,7 +134,8 @@ export interface SkillsTabProps {
   indexing: boolean
   /** The last run, as one line. Undefined when nothing has run in this session. */
   indexResult: string | undefined
-  onSaveDirs: (dir: string, paths: string[]) => void
+  /** `paths` undefined: only the save folder changed. */
+  onSaveDirs: (dir: string, paths: string[] | undefined) => void
   /**
    * The team's shared skills.
    *
@@ -159,7 +172,7 @@ export interface SkillsTabProps {
     onStop: () => void
     publishing?: boolean
     progress: IndexingProgressState | undefined
-    result: { count?: number; collection?: string; cleared?: number; withdrawn?: number; unchanged?: number; modelChanged?: boolean; error?: string } | undefined
+    result: TeamSkillsResult | undefined
     /**
      * Which of *this machine's own* skills currently have a matching document in the
      * collection — undefined until asked for, so a stale answer is never shown as current.
@@ -428,6 +441,17 @@ export function TeamSkillsSection(props: SkillsTabProps['team']): ReactElement {
               ? `Took back ${String(props.result.withdrawn)} you now keep to yourself. `
               : ''}
             Sending again replaces your own copies and never touches anyone else&rsquo;s.
+            {props.result.sent !== undefined && props.result.sent.length > 0 && (
+              <span style={{ display: 'block', marginTop: 4 }}>
+                {`Sent: ${props.result.sent
+                  .slice(0, 40)
+                  .map((each) => `${each.name} (${SEND_REASON[each.reason] ?? each.reason})`)
+                  .join(', ')}${props.result.sent.length > 40 ? `, and ${String(props.result.sent.length - 40)} more` : ''}.`}
+              </span>
+            )}
+            {props.result.poolNote !== undefined && (
+              <span style={{ display: 'block', marginTop: 4, color: colors.warning }}>{props.result.poolNote}</span>
+            )}
           </span>
         )}
 
@@ -691,13 +715,19 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
           primary={props.configuredDir}
           primaryPlaceholder={props.skillsDir ?? '.lightcode/skills'}
           primaryLabel="Where new skills are saved"
-          primaryHint="Leave blank for .lightcode/skills in the workspace. Creating, editing and deleting all happen here."
+          primaryHint="Leave blank for .lightcode/skills in the workspace. Creating, editing and deleting all happen here. Folders to read skills from without changing them are under Read-only skills."
           extras={props.extraDirs}
           extrasLabel="Also read skills from"
-          extrasHint="Shared or reference folders, searched in order after the one above. Never written to, so a folder shared with colleagues stays safe. A name defined twice is taken from the first folder that has it."
-          onSave={props.onSaveDirs}
+          extrasHint="Edited under Read-only skills."
+          hideExtras={props.transport !== undefined}
+          onSave={(dir, extras) => props.onSaveDirs(dir, props.transport !== undefined ? undefined : extras)}
         />
       </Panel>
+      {props.transport !== undefined && (
+        <Panel id="skills.readonly" title="Read-only skills" summary="Folders and indexes your agent reads but nobody here changes">
+          <ReadOnlySkillsSection transport={props.transport} />
+        </Panel>
+      )}
     </div>
   )
 }

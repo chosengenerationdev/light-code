@@ -51,7 +51,7 @@ export interface ProviderFormValues {
   /** Corrections for every model the user corrected on this profile, by model id. */
   modelOverrides?: Record<string, ModelCapabilityInput>
   connectionTls?: ConnectionTlsInput
-  thinking?: { level: 'off' | 'low' | 'medium' | 'high'; style?: 'effort' | 'qwen' }
+  thinking?: { level: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'; style?: 'effort' | 'qwen' }
 }
 
 export interface ProviderFormProps {
@@ -181,7 +181,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
       ? {}
       : {
           thinking: {
-            level: thinkingLevel as 'off' | 'low' | 'medium' | 'high',
+            level: thinkingLevel as 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max',
             // Only consulted for the OpenAI wire format; the others spell it unambiguously, and
             // storing a style against them would be a setting that reads as if it did something.
             ...(wireFormat === 'openai' && thinkingStyle !== 'auto' ? { style: thinkingStyle } : {}),

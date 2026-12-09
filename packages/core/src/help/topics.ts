@@ -1,3 +1,5 @@
+import { featurePageMarkdown } from '../overview/featurePage.js'
+
 /**
  * What Light Code knows about itself.
  *
@@ -59,6 +61,19 @@ export interface HelpTopic {
  * one. It is stripped before the text reaches the model.
  */
 export const HELP_TOPICS: readonly HelpTopic[] = [
+  {
+    id: 'product-overview',
+    title: 'What Light Code and Fire Code do, and a Confluence page about them',
+    keywords: [
+      'what can light code do', 'what can fire code do', 'features', 'feature list', 'all features', 'overview',
+      'compare', 'comparison', 'roo code', 'opencode', 'open code', 'what is different', 'why light code',
+      'confluence page about light code', 'confluence page about fire code', 'page about light code', 'onboarding page',
+      'introduce light code', 'present light code', 'pitch',
+    ],
+    body: `
+${featurePageMarkdown()}
+`,
+  },
   {
     id: 'overview',
     title: 'What Light Code is, and where its settings live',
@@ -207,7 +222,7 @@ Folders you always want readable go in config:filesystem.readRoots.
     id: 'providers',
     title: 'Providers, models and corporate gateways',
     keywords: [
-      'glm', 'kimi', 'qwen', 'vllm', 'sglang', 'tool call parser', 'tool_call', 'tool_call tags', 'in its reply instead of calling', 'model names', 'name starts with', 'glm 400', 'http 400 glm', 'bad request glm', 'images box', 'supports images', 'thinking slider', 'thinking effort', 'thinking level', 'reasoning effort', 'thinking button', 'image support per model', 'model supports images', 'enable_thinking', 'reasoning_content',
+      'glm', 'kimi', 'qwen', 'vllm', 'sglang', 'tool call parser', 'tool_call', 'tool_call tags', 'in its reply instead of calling', 'model names', 'name starts with', 'glm 400', 'http 400 glm', 'bad request glm', 'images box', 'supports images', 'thinking slider', 'thinking effort', 'thinking level', 'reasoning effort', 'thinking button', 'thinking levels', 'think harder', 'think less', 'think more', 'gemini think', 'no off for thinking', 'more thinking', 'max thinking', 'extra high', 'minimal thinking', 'thinking budget', 'thinking_token_budget', 'gemini thinking level', 'glm reasoning effort', 'image support per model', 'model supports images', 'remember images', 'remember thinking', 'reselect thinking', 'reselect images', 'images every time', 'forgets images', 'forgets thinking level', 'enable_thinking', 'reasoning_content', 'glm-latest', 'glm latest', 'no version in the model name', 'kimi thinking', 'kimi k3', 'kimi levels', 'thinking only on off', 'fuzzy model name', 'model alias thinking',
       'provider', 'api key', 'model', 'gateway', 'openai', 'anthropic', 'gemini', 'deepseek',
       'mtls', 'certificate', 'proxy', 'ca', 'token', '401', 'profile', 'gemini through a gateway', 'gemini openai compatible',
       'thought signature', 'gemini 4', 'gemini 3', 'qwen', 'choose the model', 'model dropdown', 'switch model', 'select a model',
@@ -268,23 +283,43 @@ diagnosis.
 **Image support is per model, not per provider.** Beside the model picker under the message box is an **Images** box:
 ticked when the selected model reads images (from Light Code's model table). If that is wrong for your deployment,
 tick or untick it - the setting is kept for **that model only** (an asterisk shows you set it), so other models on the
-same provider are unaffected and switching back finds it again. Ticking it back to what the table says clears it. The
+same provider are unaffected and switching back finds it again. **Remembered per provider and model for you on this
+computer**: the Images box and the Thinking level you last chose for a model are applied whenever that model is selected
+on that provider - in any VS Code window, any Fire Code chat or codebase (even one with its own settings file), and the
+Node host - so you do not choose them again. Ticking it back to what the table says clears it. The
 **Supports images** box in Settings → Providers is the same setting, for the model the form shows; specialists and
 other seats on another model of the provider use that model's own setting.
 
 **Thinking beside the model picker.** A **Thinking** button under the message box shows the selected model's level;
-click it for a vertical slider - Off / Low / Medium / High for a model with depths (OpenAI's reasoning models, Claude
-3.7 and later, Gemini 2.5 and later), Off / On for one that only switches (Qwen 3 and later, GLM 4.5 and later, Kimi
-K2.5) - and **Model default** to send nothing. It is hidden for a model with nothing to adjust (one that never thinks,
-or always does), and kept **for that model only**. If Light Code's rule is wrong for a model, correct it in Settings →
-Providers → "Thinking can be adjusted" (per model). The thinking parameter there now defaults to **Automatic, by
-model**: enable_thinking for GLM and Qwen, thinking for Kimi, reasoning_effort for the rest (it used to always send
-reasoning_effort, which vLLM ignores for GLM, Kimi and Qwen).
+click it for a vertical slider of **that model's own levels**. The family is found **anywhere in the name** as a word -
+\`gw-glm-latest\`, \`office_qwen3.6\`, \`moonshotai/Kimi-K2.5\` and \`GLM-5.3-FP8\` all count - the first family named wins,
+and the version is read loosely (\`5.3\`, \`5_3\`, \`5p3\`, \`k2.5\`; a size such as \`-32b\` is never taken for a version):
+- **gemini**: 2.5 Flash Off / Low / Medium / High (2.5 Pro has no Off); Gemini 3 and later always think - 3 Pro Low /
+  High, 3.1 Pro Low / Medium / High, Flash and Flash-Lite Minimal / Low / Medium / High, Gemini 4 Low / Medium / High
+  (and Extra high on Neon and Hydrogen). Sent as reasoning_effort through an OpenAI-compatible gateway, as Gemini's own
+  thinking level (or a budget for 2.5) on its own API.
+- **glm**: 4.5 to 5.1 Off / On; 5.2 Off / High / Max; 5.3 and later always think - Low / High / Max (reasoning_effort).
+  A name with **no version** (\`glm-latest\`, an office alias) gets every step, Off / Low / High / Max, since it could be
+  any of them; both the on/off switch and the effort are sent.
+- **kimi**: K2, K2.5 and K2.6 Off / On (sent as chat_template_kwargs \`thinking\` and \`enable_thinking\`); K3 and later
+  always think - Low / High / Max (reasoning_effort); the K2-Thinking build always thinks with nothing to adjust, so no
+  slider; a Kimi name with no version gets Off / Low / High / Max.
+- **qwen**: Qwen 3, 3.5 and 3.6 Off / Low / Medium / High - Low and Medium cap the thinking with vLLM's
+  thinking_token_budget, High is Qwen thinking freely; the Thinking builds of 2507 and QwQ Low / Medium / High; the
+  Instruct-2507 and Coder builds never think, so no slider.
+- Claude 3.7 and later and OpenAI's reasoning models Off / Low / Medium / High; Gemma 4 Off / On.
+- **Any other model: Off / On.**
+**Model default** sends nothing - the setting only reaches the server once you move the slider. A level a model does not
+have (Medium on GLM 5.3) is sent as its nearest. A server that refuses a level it does not know - an older vLLM accepts
+only low, medium and high - is asked again without it, and remembered, so the chat goes on at its default. The level is
+kept **for that model only**. If the rule is wrong for a model, correct it in Settings → Providers → "Thinking can be
+adjusted" (per model): None hides the slider, On/Off gives a plain switch. The thinking parameter there defaults to
+**Automatic, by model** (the families above); choosing a style yourself sends exactly that.
 
-**GLM, Kimi and Qwen behind vLLM or SGLang** are recognised by how the model's name **starts**, ignoring case:
-\`glm…\`, \`kim…\` or \`qwen…\` - so \`GLM-5.3\`, \`glm6\`, \`Kimi-K2.5\` and \`qwen3.8-32b\` all count, and a new
-version needs nothing listed. The name is what follows the last \`/\` or \`:\`, so \`zai-org/GLM-5\` counts too; a gateway
-alias that does not start that way (\`office-coder\`) does not. They get:
+**GLM, Kimi and Qwen behind vLLM or SGLang** are recognised by the family's name **anywhere in the model's name** as a
+word, ignoring case - so \`GLM-5.3\`, \`glm6\`, \`glm-latest\`, \`Kimi-K2.5\`, \`moonshot-v1\`, \`qwen3.8-32b\` and a gateway
+alias such as \`office-qwen\` all count, and a new version needs nothing listed. An alias that names no family
+(\`office-coder\`) does not. They get:
 - **Their context windows and image support** in the capability table (Qwen 3.5 and later and Kimi K2.5 read images;
   GLM 4.x/5.x and Kimi K2 do not; GLM's "V" models do). The server's own \`max_model_len\` wins when it reports one, and
   the profile's advanced settings correct a particular deployment.
@@ -365,7 +400,7 @@ alert about.
   {
     id: 'skills',
     title: 'Skills: teaching it things it cannot work out',
-    keywords: ['skill', 'teach', 'instructions', 'standing', 'always', 'master skill', 'markdown', 'edit skill', 'editor', 'edit standing instructions', 'standing instructions', 'edit a skill', 'placeholder', 'placeholders', 'skill defaults', 'default values', 'skill inputs', 'stop asking', 'keep skill private', 'which skills to send', 'keep to myself', 'delete everywhere', 'force delete', 'delete a skill for the team', 'only me', 'personal skill'],
+    keywords: ['skill', 'teach', 'instructions', 'standing', 'always', 'master skill', 'markdown', 'edit skill', 'editor', 'edit standing instructions', 'standing instructions', 'edit a skill', 'placeholder', 'placeholders', 'skill defaults', 'default values', 'skill inputs', 'stop asking', 'keep skill private', 'which skills to send', 'keep to myself', 'delete everywhere', 'force delete', 'delete a skill for the team', 'only me', 'personal skill', 'read-only skills', 'readonly skills', 'skills from an index', 'skills from opensearch', 'reference skills', 'shared folder of skills'],
     body: `
 A skill is markdown with frontmatter (\`name\`, \`description\`), kept in the workspace so it lands
 in git and gets reviewed. **Settings → Skills.**
@@ -449,7 +484,10 @@ colleagues' collections are never touched. Check status marks it "kept to yourse
 with the copy already in the pool and embeds and sends only those that are new or edited since; the
 rest are left as they are, and the result says how many were already up to date. Everything is sent
 when the embedding model changed since the last send (old vectors do not compare with new ones), or
-when you press *Send all again*. Tools are not sent this way: they travel through a bucket folder or
+when you press *Send all again*. The result names each skill sent and why (new, changed, sent again,
+new embedding model). When the pool's stored text cannot be read back (some OpenSearch clusters refuse
+it), skills are compared with what this machine last sent instead, and a skill missing from the pool is
+still sent - the result says so. Tools are not sent this way: they travel through a bucket folder or
 the team repository, which already copy only what changed.
 
 **Defaults for a skill's inputs.** A skill that needs answers - an environment, a team, a user name -
@@ -463,6 +501,14 @@ asks for anything without a default; a different value you give in the chat wins
 A skill is **prose nobody code-reviews that steers every conversation that finds it**. That is why
 writing one always asks for approval, whatever else is auto-approved, and why plain markdown in
 git is the main defence.
+
+**Read-only skills** (Settings → Skills → Read-only skills): skills your agent uses but nobody here changes - a
+reference folder, a shared folder or network share (\\\\server\\share\\skills), or an **index on any search connection**
+(OpenSearch, or another connection in Settings → Search, even one used for nothing else). An index is read in the shape
+team skills are published in, or as whole skill files, into Light Code's own storage - now, every 30 minutes and with
+"Read the indexes now". They are never written to (the panel editor refuses, the files are read-only on disk), never
+sent to the team pool, never "always" skills, and your own skills win a name they share. Config: \`skills.paths\` and
+\`skills.readOnlyIndexes\` (connection id + index), user-scope only, exported with the Skills folders section.
 `,
   },
   {
@@ -713,13 +759,37 @@ editing, commands and MCP never touch it.
 `,
   },
   {
+    id: 'local-qdrant',
+    title: 'Qdrant on this computer, carried by Fire Code',
+    keywords: [
+      'local qdrant', 'qdrant.exe', 'bundled qdrant', 'native qdrant', 'qdrant on this computer', 'qdrant folder',
+      'where are vector files', 'vector files folder', 'qdrant storage', 'qdrant directory', 'index mail locally',
+      'email indexing without a server', 'without a qdrant server', 'index mail without', 'qdrant not running', 'start qdrant', 'stop qdrant',
+    ],
+    body: `
+**Fire Code carries Qdrant** (qdrant.exe), so vector search can run on this computer with nothing else installed.
+Light Code (VS Code, the Node host) uses Fire Code's copy when Fire Code is installed - only Fire Code's package is
+large. **Settings → Search → Local Qdrant (Fire Code)**, shown only where it is available:
+
+- **Folder for its vector files** (\`localQdrant.storageDir\`): blank is the default under your local app data. Browse
+  or type a folder; a fast local disk is best. Changing it starts Qdrant on the new folder at its next use; the old
+  folder is left as it is, and what was indexed there is indexed again.
+- **Stop after unused for** (\`localQdrant.idleMinutes\`, default 30).
+- **Add as a search connection** and **Use it for mail indexing** (Settings → Outlook then indexes mail into it).
+
+It starts when something first needs it, listens only on 127.0.0.1 with its own key (no key, no answer), has its
+telemetry off, and is shared by every Light Code and Fire Code window of yours. Both settings are yours only - a
+repository cannot set them, and they are not exported.
+`,
+  },
+  {
     id: 'office',
     title: 'Excel, Outlook and Teams on Windows',
     keywords: [
       'excel', 'outlook', 'spreadsheet', 'workbook', 'email', 'mail', 'macro', 'vba', 'com',
       'draft', 'attachment', 'compose',
       'write an email', 'send an email', 'write a mail', 'draft an email',
-      'outlook busy', 'outlook is busy', 'outlook slow', 'old emails', 'old mail', 'archive',
+      'outlook busy', 'outlook is busy', 'outlook slow', 'old emails', 'old mail', 'archive', 'outlook folders not found', 'folders not detected', 'outlook many chats', 'outlook connection',
       'search outlook', 'outlook not responding', 'recalculate', 'shift f9', 'f9', 'calculate',
       'manual calculation', 'stale values',
       'pivot table', 'pivot tables', 'pivot chart', 'excel chart', 'chart in excel', 'graph in excel', 'combo chart',
@@ -815,6 +885,12 @@ so deciding against it leaves nothing behind.
 embeddings are bad at — "any alerts in the last six hours", "does this happen every day at the same
 time". Received time, folder, sender and status tag are exact filters; meaning only ranks what the
 filters already produced.
+
+**Several chats or windows at once.** Every Fire Code chat and every VS Code window has its own Outlook helper; they
+now **take turns** - one Outlook request at a time on this computer - instead of asking Outlook all at once, which made
+it refuse as busy and left the folder list empty. The mailbox's folder tree is walked once and shared by all of them
+(Refresh in the Outlook tab walks it again), and the mail index is synced by one chat of a codebase at a time. A
+request that waits too long for its turn says another chat is using Outlook; try again in a moment.
 `,
   },
   {
@@ -1073,7 +1149,8 @@ Whether any of it succeeds is still decided by your AutoSys permissions.
     keywords: [
       'bitbucket', 'pull request', 'pr', 'review', 'diff', 'branch', 'repository', 'repo',
       'open a pull request', 'comment on pr', 'file on branch', 'stash', 'merge', 'merge pull request',
-      'tag', 'release tag', 'create tag',
+      'tag', 'release tag', 'create tag', 'http access token', 'project token', 'repository token',
+      'did not recognize the token', 'not recognised the token', 'git sign-in', 'git credentials', 'credential manager', 'use git',
     ],
     body: `
 **Settings → DevOps → Bitbucket**: the site address, a personal access token, and optionally a
@@ -1103,6 +1180,16 @@ versions read files from the web \`/raw/\` address, which a SAML site sends to t
 whatever the token - so pull requests worked and files did not. If a call still comes back as "a web
 page instead of data", the site address is going through the login portal: use the server's own
 address. Granting the token more permission does not help with this; it is not a permission problem.
+
+**Project and repository HTTP access tokens** (not tied to a person) are accepted: Bitbucket's "who am I" answers
+nothing for them, so the sign-in is confirmed from the user name Bitbucket reports on an ordinary REST call instead.
+If Test connection still says the token was not recognised, check the token has not expired and was copied whole.
+
+**Use git's sign-in instead of a token.** Tick it under Settings → DevOps → Bitbucket and Light Code asks git for the
+credentials it already uses to push to this site (\`git credential fill\` - Git Credential Manager, the Windows
+credential store, whatever git is set up with), never prompting: if git has none stored, it says so. They are read
+when needed, kept in memory for five minutes, sent only to the Bitbucket site, and never written anywhere. Test
+connection shows them masked.
 `,
   },
   {
@@ -1181,7 +1268,8 @@ Problems from syncing in the background (the repository, buckets, tools that did
     keywords: [
       'branch', 'branches', 'worktree', 'git worktree', 'different branches', 'another branch', 'switch branch',
       'work on two branches', 'parallel branches', 'branch folder', 'new chat on a branch', 'open branch',
-      'close branch', 'run and debug a branch', 'port offset', 'setup command', 'pnpm install in branch',
+      'close branch', 'run and debug a branch', 'port offset', 'setup command', 'pnpm install in branch', 'branch chat', 'vscode folder in branch',
+      'vs code settings', 'copy vscode settings', 'launch.json in branch', 'settings from master',
     ],
     body: `
 Work on several branches of one repository at the same time, each in its own folder - git worktrees, part of
@@ -1211,8 +1299,11 @@ e.g. pnpm install or uv sync (VS Code runs it in a terminal you can watch). Each
 node_modules or .venv, because a shared one breaks as soon as branches differ. Per project; user-scope only
 (a repository cannot set a command for you), and never exported.
 
-**.vscode and the venv**: a committed .vscode folder is part of the branch already. An uncommitted one is not -
-add ".vscode" to config:branches (copyFiles) and it is copied (adding only what the branch lacks). A virtualenv
+**.vscode and the venv**: a committed .vscode folder is part of the branch already. An uncommitted one is copied
+automatically: whenever a branch folder is opened (a Fire Code branch chat, or a VS Code branch window) and has no
+.vscode at all, the main checkout's is copied in - settings, launch and debug configurations, tasks - including into
+branch folders made earlier. A branch folder with its own .vscode is left alone. Switch it off with
+config:branches (copyVscode) set to false. A virtualenv
 is never copied - it records absolute paths, so a copy breaks; give each branch its own with the setup command
 (uv sync, or python -m venv .venv and a pip install), or point VS Code's python.defaultInterpreterPath at the
 main folder's .venv while branches share the same dependencies.
@@ -1745,6 +1836,11 @@ one with an \`ac:image\` element naming the attachment.
 **Export** writes a JSON file of the sections you tick — providers, MCP servers, search, skills,
 Python, buckets, DevOps (Confluence, Jira, Bitbucket, Jenkins), AutoSys on its own, and more. The assistant can write the same file with
 \`light_code_export_config\` for a guide or a page.
+
+**An onboarding page on Confluence**: ask for one - the assistant writes it with \`confluence_write_page\` and the
+\`light-code-overview\` template - or \`fire-code-overview\` for a Fire Code page - (what it does, what only it does, how to start), adds this computer's providers
+(names and addresses, never a key) and what it read from the internal wiki pages you name, and shows the whole page
+before publishing. See product-overview.
 
 **Never in the file**: any secret (API keys, passwords, tokens), approvals, other per-project settings,
 and identity (the author). Index names that identify one person are stripped from the search section,
@@ -2638,6 +2734,38 @@ a number nothing measures looks like protection and is not.
 `,
   },
   {
+    id: 'sub-agents',
+    title: 'Sub-agents the assistant creates for itself',
+    keywords: [
+      'sub-agents', 'sub agents', 'subagents', 'sub-agent', 'subagent', 'helpers', 'parallel agents', 'agents in parallel',
+      'create agents', 'spawn agents', 'delegate', 'split the work', 'run_subagents', 'which model for sub-agents',
+      'same model for sub-agents', 'role seats for sub-agents', 'see the sub-agents', 'what are the sub-agents doing',
+    ],
+    body: `
+**Settings → Agents → Sub-agents**, on unless you switch it off. In any chat and any mode the assistant can create helpers, when it judges they help, with
+\`run_subagents\` - each with one job, its own context and a model - that work **at the same time** and report back.
+Only their reports come into the chat, so the main conversation stays small. A sub-agent cannot see the chat; the
+assistant gives it the whole job. The same name later in the chat reaches the same sub-agent, which remembers its work.
+
+**Their models**, your choice:
+- **The assistant picks a model for each job** - from the chat's own model, the role seats under Agents, and the
+  models of the providers you tick (the profile's model and any model you have set something for on it). It is shown
+  each one's context size and whether it reads images.
+- **The same model as the chat.**
+- **The role seats I chose under Agents** - each sub-agent takes a role's model and its instructions.
+
+**What they may do**: read and search freely; with "They may change files and run commands" on (the default) and when
+the assistant allows it, edit files and run commands - **every change and every command is asked of you**, with the
+sub-agent named on the prompt, and auto-approve and the always-allow list apply as usual. In Ask mode they only read.
+At most 4 at once by default (up to 8), 30 steps each (up to 100). Each runs in its own Rust process where Fire Code's
+helper is available. Never in a scheduled run. **User-scope only**, shared under Agents in export.
+
+**Seeing them work.** Once the assistant uses sub-agents, a "Sub-agents" panel over the message box lists each one:
+its name and model, the job it was given, what it is doing now (the tool it last called), steps, tokens and time, and -
+opened - the whole job and the start of its report. A new chat starts empty.
+`,
+  },
+  {
     id: 'jupyter',
     title: 'Driving it from a Jupyter notebook',
     keywords: ['jupyter', 'notebook', 'kernel', 'ipykernel', 'dataframe', 'session', 'connection'],
@@ -2998,7 +3126,7 @@ transcript was written.
     id: 'web-chat',
     title: "Consulting your organisation's web chat (such as Gemini)",
     keywords: [
-      'web chat', 'webchat', 'gemini', 'ask_web_chat', 'chrome', 'chrome mcp', 'chrome devtools', 'browser', 'internal chat',
+      'web chat', 'webchat', 'another chat', 'other chats', 'one session', 'share the session', 'shared session', 'gemini', 'ask_web_chat', 'chrome', 'chrome mcp', 'chrome devtools', 'browser', 'internal chat',
       'consult gemini', 'second opinion', 'capture', 'backend address', 'chat window', 'another site', 'on another site', 'test both ways', 'backup way', 'primary way', 'fix it for me', 'cannot be used yet', 'must include', 'which chrome', 'devtoolsactiveport', 'could not connect to chrome', 'remote debugging', 'already running', 'isolated', 'wrong answer', 'answer extraction', 'inside the network', 'outside the organisation',
     ],
     body: `
@@ -3006,6 +3134,11 @@ transcript was written.
 offered only as a web chat, not as an API. It goes through **your own Chrome, signed in as you**, using your Chrome
 DevTools MCP server. Set it up in Settings → Agents → **Web chat**; it is offered to the assistant only while a Chrome
 DevTools MCP server is connected, and never on a shared server.
+
+**One web chat session for every chat on this PC.** Only one chat can hold the Chrome session, so the chat (Fire Code
+tab or VS Code window) whose web chat server is connected shares it, and every other chat's \`ask_web_chat\` asks
+through it - questions are answered one at a time, so two chats never type into the web chat at once. Each chat still
+asks you to approve the exact question. When no chat has the server connected, the tool says so; connect it in one.
 
 **Setting it up (once, for every chat and codebase on this PC):**
 1. **Give the web chat a Chrome DevTools MCP server of its own** - a second entry in Settings → MCP under its own name
@@ -3107,6 +3240,33 @@ where it answered - or, when nothing answered, every full address it tried and w
 **It never stops a search:** slow (5 seconds; 2 for the picks), refused or misshapen, and the search keeps its own
 order and says "The reranker did not answer (...)". It is sent the question and the texts searched - skill and tool
 descriptions, code chunks - only at the profile's own address; the setting is yours alone, never a repository's.
+`,
+  },
+  {
+    id: 'speech-model',
+    title: 'Speaking your message: speech to text',
+    keywords: [
+      'speech', 'speech to text', 'dictation', 'dictate', 'voice', 'voice input', 'microphone', 'mic', 'speak',
+      'transcribe', 'transcription', 'whisper', 'gemma e4b', 'audio model', 'test speech model', 'tidy',
+      'speak my prompt', 'instead of typing', 'talk to it', 'say my prompt',
+    ],
+    body: `
+**Speak your message instead of typing it.** Set up a model that understands speech under Settings → Providers
+(OpenAI-compatible) - Whisper, Gemma 4 E2B or E4B, or a Qwen Omni or Audio model; text-only models such as Gemma 4 31B
+cannot hear - and choose it in Settings → Agents → **Speech model** (config:speechModel.profileId). A **microphone
+button** then appears beside the attach button whenever a microphone is connected: click, speak, click again (Esc
+cancels; five minutes at most). The words are put in the message box for you to check and send - never sent on their own.
+
+- **Tidy** (config:speechModel.tidy): the chat model rewrites what you said as a clear request first - filler, repeats and
+  corrections cleaned up.
+- **How it is asked** (config:speechModel.endpoint): automatic tries \`/audio/transcriptions\` (Whisper's shape), then chat
+  completions with the audio attached (how vLLM serves Gemma E4B and Qwen Omni), and remembers which worked.
+- **Language** (config:speechModel.language): an optional hint such as \`en\`.
+- **Test speech model** sends a second of silence and says whether the model accepts audio.
+
+**Where it works**: Fire Code and the browser version. VS Code does not let extension panels use the microphone - there,
+Windows voice typing (**Win+H**) types into the message box instead. The recording goes only to the speech model you
+chose and is kept nowhere; the setting is yours alone, never a repository's.
 `,
   },
   {
@@ -3340,6 +3500,183 @@ whatever you have active rather than a fixed palette.
 after you have navigated is help for people who no longer need it. In VS Code it opens the
 walkthrough, whose steps link straight into the tab each one is about. On the Node host,
 \`light-code --guide\` serves the operator documentation as a page.
+`,
+  },
+  {
+    id: 'agentic-workspace',
+    title: 'Agentic workspace: Jira as the agent\u2019s work queue (Fire Code)',
+    keywords: [
+      'agentic workspace', 'agentic', 'jira queue', 'work queue', 'jira work', 'work on jira', 'jira for the agent',
+      'create a jira for the agent', 'pick up jira', 'watch jira', 'monitor jira', 'poll jira', 'ready for work',
+      'master chat', 'master tab', 'assess', 'assessment', 'feasible', 'project skill', 'final steps skill',
+      'final steps', 'deployment skill', 'start work', 'start working on a jira', 'permission to work', 'share agentic setup', 'shared agentic settings', 'agentic setup name', 'team agentic setup', 'extra instructions for the skill',
+      'branch per jira', 'bitbucket branch', 'tests first', 'kind of work', 'work type', 'new enhancement bug support',
+      'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'needs info', 'max jira at a time',
+      'assigned to me', 'unassigned', 'custom status', 'turn on disabled', 'cannot turn on', 'ready to turn on',
+      'readiness', 'check the setup', 'more than 5', 'more agents', 'how many at once', 'same file', 'conflict between agents',
+      'agents talk', 'agents discuss', 'shared files', 'two jiras same file', 'stuck talk', 'claim files', 'merge conflict',
+      'dropdown', 'searchable', 'base branch list', 'status list', 'kind field',
+      'tokens a jira took', 'token use', 'tokens used', 'record the tokens', 'token field', 'models used for a jira', 'which models were used', 'models were used for a jira issue',
+      'master up to date', 'master is up to date', 'fetch', 'regular fetch', 'pull master', 'latest changes', 'out of date master', 'behind origin',
+    ],
+    body: `
+**Fire Code only.** Right-click a codebase → **Enable agentic workspace…**. People create Jira issues for the agent;
+Fire Code watches the Jira project and the codebase's first chat - the **master chat** - works through them with you.
+
+**What it needs**, checked when the window opens: Jira and Bitbucket set up in this codebase's Settings → DevOps (not
+read-only), and a git **origin** that points at the Bitbucket repository. The window says which is missing.
+
+**The settings**: the Jira project; whose issues (assigned to you, unassigned, either, anyone); the statuses that
+mean "ready for the agent" - custom ones too, offered from the project; optional extra JQL; how often to check; how
+many issues at once. **Kinds of work**: New, Enhancement, Bug fix and Support, read from a field you choose (the
+issue type by default), each with the values that mean it and **a strategy to follow** - "New strategy…" opens the
+Strategy window (the whole Fire Code window) and brings the settings back when you close it. **Two skills**, found by
+a search that understands meaning across this codebase's skills and the team's: the **project skill** (how things
+are built and tested here, what the agent may take on) and the optional **final steps skill** (what happens once work
+is finished: deploying, or replying to the requester for support). "Create from template" and "Write it with the
+agent" help write them. Then the Jira statuses to move to, and the branch new work starts from.
+
+**How it runs**: each new issue is assessed in the master chat against the project skill - read only. If it can be
+done, a **form** asks you to start it, showing what will happen (the branch, the Jira move) with the strategy for its
+kind preselected; you can change the kind, pick another strategy, create a new one first, say not now, or decline.
+Nothing starts without that answer, and Windows tells you when one is waiting. Code work gets a branch in Bitbucket
+(\`bugfix/KEY-summary\` or \`feature/KEY-summary\`) and **its own chat tab** on that branch, in its own folder,
+which writes the tests first (a failing test for a bug; tests for existing behaviour if there are none), then the
+change, then a pull request - asking a tester specialist to review the tests when one is set up. A support question
+is answered in the master chat. Comments to the requester and later status moves go through jira_write_issue, which
+always asks you. The master chat is kept awake while the workspace is on; you can still talk to it about anything.
+
+**The board**: the pill at the right of the tab bar (or the codebase menu → Agentic board) shows every issue -
+waiting for you, in progress, queued, waiting on others, closed - with Open chat, Assess again, Skip and Mark done,
+plus Check Jira now and Pause. Settings travel with Settings → Setup → Export (imported paused, to be checked on the
+new computer); the board does not.
+
+**Turn On waits for a full check.** Every change in the settings window asks the master chat's host to check the
+whole setup against the real systems: the Jira sign-in, the project, every status and status move, the field that
+says the kind, the JQL as built, the Bitbucket sign-in and that the base branch exists in the repository, both skills
+readable, each strategy present (and a specialist to run it), and the master chat's own model answering. "Ready to
+turn on?" lists each check with what is wrong; **Turn On stays disabled until every one passes**, and only the
+settings that passed are saved.
+
+**Pick lists you can type in**: the project, the statuses, the kind field (the issue type or any Jira field) and its
+values, the status moves, and the base branch (from the repository's branches, read with this codebase's git) are
+searchable lists filled from Jira and git - type to filter, or type a value that is not listed.
+
+**How many at once**: 1, 2, 3, 5, 8, or any number up to 20. Each item chat is its own agent process, so more at once
+means more memory and more requests to the model.
+
+**Several issues touching the same files.** Before its first change each item chat **claims** the files it means to
+change. When another item has claimed or already changed one of them, the two chats are put in touch: the one that
+claimed proposes terms ("I change the parser's signature; you add the new flag after I push"), the other accepts or
+answers - messages passed between their chats by Fire Code, marked as coming from the other agent, never as your
+words, and delivered mid-turn without starting the turn's step count again. Three proposals or ten messages without
+agreement and the talk is **stuck**: the board's "Shared files" section shows it with "KEY first" buttons and a box
+for your own terms. If git shows two branches changing one file nobody claimed, the chat that started later is told,
+once per file. An item can wait for another ("waiting for KEY") and starts by itself when that one is merged; a pull
+request with conflicts shows on its card with "Ask its chat to resolve".
+
+**Tokens each issue took, recorded in Jira.** Under **Token use** choose a Jira **number** field for the total and a
+**text** field for the detail (each a searchable list of the fields of that kind; Turn On checks both). Every request
+the work makes is counted for its issue - the chat itself, its specialists and its sub-agents, by model and by agent;
+the master chat's tokens count for a support issue while it answers one. When the work is reported done, a form shows
+the exact values - total, by model, by agent - and they are written only if you say yes. The total goes to the number
+field. The detail goes to the text field as JSON - or, when the project has an OpenSearch connection (Settings →
+Search), the full record is written to the index \`light-code-work-<project>\` and the text field holds its id
+(\`opensearch:<index>/<id>\`). Jira has no JSON field type; a multi-line text field holds about 32,000 characters.
+Counts are the provider's own where it reports them, otherwise estimated and marked so.
+
+**No approval needed for the plan or a draft email during agentic work.** Once you said yes to the work, the chat
+creates and updates its plan, marks progress, and opens an Outlook draft or an email on screen without asking again -
+you still press Send yourself. Everything else asks as usual.
+
+**Master is kept up to date.** While the workspace is on, Fire Code fetches from origin on the Jira check's rhythm (at
+most every two minutes) and fast-forwards the codebase's own folder - the master chat's - to \`origin/<base branch>\`.
+Only when that is safe: the folder is on the base branch, has no commits of its own and no uncommitted changes, and the
+master chat is idle (files never move under it mid-assessment). Never a merge commit, a reset or a stash: otherwise the
+board says why it was left behind ("Master is 3 commits behind origin/main. It has uncommitted changes…"). New issue
+branches always start from the freshly fetched \`origin/<base>\`, so new work is current either way.
+
+**Your own additions to the skills.** Under each skill picker, "Your own additions": instructions given to the agent
+with that skill, every assessment and every issue chat, winning where they differ - for what the skill does not say.
+
+**The kind of work is the agent's call.** The settings no longer map a Jira field's values to kinds: the master chat
+reads the issue and decides new, enhancement, bug fix or support (Jira's type is only a hint). Choose the strategy each
+kind follows under Strategies.
+
+**Issue chats run in Auto mode with handoff on** by default, whatever the codebase's settings say; change either in that
+chat and it stays with that chat. Plan updates, Outlook drafts and setting the strategy's contracts are not asked about
+in agentic chats - the user's yes on the start form covers them.
+
+**Named and shared setups.** Give the setup a name (top of the settings window) and press **Share with the team**: the
+settings are kept in OpenSearch (\`light-code-agentic-setups\`, the codebase's OpenSearch connection), never a sign-in or
+token, never on/off. A colleague opens the same window, chooses it from the team's setups, and it fills the window -
+the readiness check and Turn on then run with their own sign-ins. A skill inside the codebase travels by its path in
+the codebase; one outside it by name. Saving a name that exists replaces it and says whose it was.
+`,
+  },
+  {
+    id: 'acceptance-tests',
+    title: 'Acceptance tests: features, scenarios and results per branch (Fire Code)',
+    keywords: [
+      'acceptance tests', 'acceptance test', 'acceptance', 'feature file', 'feature files', '.feature', 'gherkin', 'behave',
+      'bdd', 'cucumber', 'scenario', 'scenarios', 'scenario outline', 'examples table', 'step definitions', 'steps folder',
+      'which features are broken', 'broken features', 'failing scenario', 'which scenario failed', 'test results per branch',
+      'run tests for a feature', 'run a feature', 'run a scenario', 'only changed tests', 'run what changed', 'affected tests', 'group features', 'feature category', 'clear test results', 'clear results',
+      'impacted features', 'shared libraries', 'shared code', 'test cache', 'reuse main results', 'coverage mapping',
+      'no feature files', 'gherkin highlighted', 'feature file syntax', 'which python runs behave', 'behave venv',
+      'python environment for tests', 'venv in branch folder', 'runs behave', 'behave uses',
+    ],
+    body: `
+**Fire Code only.** Right-click a chat tab → **Acceptance tests…**, or click the pill at the right of the tab bar
+("2 failing", "3 to run", "12 passing") once the chat has feature files. Each chat gets its own window, beside the chat.
+
+**What it shows**: every \`.feature\` file in that chat's folder (git's view, so \`.gitignore\` holds), each with a
+status - passed, failed, needs a run, not run yet - and a bar of its scenarios. Choose one to see its scenarios as
+collapsible cards, each with its steps; every level has its status, a failed scenario opens by itself at the failing
+step, with behave's error under it (Copy). An outline lists its example rows, each with its own result and Run. Tabs:
+**Feature file** (the Gherkin, highlighted, with a status mark beside each scenario, step and example row), **Depends
+on** (the files its result rests on, changed ones marked) and **Output** (behave's output from that run). With no
+feature files it says "No feature files are set up in this codebase, so there are no acceptance tests."
+
+**Running**: Run on a feature, a scenario or an example row; on main, **Run all**; in a branch chat, **Run what
+changed**. Features run with **behave** in the chat's own folder with Fire Code's environment, under \`coverage\` when
+it is installed, one at a time unless the settings (⚙) say more - only if the tests share no database, files or ports.
+Stop ends the whole process tree. A notification says how it went when you were looking elsewhere.
+
+**Why branch chats run little**: a result belongs to the code it ran against, not to a branch. Each run records the
+feature's footprint - the feature file, the step files its steps match and what they import, behave's configuration,
+and the files coverage saw it actually execute (code reached only at run time and shared libraries included; what
+merely loading the steps executes is left out, so one shared module does not tie every feature to every change) - with
+a hash of each file. A result is reused wherever those files hash the same: **main runs every feature, and branch chats
+reuse main's results**, re-running only features whose footprint they changed, and saying which files did it.
+Uncommitted edits count. Without coverage installed, the footprint comes from step definitions and imports only, and
+the window says so.
+
+**Shared code the run does not execute** - configuration, SQL, templates, data files a feature reads - is what
+**Ask the agent** (in a branch chat) is for: it puts the changed files and every feature's status in the chat's message
+box, asking which features those changes could affect; you then run them from the window. Files every feature depends on
+can also be listed in the settings (globs allowed): a change to one re-runs them all.
+
+**Which Python** (⚙, per codebase): left blank it is chosen automatically - a \`.venv\`/\`venv\` in the chat's own
+folder, else Light Code's Python setting (\`python.venvPath\`, this codebase's own first), else the main checkout's
+\`.venv\`/\`venv\` (a branch folder usually has none, so it uses master's), else \`python\` on PATH. The settings list
+every environment found - those, the Python launcher's installed versions (\`py -0p\`) and the one on PATH - each saying
+whether behave and coverage are installed in it; click one to use it, or **Browse…** to any \`python.exe\`.
+
+**Settings** (⚙, per codebase): the Python, more behave arguments (\`--tags=~@wip\`), features at once, a time limit, coverage on or off, and
+shared files. They travel with Settings → Setup → Export; results do not.
+
+**Grouping.** "Group by" above the list: folder, category, my groups, tag or status - up to three levels, each heading
+folds. A feature's **category** comes from its file: a \`# category: Payments / Refunds\` comment at the top, or a tag
+\`@category:Payments\` (a \`/\` makes levels). **My groups** are yours: "Group…" on a feature, or right-click it in the
+list, and type a group - "Team A / Sprint 3" nests. They are kept for every chat of the codebase.
+
+**Clearing results.** "Clear results" on a feature (and under an error a run left), and "Clear all results" in the
+settings, each pressed twice. Results are the codebase's, so every chat sees them go; nothing in the codebase changes.
+
+**Depends on** lists the feature file, the step files whose definitions its steps match - including step definitions
+kept in a module the steps folder imports, and behave's \`steps_dir\` setting - what they import, and with coverage what
+the run executed. When nothing is linked it says why (usually steps with no definition).
 `,
   },
   {
