@@ -299,3 +299,28 @@ Python FastMCP servers connected in the MCP tab and failed under OpenCode, the p
   in, so `build-open.mjs` builds the exe a second time with `FIRE_ICON=open-code` into `target/open` (`app-open.rc`);
   the window and taskbar use `OPEN_CODE_ICON_PNG` and `shell.js` draws `OPEN_CODE_ICON`.
 - `apps/sun/native/ui/opencode.test.ts` runs `shell.js` and `opencode.js` together in jsdom with a fake xterm.
+
+## One copy of each MCP server, lazy codebases, one panel, OpenCode's colours (Fire Open Code 0.3.4, 2026-12-10)
+
+Reported: Python MCP servers in a venv failed under OpenCode (`httpx.InvalidURL`, a proxy URL with its password in it)
+while the same servers were connected in the MCP tab; every codebase started at launch; putting one to sleep woke
+them all again; a panel per chat; a grey that was not OpenCode's.
+
+- **OpenCode no longer starts MCP servers.** `relayedOpenCodeMcp` gives OpenCode one entry per server:
+  `--opencode-mcp --mcp-server <name>` (`connectRelayedServer`, apps/host). The relay waits for the server's state in
+  Light Code (`/api/opencode/mcp`, `McpRegistry.relayView`, which starts an idle one) for up to 110 s and then serves
+  its tools, or exits with Light Code's reason (failed, switched off, unknown). Calls go to Light Code's own
+  connection (`/api/opencode/mcp/call`, `callRelayed`: Never and deny rules apply). One process, one state. Two copies
+  had caused both failures: a server holding a file, port or lock failed as the second copy, and OpenCode passed its
+  whole environment (HTTP_PROXY with a password) where Light Code passes a minimal one. No MCP secret reaches
+  OpenCode's environment any more. Add-on servers now reach OpenCode too. `toOpenCodeMcp` is kept but no longer used
+  by the layer.
+- **Codebases start when opened** (`start_on_launch` skips the recent ones, `wake_for_schedules` returns early in this
+  edition). Fire Code runs Light Code's schedules for the shared codebases.
+- **Sleep (both editions)**: `schedule_wake_due` wakes a codebase for one schedule state at most every 30 minutes.
+  An unarmed or stuck-overdue schedule in a settings file shared by several codebases woke them all every 15 s.
+- **One Light Code panel** (`opencode.js` `setSideOpen`): one open/closed state for every tab, remembered; each chat's
+  page stays in its own tab, so switching reloads nothing. It still opens itself for an approval (`opencodeApproval`).
+- **OpenCode's colours in dark**: `:root.open-code.dark` in shell.css and `[data-palette='opencode']` in the host's
+  client.css (sent as `palette` in the appearance message), from OpenCode's default theme read out of its binary.
+  The accent is OpenCode's `#fab283` in dark; light mode keeps Fire Code's look.

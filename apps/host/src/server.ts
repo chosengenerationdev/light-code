@@ -254,7 +254,7 @@ export interface RunningServer {
   /** Mints a new handoff token and returns the full launch URL for it. Single-user mode only. */
   newLaunchUrl: (() => string) | undefined
   /** Fire Open Code: the local session's tools and layered config, in process (single-user only). */
-  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] } | undefined>
+  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] } | undefined>
   close: () => Promise<void>
 }
 
@@ -300,7 +300,7 @@ interface Connection {
    */
   resync: () => void
   /** Fire Open Code's tool calls into this session's bridge, set once the bridge exists. */
-  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] }
+  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] }
   dispose: () => void
 }
 
@@ -632,7 +632,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       originalDispose()
       session.dispose()
     }
-    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, layer: session.openCodeLayer, link: session.openCode }
+    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, mcp: session.openCodeMcp, mcpCall: session.openCodeMcpCall, layer: session.openCodeLayer, link: session.openCode }
     // The bridge is built here, so this is the only place that can hand its resync out.
     connection.resync = () => {
       session.resync()
@@ -988,6 +988,28 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (url.pathname === '/api/opencode/tools' && request.method === 'GET') {
       respondJson(response, 200, { tools: await openCode.tools() })
+      return
+    }
+    if (url.pathname === '/api/opencode/mcp' && request.method === 'GET') {
+      const server = url.searchParams.get('server') ?? ''
+      if (server.length === 0) {
+        reject(response, { status: 400, reason: 'A server name is required.' })
+        return
+      }
+      respondJson(response, 200, await openCode.mcp(server))
+      return
+    }
+    if (url.pathname === '/api/opencode/mcp/call' && request.method === 'POST') {
+      const body = (await readJsonBody(request)) as { server?: unknown; tool?: unknown; arguments?: unknown } | undefined
+      const server = typeof body?.server === 'string' ? body.server : ''
+      const tool = typeof body?.tool === 'string' ? body.tool : ''
+      const args = typeof body?.arguments === 'object' && body.arguments !== null && !Array.isArray(body.arguments) ? (body.arguments as Record<string, unknown>) : {}
+      if (server.length === 0 || tool.length === 0) {
+        reject(response, { status: 400, reason: 'A server and a tool are required.' })
+        return
+      }
+      const result = await openCode.mcpCall(server, tool, args)
+      respondJson(response, 200, { content: result.content, isError: result.isError === true, images: [] })
       return
     }
     if (url.pathname === '/api/opencode/call' && request.method === 'POST') {

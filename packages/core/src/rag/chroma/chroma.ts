@@ -3,6 +3,7 @@ import type { HttpClient } from '../../platform/http.js'
 import { isSafeCollectionName, RestTransport } from '../restTransport.js'
 import { wrongServerHint } from '../serverKind.js'
 import {
+  CollectionWidthError,
   VectorStoreError,
   type VectorDocument,
   type VectorIndexWriter,
@@ -223,6 +224,14 @@ export class ChromaSearcher extends ChromaBase implements VectorSearcher {
 export class ChromaIndexWriter extends ChromaBase implements VectorIndexWriter {
   readonly kind: VectorStoreKind = 'chroma'
 
+  async deleteCollection(collection: string, signal?: AbortSignal): Promise<void> {
+    this.assertName(collection)
+    const existing = await this.lookup(collection, signal)
+    if (existing === undefined) return
+    this.assertOwned(collection, existing)
+    await this.rest.expectOk(`${this.base}/collections/${encodeURIComponent(collection)}`, 'DELETE', undefined, signal)
+  }
+
   async listCollections(signal?: AbortSignal): Promise<string[]> {
     const result = await this.rest.expectOk<ChromaCollection[]>(`${this.base}/collections?limit=1000`, 'GET', undefined, signal)
     return (Array.isArray(result) ? result : []).flatMap((c) => (typeof c.name === 'string' ? [c.name] : [])).sort()
@@ -257,10 +266,13 @@ export class ChromaIndexWriter extends ChromaBase implements VectorIndexWriter {
        * into a sentence naming the real cause.
        */
       if (typeof width === 'number' && width !== dimensions) {
-        throw new VectorStoreError(
+        throw new CollectionWidthError(
           `Collection "${collection}" stores ${String(width)}-dimensional vectors, but the configured ` +
             `embedding model produces ${String(dimensions)}. Chroma fixes the width at the first write. ` +
             'Use a different collection name so a new one is made for this model.',
+          collection,
+          width,
+          dimensions,
         )
       }
       return

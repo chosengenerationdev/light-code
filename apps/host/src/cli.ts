@@ -131,7 +131,8 @@ async function main(): Promise<void> {
   }
   // Fire Open Code: OpenCode starts this as its `firecode` MCP server; it relays to the codebase's host.
   if (args.includes('--opencode-mcp')) {
-    await runOpenCodeRelay()
+    const at = args.indexOf('--mcp-server')
+    await runOpenCodeRelay(at >= 0 ? args[at + 1] : undefined)
     return
   }
 
@@ -960,6 +961,7 @@ const KNOWN_FLAGS = new Set([
   '--opencode-cli',
   '--opencode-tools',
   '--opencode-mcp',
+  '--mcp-server',
   '--extra-tool-folder',
   '--credentials-file',
   '--reach-anywhere',

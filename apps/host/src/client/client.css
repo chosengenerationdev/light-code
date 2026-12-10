@@ -269,3 +269,60 @@ body {
     opacity: 0.5;
   }
 }
+
+/*
+ * Fire Open Code's side panel: OpenCode's own dark theme (read from its binary: background #0a0a0a, panel #141414,
+ * element #1e1e1e, borders #3c3c3c, text #eeeeee, muted #808080, primary #fab283), so the panel matches the terminal
+ * beside it. Set by Fire Open Code's appearance message (`palette: 'opencode'`); nothing else sets the attribute.
+ */
+@media (prefers-color-scheme: dark) {
+  :root[data-palette='opencode']:not([data-theme='light']) {
+    --vscode-editor-background: #0a0a0a;
+    --vscode-sideBar-background: #141414;
+    --vscode-foreground: #eeeeee;
+    --vscode-descriptionForeground: #808080;
+    --vscode-widget-border: #3c3c3c;
+    --vscode-panel-border: #282828;
+    --vscode-input-background: #1e1e1e;
+    --vscode-input-foreground: #eeeeee;
+    --vscode-input-border: #3c3c3c;
+    --lc-code-block-background: #141414;
+    --vscode-button-background: #fab283;
+    --vscode-button-foreground: #0a0a0a;
+    --vscode-button-hoverBackground: #ffc09f;
+    --vscode-button-secondaryBackground: #1e1e1e;
+    --vscode-button-secondaryForeground: #eeeeee;
+    --vscode-button-secondaryHoverBackground: #282828;
+    --vscode-toolbar-hoverBackground: #1e1e1e;
+    --vscode-errorForeground: #e06c75;
+    --vscode-editorWarning-foreground: #f5a742;
+    --vscode-focusBorder: #fab283;
+    --vscode-editor-inactiveSelectionBackground: #282828;
+    --vscode-testing-iconPassed: #7fd88f;
+  }
+}
+
+:root[data-palette='opencode'][data-theme='dark'] {
+  --vscode-editor-background: #0a0a0a;
+  --vscode-sideBar-background: #141414;
+  --vscode-foreground: #eeeeee;
+  --vscode-descriptionForeground: #808080;
+  --vscode-widget-border: #3c3c3c;
+  --vscode-panel-border: #282828;
+  --vscode-input-background: #1e1e1e;
+  --vscode-input-foreground: #eeeeee;
+  --vscode-input-border: #3c3c3c;
+  --lc-code-block-background: #141414;
+  --vscode-button-background: #fab283;
+  --vscode-button-foreground: #0a0a0a;
+  --vscode-button-hoverBackground: #ffc09f;
+  --vscode-button-secondaryBackground: #1e1e1e;
+  --vscode-button-secondaryForeground: #eeeeee;
+  --vscode-button-secondaryHoverBackground: #282828;
+  --vscode-toolbar-hoverBackground: #1e1e1e;
+  --vscode-errorForeground: #e06c75;
+  --vscode-editorWarning-foreground: #f5a742;
+  --vscode-focusBorder: #fab283;
+  --vscode-editor-inactiveSelectionBackground: #282828;
+  --vscode-testing-iconPassed: #7fd88f;
+}

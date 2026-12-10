@@ -33,9 +33,9 @@ function terminalFor(pane, key) {
   const side = el('div', { class: 'oc-side' })
   const toggle = el('button', {
     class: 'oc-side-toggle',
-    title: 'Fire Code beside OpenCode: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
-    text: 'Approvals & settings',
-    onclick: () => setSide(key, !pane.classList.contains('oc-side-open')),
+    title: 'Light Code beside OpenCode - one panel for the whole window, showing the chat on screen: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
+    text: 'Light Code',
+    onclick: () => setSideOpen(!sideOpen),
   })
   const notice = el('div', { class: 'oc-notice', hidden: true })
   pane.classList.add('oc')
@@ -157,11 +157,31 @@ function pasteImage(key, file) {
   reader.readAsDataURL(file)
 }
 
-function setSide(key, open) {
-  const pane = $(`.pane[data-id="${key}"]`)
-  if (pane === null) return
-  pane.classList.toggle('oc-side-open', open)
-  requestAnimationFrame(() => terminals[key]?.resize())
+/**
+ * One Light Code panel for the whole window, not one per chat: open or closed everywhere at once, always showing the
+ * chat on screen (each chat's page stays loaded in its own tab, so nothing reloads when switching). Remembered.
+ */
+let sideOpen = (() => {
+  try {
+    return localStorage.getItem('fire-open-code:side-open') === '1'
+  } catch {
+    return false
+  }
+})()
+
+function setSideOpen(open) {
+  sideOpen = open
+  try {
+    localStorage.setItem('fire-open-code:side-open', open ? '1' : '0')
+  } catch {
+    // Not remembered; it still applies now.
+  }
+  for (const [key, entry] of Object.entries(terminals)) {
+    const pane = $(`.pane[data-id="${key}"]`)
+    if (pane === null) continue
+    pane.classList.toggle('oc-side-open', open)
+    requestAnimationFrame(() => entry.resize())
+  }
 }
 
 function showNotice(key, text, action) {
@@ -192,6 +212,10 @@ window.__oc = {
   /** Called for every pane on each render: keep its terminal, and say when the agent is not running. */
   pane(pane, key, status) {
     const entry = terminalFor(pane, key)
+    if (pane.classList.contains('oc-side-open') !== sideOpen) {
+      pane.classList.toggle('oc-side-open', sideOpen)
+      requestAnimationFrame(() => entry.resize())
+    }
     if (key === model.active && key !== shownKey) {
       /*
        * A tab just came on screen: typing goes to its OpenCode, and the terminal is fitted to the window again and
@@ -235,7 +259,7 @@ Object.assign(HANDLERS, {
   opencodeApproval(m) {
     // One of Light Code's tools waits for a yes: open the panel holding the card, on this chat.
     if (m.id !== model.active) select(m.id)
-    setSide(m.id, true)
+    setSideOpen(true)
   },
 })
 

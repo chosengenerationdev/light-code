@@ -5,6 +5,7 @@ import type { HttpClient } from '../../platform/http.js'
 import { isSafeCollectionName, RestTransport } from '../restTransport.js'
 import { wrongServerHint } from '../serverKind.js'
 import {
+  CollectionWidthError,
   VectorStoreError,
   type VectorDocument,
   type VectorIndexWriter,
@@ -200,6 +201,13 @@ function qdrantFilter(options: VectorSearchOptions): Record<string, unknown> | u
 export class QdrantIndexWriter extends QdrantBase implements VectorIndexWriter {
   readonly kind: VectorStoreKind = 'qdrant'
 
+  async deleteCollection(collection: string, signal?: AbortSignal): Promise<void> {
+    this.assertName(collection)
+    if ((await this.vectorSize(collection, signal)) === undefined) return
+    await this.assertOwned(collection, signal)
+    await this.rest.expectOk(this.collectionPath(collection), 'DELETE', undefined, signal)
+  }
+
   async listCollections(signal?: AbortSignal): Promise<string[]> {
     const result = await this.rest.expectOk<{ result?: { collections?: { name?: unknown }[] } }>('/collections', 'GET', undefined, signal)
     return (result.result?.collections ?? []).flatMap((c) => (typeof c.name === 'string' ? [c.name] : [])).sort()
@@ -260,10 +268,13 @@ export class QdrantIndexWriter extends QdrantBase implements VectorIndexWriter {
     if (existing !== undefined) {
       await this.assertOwned(collection, signal)
       if (existing !== dimensions) {
-        throw new VectorStoreError(
+        throw new CollectionWidthError(
           `Collection "${collection}" stores ${String(existing)}-dimensional vectors, but the configured ` +
             `embedding model produces ${String(dimensions)}. A collection's width is fixed when it is created. ` +
             'Use a different collection name so a new one is made for this model.',
+          collection,
+          existing,
+          dimensions,
         )
       }
       return

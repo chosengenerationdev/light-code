@@ -1,7 +1,7 @@
 import type { VectorStoreKind } from '../../config/schema.js'
 import type { HttpClient, HttpRequestOptions } from '../../platform/http.js'
 import { describeTlsError } from '../../providers/auth/apigeeMtls.js'
-import type { VectorDocument, VectorIndexWriter } from '../vectorStore.js'
+import { CollectionWidthError, type VectorDocument, type VectorIndexWriter } from '../vectorStore.js'
 import { isSafeIndexName, OpenSearchError, type OpenSearchConnection } from './client.js'
 
 /**
@@ -39,6 +39,13 @@ export class OpenSearchIndexWriter implements VectorIndexWriter {
    * Indexes and aliases (a team skills pool is an alias), hidden ones left out. Each list is read on its own: `_cat` is
    * often denied to a low-privilege account, and one refused list must not hide the other.
    */
+  async deleteCollection(index: string, signal?: AbortSignal): Promise<void> {
+    if (!isSafeIndexName(index) || index.includes('*')) throw new OpenSearchError(`"${index}" is not an index that can be deleted.`)
+    if (!(await this.exists(index, signal))) return
+    await this.assertOwned(index, signal)
+    await this.request(`/${encodeURIComponent(index)}`, 'DELETE', undefined, signal)
+  }
+
   async listCollections(signal?: AbortSignal): Promise<string[]> {
     const names = new Set<string>()
     let failure: unknown
@@ -153,11 +160,14 @@ export class OpenSearchIndexWriter implements VectorIndexWriter {
        */
       const existing = await this.vectorDimension(index, signal)
       if (existing !== undefined && existing !== dimensions) {
-        throw new OpenSearchError(
+        throw new CollectionWidthError(
           `Index "${index}" stores ${existing}-dimensional vectors, but the configured embedding ` +
             `model produces ${dimensions}. A vector field's width is fixed when the index is created. ` +
             'Either set the width back in Settings → Search, or use a different index name so a new ' +
             'one is created for this model.',
+          index,
+          Number(existing),
+          dimensions,
         )
       }
       return

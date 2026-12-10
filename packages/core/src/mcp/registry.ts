@@ -432,6 +432,46 @@ export class McpRegistry {
     return connection.callToolRaw(tool, args)
   }
 
+  /**
+   * One server as Fire Open Code's per-server relay offers it to OpenCode: its state as the MCP tab shows it, and its
+   * tools without those set to Never. OpenCode then never starts a second copy of the server, and the two cannot differ.
+   */
+  relayView(server: string): { status: McpServerStatus | 'unknown'; error?: string; tools: { name: string; description?: string; inputSchema?: unknown }[] } {
+    const config = this.servers[server]
+    if (config === undefined) return { status: 'unknown', tools: [] }
+    const status = config.disabled === true ? 'disabled' : (this.statuses.get(server) ?? 'idle')
+    const hidden = new Set(config.disabledTools ?? [])
+    const error = this.errors.get(server)
+    return {
+      status,
+      ...(error !== undefined ? { error } : {}),
+      tools: status === 'ready'
+        ? (this.toolsByServer.get(server) ?? [])
+            .filter(({ descriptor }) => !hidden.has(descriptor.name))
+            .map(({ descriptor }) => ({
+              name: descriptor.name,
+              ...(descriptor.description !== undefined ? { description: descriptor.description } : {}),
+              ...(descriptor.inputSchema !== undefined ? { inputSchema: descriptor.inputSchema } : {}),
+            }))
+        : [],
+    }
+  }
+
+  /** Starts a server that is not running yet (for the relay); a running or disabled one is left alone. */
+  async startForRelay(server: string): Promise<void> {
+    const config = this.servers[server]
+    if (config === undefined || config.disabled === true || this.connections.has(server)) return
+    await this.connectServer(server).catch(() => undefined)
+  }
+
+  /** A call from OpenCode through the relay: a tool set to Never or refused by a deny rule is refused here too. */
+  async callRelayed(server: string, tool: string, args: Record<string, unknown>): Promise<RawToolResult> {
+    if ((this.servers[server]?.disabledTools ?? []).includes(tool)) throw new Error(`"${tool}" is set to Never in Light Code's MCP settings.`)
+    const decision = denyCheck(tool, args, this.servers[server]?.deny)
+    if (decision.denied) throw new Error(decision.message ?? 'Refused by a deny rule.')
+    return this.callServerTool(server, tool, args)
+  }
+
   /** Keeps these servers for Light Code's own use (see `reserved`); an empty list releases them. */
   reserve(servers: readonly string[]): void {
     this.reserved = new Set(servers)

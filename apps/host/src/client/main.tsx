@@ -255,7 +255,7 @@ if (embedder !== undefined) {
       picks?: unknown
       image?: unknown
       mediaType?: unknown
-      appearance?: { theme?: unknown; accent?: unknown; own?: unknown; font?: unknown }
+      appearance?: { theme?: unknown; accent?: unknown; own?: unknown; font?: unknown; palette?: unknown }
       picked?: { purpose?: unknown; path?: unknown }
       saved?: { requestId?: unknown; path?: unknown; error?: unknown }
     } | null
@@ -356,6 +356,9 @@ if (embedder !== undefined) {
       ...(typeof rawFont.size === 'number' && rawFont.size >= 9 && rawFont.size <= 24 ? { size: rawFont.size } : {}),
     }
     sunAppearance = { theme, accent, own: data.appearance.own === true, font }
+    // Fire Open Code's panel: OpenCode's greys in dark (client.css `[data-palette='opencode']`).
+    if (data.appearance.palette === 'opencode') document.documentElement.dataset.palette = 'opencode'
+    else delete document.documentElement.dataset.palette
     applyTheme(theme)
     if (lastSettings !== undefined) transport.redeliver(lastSettings)
   })

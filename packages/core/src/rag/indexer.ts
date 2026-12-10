@@ -5,6 +5,7 @@ import type { PathDenylist } from '../fs/denylist.js'
 import { chunkFile, looksLikeText, type ChunkOptions } from './chunk.js'
 import type { Embedder } from './embedder.js'
 import type { VectorDocument, VectorIndexWriter } from './vectorStore.js'
+import { ensureCollectionRebuilding } from './rebuildCollection.js'
 
 /**
  * Walks a workspace, chunks it, embeds it, and writes it to an index Light Code owns.
@@ -181,7 +182,8 @@ export async function indexWorkspace(options: IndexerOptions): Promise<IndexResu
     if (signal?.aborted === true) throw new IndexingCancelledError()
   }
 
-  await writer.ensureCollection(index, embedder.dimensions, signal)
+  // Rebuilt when it holds another width: the codebase can be indexed again from here (rag/rebuildCollection.ts).
+  const rebuilt = await ensureCollectionRebuilding(writer, index, embedder.dimensions, signal !== undefined ? { signal } : {})
   /*
    * The alias, if a team shares one. After creation and on every run: adding an alias that
    * already points here is a no-op, so there is nothing to track.
@@ -204,6 +206,7 @@ export async function indexWorkspace(options: IndexerOptions): Promise<IndexResu
    */
   const signature = chunkSignatureFor(options.chunkOptions)
   const stale =
+    rebuilt ||
     options.manifest.model !== embedder.model ||
     options.manifest.dimensions !== embedder.dimensions ||
     options.manifest.chunkSignature !== signature

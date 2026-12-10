@@ -150,6 +150,8 @@ const HANDLERS = {
     })
     // Fire Open Code: OpenCode's terminal tabs (opencode.js), loaded only in that edition.
     if (model.openCode) loadOpenCode()
+    // Its dark theme takes OpenCode's own greys (shell.css `.open-code.dark`), so the shell and the terminal read as one.
+    document.documentElement.classList.toggle('open-code', model.openCode)
     // One shell, two names: the sidebar and the page title say which app this is.
     document.title = model.appName
     for (const node of document.querySelectorAll('.brand-name')) node.textContent = model.appName
@@ -385,6 +387,8 @@ function applyAppearance() {
   root.style.setProperty('--accent-strong', dark ? mix(accent, 'white', 0.3) : mix(accent, 'black', 0.1))
   root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, ${dark ? 0.16 : 0.13})`)
   root.style.setProperty('--accent-ring', `rgba(${r}, ${g}, ${b}, 0.45)`)
+  // Fire Open Code in dark takes OpenCode's own colours, accent included (shell.css `:root.open-code.dark`).
+  if (model.openCode && dark) for (const name of ['--accent', '--accent-strong', '--accent-soft', '--accent-ring']) root.style.removeProperty(name)
   root.style.setProperty(
     '--sun-gradient',
     `linear-gradient(135deg, ${mix(accent, 'black', 0.08)} 0%, ${accent} 55%, ${mix(accent, 'white', 0.32)} 100%)`,
@@ -403,6 +407,11 @@ function sendAppearance(frame) {
   const project = model.projects.find((p) => p.id === projectOf(frame.closest('.pane')?.dataset.id ?? ''))
   const own = validHex(project?.accent)
   const message = { ...appearance(), ...(own ? { accent: project.accent } : {}), own }
+  if (model.openCode) {
+    // Fire Open Code: the panel takes OpenCode's palette too, and in dark OpenCode's own accent, so it matches the terminal.
+    message.palette = 'opencode'
+    if (document.documentElement.classList.contains('dark')) Object.assign(message, { accent: '#fab283', own: false })
+  }
   frame.contentWindow.postMessage({ source: 'sun', appearance: message }, new URL(url).origin)
 }
 

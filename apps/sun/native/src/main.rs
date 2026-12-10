@@ -185,6 +185,10 @@ struct Runtime {
     unread: bool,
     /// Started by Fire Code's schedule timer rather than by you: it goes back to sleep soon after the run.
     woke_for_schedule: bool,
+    /// The schedule state this codebase was last woken for, and when: a host that does not arm or run it (a schedule
+    /// with no folder in a shared settings file, one claimed elsewhere) leaves it the same, and the codebase is not
+    /// woken for it again for half an hour - it was woken seconds after every sleep, and every codebase on that file with it.
+    schedule_wake: Option<(Instant, Option<u64>)>,
     /// What the agent is waiting for you to do, while it waits: approval, form or question.
     waiting_for: Option<String>,
     /// Its last process stopped unexpectedly. The next start tells the host to carry on with the turn it was
@@ -218,6 +222,7 @@ impl Runtime {
             memory: 0,
             unread: false,
             woke_for_schedule: false,
+            schedule_wake: None,
             waiting_for: None,
             crashed: false,
             opencode_token: None,
@@ -2790,23 +2795,32 @@ impl App {
     /// whether it was asleep or never started this session. The host then runs the job exactly as
     /// it always has, including one missed while the PC slept (it is overdue, so due at once).
     fn wake_for_schedules(&mut self, webview: &WebView) {
+        // Fire Open Code leaves Light Code's schedules to Fire Code (which shares the codebases): waking every codebase
+        // that has one started them all at launch. A codebase that is open still runs its schedules.
+        if edition::open_code() {
+            return;
+        }
         let now = state::now_millis();
-        let due: Vec<String> = self
+        let due: Vec<(String, Option<u64>)> = self
             .state
             .projects
             .iter()
             .filter(|p| Path::new(&p.path).is_dir())
-            .filter(|p| {
+            .filter_map(|p| {
                 let s = configs::schedule_state(&p.config_file, &p.path);
-                s.unarmed || s.next_due.map(|d| d <= now + 60 * 1000).unwrap_or(false)
+                let wanted = s.unarmed || s.next_due.map(|d| d <= now + 60 * 1000).unwrap_or(false);
+                wanted.then(|| (p.id.clone(), if s.unarmed { None } else { s.next_due }))
             })
-            .map(|p| p.id.clone())
             .collect();
-        for id in due {
+        for (id, next_due) in due {
             let rt = self.runtime.entry(id.clone()).or_insert_with(Runtime::new);
             if rt.process.is_some() || rt.phase == Phase::Failed {
                 continue;
             }
+            if !schedule_wake_due(rt.schedule_wake, next_due) {
+                continue;
+            }
+            rt.schedule_wake = Some((Instant::now(), next_due));
             rt.woke_for_schedule = true;
             self.start(&id, webview);
         }
@@ -2823,7 +2837,8 @@ impl App {
         if let Some(id) = &first {
             let _ = self.proxy.send_event(UserEvent::Select(id.clone()));
         }
-        if !self.state.settings.start_recent {
+        // Fire Open Code starts a codebase only when it is opened: each one is an OpenCode as well as a host.
+        if !self.state.settings.start_recent || edition::open_code() {
             return;
         }
         let mut recent: Vec<&Project> = self.state.projects.iter().filter(|p| Some(&p.id) != first.as_ref()).collect();
@@ -2936,4 +2951,31 @@ fn dirs_downloads() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("USERPROFILE")?;
     let downloads = std::path::Path::new(&home).join("Downloads");
     downloads.is_dir().then_some(downloads)
+}
+
+/// Whether to wake a codebase for a schedule again: always for a different schedule state, and for the same one only
+/// after half an hour - the host was woken for it and left it as it was, so waking it every 15 seconds changes nothing.
+fn schedule_wake_due(last: Option<(Instant, Option<u64>)>, next_due: Option<u64>) -> bool {
+    match last {
+        Some((at, seen)) if seen == next_due => at.elapsed() >= Duration::from_secs(30 * 60),
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod schedule_wake_tests {
+    use super::*;
+
+    #[test]
+    fn the_same_unchanged_schedule_does_not_wake_a_codebase_again_for_half_an_hour() {
+        assert!(schedule_wake_due(None, None));
+        let just_now = Some((Instant::now(), Some(1_000)));
+        assert!(!schedule_wake_due(just_now, Some(1_000)));
+        // A new time is a new reason to wake.
+        assert!(schedule_wake_due(just_now, Some(2_000)));
+        assert!(!schedule_wake_due(Some((Instant::now(), None)), None));
+        if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(31 * 60)) {
+            assert!(schedule_wake_due(Some((long_ago, None)), None));
+        }
+    }
 }

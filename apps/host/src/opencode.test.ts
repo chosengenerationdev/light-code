@@ -4,10 +4,13 @@ import path from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { ADVERTISED_TO_OPENCODE, LEFT_OUT_FOR_OPENCODE, buildOpenCodeLayer, secretVariable, toolNameFromOpenCode } from '@light-code/core'
 import { afterEach, expect, it } from 'vitest'
 
-import { createOpenCodeRelay } from './opencodeRelay.js'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { connectRelayedServer, createOpenCodeRelay } from './opencodeRelay.js'
 import { layerDirFor } from './opencodeCli.js'
 import { startServer, type RunningServer } from './server.js'
 
@@ -118,12 +121,13 @@ it('writes no secret into the layer, and keeps it inside our own folder', () => 
   })
   const text = JSON.stringify(layer.config)
   expect(text).not.toContain('${secret:')
-  expect(text).toContain(`{env:${secretVariable('jira-token')}}`)
-  expect(layer.secretEnvironment[secretVariable('docs')]).toBe('docs')
+  // MCP servers are relayed to the copy Light Code runs, so their secrets never reach OpenCode at all.
+  expect(text).not.toContain(secretVariable('jira-token'))
+  expect(layer.secretEnvironment[secretVariable('docs')]).toBeUndefined()
   expect(layer.config.compaction).toEqual({ auto: false })
   const mcp = layer.config.mcp as Record<string, { type: string; command?: string[] }>
-  expect(mcp.jira).toMatchObject({ type: 'local', command: ['jira-mcp'] })
-  expect(mcp.docs?.type).toBe('remote')
+  expect(mcp.jira).toMatchObject({ type: 'local', command: ['node', 'cli.cjs', '--opencode-mcp', '--mcp-server', 'jira'] })
+  expect(mcp.docs).toMatchObject({ type: 'local', command: ['node', 'cli.cjs', '--opencode-mcp', '--mcp-server', 'docs'] })
   expect(mcp.firecode?.command).toEqual(['node', 'cli.cjs', '--opencode-mcp'])
   const dataDir = path.join(os.tmpdir(), 'foc')
   expect(layerDirFor(dataDir, 'C:/work/My Repo').startsWith(path.join(dataDir, 'opencode') + path.sep)).toBe(true)
@@ -136,3 +140,70 @@ it('answers help through call_tool without asking: finding things never asks und
   expect(result.isError).not.toBe(true)
   expect(approvals).toEqual([])
 }, 60_000)
+
+/**
+ * A stdio MCP server that records each start in a file: the relay must use the copy Light Code runs, never start one.
+ * (Two copies were how Python servers holding a file, port or lock failed under OpenCode and worked in the MCP tab.)
+ */
+async function writeCountingServer(dir: string): Promise<{ script: string; starts: string }> {
+  const require = createRequire(import.meta.url)
+  const sdk = (sub: string): string => pathToFileURL(require.resolve(`@modelcontextprotocol/sdk/${sub}`)).href
+  const starts = path.join(dir, 'starts.txt')
+  const script = path.join(dir, 'counting-server.mjs')
+  await fs.writeFile(
+    script,
+    [
+      `import { appendFileSync } from 'node:fs'`,
+      `import { Server } from ${JSON.stringify(sdk('server/index.js'))}`,
+      `import { StdioServerTransport } from ${JSON.stringify(sdk('server/stdio.js'))}`,
+      `import { CallToolRequestSchema, ListToolsRequestSchema } from ${JSON.stringify(sdk('types.js'))}`,
+      `appendFileSync(${JSON.stringify(starts)}, 'start\\n')`,
+      `const server = new Server({ name: 'counting', version: '1' }, { capabilities: { tools: {} } })`,
+      `server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'echo', description: 'Echoes', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }, { name: 'hidden', inputSchema: { type: 'object' } }] }))`,
+      `server.setRequestHandler(CallToolRequestSchema, async (r) => ({ content: [{ type: 'text', text: 'echo: ' + String(r.params.arguments?.text) }] }))`,
+      `await server.connect(new StdioServerTransport())`,
+    ].join('\n'),
+  )
+  return { script, starts }
+}
+
+it('relays an MCP server to OpenCode from the one copy Light Code runs, with Light Code\'s state and Never respected', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-opencode-mcp-'))
+  folders.push(dataDir)
+  const { script, starts } = await writeCountingServer(dataDir)
+  const configFile = path.join(dataDir, 'config.json')
+  await fs.writeFile(
+    configFile,
+    JSON.stringify({
+      mcpServers: {
+        counting: { command: process.execPath, args: [script], disabledTools: ['hidden'] },
+        broken: { command: process.execPath, args: ['-e', 'process.exit(3)'] },
+        off: { command: process.execPath, args: [script], disabled: true },
+      },
+    }),
+  )
+  running = await startServer({ workspaceRoot: dataDir, dataDir, configFile, clientAssets: {}, ripgrepPath: () => undefined, logSink: () => undefined, openCodeToken: TOKEN, eagerSession: true })
+  const url = running.url
+
+  const connect = async (server: Server): Promise<Client> => {
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await server.connect(serverSide)
+    const client = new Client({ name: 'opencode-stand-in', version: '1' })
+    await client.connect(clientSide)
+    return client
+  }
+  const first = await connect(await connectRelayedServer({ url, token: TOKEN, server: 'counting', waitMs: 30_000, pollMs: 100 }))
+  const second = await connect(await connectRelayedServer({ url, token: TOKEN, server: 'counting', waitMs: 30_000, pollMs: 100 }))
+  const { tools } = await first.listTools()
+  expect(tools.map((t) => t.name)).toEqual(['echo'])
+  const result = await second.callTool({ name: 'echo', arguments: { text: 'hi' } })
+  expect(JSON.stringify(result.content)).toContain('echo: hi')
+  const refused = await first.callTool({ name: 'hidden', arguments: {} })
+  expect(refused.isError).toBe(true)
+  // Two OpenCode sessions, one server process.
+  expect((await fs.readFile(starts, 'utf8')).trim().split('\n')).toHaveLength(1)
+
+  await expect(connectRelayedServer({ url, token: TOKEN, server: 'broken', waitMs: 30_000, pollMs: 100 })).rejects.toThrow(/failed to start in Light Code/)
+  await expect(connectRelayedServer({ url, token: TOKEN, server: 'off', waitMs: 30_000, pollMs: 100 })).rejects.toThrow(/switched off/)
+  await expect(connectRelayedServer({ url, token: TOKEN, server: 'nope', waitMs: 30_000, pollMs: 100 })).rejects.toThrow(/not one of this codebase/)
+}, 90_000)

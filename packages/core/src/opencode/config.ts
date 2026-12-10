@@ -134,6 +134,33 @@ export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string,
   return out
 }
 
+/** OpenCode's allowance for a relayed server: the relay waits up to 110 s for Light Code to start it, then answers. */
+export const RELAYED_MCP_TIMEOUT_MS = 120_000
+
+/**
+ * Our MCP servers for OpenCode, each reached through our relay (`--opencode-mcp --mcp-server <name>`) rather than
+ * started a second time. Light Code runs the only copy, so:
+ *  - a server that holds a file, port or lock, or a Python server in a virtual environment, no longer fails under
+ *    OpenCode while the MCP tab shows it connected (two copies fought over it);
+ *  - OpenCode's state for it is Light Code's - started, failed with the same reason, or switched off;
+ *  - add-on servers reach OpenCode too, since nothing has to reproduce how they start.
+ * The relay carries no secret: the server already has its settings in Light Code. A server named like ours is renamed.
+ */
+export function relayedOpenCodeMcp(servers: McpServersConfig, relayCommand: readonly string[]): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const [rawName, server] of Object.entries(servers)) {
+    const name = rawName === OPENCODE_SERVER_NAME ? `${rawName}-server` : rawName
+    out[name] = {
+      type: 'local',
+      command: [...relayCommand, '--mcp-server', rawName],
+      environment: { [TOOLS_URL_ENV]: `{env:${TOOLS_URL_ENV}}`, [TOOLS_TOKEN_ENV]: `{env:${TOOLS_TOKEN_ENV}}` },
+      enabled: server.disabled !== true,
+      timeout: Math.max(RELAYED_MCP_TIMEOUT_MS, Math.round((server.timeout ?? 0) * 1000)),
+    }
+  }
+  return out
+}
+
 /** The npm package OpenCode uses for each of our wire formats (bundled in OpenCode, so nothing is fetched). */
 const PROVIDER_PACKAGES: Partial<Record<ProviderProfile['wireFormat'], string>> = {
   openai: '@ai-sdk/openai-compatible',
@@ -253,11 +280,7 @@ export function fileReachPermissions(): { external_directory: string; read: Reco
 export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const secrets: Record<string, string> = {}
   const mcp: Record<string, Record<string, unknown>> = {
-    ...toOpenCodeMcp(input.mcpServers ?? {}, secrets, {
-      // Our host, without the relay flag, starts a server in its working folder (--mcp-run).
-      launcher: input.relayCommand.at(-1) === '--opencode-mcp' ? input.relayCommand.slice(0, -1) : [],
-      ...(input.mcpTimeoutSeconds !== undefined ? { timeoutSeconds: input.mcpTimeoutSeconds } : {}),
-    }),
+    ...relayedOpenCodeMcp(input.mcpServers ?? {}, input.relayCommand),
     [OPENCODE_SERVER_NAME]: {
       type: 'local',
       command: input.relayCommand,

@@ -157,6 +157,7 @@ import {
 } from '../agents/roles.js'
 import { budgetMatters, resolveTeam, type ResolvedAgent } from '../agents/team.js'
 import { aliasFields, aliasProblem, codebaseAliases, skillAliases } from '../rag/aliases.js'
+import { ensureCollectionRebuilding } from '../rag/rebuildCollection.js'
 import {
   deriveIndexName,
   DEFAULT_INDEX_PREFIX as DERIVED_INDEX_PREFIX,
@@ -692,6 +693,10 @@ export interface ChatBridge {
   openCodeTools: () => Promise<{ name: string; description: string; inputSchema: unknown }[]>
   /** Runs one of them for OpenCode on the path a turn uses: call_tool unwrapped, previewed, approved, time-limited. */
   openCodeCall: (name: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<ToolResult>
+  /** One MCP server for OpenCode's per-server relay: its state in Light Code and its tools (`McpRegistry.relayView`). */
+  openCodeMcp: (server: string) => Promise<{ status: string; error?: string; tools: { name: string; description?: string; inputSchema?: unknown }[] }>
+  /** Calls a tool of that server on Light Code's own connection. */
+  openCodeMcpCall: (server: string, tool: string, args: Record<string, unknown>) => Promise<ToolResult>
   /** The layered opencode.json and the environment (secret values) to start OpenCode with. */
   openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[] }>
   /**
@@ -12601,6 +12606,33 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return toToolDefinitions(registry.promptList()).map((definition) => ({ name: definition.name, description: definition.description, inputSchema: definition.parameters }))
   }
 
+  /**
+   * One of this codebase's MCP servers as OpenCode sees it through the per-server relay (`--opencode-mcp --mcp-server`).
+   * Light Code runs the only copy: OpenCode starting its own second copy made servers that keep a file, port or lock
+   * fail under OpenCode while connected in the MCP tab. Asking starts a server that is not running yet.
+   */
+  async function openCodeMcp(server: string): Promise<ReturnType<McpRegistry['relayView']>> {
+    let view = mcp.relayView(server)
+    if (view.status === 'unknown') {
+      await syncMcpFromConfig((await configManager.load()).config)
+      view = mcp.relayView(server)
+    }
+    if (view.status === 'idle') {
+      void mcp.startForRelay(server).then(() => postMcp())
+      view = { ...mcp.relayView(server), status: 'connecting' }
+    }
+    return view
+  }
+
+  async function openCodeMcpCall(server: string, tool: string, args: Record<string, unknown>): Promise<ToolResult> {
+    try {
+      const result = await mcp.callRelayed(server, tool, args)
+      return { content: result.text, ...(result.isError ? { isError: true } : {}) }
+    } catch (error) {
+      return { content: error instanceof Error ? error.message : String(error), isError: true }
+    }
+  }
+
   async function openCodeCall(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
     if (workspaceRoot === undefined) return { content: 'Fire Open Code has no folder open for this session.', isError: true }
     const registry = await openCodeRegistry()
@@ -14592,7 +14624,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * changed since the last send here: old vectors from another model do not compare with new ones.
        */
       const record = await readTeamSkillsRecord(collection, search.id)
-      const modelChanged = record.model !== undefined && record.model !== embedder.model
+      // This person's own collection at the wrong width is made again, and then every skill is sent (rag/rebuildCollection.ts).
+      const rebuiltPool = await ensureCollectionRebuilding(writer, collection, embedder.dimensions, {
+        signal,
+        onRebuild: (error) => logger.warn(`Team skills: ${error.message} - made it again at ${String(error.wanted)} and sending every skill.`),
+      })
+      const modelChanged = rebuiltPool || (record.model !== undefined && record.model !== embedder.model)
       /*
        * Two reads of the pool, each able to fail on its own: the stored text (decisive when it is there) and the list of
        * paths (light: no sort, `path` only). Where the text cannot be read, a skill counts as unchanged when the pool has
@@ -15364,7 +15401,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
-      await writer.ensureCollection(index, embedder.dimensions)
+      /*
+       * Made again at the new width when it holds another (reported: "Collection stores 1536-dimensional vectors, but the
+       * configured embedding model produces 1024", over and over). This index is built from this machine's own tools and
+       * skills, so nothing is lost; the empty store then makes every entry count as missing (rag/rebuildCollection.ts).
+       */
+      await ensureCollectionRebuilding(writer, index, embedder.dimensions, {
+        onRebuild: (error) => logger.warn(`Tool and skill index: ${error.message} - made it again at ${String(error.wanted)}.`),
+      })
 
       /*
        * Only what is new, changed, or missing from the store. `force` (the button) embeds everything, as does a change
@@ -21892,6 +21936,8 @@ ${contents}
     writeCommitMessage: (repositoryRoot) => writeCommitMessage(repositoryRoot ?? workspaceRoot, { preferStaged: true }),
     openCodeTools,
     openCodeCall,
+    openCodeMcp,
+    openCodeMcpCall,
     openCodeLayer,
     ...(openCodeLink !== undefined
       ? {

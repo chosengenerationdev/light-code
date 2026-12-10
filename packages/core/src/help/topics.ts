@@ -693,6 +693,7 @@ configured per workspace when credentials may not.
       'search', 'index', 'embedding', 'vector', 'opensearch', 'qdrant', 'chroma', 'rag',
       'codebase', 'team', 'dispatcher', 'tool definitions', 'context window', 'prompt size', 'not listed', 'offload',
       'index not updated', 'not indexed', 'reindex', 'index failed', 'new mcp tools not found', 'skill not found by search',
+      'dimensional vectors', 'embedding width', '1536', '1024', 'dimensions mismatch', 'collection stores',
     ],
     body: `
 **Settings → Search.** Opt-in and **off by default**, and it is the largest egress in the product:
@@ -706,6 +707,14 @@ Fire Code chats on one codebase take turns rather than all running at once. **If
 "Tool and skill search index not updated" above the message box with the reason, it is retried by itself (after 1, 5,
 15 minutes, then hourly), **Try now** retries at once, Settings → Search shows the last update and **Check now**, and
 search_docs tells the assistant the index may be out of date. Searching by exact name still works meanwhile.
+
+**"Collection stores 1536-dimensional vectors, but the configured embedding model produces 1024"** (any two widths):
+the embedding model or its width was changed after the index was made, and a collection's width is fixed when it is
+made. Emptying the local Qdrant's folder does not help while it is running - it keeps the collection. Light Code now
+**makes the index again by itself** at the new width: the tool and skill index, the codebase index and your own team
+skills collection, all of which are rebuilt from this computer (the next update embeds everything again). Only a
+collection Light Code created is ever deleted; one it did not create, or mail and other data that cannot be read again
+here, still shows the message - use a new collection name there.
 
 Three backends behind one interface: OpenSearch, Qdrant and Chroma. config:vectorStores holds the
 connections, config:activeVectorStoreId the current one, config:embedder the embedding endpoint and
@@ -2188,7 +2197,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2239,7 +2248,12 @@ new key is needed - never in the middle of a reply.
 copies and its per-codebase folders, so skills, Python tools (approved once per machine), codebase instructions and
 memory are the same in both. "Use my Fire Code codebases" on the start page adds them linked to the same settings.
 
-**MCP servers**: servers in the MCP tab are started by OpenCode itself. The panel's **MCP servers** section finds
+**MCP servers run once, in Light Code**: OpenCode does not start its own copy of a server from the MCP tab. Each one
+reaches OpenCode through Fire Open Code's relay, using the server Light Code already runs. So OpenCode's state for a
+server is the MCP tab's (started, failed with the same reason, or switched off), a tool set to Never in the MCP tab
+is not offered, and add-on servers work too. Two copies were why servers failed under OpenCode and worked in Light Code:
+a Python server holding a file, port or lock failed as the second copy, and OpenCode handed servers its whole
+environment, including a proxy URL with a password that httpx refused as an invalid URL. The panel's **MCP servers** section finds
 servers set up elsewhere on this PC - the VS Code extension, Fire Code codebases, VS Code's own mcp.json, Claude
 Desktop - and adds the ticked ones in one press. Secret references come across as references; a key not saved here is
 named so you can enter it.
@@ -2250,10 +2264,15 @@ beside the chat and its path goes into OpenCode's message box, which OpenCode at
 pictures and a vision model is set (Settings → Agents → Vision model), the note says so and OpenCode reads the picture
 with \`look_at_image\` through \`firecode_call_tool\`. A tab redraws to fill the window whenever it is shown.
 
-**MCP servers started as in Fire Code**: a server's arguments typed on one line are split as Fire Code splits them, a
-working folder is honoured (OpenCode 1.x has none, so the server is started through Fire Open Code in that folder), and
-a server gets 60 seconds to start (the server's own timeout, else Settings' tool timeout) instead of OpenCode's 5 - a
-Python FastMCP server often needs longer. A server connected in the MCP tab and failing in OpenCode was one of these.
+**Starting only what you open**: a codebase starts when you open it, not when Fire Open Code starts. Light Code's
+schedules are left to Fire Code, which shares the codebases; a codebase that is open still runs its own.
+
+**One Light Code panel**: the **Light Code** button beside OpenCode opens one panel for the whole window, showing the
+chat on screen (approvals, the model, OpenCode's plan, MCP servers, settings). It stays open or closed as you switch
+tabs, and opens by itself when a chat waits for an approval.
+
+**Dark mode matches OpenCode**: in dark, the window and the panel use OpenCode's own default theme, read from OpenCode
+itself: background #0a0a0a, panels #141414 and #1e1e1e, text #eeeeee, accent #fab283.
 
 **The panel is the companion**: OpenCode's session is followed live - its plan (todos), its context use, the model -
 and a message sent to "the agent" (from monitoring, another codebase's agent, a scheduled job, an agentic issue) is
@@ -2438,7 +2457,9 @@ keeps their timetable itself and wakes a codebase a minute before a job is due �
 started this session — then lets it sleep again a couple of minutes after. A job missed while the PC
 slept runs when Fire Code next sees it. Only a codebase's first chat runs its schedules, so a job runs once
 however many chats are open.
-Clicking wakes it with the chat intact. Right-click → Keep awake exempts one.
+Clicking wakes it with the chat intact. Right-click → Keep awake exempts one. A codebase is woken for the same
+schedule at most once every half hour: a schedule its agent does not arm or run (one with no folder, in settings shared by
+several codebases) used to wake every codebase on that settings file seconds after each was put to sleep.
 
 **Reach beyond the codebase** (Fire Code's Settings, on by default): agents read any drive or shared folder
 (\\\\server\\share) without a folder prompt, and may write anywhere — but every write outside the codebase

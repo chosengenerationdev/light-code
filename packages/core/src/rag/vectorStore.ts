@@ -128,6 +128,12 @@ export interface VectorIndexWriter {
    */
   listCollections?(signal?: AbortSignal): Promise<string[]>
   /**
+   * Deletes a whole collection - **only one Light Code created** (each backend's ownership mark is checked first, so a
+   * name pointing at somebody else's collection is refused). Used only to rebuild a derived index whose width no longer
+   * matches the model (`rag/rebuildCollection.ts`); nothing a model or a tool can ask for reaches it.
+   */
+  deleteCollection?(collection: string, signal?: AbortSignal): Promise<void>
+  /**
    * Creates the collection if absent, with a vector field of the given width.
    *
    * Must reject an existing collection whose width differs: every backend fixes vector width
@@ -217,5 +223,22 @@ export class VectorStoreError extends Error {
   ) {
     super(message)
     this.name = 'VectorStoreError'
+  }
+}
+
+/**
+ * A collection Light Code made holds vectors of another width than the embedding model now gives (the model or its
+ * width was changed). Typed so a caller whose collection can be rebuilt from this computer does so
+ * (`rag/rebuildCollection.ts`) instead of failing for ever.
+ */
+export class CollectionWidthError extends VectorStoreError {
+  constructor(
+    message: string,
+    readonly collection: string,
+    readonly existing: number,
+    readonly wanted: number,
+  ) {
+    super(message)
+    this.name = 'CollectionWidthError'
   }
 }
