@@ -140,6 +140,8 @@ export async function readDebugSession(request: DebugReadRequest = {}): Promise<
     return {
       sessionName: session.name,
       sessionType: session.type,
+      ide: 'VS Code',
+      ...(session.workspaceFolder !== undefined ? { folder: session.workspaceFolder.uri.fsPath } : {}),
       ...(program !== undefined ? { program } : {}),
       recentOutput: [...entry.output],
     }
@@ -193,6 +195,8 @@ export async function readDebugSession(request: DebugReadRequest = {}): Promise<
   return {
     sessionName: session.name,
     sessionType: session.type,
+    ide: 'VS Code',
+    ...(session.workspaceFolder !== undefined ? { folder: session.workspaceFolder.uri.fsPath } : {}),
     ...(program !== undefined ? { program } : {}),
     stopped: {
       reason: entry.stopped.reason,

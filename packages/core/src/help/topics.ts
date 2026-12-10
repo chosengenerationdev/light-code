@@ -509,6 +509,8 @@ team skills are published in, or as whole skill files, into Light Code's own sto
 "Read the indexes now". They are never written to (the panel editor refuses, the files are read-only on disk), never
 sent to the team pool, never "always" skills, and your own skills win a name they share. Config: \`skills.paths\` and
 \`skills.readOnlyIndexes\` (connection id + index), user-scope only, exported with the Skills folders section.
+Each index is a card: choose the connection and its **existing indexes are listed** (OpenSearch indexes and aliases,
+Qdrant and Chroma collections) - type to filter and click one, or type a name when the cluster refuses listing.
 `,
   },
   {
@@ -524,7 +526,7 @@ sent to the team pool, never "always" skills, and your own skills win a name the
       'python', 'tool', 'uv', 'venv', 'dependencies', 'pip', 'dynamic', 'registry', 'missing package',
       'new team tools', 'check for new tools', 'pull tools', 'tools not showing for approval', 'python tab slow',
       'install package', 'module not found', 'library', 'approve tool', 'credential in a tool',
-      'password in a python tool', 'read credential', '__credentials__', '__always_ask__',
+      'password in a python tool', 'read credential', 'fire code saved credentials', 'fire code credentials', 'saved credentials in vs code', 'use my fire code credentials', '__credentials__', '__always_ask__',
       'always ask', 'never always allow', 'banned calls', 'ban function', 'forbid function', 'blocked function',
       'approved again', 'approval in fire code',
     ],
@@ -593,7 +595,11 @@ approve (the approval card and the diff both say "Reads saved credentials: ...")
 another credential means approving the tool again. Nothing goes into the environment, and any value
 handed out is replaced by [REDACTED] in what the tool returns or prints before the model sees it.
 Reviewing the code is still what stops a tool sending a credential somewhere it should not.
-Outside Fire Code, use a secret variable (config:python.env) instead.
+**In VS Code, IntelliJ / PyCharm and the Node host too**, when Fire Code is installed for the same Windows user: Fire
+Code's saved credentials are read from its vault (its key is protected by Windows for you alone, opened by the Rust
+helper, which hands back only the value asked for). Every secret field offers "Use a saved credential" with Fire
+Code's list, and \`light_code.credential\` works as in Fire Code. Credentials are added and changed in Fire Code.
+Without Fire Code, use a secret variable (config:python.env) instead.
 
 **A tool that must always ask before it runs**, for everyone who has it: put
 \`__always_ask__ = True\` at module level (ask the assistant to, when it creates the tool). It is part of
@@ -891,6 +897,12 @@ now **take turns** - one Outlook request at a time on this computer - instead of
 it refuse as busy and left the folder list empty. The mailbox's folder tree is walked once and shared by all of them
 (Refresh in the Outlook tab walks it again), and the mail index is synced by one chat of a codebase at a time. A
 request that waits too long for its turn says another chat is using Outlook; try again in a moment.
+
+**"Outlook did not answer within 60s" while scanning a mailbox, with no prompt on screen.** A mailbox that is not cached
+on this computer (Exchange online mode) is read from the server message by message, and a large one cannot be read in
+one request. Indexing now reads to a time limit (the tool timeout less 15 seconds), keeps what it read, and carries on
+from there on the next pass; each folder gets its share of the time, and a folder it did not finish is read again rather
+than taken as having no older mail. Raising Settings → Tools → timeout gives each pass longer.
 `,
   },
   {
@@ -2330,6 +2342,9 @@ your Windows account, and picked in any codebase's settings with "Use a saved cr
 updates everything that uses it. Values are never shown again. Bring keys in from VS Code with the command
 "Light Code: Share credentials with Fire Code" (API keys, passwords, usernames, tokens), from IntelliJ / PyCharm with the button on the
 Credentials page, or from another computer with Export / Import (a passphrase-encrypted file).
+The other way round too: **Light Code in VS Code, IntelliJ / PyCharm or the Node host uses Fire Code's saved
+credentials** on the same computer - every secret field's "Use a saved credential" lists them, and Python tools read
+them with \`light_code.credential\` (see Python tools). They are still added and changed here.
 Codebases whose settings are linked to or copied from that VS Code config work at once - their settings
 already point at what was shared. A codebase with its own (New) settings picks them with "Use a saved
 credential". A username and password for the same connection arrive as one login, offered as
@@ -2458,13 +2473,20 @@ every column - by two to three times on 8 cores; a light filtered count is limit
 **Reading a program paused in VS Code's debugger** works from Fire Code too: with a VS Code window open
 (Light Code 0.166.0 or later installed there), \`read_debug_session\` asks every open VS Code window and
 reads the one stopped at a breakpoint - call stack, variables, recent output - through the same private
-link Copilot uses. Read-only: it cannot step or continue. IntelliJ and PyCharm are not supported yet.
+link Copilot uses. Read-only: it cannot step or continue. **IntelliJ and PyCharm too**, with the Light Code plugin
+installed there: a program paused in their debugger is read the same way. When several are debugging, the session of
+**this chat's codebase** is used (paused first), and the answer names the IDE and the project.
 
 **DataFrames and complex objects:** a variable shows only the debugger's summary (a DataFrame as its type and shape).
 \`read_debug_session\` with \`expand\` opens one up through the debugger - its columns, attributes or items, a few levels
 deep, running nothing. For the data itself, \`evaluate_in_debug_session\` evaluates an expression where the program
 stopped (\`df.head(50).to_string()\`, \`vars(obj)\`) and asks you first with the exact expression, because it runs code
-in your program. Both work in VS Code and, through VS Code, from Fire Code.
+in your program. Both work in VS Code, IntelliJ and PyCharm, and from Fire Code and the Node host through them.
+
+**Open in VS Code, IntelliJ IDEA or PyCharm**: right-click a codebase or a chat tab. Fire Code reads the folder - a
+\`.vscode\` folder or \`.code-workspace\` file means VS Code; \`.idea\` means a JetBrains IDE, its module files saying
+PyCharm (Python) or IntelliJ (Java) - and offers that. When the folder says nothing, VS Code and every JetBrains IDE
+installed here are offered (installers, JetBrains Toolbox, PATH). A chat tab opens the chat's own folder (a branch).
 
 **Memory and disk.** Each chat is its own agent process. A chat page you are not looking at is
 **unloaded after a few idle minutes** while its agent keeps running (Settings → *Unload hidden chat
@@ -3553,6 +3575,7 @@ to the log.
       'copy', 'paste', 'word', 'onenote', 'copy table', 'paste into word', 'formatting',
       'font size', 'text size', 'bigger text', 'larger text', 'smaller text', 'font family', 'custom font', 'code font',
       'change the font', 'increase font', 'zoom',
+      'time stamp', 'timestamp', 'message time', 'when was it sent', 'date and time',
     ],
     body: `
 **Text size and fonts** - Settings → Appearance → **Text**. **A− / A+** or a number sets the text size
@@ -3594,6 +3617,9 @@ whatever you have active rather than a fixed palette.
 after you have navigated is help for people who no longer need it. In VS Code it opens the
 walkthrough, whose steps link straight into the tab each one is about. On the Node host,
 \`light-code --guide\` serves the operator documentation as a page.
+
+**When each message was said**: the time sits under every message - today's as a time, then "Yesterday 14:05", a date,
+and a year when it is another year; the full date and time on hover. Chats saved before this was added keep no times.
 `,
   },
   {

@@ -275,7 +275,7 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const permission: Record<string, unknown> = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
   if (input.reachAnywhere === true) Object.assign(permission, fileReachPermissions())
   const config: Record<string, unknown> = {
-    $schema: 'https://opencode.ai/config.json',
+    // No `$schema` link: it only helps an editor validate the file, and the bundle carries no outside address (invariant 4).
     instructions: [input.instructionsPath],
     mcp,
     permission,

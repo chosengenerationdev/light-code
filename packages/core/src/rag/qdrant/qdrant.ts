@@ -200,6 +200,11 @@ function qdrantFilter(options: VectorSearchOptions): Record<string, unknown> | u
 export class QdrantIndexWriter extends QdrantBase implements VectorIndexWriter {
   readonly kind: VectorStoreKind = 'qdrant'
 
+  async listCollections(signal?: AbortSignal): Promise<string[]> {
+    const result = await this.rest.expectOk<{ result?: { collections?: { name?: unknown }[] } }>('/collections', 'GET', undefined, signal)
+    return (result.result?.collections ?? []).flatMap((c) => (typeof c.name === 'string' ? [c.name] : [])).sort()
+  }
+
   /** The width the collection was created with, or undefined when it does not exist. */
   private async vectorSize(collection: string, signal?: AbortSignal): Promise<number | undefined> {
     const result = await this.rest.send<{

@@ -2795,8 +2795,25 @@ function Invoke-OutlookHarvest {
     $previewChars = 400
     if ($Request.previewChars) { $previewChars = [Math]::Min([int]$Request.previewChars, 2000) }
 
-    $harvested = @()
+    <#
+      A list, not an array: `$array += $x` copies the whole array each time, which for 2000 messages is millions of
+      copies - seconds of the time limit spent on bookkeeping.
+    #>
+    $harvested = New-Object System.Collections.Generic.List[object]
     $truncated = $false
+    <#
+      A time budget, so a large or online-only mailbox returns what it read instead of failing.
+
+      Reported: "Outlook did not answer within 60 secs, there is no security prompt ... it did scan fine for me".
+      On a mailbox that is not cached (Exchange online mode) every property read is a call to the server, and a
+      batch of hundreds of messages simply takes longer than the request may - so the whole batch failed, every
+      time, for exactly the people with the most mail. Now the harvest stops at its budget and says which folders
+      it did not finish; the sync carries on from there next pass. Each folder gets a share of the remaining time,
+      so a slow Inbox cannot starve the folders after it.
+    #>
+    $deadline = $null
+    if ($Request.budgetMs) { $deadline = [DateTime]::UtcNow.AddMilliseconds([double]$Request.budgetMs) }
+    $incomplete = New-Object System.Collections.Generic.List[string]
     <#
       Folders that could not be opened, reported rather than swallowed.
 
@@ -2821,8 +2838,16 @@ function Invoke-OutlookHarvest {
     if ($folderCount -lt 1) { $folderCount = 1 }
     $share = [Math]::Max(50, [int][Math]::Ceiling($limit / $folderCount))
 
+    $foldersLeft = $folderCount
     foreach ($request in $Request.folders) {
         if ($harvested.Count -ge $limit) { $truncated = $true; break }
+        $folderDeadline = $null
+        if ($null -ne $deadline) {
+            $now = [DateTime]::UtcNow
+            if ($now -ge $deadline) { $truncated = $true; $incomplete.Add([string]$request.path); $foldersLeft--; continue }
+            $folderDeadline = $now.AddTicks([int64](($deadline - $now).Ticks / [Math]::Max(1, $foldersLeft)))
+        }
+        $foldersLeft--
         $folderBudget = [Math]::Min($share, $limit - $harvested.Count)
         $fromThisFolder = 0
 
@@ -2883,6 +2908,11 @@ function Invoke-OutlookHarvest {
         foreach ($item in $items) {
             if ($harvested.Count -ge $limit) { $truncated = $true; break }
             if ($fromThisFolder -ge $folderBudget) { $truncated = $true; break }
+            if ($null -ne $folderDeadline -and [DateTime]::UtcNow -ge $folderDeadline) {
+                $truncated = $true
+                $incomplete.Add([string]$request.path)
+                break
+            }
             # Mail folders hold other things too - meeting requests, delivery reports. 43 is
             # olMail; anything else has no ReceivedTime worth indexing.
             $class = 0
@@ -2915,19 +2945,19 @@ function Invoke-OutlookHarvest {
                 }
             } catch { }
 
-            $harvested += [ordered]@{
+            $harvested.Add([ordered]@{
                 id         = $entryId
                 subject    = $subject
                 sender     = $sender
                 receivedAt = [int64]([DateTimeOffset]::new($received).ToUnixTimeMilliseconds())
                 folder     = [string]$request.path
                 preview    = $preview
-            }
+            })
             $fromThisFolder = $fromThisFolder + 1
         }
     }
 
-    return @{ messages = $harvested; truncated = $truncated; skipped = @($skipped | Select-Object -Unique) }
+    return @{ messages = @($harvested.ToArray()); truncated = $truncated; skipped = @($skipped | Select-Object -Unique); incomplete = @($incomplete | Select-Object -Unique) }
 }
 
 <#

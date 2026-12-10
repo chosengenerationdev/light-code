@@ -62,17 +62,19 @@ export class Conversation {
   }
 
   addUserMessage(content: string, images?: ImageAttachment[]): void {
-    this.messages.push(images !== undefined && images.length > 0 ? { role: 'user', content, images } : { role: 'user', content })
+    const at = Date.now()
+    this.messages.push(images !== undefined && images.length > 0 ? { role: 'user', content, images, at } : { role: 'user', content, at })
   }
 
   addAssistantMessage(content: string, toolCalls?: ToolCall[], reasoning?: string): void {
+    const at = Date.now()
     if (toolCalls === undefined || toolCalls.length === 0) {
-      this.messages.push({ role: 'assistant', content })
+      this.messages.push({ role: 'assistant', content, at })
       return
     }
     // The thinking behind a call, capped: sent back only to models that want it, and only within the turn.
     const kept = reasoning !== undefined && reasoning.trim().length > 0 ? reasoning.slice(-MAX_KEPT_REASONING) : undefined
-    this.messages.push(kept !== undefined ? { role: 'assistant', content, toolCalls, reasoning: kept } : { role: 'assistant', content, toolCalls })
+    this.messages.push(kept !== undefined ? { role: 'assistant', content, toolCalls, reasoning: kept, at } : { role: 'assistant', content, toolCalls, at })
   }
 
   addToolResultMessage(toolCallId: string, content: string): void {

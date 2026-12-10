@@ -32,7 +32,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import envPaths from 'env-paths'
-import { checkConnectionFile, describeProxyEnvironment, findFireCodeHelper, findFireCodeQdrant, JUPYTER_CONNECTION_ENV, personalLibraryDir, sharedMachineApprovalsFile, parseJupyterHubSpec, type JupyterHubSpec } from '@light-code/core'
+import { checkConnectionFile, describeProxyEnvironment, findFireCodeHelper, findFireCodeQdrant, openFireCodeVault, type FireCodeVault, JUPYTER_CONNECTION_ENV, personalLibraryDir, sharedMachineApprovalsFile, parseJupyterHubSpec, type JupyterHubSpec } from '@light-code/core'
 import type { IdentityProvider } from './identity.js'
 import { PythonToolIdentity, resolveIdentity } from './identityTool.js'
 import { ProxyHeaderIdentity, validateTrustedProxies } from './proxyIdentity.js'
@@ -524,6 +524,13 @@ async function main(): Promise<void> {
     ...(args.includes('--desktop-notify') && !serverMode ? { desktopNotify: true } : {}),
     ...(secretsKey !== undefined ? { secretsKey } : {}),
     ...(credentialsFile !== undefined ? { credentialsFile } : {}),
+    // Not started by Fire Code, on this person's own machine: Fire Code's saved credentials when it is installed here
+    // (platform/node/fireCodeVault.ts), through the helper this package carries, which has the `vault` operation.
+    ...((): { fireCodeVault?: FireCodeVault } => {
+      if (credentialsFile !== undefined || serverMode) return {}
+      const vault = openFireCodeVault(bundledHelper() ?? fastFs)
+      return vault !== undefined ? { fireCodeVault: vault } : {}
+    })(),
     // Single-user only, like --config-file: on a shared server this would be every user reaching everywhere.
     ...(args.includes('--reach-anywhere') && !serverMode ? { reachAnywhere: true } : {}),
     ...(fastFs !== undefined ? { fastFs } : {}),
@@ -585,6 +592,11 @@ async function main(): Promise<void> {
         : { machineApprovalsFile: sharedMachineApprovalsFile() }),
     // "Only me" skills and tools: one person's, so never on a shared server.
     ...(serverMode ? {} : { personalDir: personalLibraryDir() }),
+    /*
+     * Where this host is shown, for the system prompt: the IDE the JetBrains plugin names (`--ide "PyCharm 2025.1"`),
+     * Fire Code (it talks over --control-stdin), else a browser. Reported: Light Code in PyCharm said it was in VS Code.
+     */
+    editorName: (valueOf(args, '--ide') ?? '').trim().slice(0, 80) || (control !== undefined ? 'Fire Code' : 'a browser'),
     ...(changeLedgerFile !== undefined ? { changeLedger: { file: changeLedgerFile, chat: valueOf(args, '--chat-label') ?? 'another chat' } } : {}),
     /*
      * Decoded once, at startup.
@@ -969,6 +981,7 @@ const KNOWN_FLAGS = new Set([
   '--no-token',
   '--public-url',
   '--print-url',
+  '--ide',
   '--allow-host',
   '--allow-origin',
   '--allow-frame-ancestor',
@@ -1216,6 +1229,8 @@ Usage: light-code [options]
 
   --workspace <dir>   Folder to work in (default: current directory)
   --version, -v       Print the version and exit
+  --ide <name>        The IDE showing this panel (the JetBrains plugin passes it),
+                      so the assistant knows it is not in VS Code
   --port <n>          Port to bind (default: an unused one)
   --data-dir <dir>    Where config, secrets and task history live
   --config-file <file>   Use this config.json instead of the one in the data

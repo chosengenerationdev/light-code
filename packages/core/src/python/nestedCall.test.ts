@@ -250,3 +250,33 @@ describe('what a Python tool may call', () => {
     }
   })
 })
+
+describeIfPython('two checks on one worker, each waiting on the host', () => {
+  it('an answer to the first that arrives while the second waits is kept for the first', async () => {
+    // Reported from monitoring: "Last check failed: tool error unexpected frame while waiting for autosys_status;
+    // this is a bug in Light Code". Up to four checks run at once on one worker; the second is served inside the
+    // first one's wait, and the host answered the first while the second was still waiting for its own.
+    const check = await toolFile(
+      'check',
+      ['import light_code', '', 'def run(job: str) -> str:', '    """One job."""', '    return light_code.call_tool("autosys_status", job=job)'].join('\n'),
+    )
+    let secondAsked: () => void = () => undefined
+    const asked = new Promise<void>((resolve) => (secondAsked = resolve))
+    const instance = start(async (_name, args) => {
+      const job = String(args['job'])
+      if (job === 'A') {
+        await asked // answered only once B is waiting - so A's answer arrives inside B's wait
+        return 'A:RUNNING'
+      }
+      secondAsked()
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return 'B:SUCCESS'
+    })
+    const first = instance.call('check', check, { job: 'A' })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const second = instance.call('check', check, { job: 'B' })
+    const [a, b] = await Promise.all([first, second])
+    expect(a.result).toBe('A:RUNNING')
+    expect(b.result).toBe('B:SUCCESS')
+  })
+})

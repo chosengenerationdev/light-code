@@ -60,6 +60,10 @@ export interface DebugSessionSnapshot {
   /** The debug adapter type VS Code assigned — `python`, `node`, `go`, … */
   sessionType: string
   program?: string
+  /** Which editor holds it ("VS Code", "PyCharm 2025.1") - read through the relay, several can be open. */
+  ide?: string
+  /** The project or workspace folder the session belongs to, so the chat's own codebase can be preferred. */
+  folder?: string
   /** Present and populated only while genuinely paused at a breakpoint, step, or exception. */
   stopped?: {
     reason: string
@@ -118,7 +122,8 @@ function renderFrame(frame: DebugStackFrame): string {
 
 export function renderDebugSnapshot(snapshot: DebugSessionSnapshot): string {
   const lines: string[] = [
-    `Session: ${snapshot.sessionName} (${snapshot.sessionType})`,
+    `Session: ${snapshot.sessionName} (${snapshot.sessionType})${snapshot.ide !== undefined ? ` in ${snapshot.ide}` : ''}`,
+    ...(snapshot.folder !== undefined ? [`Project: ${snapshot.folder}`] : []),
     ...(snapshot.program !== undefined ? [`Program: ${snapshot.program}`] : []),
   ]
 

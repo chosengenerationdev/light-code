@@ -560,11 +560,14 @@ export function App(props: AppProps): ReactElement {
         // there's no hand-off moment between "streaming" and "final" for a bug to hide in.
         setMessages((prev) => {
           const last = prev[prev.length - 1]
+          const continuing = message.separate !== true && last?.kind === 'text' && last.role === 'assistant' && last.pending === true
           const updated: DisplayMessage = {
             kind: 'text',
             role: 'assistant',
             content: message.text,
             pending: true,
+            // When the reply began, kept while it streams; the saved one carries the time it was recorded.
+            at: continuing && last.at !== undefined ? last.at : Date.now(),
             ...(message.expertInformed === true ? { expertInformed: true } : {}),
             // The role travels with the flag. Copying one and not the other is how this file
             // dropped every field added to the expert message once before (CLAUDE.md), and it is
@@ -835,7 +838,7 @@ export function App(props: AppProps): ReactElement {
         // conversation, so a reopened task renders it identically.
         setMessages((prev) => [
           ...finalizePendingMessage(prev),
-          { kind: 'text', role: 'user', content: message.text },
+          { kind: 'text', role: 'user', content: message.text, at: Date.now() },
         ])
       } else if (message.type === 'chatSkillToolPicks') {
         setChatPicks(message.value)
@@ -1328,7 +1331,7 @@ export function App(props: AppProps): ReactElement {
       images.length > 0
         ? `${composed}${composed.length > 0 ? '\n' : ''}[${images.length} image(s) attached]`
         : composed
-    setMessages((prev) => [...prev, { kind: 'text', role: 'user', content: shown }])
+    setMessages((prev) => [...prev, { kind: 'text', role: 'user', content: shown, at: Date.now() }])
     setIsStreaming(true)
     const outgoing: UiToHostMessage = {
       type: 'sendMessage',

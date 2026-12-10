@@ -98,7 +98,7 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
     if (message.role === 'system' || message.role === 'tool') continue
 
     if (message.role === 'user') {
-      entries.push({ kind: 'text', role: 'user', content: message.content })
+      entries.push({ kind: 'text', role: 'user', content: message.content, ...(message.at !== undefined ? { at: message.at } : {}) })
       continue
     }
 
@@ -108,6 +108,7 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
         role: 'assistant',
         content: message.content,
         ...(informedBy !== undefined ? { expertInformed: true, informedBy } : {}),
+        ...(message.at !== undefined ? { at: message.at } : {}),
       })
     }
 
@@ -138,7 +139,7 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
       if (CONTROL_TOOLS.has(toolCall.name)) {
         // The control tool's result *is* the message to the user.
         if (result !== undefined && !repeatsStreamedText(message.content, result)) {
-          entries.push({ kind: 'text', role: 'assistant', content: result })
+          entries.push({ kind: 'text', role: 'assistant', content: result, ...(message.at !== undefined ? { at: message.at } : {}) })
         }
         continue
       }

@@ -99,6 +99,10 @@ def credential(name: str) -> Any:
     return _ask_host({"method": "credential", "name": name}, f"credential {name!r}")
 
 
+# Answers to calls made further out, which arrived while an inner call was waiting (see `_ask_host`).
+_EARLY_ANSWERS: dict = {}
+
+
 def _ask_host(payload: dict, name: str) -> Any:
     """Sends one request up to the host and waits for its answer, serving nested requests."""
     global _CALL_SEQ
@@ -110,6 +114,12 @@ def _ask_host(payload: dict, name: str) -> Any:
     # Read until the answer to *this* call arrives. Anything else on the stream would be a
     # protocol error rather than something to skip, so it is reported rather than ignored.
     while True:
+        # An answer that came in while a call made inside this one was waiting for its own.
+        early = _EARLY_ANSWERS.pop(token, None)
+        if early is not None:
+            if early.get("ok"):
+                return early.get("value")
+            raise ToolError(early.get("error") or f"{name} failed")
         line = _REAL_STDIN.readline()
         if not line:
             raise ToolError("the host closed the connection while waiting for " + name)
@@ -122,6 +132,15 @@ def _ask_host(payload: dict, name: str) -> Any:
             if frame.get("ok"):
                 return frame.get("value")
             raise ToolError(frame.get("error") or f"{name} failed")
+
+        # The answer to a call made further out - this wait is nested inside it. Reported from monitoring as
+        # "unexpected frame while waiting for autosys_status; this is a bug in Light Code": up to four checks run at
+        # once on one worker, the second is served inside the first one's wait, and the host answers whichever
+        # call finishes first. Kept until the outer wait resumes and asks for it.
+        callback = frame.get("callback")
+        if isinstance(callback, str) and callback.startswith("cb") and "method" not in frame:
+            _EARLY_ANSWERS[callback] = frame
+            continue
 
         # An ordinary request, arriving while this tool is blocked.
         #

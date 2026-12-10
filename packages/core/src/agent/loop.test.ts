@@ -75,7 +75,7 @@ describe('runAgentTurn — plain text (no tool call)', () => {
     expect(log.text).toEqual(['Hello'])
     expect(log.done).toEqual([true])
     expect(log.error).toEqual([])
-    expect(conversation.toArray()).toEqual([
+    expect(conversation.toArray()).toMatchObject([
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'Hello' },
     ])
@@ -224,7 +224,7 @@ describe('runAgentTurn — late errors preserve partial text', () => {
     await runAgentTurn(provider, conversation, 'hi', registry, fakeToolExecutionContext(), events)
 
     expect(log.error).toEqual(['connection dropped'])
-    expect(conversation.toArray()).toEqual([
+    expect(conversation.toArray()).toMatchObject([
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: 'partial' },
     ])

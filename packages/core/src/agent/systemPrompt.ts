@@ -81,6 +81,8 @@ export interface SystemPromptOptions {
   plan?: string
   /** The strategy this chat follows, already rendered (`strategy/strategy.ts` `describeStrategy`). */
   strategy?: string
+  /** Where Light Code is running - the editor or app (`HostServices.editorName`). Absent means VS Code. */
+  editorName?: string
 }
 
 /**
@@ -99,12 +101,20 @@ export interface SystemPromptOptions {
  * selected. Behind a gateway that renames models it is wrong essentially always. Telling
  * it the configured id is the only way the answer can be accurate.
  */
+/** The opening line: where Light Code is running, so "which editor is this?" is answered from fact, not assumed. */
+export function describeWhere(editorName: string | undefined): string {
+  const name = editorName?.trim() ?? ''
+  if (name === '' || /^(vs ?code|visual studio code)$/i.test(name)) return "You are Light Code, a coding assistant working inside a user's VS Code workspace."
+  if (/^a browser$/i.test(name)) return "You are Light Code, a coding assistant working in a user's workspace, shown in a web browser (not inside an editor)."
+  return `You are Light Code, a coding assistant working inside ${name}, in a user's workspace. This is not VS Code: do not suggest VS Code menus, commands or extensions unless asked.`
+}
+
 export function buildSystemPrompt(
   workspaceRoot: string,
   options: SystemPromptOptions = {},
 ): string {
   const lines = [
-    "You are Light Code, a coding assistant working inside a user's VS Code workspace.",
+    describeWhere(options.editorName),
     '',
     `Workspace root: ${workspaceRoot}`,
   ]

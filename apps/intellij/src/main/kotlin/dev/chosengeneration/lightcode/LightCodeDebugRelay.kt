@@ -4,6 +4,7 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
@@ -88,8 +89,8 @@ class LightCodeDebugRelay : Disposable {
       if (!MessageDigest.isEqual(given.toByteArray(), token.toByteArray())) return
       val reply: Map<String, Any?> = try {
         when (request.get("op")?.asString) {
-          "debug" -> mapOf("debug" to snapshot(request.getAsJsonObject("request")))
-          "debugEvaluate" -> mapOf("evaluation" to evaluate(request.get("expression")?.asString ?: "", request.get("frame")?.asInt ?: 0))
+          "debug" -> mapOf("debug" to snapshot(request.getAsJsonObject("request"), folderOf(request)))
+          "debugEvaluate" -> mapOf("evaluation" to evaluate(request.get("expression")?.asString ?: "", request.get("frame")?.asInt ?: 0, folderOf(request)))
           else -> mapOf("error" to "This IDE serves only its debugger.")
         }
       } catch (error: Exception) {
@@ -101,19 +102,37 @@ class LightCodeDebugRelay : Disposable {
     }
   }
 
-  /** The session to read: one paused at a breakpoint first, in any open project. */
-  private fun session(): XDebugSession? {
-    val sessions = ProjectManager.getInstance().openProjects.filter { !it.isDisposed }.flatMap { XDebuggerManager.getInstance(it).debugSessions.toList() }
-    return sessions.firstOrNull { it.isSuspended } ?: sessions.firstOrNull()
+  /** The asking chat's codebase folder, when it sent one. */
+  private fun folderOf(request: JsonObject): String? = request.get("folder")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+
+  /** The project folder is the codebase, holds it, or sits inside it - compared as Windows does, without case. */
+  private fun sameCodebase(projectPath: String?, folder: String?): Boolean {
+    if (projectPath == null || folder == null) return false
+    fun norm(value: String): String = File(value).absoluteFile.normalize().path.trimEnd('\\', '/').let { if (File.separatorChar == '\\') it.lowercase() else it }
+    val a = norm(projectPath)
+    val b = norm(folder)
+    return a == b || b.startsWith(a + File.separator) || a.startsWith(b + File.separator)
   }
 
-  private fun snapshot(request: JsonObject?): Map<String, Any?>? {
-    val session = session() ?: return null
+  /**
+   * The session to read. Asked for: "read debug session under intellij or pycharm ... based on current codebase" - one
+   * paused in the asking chat's project first, then any in that project, then one paused anywhere, then any.
+   */
+  private fun session(folder: String?): XDebugSession? {
+    val sessions = ProjectManager.getInstance().openProjects.filter { !it.isDisposed }.flatMap { XDebuggerManager.getInstance(it).debugSessions.toList() }
+    val mine = sessions.filter { sameCodebase(it.project.basePath, folder) }
+    return mine.firstOrNull { it.isSuspended } ?: mine.firstOrNull() ?: sessions.firstOrNull { it.isSuspended } ?: sessions.firstOrNull()
+  }
+
+  private fun snapshot(request: JsonObject?, folder: String?): Map<String, Any?>? {
+    val session = session(folder) ?: return null
     val result = linkedMapOf<String, Any?>(
       "sessionName" to session.sessionName,
       "sessionType" to languageOf(session),
+      "ide" to ApplicationInfo.getInstance().fullApplicationName,
       "recentOutput" to emptyList<String>(),
     )
+    session.project.basePath?.let { result["folder"] = it }
     session.runProfile?.name?.let { result["program"] = it }
     if (!session.isSuspended) return result
     val stack = session.suspendContext?.activeExecutionStack ?: return result
@@ -258,8 +277,8 @@ class LightCodeDebugRelay : Disposable {
     return result.apply { put("lines", lines) }
   }
 
-  private fun evaluate(expression: String, frameIndex: Int): Map<String, Any?>? {
-    val session = session()?.takeIf { it.isSuspended } ?: return null
+  private fun evaluate(expression: String, frameIndex: Int, folder: String?): Map<String, Any?>? {
+    val session = session(folder)?.takeIf { it.isSuspended } ?: return null
     val stack = session.suspendContext?.activeExecutionStack ?: return null
     val frame = frames(stack, frameIndex + 1).getOrNull(frameIndex) ?: return mapOf("ok" to false, "error" to "There is no frame $frameIndex.")
     val evaluator = frame.evaluator ?: return mapOf("ok" to false, "error" to "This debugger cannot evaluate expressions here.")

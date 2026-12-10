@@ -42,8 +42,9 @@ interface RelayEntry {
 type RelayOp =
   | { op: 'list' }
   | { op: 'chat'; request: HostModelRequest }
-  | { op: 'debug'; request?: DebugReadRequest }
-  | { op: 'debugEvaluate'; expression: string; frame?: number }
+  /** `folder`: the asking chat's codebase, so an IDE with several projects open answers for that one. */
+  | { op: 'debug'; request?: DebugReadRequest; folder?: string }
+  | { op: 'debugEvaluate'; expression: string; frame?: number; folder?: string }
 type RelayRequest = RelayOp & { token: string }
 
 /** One request line may carry a long conversation with pictures in it. */
@@ -336,6 +337,41 @@ function askWindow(entry: RelayEntry, file: string, request: RelayOp, timeoutMs:
   })
 }
 
+/**
+ * Whether a session belongs to the chat's codebase: its folder is the workspace, or holds it, or sits inside it.
+ * Compared case-insensitively on Windows, with either slash.
+ */
+export function debugSessionInWorkspace(folder: string | undefined, workspaceRoot: string | undefined): boolean {
+  if (folder === undefined || workspaceRoot === undefined) return false
+  const norm = (value: string): string => {
+    const plain = path.resolve(value).replace(/[\\/]+$/, '')
+    return process.platform === 'win32' ? plain.toLowerCase() : plain
+  }
+  const a = norm(folder)
+  const b = norm(workspaceRoot)
+  return a === b || b.startsWith(a + path.sep) || a.startsWith(b + path.sep)
+}
+
+/**
+ * Which session to use when several debuggers answer (asked for: "read debug session under intellij or pycharm too,
+ * in the chat session based on current codebase"): one paused in this codebase, then any in this codebase, then one
+ * paused anywhere, then any. Index into `sessions`, or -1.
+ */
+export function chooseDebugSession(sessions: readonly (DebugSessionSnapshot | undefined)[], workspaceRoot: string | undefined): number {
+  const score = (session: DebugSessionSnapshot | undefined): number =>
+    session === undefined ? -1 : (debugSessionInWorkspace(session.folder, workspaceRoot) ? 2 : 0) + (session.stopped !== undefined ? 1 : 0)
+  let best = -1
+  let bestScore = -1
+  sessions.forEach((session, index) => {
+    const value = score(session)
+    if (value > bestScore) {
+      best = index
+      bestScore = value
+    }
+  })
+  return best
+}
+
 /** Every debugger to ask: VS Code windows, then JetBrains IDEs. */
 function debugEntries(dir: string, ideDir: string): { entry: RelayEntry; file: string }[] {
   return [...relayEntries(dir), ...(ideDir === dir ? [] : relayEntries(ideDir))]
@@ -346,17 +382,23 @@ function debugEntries(dir: string, ideDir: string): { entry: RelayEntry; file: s
  * asked - the program being debugged need not be in the newest one - and a session paused at a breakpoint
  * is preferred over one that is merely running. Undefined when windows are open but none is debugging.
  */
-export function createRelayDebugReader(options: { dir?: string; ideDir?: string } = {}): (request?: DebugReadRequest) => Promise<DebugSessionSnapshot | undefined> {
+export function createRelayDebugReader(options: { dir?: string; ideDir?: string; workspaceRoot?: string } = {}): (request?: DebugReadRequest) => Promise<DebugSessionSnapshot | undefined> {
   const dir = options.dir ?? defaultRelayDir()
   const ideDir = options.ideDir ?? defaultIdeDebugDir()
+  const folder = options.workspaceRoot
   return async (request) => {
     const entries = debugEntries(dir, ideDir)
-    const answers = await Promise.all(entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug', ...(request !== undefined ? { request } : {}) }, 8_000)))
+    // `folder` lets an IDE with several projects open pick the session of this codebase's project.
+    const answers = await Promise.all(
+      entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug', ...(request !== undefined ? { request } : {}), ...(folder !== undefined ? { folder } : {}) }, 8_000)),
+    )
     if (!answers.some((answer) => answer !== undefined)) throw new Error(NO_VSCODE_DEBUG)
-    const sessions = answers
-      .map((answer) => answer?.['debug'])
-      .filter((debug): debug is DebugSessionSnapshot => debug !== null && debug !== undefined && typeof debug === 'object')
-    return sessions.find((session) => session.stopped !== undefined) ?? sessions[0]
+    const sessions = answers.map((answer) => {
+      const debug = answer?.['debug']
+      return debug !== null && debug !== undefined && typeof debug === 'object' ? (debug as DebugSessionSnapshot) : undefined
+    })
+    const chosen = chooseDebugSession(sessions, folder)
+    return chosen < 0 ? undefined : sessions[chosen]
   }
 }
 
@@ -365,20 +407,23 @@ export function createRelayDebugReader(options: { dir?: string; ideDir?: string 
  * window is first asked which has a paused session, and the expression is sent to that one window only - evaluating
  * runs code in the program, and must never run twice. Undefined when nothing is paused anywhere.
  */
-export function createRelayDebugEvaluator(options: { dir?: string; ideDir?: string } = {}): (request: { expression: string; frame?: number }) => Promise<DebugEvaluation | undefined> {
+export function createRelayDebugEvaluator(options: { dir?: string; ideDir?: string; workspaceRoot?: string } = {}): (request: { expression: string; frame?: number }) => Promise<DebugEvaluation | undefined> {
   const dir = options.dir ?? defaultRelayDir()
   const ideDir = options.ideDir ?? defaultIdeDebugDir()
+  const folder = options.workspaceRoot
   return async (request) => {
     const entries = debugEntries(dir, ideDir)
-    const answers = await Promise.all(entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug' }, 8_000)))
+    const answers = await Promise.all(entries.map(({ entry, file }) => askWindow(entry, file, { op: 'debug', ...(folder !== undefined ? { folder } : {}) }, 8_000)))
     if (!answers.some((answer) => answer !== undefined)) throw new Error(NO_VSCODE_DEBUG)
-    const paused = answers.findIndex((answer) => {
+    const sessions = answers.map((answer) => {
       const debug = answer?.['debug'] as DebugSessionSnapshot | null | undefined
-      return debug !== null && debug !== undefined && debug.stopped !== undefined
+      // Only a paused session can evaluate; the same preference for this codebase as reading.
+      return debug !== null && debug !== undefined && debug.stopped !== undefined ? debug : undefined
     })
-    const target = paused < 0 ? undefined : entries[paused]
+    const chosen = chooseDebugSession(sessions, folder)
+    const target = chosen < 0 ? undefined : entries[chosen]
     if (target === undefined) return undefined
-    const answer = await askWindow(target.entry, target.file, { op: 'debugEvaluate', expression: request.expression, ...(request.frame !== undefined ? { frame: request.frame } : {}) }, 30_000)
+    const answer = await askWindow(target.entry, target.file, { op: 'debugEvaluate', expression: request.expression, ...(request.frame !== undefined ? { frame: request.frame } : {}), ...(folder !== undefined ? { folder } : {}) }, 30_000)
     const evaluation = answer?.['evaluation']
     if (evaluation === null || evaluation === undefined || typeof evaluation !== 'object') return undefined
     return evaluation as DebugEvaluation

@@ -22,10 +22,27 @@ export function ReadOnlySkillsSection(props: { transport: Transport }): ReactEle
   const [folders, setFolders] = useState<string[]>([])
   const [indexes, setIndexes] = useState<{ storeId: string; index: string }[]>([])
   const [saving, setSaving] = useState(false)
+  /** The indexes each connection has, read when it is first chosen (asked for: "not listing existing indexes"). */
+  const [listing, setListing] = useState<Record<string, { indexes: string[]; error?: string; loading: boolean }>>({})
+
+  const askIndexes = (storeId: string): void => {
+    if (storeId === '') return
+    setListing((all) => ({ ...all, [storeId]: { indexes: all[storeId]?.indexes ?? [], loading: true } }))
+    transport.post({ type: 'requestReadOnlySkillIndexes', storeId } satisfies UiToHostMessage)
+  }
+
+  useEffect(() => {
+    for (const each of indexes) if (each.storeId !== '' && listing[each.storeId] === undefined) askIndexes(each.storeId)
+    // Asked once per connection: askIndexes marks it as asked before the answer comes.
+  }, [indexes])
 
   useEffect(() => {
     const unsubscribe = transport.onMessage((raw) => {
       const message = raw as HostToUiMessage
+      if (message.type === 'readOnlySkillIndexes') {
+        setListing((all) => ({ ...all, [message.storeId]: { indexes: message.indexes, ...(message.error !== undefined ? { error: message.error } : {}), loading: false } }))
+        return
+      }
       if (message.type !== 'readOnlySkills') return
       setLoaded(message)
       setFolders(message.folders)
@@ -82,32 +99,68 @@ export function ReadOnlySkillsSection(props: { transport: Transport }): ReactEle
       {loaded.stores.length === 0 && <p style={{ color: colors.muted, fontSize: fs(11.5), margin: '0 0 8px' }}>No search connection yet - add one in Settings → Search first.</p>}
       {indexes.map((entry, at) => {
         const status = statusOf(entry.storeId, entry.index)
+        const known = listing[entry.storeId]
+        const typed = entry.index.trim().toLowerCase()
+        const offered = (known?.indexes ?? []).filter((name) => name.toLowerCase().includes(typed) && name !== entry.index.trim()).slice(0, 24)
+        const setEntry = (change: Partial<{ storeId: string; index: string }>): void => setIndexes((list) => list.map((each, i) => (i === at ? { ...each, ...change } : each)))
         return (
-          <div key={at} style={{ marginBottom: 8 }}>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <div style={{ minWidth: 160 }}>
-                <Select
-                  ariaLabel={`Connection for index ${String(at + 1)}`}
-                  value={entry.storeId}
-                  options={[{ value: '', label: 'Choose a connection' }, ...loaded.stores.map((store) => ({ value: store.id, label: `${store.label} (${store.kind})` }))]}
-                  onChange={(value) => setIndexes((list) => list.map((each, i) => (i === at ? { ...each, storeId: value } : each)))}
-                />
-              </div>
-              <input
-                type="text"
-                value={entry.index}
-                placeholder="index name, e.g. org-standard-skills"
-                spellCheck={false}
-                aria-label={`Index ${String(at + 1)}`}
-                onChange={(event) => setIndexes((list) => list.map((each, i) => (i === at ? { ...each, index: event.target.value } : each)))}
-                style={{ ...textFieldStyle(), fontFamily: monospaceFamily }}
-              />
+          <div
+            key={at}
+            data-lc-readonly-index=""
+            style={{ border: `1px solid ${colors.border}`, borderRadius: 6, padding: '8px 10px', marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ ...labelStyle(), margin: 0, flex: 1 }}>Index {String(at + 1)}</span>
               <button type="button" title="Remove this index" aria-label="Remove this index" style={iconButtonStyle('secondary')} onClick={() => setIndexes((list) => list.filter((_, i) => i !== at))}>
                 <TrashIcon />
               </button>
             </div>
+            <Select
+              ariaLabel={`Connection for index ${String(at + 1)}`}
+              value={entry.storeId}
+              options={[{ value: '', label: 'Choose a connection' }, ...loaded.stores.map((store) => ({ value: store.id, label: `${store.label} (${store.kind})` }))]}
+              onChange={(value) => setEntry({ storeId: value })}
+            />
+            <input
+              type="text"
+              value={entry.index}
+              placeholder={known !== undefined && known.indexes.length > 0 ? 'type to filter, or pick one below' : 'index name, e.g. org-standard-skills'}
+              spellCheck={false}
+              aria-label={`Index ${String(at + 1)}`}
+              onChange={(event) => setEntry({ index: event.target.value })}
+              style={{ ...textFieldStyle(), fontFamily: monospaceFamily, width: '100%', boxSizing: 'border-box' }}
+            />
+            {entry.storeId !== '' && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                {known === undefined || known.loading ? (
+                  <span style={{ ...small, margin: 0 }}>Reading the indexes on this connection…</span>
+                ) : known.error !== undefined && known.indexes.length === 0 ? (
+                  <span style={{ ...small, margin: 0 }}>Could not list its indexes ({known.error}) - type the name instead.</span>
+                ) : known.indexes.length === 0 ? (
+                  <span style={{ ...small, margin: 0 }}>This connection has no indexes yet.</span>
+                ) : (
+                  <>
+                    {offered.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        title={`Use ${name}`}
+                        onClick={() => setEntry({ index: name })}
+                        style={{ ...secondaryButtonStyle(), padding: '1px 8px', fontSize: fs(11), fontFamily: monospaceFamily, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                    {offered.length === 0 && <span style={{ ...small, margin: 0 }}>No other index matches.</span>}
+                  </>
+                )}
+                <button type="button" title="Read the list of indexes again" style={{ ...secondaryButtonStyle(), padding: '1px 8px', fontSize: fs(11) }} onClick={() => askIndexes(entry.storeId)}>
+                  Refresh list
+                </button>
+              </div>
+            )}
             {status !== undefined && (
-              <span role="status" style={{ ...small, margin: '4px 0 0', color: status.error !== undefined ? colors.error : colors.muted }}>
+              <span role="status" style={{ ...small, margin: 0, color: status.error !== undefined ? colors.error : colors.muted }}>
                 {status.syncing === true
                   ? 'Reading the index…'
                   : status.error !== undefined

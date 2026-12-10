@@ -1,6 +1,7 @@
 package dev.chosengeneration.lightcode
 
 import com.intellij.execution.configurations.GeneralCommandLine
+import com.intellij.openapi.application.ApplicationInfo
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.execution.process.OSProcessHandler
@@ -168,6 +169,11 @@ class LightCodeServer(private val project: Project) : Disposable {
     val line = GeneralCommandLine(parts)
     line.addParameters("--workspace", root)
     line.addParameters("--print-url")
+    /*
+     * Which IDE this is ("PyCharm 2025.1", "IntelliJ IDEA 2024.3"), so the assistant knows it is not in VS Code.
+     * Reported: Light Code in PyCharm and IntelliJ answered as if it were running in VS Code.
+     */
+    line.addParameters("--ide", ApplicationInfo.getInstance().fullApplicationName)
     /*
      * `--no-token` and loopback.
      *

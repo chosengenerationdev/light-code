@@ -1,6 +1,6 @@
 import { watch as fsWatch, type FSWatcher } from 'node:fs'
-import type { ChatBridge, CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
-import { CredentialPointerStore, createRelayDebugEvaluator, createRelayDebugReader, createRelayLanguageModels, openWithDefaultApp, replaceFile, revealInFolder, runFastFs } from '@light-code/core'
+import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
+import { CredentialPointerStore, withFireCodeCredentials, createRelayDebugEvaluator, createRelayDebugReader, createRelayLanguageModels, openWithDefaultApp, replaceFile, revealInFolder, runFastFs } from '@light-code/core'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -295,6 +295,11 @@ function createBrowserUi(
  * belongs to and whether its value is a pointer are separate questions, and an administrator's
  * shared credential is exactly as likely to come from the vault as a personal one.
  */
+/** Fire Code's saved credentials under this session's own secrets, when Fire Code is installed here. */
+function withFireCodeVault(store: SecretStore, vault: FireCodeVault | undefined): SecretStore {
+  return vault === undefined ? store : withFireCodeCredentials(store, vault)
+}
+
 function withCredentialTool(store: SecretStore, options: SessionOptions): SecretStore {
   if (options.credentialTool === undefined) return store
   return new ToolBackedSecretStore(store, options.credentialTool, (problem) =>
@@ -396,8 +401,12 @@ export interface SessionOptions {
    * forwarded it, so on the Node host and in Fire Code there was none - found when the web chat panel would not show.
    */
   personalDir?: string
+  /** See `HostServices.editorName`. */
+  editorName?: string
   /** Fire Code's saved credentials, by name, for `light_code.credential`. */
   savedCredentials?: () => Promise<readonly CredentialSummary[]>
+  /** Fire Code's vault (not started by Fire Code, but installed here): `credential:` values are read from it. */
+  fireCodeVault?: FireCodeVault
   /** Fire Code's parallel Rust file helper; adds find_files, read_many_files, big_file, query_table. */
   fastFs?: string
   /** Fire Code's qdrant.exe, for the local vector store (`HostServices.qdrant`). */
@@ -555,10 +564,15 @@ export async function createSession(
      */
     ...(options.shared !== true ? { languageModels: createRelayLanguageModels() } : {}),
     /*
-     * A program paused in VS Code's debugger, read through the same relay - asked for so Fire Code can
-     * investigate it. Every open VS Code window is asked. IntelliJ and PyCharm are not yet (deferred).
+     * A program paused in a debugger, read through the relay - VS Code windows and IntelliJ / PyCharm (the plugin's
+     * LightCodeDebugRelay) alike. Every one is asked; the session of this chat's codebase is preferred.
      */
-    ...(options.shared !== true ? { readDebugSession: createRelayDebugReader(), evaluateInDebugSession: createRelayDebugEvaluator() } : {}),
+    ...(options.shared !== true
+      ? {
+          readDebugSession: createRelayDebugReader(options.workspaceRoot !== undefined ? { workspaceRoot: options.workspaceRoot } : {}),
+          evaluateInDebugSession: createRelayDebugEvaluator(options.workspaceRoot !== undefined ? { workspaceRoot: options.workspaceRoot } : {}),
+        }
+      : {}),
     ...(options.shared === true ? { sharedServer: true } : {}),
     ...(options.sharedWorkspace === true ? { sharedWorkspace: true } : {}),
     ...(options.resumeInterrupted === true && options.shared !== true ? { resumeInterrupted: true } : {}),
@@ -578,6 +592,7 @@ export async function createSession(
     ...(options.siblingHubs !== undefined ? { siblingHubs: options.siblingHubs } : {}),
     ...(options.machineApprovalsFile !== undefined ? { machineApprovalsFile: options.machineApprovalsFile } : {}),
     ...(options.personalDir !== undefined ? { personalDir: options.personalDir } : {}),
+    ...(options.editorName !== undefined ? { editorName: options.editorName } : {}),
     ...(options.savedCredentials !== undefined ? { savedCredentials: options.savedCredentials } : {}),
     ...(options.openCodeApprovals !== undefined ? { approvalWaiting: options.openCodeApprovals, openCode: true } : {}),
     ...(options.desktopNotify === true
@@ -599,6 +614,7 @@ export async function createSession(
      * no credentials - no stored value is then a pointer.
      */
     secrets: new CredentialPointerStore(
+      withFireCodeVault(
       withCredentialTool(
         options.sharedSecrets === undefined
           ? new FileSecretStore(options.secretsFile ?? path.join(userDir, 'secrets.json'), options.secretsKey)
@@ -607,6 +623,8 @@ export async function createSession(
               options.sharedSecrets,
             ),
         options,
+      ),
+      options.fireCodeVault,
       ),
     ),
     configStore: withSharedEntries(

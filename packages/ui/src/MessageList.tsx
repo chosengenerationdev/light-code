@@ -69,9 +69,28 @@ function describeInformer(role: string | undefined): string {
   return role === undefined || role === 'unknown' ? 'a specialist' : role
 }
 
+/**
+ * When a message was said, short: the time today, "Yesterday 14:05", a date this year, or the full date. Asked for:
+ * "add date and time stamp in messages". The full date and time is on hover.
+ */
+export function messageTime(at: number, now: number = Date.now()): { short: string; full: string } {
+  const when = new Date(at)
+  const today = new Date(now)
+  const time = when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const full = when.toLocaleString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const startOf = (d: Date): number => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((startOf(today) - startOf(when)) / 86_400_000)
+  if (days === 0) return { short: time, full }
+  if (days === 1) return { short: `Yesterday ${time}`, full }
+  const date = when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(when.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}) })
+  return { short: `${date} ${time}`, full }
+}
+
 function TextBlock(props: {
   role: 'user' | 'assistant'
   content: string
+  /** When it was said; absent on chats saved before times were kept. */
+  at?: number | undefined
   expertInformed?: boolean | undefined
   /** Which specialist informed it. Absent falls back to the neutral expert family. */
   informedBy?: string | undefined
@@ -123,10 +142,19 @@ function TextBlock(props: {
     >
       {avatar}
       <div
+        style={{
+          maxWidth: '85%',
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: isAssistant ? 'flex-start' : 'flex-end',
+        }}
+      >
+      <div
         ref={bubbleRef}
         className="lc-bubble"
         style={{
-          maxWidth: '85%',
+          maxWidth: '100%',
           padding: '8px 12px',
           background: isAssistant ? colors.assistantBubble : colors.accentGradient,
           color: isAssistant ? colors.foreground : colors.accentContrast,
@@ -193,6 +221,17 @@ function TextBlock(props: {
             feedback={props.actions.feedback}
           />
         )}
+      </div>
+      {props.at !== undefined && (
+        <time
+          dateTime={new Date(props.at).toISOString()}
+          title={messageTime(props.at).full}
+          data-lc-message-time=""
+          style={{ fontSize: fs(10), color: colors.muted, margin: '2px 6px 0', userSelect: 'none' }}
+        >
+          {messageTime(props.at).short}
+        </time>
+      )}
       </div>
     </div>
   )
@@ -565,6 +604,7 @@ export function MessageList(props: MessageListProps): ReactElement {
             key={index}
             role={message.role}
             content={message.content}
+            at={message.at}
             expertInformed={message.expertInformed}
             informedBy={message.informedBy}
             isLatestPrompt={index === latestPromptIndex}

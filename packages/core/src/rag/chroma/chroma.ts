@@ -223,6 +223,11 @@ export class ChromaSearcher extends ChromaBase implements VectorSearcher {
 export class ChromaIndexWriter extends ChromaBase implements VectorIndexWriter {
   readonly kind: VectorStoreKind = 'chroma'
 
+  async listCollections(signal?: AbortSignal): Promise<string[]> {
+    const result = await this.rest.expectOk<ChromaCollection[]>(`${this.base}/collections?limit=1000`, 'GET', undefined, signal)
+    return (Array.isArray(result) ? result : []).flatMap((c) => (typeof c.name === 'string' ? [c.name] : [])).sort()
+  }
+
   /**
    * Refuses to write to a collection Light Code did not create.
    *

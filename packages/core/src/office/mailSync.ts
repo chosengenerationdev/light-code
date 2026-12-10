@@ -30,7 +30,11 @@ export interface MailSyncOptions {
   harvest: (
     requests: readonly { path: string; sinceMs?: number; beforeMs?: number }[],
     limits: { limit: number; previewChars: number },
-  ) => Promise<{ messages: HarvestedMessage[]; truncated: boolean }>
+  /**
+   * `incomplete`: folders the harvest stopped in, or never reached, because its time ran out (worker.ps1's budget, for
+   * mailboxes too slow to read in one request). They are neither finished nor empty: nothing is concluded about them.
+   */
+  ) => Promise<{ messages: HarvestedMessage[]; truncated: boolean; incomplete?: readonly string[] }>
   folders: readonly string[]
   /** Absent means facts only: the index still answers every temporal question. */
   semantic?: {
@@ -236,10 +240,12 @@ export async function syncMail(options: MailSyncOptions): Promise<MailSyncResult
      * history on every sync, forever.
      */
     const returnedFor = new Set(backward.messages.map((message) => message.folder))
+    // A folder the time ran out in returned nothing because it was not read, not because it has nothing older.
+    const cut = new Set(backward.incomplete ?? [])
     for (const path of behind) {
-      if (!returnedFor.has(path)) completed.push(path)
+      if (!returnedFor.has(path) && !cut.has(path)) completed.push(path)
     }
-    if (backward.truncated || backfilled > 0) more = true
+    if (backward.truncated || backfilled > 0 || cut.size > 0) more = true
   }
 
   if (completed.length > 0) {
@@ -258,7 +264,7 @@ export async function syncMail(options: MailSyncOptions): Promise<MailSyncResult
   if (fresh.length === 0) {
     return {
       added: 0,
-      more: more && behind.length > completed.length,
+      more: (more && behind.length > completed.length) || (forward.incomplete?.length ?? 0) > 0,
       total: known.length,
       embedded: 0,
       backfilled: 0,

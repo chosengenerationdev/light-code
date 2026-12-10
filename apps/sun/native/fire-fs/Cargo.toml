@@ -3,7 +3,7 @@ name = "fire-fs"
 # Its own version, deliberately not Fire Code's. Every Fire Code release bumps that number, and while the
 # helper was a second binary of the same package each bump rebuilt it - Polars and link-time optimisation
 # included - though nothing in it had changed. Raise this only when the helper itself changes.
-version = "1.6.0"
+version = "1.7.0"
 edition = "2021"
 rust-version = "1.86"
 description = "fire-fs: the parallel file, table and SQLite helper Light Code and Fire Code call"
@@ -35,6 +35,8 @@ flate2 = { version = "1.1.10", default-features = false, features = ["rust_backe
 zip = { version = "=2.4.2", default-features = false, features = ["deflate-flate2"] }
 rusqlite = { version = "0.40.2", features = ["bundled", "limits"] }
 polars = { version = "=0.49", optional = true, default-features = false, features = ["lazy", "sql", "csv", "strings", "temporal", "dtype-date", "dtype-datetime", "round_series", "is_in"] }
+# `fire-fs vault` (vault_read.rs): Fire Code's saved credentials for Light Code, the same cipher vault.rs seals with.
+aes-gcm = "0.10"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 # `fire-fs watch` (observer.rs): the Auditor's and Anti Hallucinator's model calls - invariant 2's third recorded
 # exception, chosen by the user. Already in the lock through Polars; rustls with ring, Windows' own roots, no proxy.
@@ -44,6 +46,7 @@ reqwest = { version = "=0.12.28", default-features = false, features = ["blockin
 windows-sys = { version = "0.60", features = [
   "Win32_Foundation",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
   "Win32_Networking_Ldap",

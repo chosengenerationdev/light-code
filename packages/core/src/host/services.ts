@@ -176,6 +176,12 @@ export interface WorkspaceState {
 
 export interface HostServices {
   /**
+   * The editor or app this Light Code runs in, as the system prompt names it ("VS Code", "PyCharm 2025.1", "Fire Code",
+   * "a browser"). Absent means VS Code. Reported: Light Code in PyCharm and IntelliJ said it was running in VS Code,
+   * because the prompt said so whatever the host.
+   */
+  editorName?: string
+  /**
    * A shared server (`light-code --server`): one service account for everybody. Tools that set up a person's own
    * connections (`devops_setup`) are left out there.
    */

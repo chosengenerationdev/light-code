@@ -55,4 +55,31 @@ describe('read-only skills', () => {
       indexes: [{ storeId: 'shared', index: 'org-skills' }, { storeId: 'shared', index: 'gone' }],
     })
   })
+
+  it("offers the connection's existing indexes, filtered by what is typed, and a pick fills the name", () => {
+    act(() => root.render(<ReadOnlySkillsSection transport={transport} />))
+    act(() => deliver({ type: 'readOnlySkills', folders: [], indexes: [], stores: [{ id: 'os', label: 'Team cluster', kind: 'opensearch' }] }))
+    act(() => ([...container.querySelectorAll('button')].find((b) => b.textContent === 'Add an index') as HTMLButtonElement).click())
+    expect(sent.at(-1)).toEqual({ type: 'requestReadOnlySkillIndexes', storeId: 'os' })
+    expect(container.textContent).toContain('Reading the indexes on this connection')
+    act(() => deliver({ type: 'readOnlySkillIndexes', storeId: 'os', indexes: ['org-skills', 'org-skills-pool', 'payments-code'] }))
+    const chips = (): string[] => [...container.querySelectorAll('[data-lc-readonly-index] button[title^="Use "]')].map((b) => b.textContent ?? '')
+    expect(chips()).toEqual(['org-skills', 'org-skills-pool', 'payments-code'])
+    const input = container.querySelector('input[aria-label="Index 1"]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(input, 'skills')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(chips()).toEqual(['org-skills', 'org-skills-pool'])
+    act(() => ([...container.querySelectorAll('button')].find((b) => b.textContent === 'org-skills-pool') as HTMLButtonElement).click())
+    expect((container.querySelector('input[aria-label="Index 1"]') as HTMLInputElement).value).toBe('org-skills-pool')
+  })
+
+  it('a cluster that refuses listing still lets the name be typed', () => {
+    act(() => root.render(<ReadOnlySkillsSection transport={transport} />))
+    act(() => deliver({ type: 'readOnlySkills', folders: [], indexes: [{ storeId: 'os', index: 'x' }], stores: [{ id: 'os', label: 'Team cluster', kind: 'opensearch' }] }))
+    act(() => deliver({ type: 'readOnlySkillIndexes', storeId: 'os', indexes: [], error: 'HTTP 403' }))
+    expect(container.textContent).toContain('Could not list its indexes (HTTP 403) - type the name instead.')
+  })
 })

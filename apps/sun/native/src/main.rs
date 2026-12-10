@@ -20,6 +20,7 @@ mod hub;
 mod reports;
 mod host;
 mod edition;
+mod editors;
 mod opencode_app;
 mod pty;
 mod agents;
@@ -320,6 +321,8 @@ enum Command {
     Reorder { ids: Vec<String> },
     ChangeConfig { id: String, mode: ConfigMode, source: Option<String> },
     OpenVsCode { id: String },
+    /// The chat's or codebase's folder in VS Code, IntelliJ IDEA or PyCharm (`editors.rs`).
+    OpenInEditor { id: String, editor: String },
     OpenExplorer { id: String },
     /// The codebase's own buttons: commit everything with this message and push; or pull.
     GitCommitPush { id: String, message: String },
@@ -1030,6 +1033,8 @@ impl App {
                         "fireCode": p.fire_code,
                         "hasWorkspaceConfig": configs::has_workspace_config(&p.path),
                         "missing": !Path::new(&p.path).is_dir(),
+                        // The editors its menus offer: what the folder says it is opened in, else VS Code and the JetBrains IDEs here.
+                        "editors": editors::offered_json(Path::new(&p.path)),
                         // Never the token: which credential holds it, by name.
                         "hub": p.hub.as_ref().map(|h| json!({
                             "url": h.url, "user": h.user, "server": h.server, "folders": h.folders, "kernel": h.kernel,
@@ -1456,6 +1461,13 @@ impl App {
                 }
             }
             // A chat key opens that chat's own folder - a branch chat's branch folder - so it can be run and debugged there.
+            Command::OpenInEditor { id, editor } => {
+                if let (Some(folder), Some(editor)) = (self.state.chat_folder(&id), editors::Editor::from_id(&editor)) {
+                    if let Err(text) = editors::open(editor, &folder) {
+                        send(webview, json!({ "type": "notice", "level": "error", "text": text }));
+                    }
+                }
+            }
             Command::OpenVsCode { id } => {
                 if let Some(folder) = self.state.chat_folder(&id) {
                     if !system::open_in_vscode(&folder) {

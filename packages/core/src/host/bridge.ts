@@ -818,7 +818,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     idleCheck.unref?.()
   }
   const conversation = new Conversation(
-    workspaceRoot !== undefined ? buildSystemPrompt(workspaceRoot) : undefined,
+    workspaceRoot !== undefined ? buildSystemPrompt(workspaceRoot, services.editorName !== undefined ? { editorName: services.editorName } : {}) : undefined,
   )
 
   // Wrapped so the current task knows which spilled results it owns — deleting a task has
@@ -2827,6 +2827,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         cachedToolTimeoutSeconds === undefined ? undefined : cachedToolTimeoutSeconds * 1000,
     })
     return officeBridge
+  }
+  /**
+   * How long one mail harvest may read before returning what it has: the request's limit less 15 seconds for Outlook to
+   * answer and the reply to travel, never under 10. A mailbox too slow to read in one request then fills over several
+   * passes instead of failing every time (office/worker.ps1).
+   */
+  function outlookHarvestBudgetMs(): number {
+    const limitMs = cachedToolTimeoutSeconds === undefined ? 60_000 : cachedToolTimeoutSeconds * 1000
+    return Math.max(10_000, limitMs - 15_000)
   }
 
   let expertAdvice: ExpertConsultationRecord[] = []
@@ -8141,6 +8150,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         schedule === undefined ? skills : skillsForSchedule(skills, schedule.allowedSkills)
 
       const desiredPrompt = buildSystemPrompt(workspaceRoot, {
+        ...(services.editorName !== undefined ? { editorName: services.editorName } : {}),
         model: profile.model,
         providerLabel: profile.label,
         providerBaseUrl: profile.baseUrl,
@@ -10914,14 +10924,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             messages: HarvestedMessage[]
             truncated: boolean
             skipped?: string[]
+            incomplete?: string[]
           }>({
             op: 'outlook.harvest',
             folders: requests,
             limit: limits.limit,
             previewChars: limits.previewChars,
+            budgetMs: outlookHarvestBudgetMs(),
           })
           for (const path of answer.skipped ?? []) skipped.add(path)
-          return { messages: answer.messages, truncated: answer.truncated }
+          return { messages: answer.messages, truncated: answer.truncated, ...(answer.incomplete !== undefined ? { incomplete: answer.incomplete } : {}) }
         },
         ...(embedder !== undefined && search !== undefined && collection !== undefined
           ? {
@@ -11617,11 +11629,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? { previewChars: config.mail.previewChars }
           : {}),
         harvest: async (requests, limits) =>
-          office().request<{ messages: HarvestedMessage[]; truncated: boolean }>({
+          office().request<{ messages: HarvestedMessage[]; truncated: boolean; incomplete?: string[] }>({
             op: 'outlook.harvest',
             folders: requests,
             limit: limits.limit,
             previewChars: limits.previewChars,
+            budgetMs: outlookHarvestBudgetMs(),
           }),
         ...(embedder !== undefined && search !== undefined && collection !== undefined
           ? {
@@ -13739,6 +13752,20 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       postReadOnlySkills()
     })().finally(() => (readOnlySyncing = undefined))
     return readOnlySyncing
+  }
+
+  /** The indexes on a saved connection, for the read-only skills picker. Never fatal: a typed name still works. */
+  async function postReadOnlySkillIndexes(storeId: string): Promise<void> {
+    try {
+      const config = await loadSettings()
+      const store = config.vectorStores?.[storeId]
+      if (store === undefined) throw new Error('That search connection no longer exists.')
+      const writer = createVectorIndexWriter(httpClient, store, await vectorStoreConnectionFor(store, storeId))
+      const indexes = writer.listCollections !== undefined ? await writer.listCollections() : []
+      post({ type: 'readOnlySkillIndexes', storeId, indexes })
+    } catch (error) {
+      post({ type: 'readOnlySkillIndexes', storeId, indexes: [], error: error instanceof Error ? error.message : String(error) })
+    }
   }
 
   function postReadOnlySkills(): void {
@@ -20016,6 +20043,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'requestReadOnlySkills') {
       postReadOnlySkills()
+    } else if (message.type === 'requestReadOnlySkillIndexes') {
+      reportFailure('postReadOnlySkillIndexes', postReadOnlySkillIndexes(message.storeId))
     } else if (message.type === 'saveReadOnlySkills') {
       reportFailure('handleSaveReadOnlySkills', handleSaveReadOnlySkills(message.folders, message.indexes))
     } else if (message.type === 'syncReadOnlySkills') {
@@ -20806,6 +20835,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           : {}),
         ...(message.profileId !== undefined ? { profileId: message.profileId } : {}),
       }))
+    } else if (message.type === 'requestCredentials') {
+      // Saved credentials a settings field can point at: Fire Code's, read here when Fire Code is installed
+      // (platform/node/fireCodeVault.ts). The Node host answers this itself and never passes it on.
+      const list = services.savedCredentials
+      if (list !== undefined) {
+        reportFailure(
+          'postCredentials',
+          list().then((credentials) => post({ type: 'credentials', credentials: [...credentials] })),
+        )
+      }
     } else if (message.type === 'requestProfiles') {
       reportFailure('postProfiles', postProfiles())
       // Capabilities travel with the profile list: switching profiles can change whether

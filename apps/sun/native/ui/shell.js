@@ -58,6 +58,8 @@ const ICONS = {
   moon: '<path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85z"/>',
   pin: '<path d="M9.75 1.75 14.25 6.25 11.5 7.5 8.5 10.5 8.75 13 3 7.25 5.5 7.5 8.5 4.5z"/><path d="m5.75 10.25-4 4"/>',
   vscode: '<path d="m11.5 1.75 2.75 1.3v9.9l-2.75 1.3L4.6 9.6 2.25 11.4 1.75 11V5l.5-.4L4.6 6.4zM11.5 5.1 7.6 8l3.9 2.9z"/>',
+  // A JetBrains IDE (IntelliJ IDEA, PyCharm): a square with an underscore, as their logos are.
+  jetbrains: '<path fill-rule="evenodd" d="M2 2h12v12H2zm1.25 1.25v9.5h9.5v-9.5zM4.5 10.25h4.25v1.25H4.5z"/>',
   explorer: '<path d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v5.75c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5z"/>',
   restart: '<path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3h-3"/>',
   sleep: '<path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85z"/>',
@@ -773,6 +775,20 @@ function newChat(project, anchor) {
   dismissOnOutside(menu)
 }
 
+/**
+ * "Open in ..." for the editors this codebase is opened in (asked for: detect VS Code, IntelliJ or PyCharm and offer
+ * that; when none is detected, offer both). Rust reads the folder (`editors.rs`); an older model without the list
+ * offers VS Code, as before.
+ */
+function editorItems(project, key, item, branch = false) {
+  const editors = Array.isArray(project.editors) && project.editors.length > 0 ? project.editors : [{ id: 'vscode', name: 'VS Code' }]
+  return editors.map((editor) =>
+    item(editor.id === 'vscode' ? 'vscode' : 'jetbrains', branch ? `Open this branch in ${editor.name}` : `Open in ${editor.name}`, () =>
+      editor.id === 'vscode' ? send('openVsCode', { id: key }) : send('openInEditor', { id: key, editor: editor.id }),
+    ),
+  )
+}
+
 /** Right-click on a chat tab: what can be done to that one chat. */
 function showChatMenu(project, key, tab, x, y) {
   closeMenu()
@@ -797,8 +813,8 @@ function showChatMenu(project, key, tab, x, y) {
     item('plus', 'New chat on a branch…', () => openBranchDialog(project)),
     item('flask', 'Acceptance tests…', () => send('acceptance', { id: key })),
     item('log', 'View agent log', () => send('openLog', { id: key })),
-    // This chat's own folder - a branch chat's branch folder - to run and debug it in VS Code.
-    item('vscode', isBranchChat(key) ? 'Open this branch in VS Code' : 'Open in VS Code', () => send('openVsCode', { id: key })),
+    // This chat's own folder - a branch chat's branch folder - to run and debug it in the codebase's editor.
+    ...editorItems(project, key, item, isBranchChat(key)),
     item('explorer', 'Open in File Explorer', () => send('openExplorer', { id: key })),
     key.includes('~') ? el('hr') : null,
     key.includes('~') ? item('remove', 'Close chat', () => closeChat(key), true) : null,
@@ -2105,7 +2121,7 @@ function showMenu(project, x, y) {
       : null,
     mention ? item('copy', `Copy ${mention}`, () => navigator.clipboard?.writeText(mention)) : null,
     mention ? el('hr') : null,
-    item('vscode', 'Open in VS Code', () => send('openVsCode', { id: project.id })),
+    ...editorItems(project, project.id, item),
     item('explorer', 'Open in File Explorer', () => send('openExplorer', { id: project.id })),
     el('hr'),
     item('plus', 'New chat', () => newBlankChat(project.id)),

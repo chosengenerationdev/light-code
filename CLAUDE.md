@@ -4976,6 +4976,42 @@ read it before changing anything here. The load-bearing rules:
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted
   per issue (`OpenCodeLink` `onUsage`); the page reports OpenCode's busy/idle to Fire Code. `opencode/agentic.test.ts`.
   **Not run against a live Jira from Fire Open Code.**
+## 12bv. Fire Code's credentials in Light Code, message times, editors, and four reported faults (VS Code 0.254.0, host 0.234.0, Fire Code 0.133.0, Fire Open Code 0.3.3, fire-fs 1.7.0, JetBrains 0.4.80)
+
+Asked for together, from real use.
+
+- **Fire Code's saved credentials in Light Code** (`platform/node/fireCodeVault.ts`, `apps/sun/native/src/vault_read.rs`).
+  The vault key is DPAPI-protected, which Node cannot reach, so the helper's `vault` op opens it and returns **only the
+  `credential:<id>#<field>` values asked for** - never the key, never anything else in the vault, nothing written, no key
+  ever created. Names come from `credentials.json`. `withFireCodeCredentials` answers `credential:` keys the host's own
+  store lacks, under `CredentialPointerStore`, so the existing "Use a saved credential" picker (now answered by the bridge
+  on `requestCredentials` in VS Code) and `light_code.credential` both work. VS Code uses the helper it carries (an
+  installed Fire Code may be older); the Node host does so only when Fire Code did not start it and never with `--server`.
+- **Message times**: `at` on user and assistant `ChatMessage`s (set by `Conversation`), carried to transcript text
+  entries and shown under each bubble (`messageTime`: time today, "Yesterday", a date, a year). **Never sent to a
+  model** - every adapter builds its request field by field; check that stays true before adding a provider.
+- **Read-only skills index picker**: each index is a card; `requestReadOnlySkillIndexes` lists a saved connection's
+  indexes through the writers' new optional `listCollections` (OpenSearch indexes **and aliases**, each `_cat` read on its
+  own since one is often denied; Qdrant; Chroma). Typing still works when listing is refused.
+- **Outlook harvest time budget** (worker.ps1): online-mode mailboxes read every property from the server, so a batch
+  timed out every time for exactly the users with the most mail ("Outlook did not answer within 60s", no prompt). The
+  harvest stops at `budgetMs` (tool timeout less 15 s), gives each folder a share of the time, returns
+  `incomplete` folders, and `syncMail` never marks those as having no older history. `+=` on arrays replaced by a List.
+- **"unexpected frame while waiting for autosys_status"** (monitoring): up to four checks share one Python worker; the
+  second is served inside the first's wait, and the host may answer the first call first. `_EARLY_ANSWERS` in
+  `worker/main.py` keeps such an answer until its wait resumes. `nestedCall.test.ts` reproduces the exact message on the
+  old worker.
+- **Which editor this is**: the system prompt said "VS Code workspace" everywhere. `HostServices.editorName`
+  (`describeWhere`): VS Code by default, the plugin's `--ide "<ApplicationInfo full name>"`, "Fire Code", or "a browser".
+- **Debug sessions by codebase**: `chooseDebugSession` prefers a paused session in this chat's codebase, then any in it,
+  then paused anywhere; the relay request carries `folder`, the plugin's `LightCodeDebugRelay` picks that project's
+  session and says which IDE and project (`ide`, `folder` on the snapshot). Evaluation goes to the same choice.
+- **Open in VS Code / IntelliJ IDEA / PyCharm** (Fire Code, `editors.rs`): the folder says (`.vscode` or
+  `.code-workspace`; `.idea` with a Python or Java module/SDK); otherwise VS Code and the JetBrains IDEs installed here
+  (installers, Toolbox, PATH) are offered. Both menus; a chat tab opens its own folder.
+- **Not verified**: a live Fire Code vault from VS Code (a DPAPI-sealed test vault only), a real online-mode mailbox, a
+  live IntelliJ/PyCharm debugger, and the IDE detection against real installs beyond this machine.
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

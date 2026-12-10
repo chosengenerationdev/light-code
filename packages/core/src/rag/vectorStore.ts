@@ -123,6 +123,11 @@ export interface VectorSearcher {
 export interface VectorIndexWriter {
   readonly kind: VectorStoreKind
   /**
+   * The names of the collections (indexes) on this connection, for a settings field to offer - read-only skills pick an
+   * existing index rather than typing one. Optional: a stand-in in a test has none.
+   */
+  listCollections?(signal?: AbortSignal): Promise<string[]>
+  /**
    * Creates the collection if absent, with a vector field of the given width.
    *
    * Must reject an existing collection whose width differs: every backend fixes vector width

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import { timingSafeEqual } from 'node:crypto'
 import { watchFile } from 'node:fs'
-import type { ChatBridge, CredentialSummary, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
+import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import {
@@ -169,6 +169,8 @@ export interface ServerOptions {
   machineApprovalsFile?: string
   /** See `SessionOptions.personalDir`. */
   personalDir?: string
+  /** See `HostServices.editorName`. */
+  editorName?: string
   /** See `SessionOptions.fastFs`. */
   fastFs?: string
   /** See `HostServices.qdrant`. */
@@ -180,6 +182,8 @@ export interface ServerOptions {
    * secret field's "Use a saved credential" menu, and re-sent when the file changes.
    */
   credentialsFile?: string
+  /** Fire Code's vault, when this host was not started by Fire Code but Fire Code is installed here. */
+  fireCodeVault?: FireCodeVault
   /** Directory holding the built browser bundle. */
   /**
    * The browser bundle, in memory, keyed by the names in `CLIENT_ASSETS`.
@@ -539,8 +543,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.siblingHubs !== undefined ? { siblingHubs: options.siblingHubs } : {}),
       ...(options.machineApprovalsFile !== undefined ? { machineApprovalsFile: options.machineApprovalsFile } : {}),
       ...(options.personalDir !== undefined ? { personalDir: options.personalDir } : {}),
+      ...(options.editorName !== undefined ? { editorName: options.editorName } : {}),
       // Fire Code's saved credentials, for Python tools that declare one (names only; values stay in the vault).
-      ...(options.credentialsFile !== undefined ? { savedCredentials: readCredentials } : {}),
+      ...(options.credentialsFile !== undefined || options.fireCodeVault !== undefined ? { savedCredentials: readCredentials } : {}),
+      ...(options.fireCodeVault !== undefined ? { fireCodeVault: options.fireCodeVault } : {}),
       ...(options.fastFs !== undefined ? { fastFs: options.fastFs } : {}),
       ...(options.qdrant !== undefined ? { qdrant: options.qdrant } : {}),
       ripgrepPath: options.ripgrepPath,
@@ -1102,7 +1108,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
    * whenever one is added, renamed or removed, and an empty list is the answer to any failure.
    */
   async function readCredentials(): Promise<CredentialSummary[]> {
-    if (options.credentialsFile === undefined) return []
+    if (options.credentialsFile === undefined) return options.fireCodeVault !== undefined ? options.fireCodeVault.list() : []
     try {
       const parsed = JSON.parse(await fs.readFile(options.credentialsFile, 'utf8')) as { credentials?: unknown }
       const list = Array.isArray(parsed.credentials) ? parsed.credentials : []
@@ -1117,7 +1123,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   async function postCredentials(connection: Connection): Promise<void> {
-    if (options.credentialsFile === undefined) return
+    if (options.credentialsFile === undefined && options.fireCodeVault === undefined) return
     connection.transport.post({ type: 'credentials', credentials: await readCredentials() })
   }
 

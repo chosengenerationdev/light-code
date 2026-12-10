@@ -716,6 +716,7 @@ export { NodeFileSystem } from './platform/node/filesystem.js'
 export { NodeTerminal } from './platform/node/terminal.js'
 export { JsonTaskStore } from './platform/node/taskStore.js'
 export { findFireCodeHelper, findFireCodeQdrant, fastFsCapabilities } from './platform/node/fireHelper.js'
+export { openFireCodeVault, withFireCodeCredentials, fireCodeDataFolder, readFireCodeCredentialList, type FireCodeVault } from './platform/node/fireCodeVault.js'
 export { LocalQdrant, localQdrantHome, type LocalQdrantStatus } from './platform/node/localQdrant.js'
 export { personalLibraryDir, sharedMachineApprovalsFile } from './platform/node/sharedApprovals.js'
 

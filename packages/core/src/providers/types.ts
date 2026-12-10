@@ -286,12 +286,13 @@ export interface ImageAttachment {
  */
 export type ChatMessage =
   | { role: 'system'; content: string }
-  | { role: 'user'; content: string; images?: ImageAttachment[] }
+  /** `at`: when it was added (ms since 1970), shown beside the message; never sent to a model - every adapter builds its request field by field. */
+  | { role: 'user'; content: string; images?: ImageAttachment[]; at?: number }
   /**
    * `reasoning`: the model's thinking before a tool call, kept so GLM and Kimi in thinking mode get it back while the
    * turn goes on (`providers/openai.ts`). Only on messages that made a call; every other adapter ignores it.
    */
-  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; reasoning?: string }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[]; reasoning?: string; at?: number }
   | { role: 'tool'; toolCallId: string; content: string }
 
 export type StreamChunk =

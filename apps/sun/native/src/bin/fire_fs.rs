@@ -30,6 +30,8 @@ mod observer;
 mod role_agent;
 #[path = "../library.rs"]
 mod library;
+#[path = "../vault_read.rs"]
+mod vault_read;
 
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -65,10 +67,10 @@ fn main() {
 
 /// Every operation `run` answers. A host asks with `capabilities` and offers only matching tools.
 #[cfg(feature = "dataframe")]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "vault", "capabilities"];
 /// The slim helper bundled with the VS Code extension: everything but Polars.
 #[cfg(not(feature = "dataframe"))]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "vault", "capabilities"];
 
 fn run(r: &Value) -> Result<Value, String> {
     match r.get("op").and_then(Value::as_str).unwrap_or("") {
@@ -93,6 +95,7 @@ fn run(r: &Value) -> Result<Value, String> {
         "directory" => directory::run(r),
         // Every skill and Python-tool file in a set of folders, read at once (`library.rs`).
         "library" => library::run(r),
+        "vault" => vault_read::run(r),
         // What this helper can do, so a host built for a newer helper offers only the tools it has.
         "capabilities" => Ok(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "ops": OPS })),
         other => Err(format!("Unknown operation \"{other}\".")),

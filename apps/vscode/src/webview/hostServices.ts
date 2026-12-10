@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import { findFireCodeHelper, findFireCodeQdrant, personalLibraryDir, sharedMachineApprovalsFile, Logger, foldersOf, mentionExcludeGlob, mentionGlob, type HostServices, type HostUi, type OpenDialogOptions } from '@light-code/core'
+import { CredentialPointerStore, findFireCodeHelper, findFireCodeQdrant, openFireCodeVault, withFireCodeCredentials, personalLibraryDir, sharedMachineApprovalsFile, Logger, foldersOf, mentionExcludeGlob, mentionGlob, type HostServices, type HostUi, type OpenDialogOptions } from '@light-code/core'
 import { VSCodeConfigStore } from '../platform/config.js'
 import { createVSCodeDiagnostics } from '../platform/diagnostics.js'
 import { evaluateInDebugSession, readDebugSession, startTrackingDebugSessions } from '../platform/debugSession.js'
@@ -197,7 +197,19 @@ export function createVSCodeHostServices(
 
   return {
     transport,
-    secrets: new VSCodeSecretStore(context.secrets, logger),
+    /*
+     * Fire Code's saved credentials, when Fire Code is installed for this Windows user: a settings field can point at
+     * one and a Python tool can read one it declares, as in Fire Code (platform/node/fireCodeVault.ts). Read through
+     * the helper this package carries - it has the `vault` operation even when an installed Fire Code is older.
+     */
+    ...(() => {
+      const own = new VSCodeSecretStore(context.secrets, logger)
+      const bundled = path.join(context.extensionPath, 'dist', 'bin', 'fire-fs.exe')
+      const vault = openFireCodeVault(existsSync(bundled) ? bundled : findFireCodeHelper())
+      if (vault === undefined) return { secrets: own }
+      logger.info(`Fire Code's saved credentials are available from ${vault.folder}`)
+      return { secrets: new CredentialPointerStore(withFireCodeCredentials(own, vault)), savedCredentials: () => vault.list() }
+    })(),
     configStore: new VSCodeConfigStore(context, workspaceRoot),
     workspaceState: {
       get: (key) => context.workspaceState.get<string>(key),

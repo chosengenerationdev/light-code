@@ -425,3 +425,34 @@ describe('a new chat from +', () => {
     expect(toFresh).toContainEqual({ source: 'sun', ask: 'useStrategy', strategy: null, picks: 'skills' })
   })
 })
+
+describe('opening a codebase in its editor', () => {
+  // Asked for: detect VS Code, IntelliJ or PyCharm for the codebase and offer that, on the codebase and on a chat tab;
+  // when none is detected, offer both. Rust decides the list (editors.rs); the window shows it.
+  const withEditors = (editors: { id: string; name: string }[]) => [
+    { id: 'p1', name: 'One', path: 'D:/one', chats: [{ id: 2, name: 'Chat 2' }], configMode: 'new', configFile: 'c', editors },
+  ]
+  const items = (): string[] => [...document.querySelectorAll('.menu button')].map((each) => each.textContent ?? '')
+
+  it('offers the IDE the codebase is opened in, on the codebase and on a chat tab, and asks Fire Code to open it', () => {
+    receive({ type: 'projects', projects: withEditors([{ id: 'pycharm', name: 'PyCharm' }]) })
+    document.querySelector('.item[data-id="p1"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }))
+    expect(items()).toContain('Open in PyCharm')
+    expect(items()).not.toContain('Open in VS Code')
+    ;[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Open in PyCharm')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(sent.at(-1)).toEqual({ cmd: 'openInEditor', id: 'p1', editor: 'pycharm' })
+
+    document.querySelector('.tab[data-key="p1~2"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }))
+    expect(items()).toContain('Open in PyCharm')
+    ;[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Open in PyCharm')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(sent.at(-1)).toEqual({ cmd: 'openInEditor', id: 'p1~2', editor: 'pycharm' })
+  })
+
+  it('offers both when nothing is detected, and VS Code still goes the way it always did', () => {
+    receive({ type: 'projects', projects: withEditors([{ id: 'vscode', name: 'VS Code' }, { id: 'intellij', name: 'IntelliJ IDEA' }]) })
+    document.querySelector('.item[data-id="p1"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }))
+    expect(items()).toEqual(expect.arrayContaining(['Open in VS Code', 'Open in IntelliJ IDEA']))
+    ;[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'Open in VS Code')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(sent.at(-1)).toEqual({ cmd: 'openVsCode', id: 'p1' })
+  })
+})

@@ -549,6 +549,8 @@ export type TranscriptEntry =
       content: string
       expertInformed?: boolean
       informedBy?: string
+      /** When it was said (ms since 1970); absent on chats saved before times were kept. */
+      at?: number
     }
   /** The model's reasoning for a step. Rendered collapsed — it is context, not the answer. */
   | { kind: 'reasoning'; content: string }
@@ -1006,6 +1008,8 @@ export type UiToHostMessage =
   | { type: 'requestSubAgentRuns' }
   /** Settings → Skills → Read-only skills: folders and vector-store indexes (`skills/readOnlyIndex.ts`). */
   | { type: 'requestReadOnlySkills' }
+  /** The indexes (collections) on one saved search connection, offered when choosing a read-only skills index. */
+  | { type: 'requestReadOnlySkillIndexes'; storeId: string }
   | { type: 'saveReadOnlySkills'; folders: string[]; indexes: { storeId: string; index: string }[] }
   | { type: 'syncReadOnlySkills' }
   | { type: 'setConnectionRetry'; stallSeconds: number; retries: number }
@@ -2177,6 +2181,8 @@ export type HostToUiMessage =
   /** The sub-agents this chat created and what each is doing, for the panel over the message box. */
   | { type: 'subAgentRuns'; runs: SubAgentRun[] }
   | { type: 'readOnlySkills'; folders: string[]; indexes: ReadOnlySkillIndexView[]; stores: { id: string; label: string; kind: string }[] }
+  /** `error` with an empty list is normal on a cluster that denies listing: the name can still be typed. */
+  | { type: 'readOnlySkillIndexes'; storeId: string; indexes: string[]; error?: string }
   | { type: 'handoffProgress'; phase: 'gathering' | 'writing' | 'starting' | 'done' | 'failed' | 'cancelled'; written?: number; message?: string; continuing?: boolean }
   /** The answer to `saveEditorFile`. `conflict` means the file changed on disk after it was opened. */
   | { type: 'editorSaved'; path: string; ok: boolean; mtimeMs?: number; conflict?: boolean; message?: string }
