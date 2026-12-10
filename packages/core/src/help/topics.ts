@@ -2178,6 +2178,7 @@ always asks you).
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
       'opencode plugin', 'opencode addon', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
+      'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
     body: `
 **What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-opencode\` opens a window like Fire Code's where
@@ -2198,12 +2199,21 @@ OpenCode with \`OPENCODE_CONFIG\`; your providers, agents, skills and MCP server
 \`firecode_call_tool\` (\`firecode_help\` for questions about Fire Open Code). Tools OpenCode already has (read, edit, write, grep, glob, bash, question, task) are not
 duplicated. Skills from Light Code's skill folders load as native OpenCode skills.
 
+**Other codebases and files outside**: with **Reach anywhere** on (Settings, on by default; always with \`--cli\`)
+OpenCode reads any drive or Windows shared folder (\`\\\\server\\share\`) with its own read, grep and glob, with no
+folder prompt; writing outside the project asks each time, and folders holding keys, passwords and sign-ins are
+refused, as in Fire Code. OpenCode is told the other codebases open in Fire Code by name and folder, reads them by
+full path, and asks a codebase's own agent with \`ask_codebase_agent\` (through \`firecode_call_tool\`) to do work
+there; a codebase on JupyterHub is looked around with \`hub_browse\`. Codebases added later reach a chat when it
+starts again. Typing \`@name:\` in OpenCode's message box is OpenCode's own picker and does not know them - name the
+codebase in words instead.
+
 **Approvals**: a Fire Code tool that changes something waits for a yes in the **Fire Code** panel beside the
 terminal (the button at the top right opens it; an approval opens it by itself, and a Windows notification says so
 when the window is not in front). It shows the literal command, diff or request; "Always allow" works as in Light Code.
 With \`--cli\` the panel opens in your browser.
 
-**Choosing the model**: the **Light Code** panel's Model section lists every provider set up in Settings → Providers
+**Choosing the model**: the **Fire Code** panel's Model section lists every provider set up in Settings → Providers
 (the same list Fire Code uses) with each one's models, searchable, and a typed name works too. Choosing one restarts
 OpenCode on it in the same session. Profiles also appear in OpenCode's own picker as "<name> (Fire Open Code)". Keys
 are passed to OpenCode in its environment, never written. A token command or Apigee with a client certificate cannot
@@ -2221,6 +2231,17 @@ memory are the same in both. "Use my Fire Code codebases" on the start page adds
 servers set up elsewhere on this PC - the VS Code extension, Fire Code codebases, VS Code's own mcp.json, Claude
 Desktop - and adds the ticked ones in one press. Secret references come across as references; a key not saved here is
 named so you can enter it.
+
+**Pasting and pictures**: Ctrl+V (and Shift+Insert, Ctrl+Shift+V) pastes text into OpenCode; right-click pastes when
+nothing is selected and copies a selection; Ctrl+C copies when text is selected. A **picture** pasted into a tab is saved
+beside the chat and its path goes into OpenCode's message box, which OpenCode attaches. If the chosen model cannot see
+pictures and a vision model is set (Settings → Agents → Vision model), the note says so and OpenCode reads the picture
+with \`look_at_image\` through \`firecode_call_tool\`. A tab redraws to fill the window whenever it is shown.
+
+**MCP servers started as in Fire Code**: a server's arguments typed on one line are split as Fire Code splits them, a
+working folder is honoured (OpenCode 1.x has none, so the server is started through Fire Open Code in that folder), and
+a server gets 60 seconds to start (the server's own timeout, else Settings' tool timeout) instead of OpenCode's 5 - a
+Python FastMCP server often needs longer. A server connected in the MCP tab and failing in OpenCode was one of these.
 
 **The panel is the companion**: OpenCode's session is followed live - its plan (todos), its context use, the model -
 and a message sent to "the agent" (from monitoring, another codebase's agent, a scheduled job, an agentic issue) is

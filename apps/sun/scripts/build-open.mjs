@@ -2,9 +2,9 @@
 //
 //   node apps/sun/scripts/build-open.mjs              # host, exe, package, tarball
 //   node apps/sun/scripts/build-open.mjs --skip-host  # reuse apps/host/dist/cli.cjs as it is
-//   node apps/sun/scripts/build-open.mjs --skip-exe   # reuse the release fire-code.exe as it is
+//   node apps/sun/scripts/build-open.mjs --skip-exe   # reuse the exe already built (target/open) as it is
 //
-// The same exe as Fire Code, installed under the name fire-opencode.exe: that name is what makes it Fire Open Code
+// The same program as Fire Code (with its own icon), installed under the name fire-opencode.exe: that name is what makes it Fire Open Code
 // (`edition.rs`) - its own data folder, lock, notifications and title. Like Fire Code's package it carries
 // everything prebuilt (exe, host, rg.exe, fire-fs.exe, Qdrant pinned by SHA-256, source.zip) and has no install
 // scripts and no dependencies. It does not carry OpenCode: the user's own is used.
@@ -35,11 +35,24 @@ if (!args.includes('--skip-host')) {
 const host = path.join(repo, 'apps', 'host', 'dist', 'cli.cjs')
 if (!fs.existsSync(host)) throw new Error(`${host} is missing. Build the host first, or drop --skip-host.`)
 
+/*
+ * The same program as Fire Code, built a second time with Fire Open Code's icon (FIRE_ICON=open-code, build.rs): the
+ * icon Explorer, a pinned shortcut and the Start menu show is the one built into the exe. Its own target folder, so
+ * Fire Code's exe in target/release keeps its orange icon and neither build undoes the other. The helper is shared.
+ */
+const openTarget = path.join(native, 'target', 'open')
 if (!args.includes('--skip-exe')) {
-  console.log('> building the exe (release)')
-  run('cargo', ['build', '--release'], native)
+  console.log('> building the helper (release)')
+  run('cargo', ['build', '--release', '-p', 'fire-fs'], native)
+  console.log('> building the exe with Fire Open Code\'s icon (release)')
+  execFileSync('cargo', ['build', '--release', '-p', 'fire-code', '--target-dir', quote(openTarget)], {
+    cwd: native,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+    env: { ...process.env, FIRE_ICON: 'open-code' },
+  })
 }
-const exe = path.join(native, 'target', 'release', 'fire-code.exe')
+const exe = path.join(openTarget, 'release', 'fire-code.exe')
 const helper = path.join(native, 'target', 'release', 'fire-fs.exe')
 for (const file of [exe, helper]) if (!fs.existsSync(file)) throw new Error(`${file} is missing; build without --skip-exe.`)
 

@@ -1,11 +1,13 @@
-// Renders assets/sun.svg to the PNG and the multi-size ICO the exe embeds.
+// Renders an icon's SVG to the PNG and the multi-size ICO the exe embeds: Fire Code's (assets/sun.svg -> sun.ico,
+// icon-256.png) or Fire Open Code's (assets/open-code.svg -> open-code.ico, open-code-256.png).
 //
 // Only Windows' own tools: headless Edge rasterises the SVG once at 512px, and System.Drawing
 // (through Windows PowerShell) scales it to each icon size. An image library would be one more
 // dependency for a step that runs only when the icon changes. The outputs are committed, so
 // building Sun never needs this.
 //
-//   node apps/sun/scripts/make-icon.mjs
+//   node apps/sun/scripts/make-icon.mjs              # Fire Code
+//   node apps/sun/scripts/make-icon.mjs open-code    # Fire Open Code
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -13,7 +15,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const assets = path.join(path.dirname(fileURLToPath(import.meta.url)), '../native/assets')
-const svg = fs.readFileSync(path.join(assets, 'sun.svg'), 'utf8')
+const name = process.argv[2] ?? 'sun'
+const png256 = name === 'sun' ? 'icon-256.png' : `${name}-256.png`
+const svg = fs.readFileSync(path.join(assets, `${name}.svg`), 'utf8')
 
 const edge = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -68,7 +72,7 @@ $src.Dispose()
 execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'inherit' })
 
 const images = sizes.map((size) => ({ size, png: fs.readFileSync(path.join(work, `${size}.png`)) }))
-fs.writeFileSync(path.join(assets, 'icon-256.png'), images.at(-1).png)
+fs.writeFileSync(path.join(assets, png256), images.at(-1).png)
 
 // ICO: a directory of entries, each pointing at a PNG. Windows has read PNG entries since Vista.
 const header = Buffer.alloc(6 + 16 * images.length)
@@ -86,6 +90,6 @@ images.forEach(({ size, png }, i) => {
   header.writeUInt32LE(offset, at + 12)
   offset += png.length
 })
-fs.writeFileSync(path.join(assets, 'sun.ico'), Buffer.concat([header, ...images.map((i) => i.png)]))
+fs.writeFileSync(path.join(assets, `${name}.ico`), Buffer.concat([header, ...images.map((i) => i.png)]))
 fs.rmSync(work, { recursive: true, force: true })
-console.log(`wrote sun.ico (${sizes.join(', ')}px) and icon-256.png`)
+console.log(`wrote ${name}.ico (${sizes.join(', ')}px) and ${png256}`)

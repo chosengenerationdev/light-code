@@ -248,3 +248,54 @@ permissions - inside the host every tool keeps its name). Provider profiles are 
 under an old `lightcode-` provider is moved onto the chosen model once the host has read it
 (`moveSessionOffOldProviderNames`). The project folder `.lightcode` is unchanged: VS Code's Light Code reads it too.
 Earlier notes in this file that say `lightcode` describe the releases before 0.3.1.
+
+## Other codebases and files outside the project (Fire Open Code 0.3.2, 2026-12-10)
+
+Asked for: cross-reference other codebases as Fire Code does, and read freely outside the workspace, Windows shares
+included. OpenCode reads with its own tools, so this is OpenCode permission rules (`fileReachPermissions` in
+`opencode/config.ts`, only while `services.fileReach === 'anywhere'`; `--cli` passes `--reach-anywhere`):
+`external_directory: allow`; `edit` asks for `?:/*` and `/*`; `read` and `edit` deny Fire Code's floor
+(`fs/reach.ts`: key and sign-in folders, credential file names and extensions) and `edit` denies Windows and program
+folders. **Measured on OpenCode 2.5.1** (scratch probe, a real model): `external_directory` covers reads and writes
+alike, which is why the asking moves to `edit`; a file inside the project reaches the `edit` rules by its relative
+path even when the model wrote it in full, so full-path rules never touch the project and the user's own rules apply
+there; shares arrive as `//server/share/...`; the last matching rule wins. Read outside, read a share: no prompt.
+Read under `.ssh`: refused. Write outside or to a share: asks. Write inside: no prompt.
+
+The instructions file (`openCodeInstructions`, now built per session by the bridge and written by the host) names
+the other codebases (`services.siblings`) and hub codebases (`siblingHubs`, via `hub_browse`), says to read them by
+full path and to ask their agent with `ask_codebase_agent` through `firecode_call_tool` instead of editing there.
+OpenCode's `@` picker is its own, so `@name:path` does not exist under OpenCode.
+
+**Never run an older OpenCode against the user's data folder**: OpenCode 1.14.19 started on a machine whose
+`~/.local/share/opencode` OpenCode 2 had migrated fails creating its tables. Test old versions with their own
+`XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_STATE_HOME`/`XDG_CACHE_HOME`.
+
+## Pasting, pictures, MCP start-up and the icon (Fire Open Code 0.3.2, 2026-12-10)
+
+Reported: nothing could be pasted, typing felt odd, a tab did not fill the window after switching codebase, local
+Python FastMCP servers connected in the MCP tab and failed under OpenCode, the panel still said Light Code; then
+"I should be able to paste images too ... if the model doesn't support images, the vision model has to be used".
+
+- **Paste and copy** (`ui/opencode.js`): xterm.js turns Ctrl+V into ^V and swallows it, so Ctrl+V, Ctrl+Shift+V and
+  Shift+Insert are handed back to the browser, whose paste xterm turns into a bracketed paste. Ctrl+C copies when text
+  is selected (else it is ^C, as in a terminal); right-click copies a selection or pastes.
+- **Pictures**: a pasted image is never sent as bytes into the terminal. The tab asks its chat page
+  (`ask: 'opencodePasteImage'`, the `pendingAsks` path), the host saves it with the other dropped images
+  (`handleOpenCodePasteImage`, a read root) and answers with the path, which is pasted into OpenCode's box - OpenCode
+  1.x and 2.x attach a pasted image path themselves. When the session's model is one of ours and its capabilities say
+  no images, and a vision model is set, the paste is `[pasted picture: <path> - ...look_at_image]`, and `look_at_image`
+  is registered for OpenCode whenever a vision model is set. A model from the user's own OpenCode providers is not
+  judged (we do not know it); the path is pasted.
+- **Fill and focus**: a tab is refitted (`resize(true)`) when it is shown and when its terminal starts, and focused
+  only when the shown tab changes, so typing is not pulled away by state updates.
+- **MCP parity** (`toOpenCodeMcp`): arguments go through `stdioCommandLine` as for Fire Code's own MCP client; a
+  working folder is honoured through `--mcp-run <folder> -- program` (1.x has no `cwd`; cross-spawn, so `.cmd`
+  launchers start); the timeout is the server's own, else `tools.timeoutSeconds`, else 60 s - OpenCode's default is
+  5 s, which a Python server importing its libraries often misses. `apps/host/src/mcpRun.test.ts` runs the bundle
+  (the first version read the program from the arguments before `--`, which never hold it).
+- **Fire Code everywhere it is shown**: the panel header and companion say Fire Code in this edition.
+- **Icon**: `assets/open-code.svg` (black tile, orange edge, orange brackets around a flame). The exe icon is compiled
+  in, so `build-open.mjs` builds the exe a second time with `FIRE_ICON=open-code` into `target/open` (`app-open.rc`);
+  the window and taskbar use `OPEN_CODE_ICON_PNG` and `shell.js` draws `OPEN_CODE_ICON`.
+- `apps/sun/native/ui/opencode.test.ts` runs `shell.js` and `opencode.js` together in jsdom with a fake xterm.

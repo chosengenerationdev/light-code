@@ -1,0 +1,143 @@
+// @vitest-environment jsdom
+/**
+ * Fire Open Code's terminal tabs (opencode.js), driven as WebView2 runs them: shell.js and opencode.js as global
+ * scripts, with a stand-in for xterm.js. Reported together: nothing could be pasted into OpenCode, pictures least of
+ * all, and after switching codebase OpenCode drew in part of the window.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { beforeEach, describe, expect, it } from 'vitest'
+
+const ui = path.dirname(fileURLToPath(import.meta.url))
+const sent: { cmd: string; [key: string]: unknown }[] = []
+
+interface FakeTerminal {
+  keyHandler?: (event: Partial<KeyboardEvent>) => boolean
+  pasted: string[]
+  selection: string
+  cols: number
+  rows: number
+}
+const terminals: FakeTerminal[] = []
+
+class Terminal implements FakeTerminal {
+  keyHandler?: (event: Partial<KeyboardEvent>) => boolean
+  pasted: string[] = []
+  selection = ''
+  cols = 120
+  rows = 40
+  constructor() {
+    terminals.push(this)
+  }
+  loadAddon(): void {}
+  open(): void {}
+  onData(): void {}
+  attachCustomKeyEventHandler(handler: (event: Partial<KeyboardEvent>) => boolean): void {
+    this.keyHandler = handler
+  }
+  paste(text: string): void {
+    this.pasted.push(text)
+  }
+  hasSelection(): boolean {
+    return this.selection.length > 0
+  }
+  getSelection(): string {
+    return this.selection
+  }
+  clearSelection(): void {
+    this.selection = ''
+  }
+  focus(): void {}
+  reset(): void {}
+  write(): void {}
+}
+
+interface ShellWindow {
+  __sun: { receive(message: unknown): void }
+}
+const receive = (message: unknown): void => (window as unknown as ShellWindow).__sun.receive(message)
+const frameOf = (key: string): HTMLIFrameElement | null => document.querySelector(`.pane[data-id="${key}"] iframe`)
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20))
+
+beforeEach(() => {
+  sent.length = 0
+  terminals.length = 0
+  const html = fs.readFileSync(path.join(ui, 'index.html'), 'utf8')
+  document.documentElement.innerHTML = html.replace(/<script src="shell.js"><\/script>/, '').replace(/^[\s\S]*?<html[^>]*>/i, '').replace(/<\/html>\s*$/i, '')
+  const w = window as unknown as Record<string, unknown>
+  w['ipc'] = { postMessage: (text: string) => sent.push(JSON.parse(text) as { cmd: string }) }
+  w['matchMedia'] = () => ({ matches: false, addEventListener() {}, addListener() {} })
+  w['Terminal'] = Terminal
+  w['FitAddon'] = { FitAddon: class { fit(): void {} } }
+  w['ResizeObserver'] = class { observe(): void {} }
+  w['requestAnimationFrame'] = (callback: () => void) => setTimeout(callback, 0)
+  // Every box has room, as in a real window (jsdom lays nothing out).
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
+  // Two script tags share one global scope; two separate evals would not, so the window's two scripts run as one here.
+  ;(0, eval)(`${fs.readFileSync(path.join(ui, 'shell.js'), 'utf8')}\n${fs.readFileSync(path.join(ui, 'opencode.js'), 'utf8')}`)
+  const projects = [{ id: 'p1', name: 'One', path: 'D:/one', chats: [], configMode: 'new', configFile: 'c' }]
+  receive({ type: 'init', version: 'x', projects, settings: { sleepMinutes: 30, unloadMinutes: 5, theme: 'system', accent: '#f26b1d', sidebarWidth: 264 }, accent: '#f26b1d', hasSource: false, dataFolder: 'X', openCode: true, appName: 'Fire Open Code' })
+  receive({ type: 'select', id: 'p1' })
+  receive({ type: 'url', id: 'p1', url: 'http://127.0.0.1:5000/#t=first' })
+  receive({ type: 'status', totalMemory: 0, statuses: { p1: { phase: 'running', agent: 'idle', memory: 0 } } })
+})
+
+describe("OpenCode's terminal", () => {
+  it('lets the browser paste on Ctrl+V, Shift+Insert and Ctrl+Shift+V instead of sending ^V to OpenCode', () => {
+    const term = terminals[0]!
+    expect(term.keyHandler?.({ type: 'keydown', key: 'v', ctrlKey: true })).toBe(false)
+    expect(term.keyHandler?.({ type: 'keydown', key: 'V', ctrlKey: true, shiftKey: true })).toBe(false)
+    expect(term.keyHandler?.({ type: 'keydown', key: 'Insert', shiftKey: true })).toBe(false)
+    // Ordinary typing and Ctrl+C with nothing selected still reach OpenCode.
+    expect(term.keyHandler?.({ type: 'keydown', key: 'a' })).toBe(true)
+    expect(term.keyHandler?.({ type: 'keydown', key: 'c', ctrlKey: true })).toBe(true)
+  })
+
+  it('copies on Ctrl+C when text is selected, rather than interrupting OpenCode', () => {
+    const term = terminals[0]!
+    term.selection = 'some output'
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (text: string) => (copied.push(text), Promise.resolve()) } })
+    expect(term.keyHandler?.({ type: 'keydown', key: 'c', ctrlKey: true })).toBe(false)
+    expect(copied).toEqual(['some output'])
+    expect(term.hasSelection()).toBe(false)
+  })
+
+  it("sends a pasted picture to the chat's page, and pastes the page's answer into OpenCode", async () => {
+    const frame = frameOf('p1')!
+    const delivered: { message: Record<string, unknown>; origin: string }[] = []
+    Object.defineProperty(frame, 'contentWindow', { value: { postMessage: (message: Record<string, unknown>, origin: string) => delivered.push({ message, origin }) }, configurable: true })
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', ready: true }, origin: 'http://127.0.0.1:5000', source: frame.contentWindow }))
+
+    const picture = new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' })
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => picture }] } })
+    document.querySelector('.pane[data-id="p1"] .oc-term')!.dispatchEvent(paste)
+    expect(paste.defaultPrevented).toBe(true)
+    await flush()
+    const ask = delivered.find((d) => d.message['ask'] === 'opencodePasteImage')
+    expect(ask?.message).toMatchObject({ source: 'sun', ask: 'opencodePasteImage', image: 'iVBORw==', mediaType: 'image/png' })
+    expect(ask?.origin).toBe('http://127.0.0.1:5000')
+
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', opencodePaste: 'C:\\drops\\images\\pasted-1.png' }, origin: 'http://127.0.0.1:5000', source: frame.contentWindow }))
+    expect(terminals[0]!.pasted).toEqual(['C:\\drops\\images\\pasted-1.png'])
+  })
+
+  it('leaves a text paste to xterm', () => {
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', { value: { items: [{ kind: 'string', type: 'text/plain' }] } })
+    document.querySelector('.pane[data-id="p1"] .oc-term')!.dispatchEvent(paste)
+    expect(paste.defaultPrevented).toBe(false)
+  })
+
+  it('tells a newly started OpenCode the window size even when the terminal has not changed size', async () => {
+    await flush()
+    const before = sent.filter((m) => m.cmd === 'ptyResize').length
+    receive({ type: 'ptyStarted', id: 'p1' })
+    receive({ type: 'ptyStarted', id: 'p1' })
+    expect(sent.filter((m) => m.cmd === 'ptyResize').length).toBe(before + 2)
+    expect(sent.at(-1)).toMatchObject({ cmd: 'ptyResize', id: 'p1', cols: 120, rows: 40 })
+  })
+})

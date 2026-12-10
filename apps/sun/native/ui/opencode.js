@@ -1,13 +1,15 @@
 'use strict'
 // Fire Open Code's chats (docs/fire-open-code.md): each tab is the user's own OpenCode, in a Windows pseudoconsole run
 // by Fire Open Code (`pty.rs`) and drawn here with xterm.js - so it looks and behaves exactly like OpenCode in a
-// terminal. The chat's Light Code page (approval cards, plan, settings) sits in a side panel beside it.
+// terminal. The chat's Fire Code page (approval cards, plan, settings) sits in a side panel beside it.
 //
 // Loaded after shell.js, only in Fire Open Code (`loadOpenCode`). It uses shell.js's globals: model, send, el, $,
-// HANDLERS, panes, select, renderPanes.
+// HANDLERS, panes, select, renderPanes, pendingAsks and deliverPendingAsk.
 
 /** One terminal per chat key. */
 const terminals = {}
+/** The chat whose terminal is on screen, as last seen by `pane`: focus and fitting follow a change of it. */
+let shownKey
 
 /** OpenCode draws its own dark interface; the terminal's palette is a plain dark one that suits it. */
 const TERMINAL_THEME = {
@@ -31,7 +33,7 @@ function terminalFor(pane, key) {
   const side = el('div', { class: 'oc-side' })
   const toggle = el('button', {
     class: 'oc-side-toggle',
-    title: 'Light Code beside OpenCode: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
+    title: 'Fire Code beside OpenCode: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
     text: 'Approvals & settings',
     onclick: () => setSide(key, !pane.classList.contains('oc-side-open')),
   })
@@ -50,8 +52,46 @@ function terminalFor(pane, key) {
   term.loadAddon(fit)
   term.open(host)
   term.onData((data) => send('ptyInput', { id: key, data }))
+  /*
+   * Paste and copy as in Windows Terminal. xterm.js turns Ctrl+V into the ^V control character and cancels the
+   * browser's paste, so OpenCode got a keystroke and tried to read the clipboard itself - nothing arrived. Here the
+   * browser pastes: text through xterm (a bracketed paste, which OpenCode reads as one), a picture through
+   * `pasteImage`. Ctrl+C copies when text is selected and interrupts otherwise; Ctrl+Shift+C always copies.
+   */
+  term.attachCustomKeyEventHandler((event) => {
+    if (event.type !== 'keydown') return true
+    const pressed = event.key.toLowerCase()
+    const ctrl = event.ctrlKey && !event.altKey && !event.metaKey
+    if ((ctrl && pressed === 'v') || (event.shiftKey && pressed === 'insert')) return false
+    if (ctrl && pressed === 'c' && (event.shiftKey || term.hasSelection())) {
+      copySelection(term)
+      return false
+    }
+    return true
+  })
+  host.addEventListener(
+    'paste',
+    (event) => {
+      const items = [...(event.clipboardData?.items ?? [])]
+      const image = items.find((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      if (image === undefined) return
+      // A picture (alone, or with text a screenshot tool adds): ours to handle; xterm would paste only the text.
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      const file = image.getAsFile()
+      if (file !== null) pasteImage(key, file)
+    },
+    true,
+  )
+  // Right-click pastes, as in Windows Terminal, when nothing is selected; with a selection it copies.
+  host.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    if (term.hasSelection()) copySelection(term)
+    else if (navigator.clipboard?.readText) navigator.clipboard.readText().then((text) => text && term.paste(text)).catch(() => {})
+  })
   let last = ''
-  const resize = () => {
+  /** Fits the terminal to its box and tells OpenCode the size; `force` tells it even when unchanged. */
+  const resize = (force) => {
     if (host.clientWidth === 0 || host.clientHeight === 0) return
     try {
       fit.fit()
@@ -59,15 +99,62 @@ function terminalFor(pane, key) {
       return
     }
     const size = `${term.cols}x${term.rows}`
-    if (size === last) return
+    if (size === last && force !== true) return
     last = size
     send('ptyResize', { id: key, cols: term.cols, rows: term.rows })
   }
-  new ResizeObserver(resize).observe(host)
+  new ResizeObserver(() => resize()).observe(host)
   const entry = { term, fit, host, side, toggle, notice, resize, running: false }
   terminals[key] = entry
   requestAnimationFrame(resize)
   return entry
+}
+
+/** Copies the terminal's selection: the clipboard API where the page has it, else the copy command on a scratch box. */
+function copySelection(term) {
+  const text = term.getSelection()
+  if (text.length === 0) return
+  const fallback = () => {
+    const box = el('textarea', { style: 'position:fixed;left:-9999px;top:0' })
+    box.value = text
+    document.body.append(box)
+    box.select()
+    try {
+      document.execCommand('copy')
+    } finally {
+      box.remove()
+      term.focus()
+    }
+  }
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(fallback)
+  else fallback()
+  term.clearSelection()
+}
+
+/** Pictures larger than this are not pasted: OpenCode would send it to the model whole. */
+const PASTE_IMAGE_LIMIT = 20 * 1024 * 1024
+
+/**
+ * A picture pasted into OpenCode: the chat's page hands it to its host, which saves it and answers with what to paste
+ * - the file's path (OpenCode attaches it) or, when OpenCode's model cannot see pictures, a line for `look_at_image`
+ * (the vision model reads it). The answer arrives as `opencodePaste` (shell.js) and goes in as a paste.
+ */
+function pasteImage(key, file) {
+  if (file.size > PASTE_IMAGE_LIMIT) {
+    showNotice(key, 'That picture is too large to paste (over 20 MB).')
+    setTimeout(() => showNotice(key, ''), 5000)
+    return
+  }
+  const reader = new FileReader()
+  reader.onload = () => {
+    const url = String(reader.result)
+    const comma = url.indexOf(',')
+    if (comma < 0) return
+    showNotice(key, 'Pasting the picture…')
+    pendingAsks[key] = { ask: 'opencodePasteImage', image: url.slice(comma + 1), mediaType: file.type || 'image/png' }
+    deliverPendingAsk(key)
+  }
+  reader.readAsDataURL(file)
 }
 
 function setSide(key, open) {
@@ -85,16 +172,38 @@ function showNotice(key, text, action) {
 }
 
 window.__oc = {
-  /** Where the chat's Light Code page goes: the side panel. */
+  /** Where the chat's Fire Code page goes: the side panel. */
   frameParent(pane, key) {
     return terminalFor(pane, key).side
+  },
+  /** What `opencodePaste` from a chat's page puts into its OpenCode: a paste, as if typed in one go. */
+  paste(key, text, error) {
+    const entry = terminals[key]
+    if (entry === undefined) return
+    if (typeof error === 'string' && error.length > 0) {
+      showNotice(key, error)
+      setTimeout(() => showNotice(key, ''), 6000)
+      return
+    }
+    showNotice(key, '')
+    if (text.length > 0) entry.term.paste(text)
+    entry.term.focus()
   },
   /** Called for every pane on each render: keep its terminal, and say when the agent is not running. */
   pane(pane, key, status) {
     const entry = terminalFor(pane, key)
-    if (key === model.active && document.activeElement?.tagName !== 'INPUT' && !pane.classList.contains('oc-side-open')) {
-      // Typing goes to OpenCode when its tab is on screen.
-      if (!entry.host.contains(document.activeElement)) requestAnimationFrame(() => entry.term.focus())
+    if (key === model.active && key !== shownKey) {
+      /*
+       * A tab just came on screen: typing goes to its OpenCode, and the terminal is fitted to the window again and
+       * OpenCode told the size even if unchanged - it may have been started, or restarted, at another size while out of
+       * sight, which left it drawing in part of the window. Only on a change of tab: taking the focus on every render
+       * pulled it out of the box being typed in elsewhere.
+       */
+      shownKey = key
+      requestAnimationFrame(() => {
+        entry.resize(true)
+        if (!pane.classList.contains('oc-side-open') && document.activeElement?.tagName !== 'INPUT') entry.term.focus()
+      })
     }
     if (status.phase === 'starting' && !entry.running) showNotice(key, 'Starting OpenCode…')
     else if (status.phase !== 'running' && !entry.running && status.phase !== 'starting') showNotice(key, '')
@@ -113,7 +222,8 @@ Object.assign(HANDLERS, {
     entry.running = true
     showNotice(m.id, '')
     entry.term.reset()
-    entry.resize()
+    // A new OpenCode starts at the console's default size: tell it this window's, even if the terminal has not changed.
+    entry.resize(true)
     if (m.id === model.active) entry.term.focus()
   },
   ptyExited(m) {
@@ -181,7 +291,7 @@ HANDLERS.projects = function (m) {
 {
   const intro = document.querySelector('#empty p')
   if (intro !== null) {
-    intro.textContent = 'Add the folders you work in. Each opens your own OpenCode, with Light Code' + String.fromCharCode(8217) + 's tools, skills and settings behind it, and keeps working while you look at another.'
+    intro.textContent = 'Add the folders you work in. Each opens your own OpenCode, with Fire Code' + String.fromCharCode(8217) + 's tools, skills and settings behind it, and keeps working while you look at another.'
   }
 }
 renderFireCodeOffer()

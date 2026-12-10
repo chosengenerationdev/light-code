@@ -100,7 +100,43 @@ export function shapeForOpenCode(registry: ToolRegistry): void {
 }
 
 /** The instructions file OpenCode reads (`instructions` in our generated config): search our tools first. */
-export function openCodeInstructions(): string {
+export interface OpenCodeInstructionsInput {
+  /** The other codebases open in Fire Code, by the name used for them (`HostServices.siblings`). */
+  codebases?: readonly { name: string; path: string }[]
+  /** Other codebases kept on a JupyterHub server, looked around with `hub_browse` (`HostServices.siblingHubs`). */
+  hubCodebases?: readonly string[]
+  /** Fire Code's "reach anywhere": every drive and share is readable (`fileReachPermissions`). */
+  reachAnywhere?: boolean
+}
+
+export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): string {
+  const codebases = input.codebases ?? []
+  const hubs = input.hubCodebases ?? []
+  const elsewhere: string[] = []
+  if (input.reachAnywhere === true) {
+    elsewhere.push(
+      '## Files outside this project',
+      '',
+      'You may read files anywhere on this computer and on Windows shared folders (`\\\\server\\share\\...`) with your own',
+      'read, grep and glob tools, by full path, without asking first. Writing outside this project asks the user each time;',
+      'do it only when the user asked for that change. Folders holding keys, passwords and sign-ins are refused.',
+      '',
+    )
+  }
+  if (codebases.length > 0 || hubs.length > 0) {
+    elsewhere.push(
+      '## Other codebases open in Fire Code',
+      '',
+      ...codebases.map((codebase) => `- **${codebase.name}**: \`${codebase.path}\``),
+      ...hubs.map((name) => `- **${name}**: on a JupyterHub server - look around it with \`hub_browse\` (through \`firecode_call_tool\`)`),
+      '',
+      'When the user names one of these, or the work here depends on code there, read its files by full path - they are',
+      'part of what you can look at. Do not change another codebase yourself: to have work done there, or to ask what',
+      'its own agent knows, use `ask_codebase_agent` through `firecode_call_tool` (search for it first); its answer',
+      'comes back to you, and the user approves what it does in its own tab.',
+      '',
+    )
+  }
   return [
     '# Fire Open Code',
     '',
@@ -116,5 +152,10 @@ export function openCodeInstructions(): string {
     '',
     'Some of these tools ask the user before they run; that is expected. If one is refused, say so and continue another way.',
     '',
+    'A line `[pasted picture: <path> - ...]` in the user\'s message is a picture they pasted that this model cannot see:',
+    'read it with `look_at_image` through `firecode_call_tool` (`path`, and a `question` about what you need from it) - a',
+    'model that can see pictures answers - before replying about it.',
+    '',
+    ...elsewhere,
   ].join('\n')
 }

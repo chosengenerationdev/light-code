@@ -205,7 +205,7 @@ export default tseslint.config(
   {
     // Fire Open Code's terminal tabs: loaded after shell.js (whose top-level names it uses) and the vendored xterm.js.
     files: ['apps/sun/native/ui/opencode.js'],
-    languageOptions: { globals: { el: 'readonly', send: 'readonly', $: 'readonly', HANDLERS: 'readonly', select: 'readonly', model: 'readonly', Terminal: 'readonly', FitAddon: 'readonly' } },
+    languageOptions: { globals: { el: 'readonly', send: 'readonly', $: 'readonly', HANDLERS: 'readonly', select: 'readonly', model: 'readonly', pendingAsks: 'readonly', deliverPendingAsk: 'readonly', Terminal: 'readonly', FitAddon: 'readonly' } },
   },
   {
     // The npm launcher is CommonJS on purpose: it runs under any Node from 18 with no build step.

@@ -125,7 +125,7 @@ export interface OpenCodeCliOptions {
   toolsUrl: string
   token: string
   /** The local session's layered config, from the bridge. */
-  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText?: string; skippedProviders?: { label: string; reason: string }[] }>
+  layer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText?: string; skippedProviders?: { label: string; reason: string }[]; instructions?: string }>
   /** Arguments after `--cli`, passed to opencode unchanged. */
   passThrough: string[]
   /** How the relay is started: this Node and this bundle. */
@@ -153,9 +153,10 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
   if (!path.resolve(dir).startsWith(path.resolve(options.dataDir) + path.sep)) throw new Error(`Refusing to write OpenCode's layer outside ${options.dataDir}.`)
   await fs.mkdir(dir, { recursive: true })
   const instructionsPath = path.join(dir, 'fire-open-code.md')
-  await writeWhole(instructionsPath, openCodeInstructions())
   const relayCommand = options.relayCommand ?? [process.execPath, ...(process.argv[1] !== undefined ? [process.argv[1]] : []), '--opencode-mcp']
   const layer = await options.layer({ relayCommand, instructionsPath })
+  // The session's own text names the other codebases and what may be read outside; the fixed text is the fallback.
+  await writeWhole(instructionsPath, layer.instructions ?? openCodeInstructions())
   const configPath = path.join(dir, 'opencode.json')
   await writeWhole(configPath, `${JSON.stringify(layer.config, null, 2)}\n`)
   return {

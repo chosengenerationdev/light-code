@@ -1979,7 +1979,7 @@ export function App(props: AppProps): ReactElement {
             several are open. A long one is trimmed (a leading Jira key is kept whole); the full name is on hover.
           */}
           <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-            <strong>{openCodeMode ? 'Light Code for OpenCode' : 'Light Code'}</strong>
+            <strong>{openCodeMode ? 'Fire Code' : 'Light Code'}</strong>
             {branch !== undefined && (
               <span
                 title={`Branch ${branch.name}${branch.of !== undefined ? ` - a branch folder of ${branch.of}` : ''}`}

@@ -60,7 +60,7 @@ if (ours.includes('--cli')) {
   const home = process.env.FIRE_OPEN_CODE_HOME || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'fire-open-code')
   const child = spawn(
     process.execPath,
-    [host, '--opencode-cli', '--workspace', process.cwd(), '--data-dir', path.join(home, 'cli'), '--no-open', ...helpers, '--', ...theirs],
+    [host, '--opencode-cli', '--workspace', process.cwd(), '--data-dir', path.join(home, 'cli'), '--no-open', '--reach-anywhere', ...helpers, '--', ...theirs],
     { stdio: 'inherit', env },
   )
   child.on('error', (error) => {

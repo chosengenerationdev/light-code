@@ -414,7 +414,23 @@ darkQuery.addEventListener('change', applyAppearance)
  * Shown in the sidebar and the welcome screen, and drawn to pixels for the title bar, the taskbar
  * and notifications. The exe's own icon is fixed when it is built and stays orange.
  */
-const iconSvg = (accent) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+/*
+ * Fire Open Code's mark (assets/open-code.svg): black, with orange brackets and a flame. Fixed - it does not follow
+ * the accent - so it matches the exe's own icon, which is built in.
+ */
+const OPEN_CODE_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<defs><linearGradient id="b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#262626"/><stop offset="1" stop-color="#0A0A0A"/></linearGradient>
+<linearGradient id="f" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#EA580C"/><stop offset="0.6" stop-color="#F97316"/><stop offset="1" stop-color="#FBBF24"/></linearGradient>
+<linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FB923C"/><stop offset="1" stop-color="#EA580C"/></linearGradient>
+<filter id="g" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter></defs>
+<rect width="128" height="128" rx="28" fill="url(#b)"/>
+<rect x="2.5" y="2.5" width="123" height="123" rx="25.5" fill="none" stroke="#F97316" stroke-opacity="0.55" stroke-width="3"/>
+<ellipse cx="64" cy="70" rx="13" ry="15" fill="#F97316" opacity="0.45" filter="url(#g)"/>
+<g fill="none" stroke="url(#s)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M45 44 L31 64 L45 84"/><path d="M83 44 L97 64 L83 84"/></g>
+<path d="M64 40 C 66 50, 76 56, 76 69 C 76 78, 70.5 85, 64 85 C 57.5 85, 52 78, 52 69.5 C 52 62, 56 58, 58.5 53 C 60 58, 62 60.5, 64.5 61 C 66 55, 65.5 48, 64 40 Z" fill="url(#f)"/>
+<path d="M64.5 66 C 68 70, 69.5 73.5, 69.5 76.5 C 69.5 80.5, 67 83, 64 83 C 61 83, 58.5 80.5, 58.5 77 C 58.5 73.5, 61 70, 64.5 66 Z" fill="#FDE68A"/></svg>`
+
+const iconSvg = (accent) => model.openCode ? OPEN_CODE_ICON : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
 <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
 <stop offset="0" stop-color="${mix(accent, 'black', 0.08)}"/><stop offset="0.55" stop-color="${accent}"/><stop offset="1" stop-color="${mix(accent, 'white', 0.35)}"/>
 </linearGradient><filter id="f" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5.8"/></filter></defs>
@@ -425,6 +441,8 @@ const iconSvg = (accent) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 let iconAccent
 function renderIcon(accent) {
+  // Fire Open Code's mark is fixed: one drawing, whatever the accent.
+  if (model.openCode) accent = 'open-code'
   if (iconAccent === accent) return
   iconAccent = accent
   const url = 'data:image/svg+xml;base64,' + btoa(iconSvg(accent))
@@ -1681,6 +1699,10 @@ window.addEventListener('message', (event) => {
     carry.strategy = data.carryStrategy !== null && typeof data.carryStrategy === 'object' ? data.carryStrategy : null
     carry.picks = data.carryPicks === 'skills' || data.carryPicks === 'tools' || data.carryPicks === 'both' ? data.carryPicks : null
     deliverCarry()
+  }
+  // Fire Open Code: what to paste into this chat's OpenCode for a pasted picture (opencode.js, `pasteImage`).
+  if ('opencodePaste' in data && window.__oc !== undefined) {
+    window.__oc.paste(key, typeof data.opencodePaste === 'string' ? data.opencodePaste.slice(0, 2000) : '', typeof data.opencodePasteError === 'string' ? data.opencodePasteError.slice(0, 300) : undefined)
   }
   // A commit message the codebase's agent wrote, for the commit dialog to fill in.
   if ('commitMessage' in data && openModal?.kind === 'commit' && openModal.projectId === project.id) {

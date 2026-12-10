@@ -67,7 +67,18 @@ const MONITOR_JS: &str = include_str!("../ui/monitor.js");
 const ACCEPTANCE_HTML: &str = include_str!("../ui/acceptance.html");
 const ACCEPTANCE_CSS: &str = include_str!("../ui/acceptance.css");
 const ACCEPTANCE_JS: &str = include_str!("../ui/acceptance.js");
-const ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+const FIRE_CODE_ICON_PNG: &[u8] = include_bytes!("../assets/icon-256.png");
+// Fire Open Code's mark: black and orange, fixed (it does not follow the accent).
+const OPEN_CODE_ICON_PNG: &[u8] = include_bytes!("../assets/open-code-256.png");
+
+/// The app's own icon as a PNG: notifications, the app identity, the page's `/icon.png`.
+fn icon_png() -> &'static [u8] {
+    if edition::open_code() {
+        OPEN_CODE_ICON_PNG
+    } else {
+        FIRE_CODE_ICON_PNG
+    }
+}
 // xterm.js 6.0.0 and its fit addon (MIT, licences beside them), for Fire Open Code's terminal tabs. Vendored so a build
 // needs no network; `scripts/fetch-xterm.mjs` reproduces and checks them.
 const XTERM_JS: &str = include_str!("../ui/vendor/xterm.js");
@@ -470,7 +481,7 @@ fn main() {
     let vault = Arc::new(vault::Vault::open(&paths.vault_paths()).unwrap_or_else(|e| system::fatal(&e)));
 
     let icon_file = paths.root.join("icon.png");
-    let _ = std::fs::write(&icon_file, ICON_PNG);
+    let _ = std::fs::write(&icon_file, icon_png());
     system::register_app_identity(&icon_file);
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
@@ -939,7 +950,7 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/icon.png" => {
             return Response::builder()
                 .header(header::CONTENT_TYPE, "image/png")
-                .body(Cow::Borrowed(ICON_PNG))
+                .body(Cow::Borrowed(icon_png()))
                 .unwrap();
         }
         _ => {

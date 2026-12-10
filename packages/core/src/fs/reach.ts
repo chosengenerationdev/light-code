@@ -48,7 +48,7 @@ export const SECRET_FOLDERS = [
 ]
 
 /** Single files that are credentials whatever folder holds them. */
-const SECRET_FILE_NAMES = new Set([
+export const SECRET_FILE_NAMES: ReadonlySet<string> = new Set([
   '.git-credentials',
   '.netrc',
   '_netrc',
@@ -69,10 +69,10 @@ const SECRET_FILE_NAMES = new Set([
 ])
 
 /** Key and certificate material by extension: outside a project these are almost never code. */
-const SECRET_EXTENSIONS = ['.pfx', '.p12', '.pem', '.key', '.ppk', '.kdbx', '.jks', '.keystore']
+export const SECRET_EXTENSIONS: readonly string[] = ['.pfx', '.p12', '.pem', '.key', '.ppk', '.kdbx', '.jks', '.keystore']
 
 /** Places nothing should write: Windows itself and installed programs. */
-const SYSTEM_FOLDERS = ['/windows/', '/program files/', '/program files (x86)/', '/programdata/']
+export const SYSTEM_FOLDERS: readonly string[] = ['/windows/', '/program files/', '/program files (x86)/', '/programdata/']
 
 /** True for a path that holds keys, passwords or session tokens. */
 export function isSecretPath(target: string): boolean {

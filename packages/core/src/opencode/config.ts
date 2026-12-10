@@ -11,7 +11,8 @@
  * (`secretEnvironment`), the way Fire Code hands secrets to its hosts.
  */
 import { createHash } from 'node:crypto'
-import { isStdioServer, type McpServersConfig } from '../mcp/types.js'
+import { SECRET_EXTENSIONS, SECRET_FILE_NAMES, SECRET_FOLDERS, SYSTEM_FOLDERS } from '../fs/reach.js'
+import { isStdioServer, stdioCommandLine, type McpServersConfig } from '../mcp/types.js'
 import type { ProviderProfile } from '../providers/types.js'
 import { ADVERTISED_TO_OPENCODE, openCodeToolName } from './surface.js'
 
@@ -41,6 +42,10 @@ export interface OpenCodeLayerInput {
   model?: string
   /** Models each profile's provider lists, by profile id (`toOpenCodeProviders`). */
   listedModels?: Readonly<Record<string, readonly string[]>>
+  /** Fire Code's "reach anywhere": read every drive and share freely, ask before writing outside (`fileReachPermissions`). */
+  reachAnywhere?: boolean
+  /** Light Code's MCP allowance in seconds (`tools.timeoutSeconds`), for servers that name none. */
+  mcpTimeoutSeconds?: number
 }
 
 export interface OpenCodeLayer {
@@ -76,20 +81,44 @@ function translateRecord(record: Record<string, string> | undefined, secrets: Re
  * Our MCP servers in OpenCode's shape. Add-on servers are left out: they run from where they are installed with this
  * host's runtime, which OpenCode would not reproduce. A server named like ours would replace ours, so it is renamed.
  */
-export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string, string>): Record<string, Record<string, unknown>> {
+export interface OpenCodeMcpOptions {
+  /**
+   * How to start a program in a working folder: our host (`node light-code.cjs`), given `--mcp-run <folder> -- ...`.
+   * OpenCode 1.x has no working folder for an MCP server; without this a server set up with one starts in the project.
+   */
+  launcher?: readonly string[]
+  /** Light Code's own allowance for a server, in seconds, when the server names none (`tools.timeoutSeconds`). */
+  timeoutSeconds?: number
+}
+
+/** Light Code waits this long for an MCP server unless told otherwise; OpenCode's own default is 5 seconds. */
+export const OPENCODE_MCP_TIMEOUT_SECONDS = 60
+
+/**
+ * Our MCP servers in OpenCode's shape, started exactly as Light Code starts them, so a server that connects in the MCP
+ * tab connects in OpenCode too: arguments split as `stdioCommandLine` splits them, its working folder honoured, and
+ * Light Code's allowance rather than OpenCode's 5 seconds - a Python FastMCP server importing its libraries on Windows
+ * takes longer than that, and OpenCode then reports it failed while the MCP tab shows it connected.
+ * Add-on servers are left out: they run from where they are installed with this host's runtime, which OpenCode would
+ * not reproduce. A server named like ours would replace ours, so it is renamed.
+ */
+export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string, string>, options: OpenCodeMcpOptions = {}): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
+  const timeout = (own: number | undefined): number => Math.round((own ?? options.timeoutSeconds ?? OPENCODE_MCP_TIMEOUT_SECONDS) * 1000)
   for (const [rawName, server] of Object.entries(servers)) {
     const name = rawName === OPENCODE_SERVER_NAME ? `${rawName}-server` : rawName
     if (isStdioServer(server)) {
       if (server.addon !== undefined) continue
       const environment = translateRecord(server.env, secrets)
+      const line = stdioCommandLine(server)
+      const program = [line.command, ...line.args]
+      const inFolder = server.cwd !== undefined && server.cwd.length > 0 && options.launcher !== undefined && options.launcher.length > 0
       out[name] = {
         type: 'local',
-        command: [server.command, ...(server.args ?? [])],
-        ...(server.cwd !== undefined ? { cwd: server.cwd } : {}),
+        command: inFolder ? [...(options.launcher ?? []), '--mcp-run', server.cwd as string, '--', ...program] : program,
         ...(environment !== undefined ? { environment } : {}),
         enabled: server.disabled !== true,
-        ...(server.timeout !== undefined ? { timeout: Math.round(server.timeout * 1000) } : {}),
+        timeout: timeout(server.timeout),
       }
     } else {
       const headers = translateRecord(server.headers, secrets)
@@ -98,7 +127,7 @@ export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string,
         url: server.url,
         ...(headers !== undefined ? { headers } : {}),
         enabled: server.disabled !== true,
-        ...(server.timeout !== undefined ? { timeout: Math.round(server.timeout * 1000) } : {}),
+        timeout: timeout(server.timeout),
       }
     }
   }
@@ -188,10 +217,47 @@ export function toOpenCodeProviders(
   }
   return { providers, skipped }
 }
+/**
+ * Fire Code's reach (`fs/reach.ts`) as OpenCode permission rules: read any drive or Windows share without a folder
+ * prompt, and ask before writing outside the project - never reading or writing where keys, passwords and session
+ * tokens live, never writing Windows or installed programs.
+ *
+ * Measured on OpenCode 2.5.1: `external_directory` covers reads and writes alike, so it is allowed, and the asking moves
+ * to `edit`, whose rules see a file inside the project by its relative path and anything else by its full path
+ * (`C:/...` or `//server/share/...`). OpenCode 1.14.19 (read from its source; its free test models had run out) names
+ * an edited file relative to the project instead, so a neighbouring folder arrives as `../...`, and names a read file
+ * in full. So rules on full and `..` paths only touch files outside the project, and the user's own rules for the
+ * project are left as they are. OpenCode takes the last rule that matches: asks first, refusals after.
+ */
+export function fileReachPermissions(): { external_directory: string; read: Record<string, string>; edit: Record<string, string> } {
+  /*
+   * `?:` is a drive, `/` a Unix path or a share (`//server/share`; both versions turn `\` into `/` before matching),
+   * `..` a neighbouring folder: OpenCode 1.x names an edited file relative to the project even when it is outside
+   * (`path.relative(worktree, file)`, read in 1.14.19), so `..\other\file` must be caught too. 2.x names it in full.
+   */
+  const roots = ['?:', '/', '..']
+  const secret: string[] = []
+  for (const root of roots) {
+    for (const folder of SECRET_FOLDERS) secret.push(`${root}*${folder}*`)
+    for (const name of SECRET_FILE_NAMES) secret.push(`${root}*/${name}`)
+    for (const ext of SECRET_EXTENSIONS) secret.push(`${root}*${ext}`)
+  }
+  const system = SYSTEM_FOLDERS.map((folder) => `?:${folder}*`)
+  const read: Record<string, string> = {}
+  for (const pattern of secret) read[pattern] = 'deny'
+  const edit: Record<string, string> = { '?:/*': 'ask', '/*': 'ask', '../*': 'ask' }
+  for (const pattern of [...secret, ...system]) edit[pattern] = 'deny'
+  return { external_directory: 'allow', read, edit }
+}
+
 export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const secrets: Record<string, string> = {}
   const mcp: Record<string, Record<string, unknown>> = {
-    ...toOpenCodeMcp(input.mcpServers ?? {}, secrets),
+    ...toOpenCodeMcp(input.mcpServers ?? {}, secrets, {
+      // Our host, without the relay flag, starts a server in its working folder (--mcp-run).
+      launcher: input.relayCommand.at(-1) === '--opencode-mcp' ? input.relayCommand.slice(0, -1) : [],
+      ...(input.mcpTimeoutSeconds !== undefined ? { timeoutSeconds: input.mcpTimeoutSeconds } : {}),
+    }),
     [OPENCODE_SERVER_NAME]: {
       type: 'local',
       command: input.relayCommand,
@@ -206,7 +272,8 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
    * own permission settings are untouched.
    */
   const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels)
-  const permission = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
+  const permission: Record<string, unknown> = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
+  if (input.reachAnywhere === true) Object.assign(permission, fileReachPermissions())
   const config: Record<string, unknown> = {
     $schema: 'https://opencode.ai/config.json',
     instructions: [input.instructionsPath],

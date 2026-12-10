@@ -480,7 +480,7 @@ import {
 import { runToolCallOutsideTurn } from '../agent/loop.js'
 import { truncateToolResult } from '../agent/truncate.js'
 import { CODE_MODE } from '../modes/builtin.js'
-import { OPENCODE_DISCOVERY_TOOLS, shapeForOpenCode } from '../opencode/surface.js'
+import { OPENCODE_DISCOVERY_TOOLS, openCodeInstructions, shapeForOpenCode } from '../opencode/surface.js'
 import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
 import type { ChatMessage } from '../providers/types.js'
 import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../opencode/link.js'
@@ -4276,8 +4276,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     else if (webChatFile !== undefined && cachedWebChat !== undefined && webChatRelayOffered({ ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) })) {
       combined.register(createAskWebChatTool(relayedWebChatTool))
     }
-    // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts).
-    if (cachedVisionTool) combined.register(lookAtImageTool)
+    // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts). Under OpenCode, whenever a
+    // vision model is set: what matters there is OpenCode's model, which a pasted picture is checked against.
+    if (cachedVisionTool || (surface === 'opencode' && cachedVisionSet)) combined.register(lookAtImageTool)
     /*
      * Python tools are adapted into the ordinary Tool interface, exactly as MCP tools are.
      * That is the design choice that matters: the loop, the approval gate and mode filtering
@@ -5986,7 +5987,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * The same, for a message queued mid-turn, whose hand-over is synchronous. Unique names, never replacing a file.
    * Returns the paths written; an image that could not be written is left out.
    */
-  function saveImagesNow(images: { mediaType: string; data: string }[]): string[] {
+  function saveImagesNow(images: { mediaType: string; data: string }[], prefix = 'queued'): string[] {
     const dir = path.join(droppedFilesDir, 'images')
     const saved: string[] = []
     try {
@@ -5997,7 +5998,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     for (const image of images) {
       const ext = imageExtension(image.mediaType)
       for (let attempt = 1; attempt < 1000; attempt++) {
-        const candidate = path.join(dir, `queued-${String(Date.now())}-${String(attempt)}${ext}`)
+        const candidate = path.join(dir, `${prefix}-${String(Date.now())}-${String(attempt)}${ext}`)
         try {
           writeFileSync(candidate, Buffer.from(image.data, 'base64'), { flag: 'wx' })
           saved.push(candidate)
@@ -12081,7 +12082,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Fire Open Code's layered `opencode.json` from this codebase's settings (opencode/config.ts), and the environment
    * OpenCode must be started with: the values of the secrets the MCP tab's servers refer to. Never written to a file.
    */
-  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[] }> {
+  async function openCodeLayer(input: { relayCommand: string[]; instructionsPath: string }): Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[]; instructions: string }> {
     const config = await loadSettings()
     cachedSettingsForObservers = config
     const profiles = config.profiles ?? []
@@ -12095,6 +12096,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       autoHandoff: autoHandoffHere(),
       profiles,
       listedModels: openCodeListedModels(config),
+      reachAnywhere: services.fileReach === 'anywhere',
+      ...(config.tools?.timeoutSeconds !== undefined ? { mcpTimeoutSeconds: config.tools.timeoutSeconds } : {}),
       ...(chosen !== undefined && chosenProfile !== undefined ? { model: `${openCodeProviderId(chosenProfile)}/${chosen.model}` } : {}),
     })
     const environment: Record<string, string> = {}
@@ -12104,7 +12107,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (value === undefined) missingSecrets.push(name)
       else environment[variable] = value
     }
-    return { config: layer.config, environment, missingSecrets, missingText: describeMissingSecrets(config, missingSecrets), skippedProviders: layer.skippedProviders }
+    // What else OpenCode can look at: other codebases open in Fire Code, and (with reach) any drive or share.
+    const instructions = openCodeInstructions({
+      codebases: services.siblings ?? [],
+      hubCodebases: (services.siblingHubs ?? []).map((hub) => hub.name),
+      reachAnywhere: services.fileReach === 'anywhere',
+    })
+    return { config: layer.config, environment, missingSecrets, missingText: describeMissingSecrets(config, missingSecrets), skippedProviders: layer.skippedProviders, instructions }
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -12244,6 +12253,58 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (model.providerID.startsWith('lightcode-')) await applyOpenCodeModelToSession()
       return
     }
+  }
+
+  /**
+   * Whether OpenCode's current model can see pictures: the session's model, else the one chosen in the panel. Known for
+   * our own provider profiles (their capabilities and per-model corrections); `undefined` for OpenCode's own providers,
+   * whose model list OpenCode keeps itself.
+   */
+  async function openCodeModelSeesImages(): Promise<boolean | undefined> {
+    const config = await loadSettings()
+    const profiles = config.profiles ?? []
+    const session = openCodeLink?.session?.model
+    const chosen = config.openCode
+    const target =
+      session !== undefined
+        ? { profile: profiles.find((p) => openCodeProviderId(p) === session.providerID), model: session.modelID }
+        : chosen !== undefined
+          ? { profile: profiles.find((p) => p.id === chosen.profileId), model: chosen.model }
+          : undefined
+    if (target?.profile === undefined) return undefined
+    const own = withSeatModel(target.profile, target.model)
+    return resolveModelCapabilities(own.model, own.modelCapabilities).supportsVision
+  }
+
+  /**
+   * A picture pasted into OpenCode's terminal (Fire Open Code). Saved to this session's drops folder (a read root), and
+   * answered with what to paste into OpenCode: its path, which OpenCode attaches as a picture - or, when OpenCode's
+   * model cannot see pictures and a vision model is set, a line naming the file for `look_at_image`, so the vision
+   * model reads it. Never a bare path then: OpenCode would attach it and the model would fail on it.
+   */
+  async function handleOpenCodePasteImage(requestId: string, data: string, mediaType: string): Promise<void> {
+    const answer = (fields: { text?: string; error?: string }): void => post({ type: 'opencodePastedImage', requestId, ...fields })
+    if (!/^image\/(png|jpe?g|gif|webp|bmp)$/i.test(mediaType) || data.length === 0) {
+      answer({ error: `A ${mediaType || 'file'} cannot be pasted as a picture.` })
+      return
+    }
+    if (data.length > 28_000_000) {
+      answer({ error: 'That picture is too large to paste (over 20 MB).' })
+      return
+    }
+    const [saved] = saveImagesNow([{ mediaType: mediaType.toLowerCase(), data }], 'pasted')
+    if (saved === undefined) {
+      answer({ error: 'The picture could not be saved.' })
+      return
+    }
+    const sees = await openCodeModelSeesImages()
+    const vision = visionModelFrom(await loadSettings())
+    if (sees === false && vision !== undefined) {
+      observerHub.event({ kind: 'behind', at: Date.now(), area: 'vision', summary: `A picture pasted into OpenCode was saved for ${vision.label}: ${path.basename(saved)}` })
+      answer({ text: `[pasted picture: ${saved} - this model cannot see pictures, so read it with look_at_image]` })
+      return
+    }
+    answer({ text: saved })
   }
 
   /** Puts the chosen model on the running session (link.chooseModel), so the restart reopens it on that model. */
@@ -20145,6 +20206,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('openCodePrefill', openCodeLink?.prefill(message.text) ?? Promise.resolve())
     } else if (message.type === 'openCodeHandoff') {
       void handleHandoff()
+    } else if (message.type === 'opencodePasteImage') {
+      reportFailure('opencodePasteImage', handleOpenCodePasteImage(message.requestId, message.data, message.mediaType))
     } else if (message.type === 'requestMcpOnboarding') {
       reportFailure('postMcpOnboarding', postMcpOnboarding())
     } else if (message.type === 'importMcpServers') {

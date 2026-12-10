@@ -253,6 +253,8 @@ if (embedder !== undefined) {
       text?: unknown
       strategy?: unknown
       picks?: unknown
+      image?: unknown
+      mediaType?: unknown
       appearance?: { theme?: unknown; accent?: unknown; own?: unknown; font?: unknown }
       picked?: { purpose?: unknown; path?: unknown }
       saved?: { requestId?: unknown; path?: unknown; error?: unknown }
@@ -295,6 +297,25 @@ if (embedder !== undefined) {
       if (data.strategy !== null && typeof data.strategy === 'object') transport.post({ type: 'useStrategy', strategy: data.strategy })
       // The decision model's skill-and-tool picks, if the chat it came from had them on.
       if (data.picks === 'skills' || data.picks === 'tools' || data.picks === 'both') transport.post({ type: 'setChatSkillToolPicks', value: data.picks })
+      return
+    }
+    /*
+     * Fire Open Code: a picture pasted into OpenCode's terminal. This chat's host saves it and says what to paste into
+     * OpenCode - its path, which OpenCode attaches when its model can see pictures, or a line naming the file for
+     * `look_at_image` when it cannot (the vision model reads it). The answer goes back to the window to paste.
+     */
+    if (data.ask === 'opencodePasteImage' && typeof data.image === 'string' && typeof data.mediaType === 'string') {
+      const requestId = `paste-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      const off = transport.onMessage((message) => {
+        const incoming = message as { type?: string; requestId?: unknown; text?: unknown; error?: unknown }
+        if (incoming.type !== 'opencodePastedImage' || incoming.requestId !== requestId) return
+        off()
+        window.parent.postMessage(
+          { source: 'light-code', opencodePaste: typeof incoming.text === 'string' ? incoming.text : '', opencodePasteError: typeof incoming.error === 'string' ? incoming.error : undefined },
+          embedder,
+        )
+      })
+      transport.post({ type: 'opencodePasteImage', requestId, data: data.image, mediaType: data.mediaType })
       return
     }
     // Fire Code's commit dialog asks this codebase's agent for a message; the answer goes back below.

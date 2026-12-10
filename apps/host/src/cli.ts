@@ -107,7 +107,29 @@ async function main(): Promise<void> {
    * `docs/hosting.md`, baked into the bundle so it exists in a published install where there is
    * no `docs/` directory at all.
    */
-  // Fire Open Code: OpenCode starts this as its `lightcode` MCP server; it relays to the codebase's host.
+  /*
+   * Fire Open Code: one of the user's MCP servers, started in its working folder (`--mcp-run <folder> -- program
+   * args...`). OpenCode 1.x has no working folder for an MCP server, so the layer starts it through this, which
+   * starts the program there with stdin, stdout and stderr passed straight through and exits with its code.
+   */
+  if (args[0] === '--mcp-run') {
+    const folder = args[1]
+    const rest = passThroughAt >= 0 ? allArgs.slice(passThroughAt + 1) : []
+    if (folder === undefined || rest.length === 0) {
+      process.stderr.write('light-code --mcp-run <folder> -- <program> [arguments]\n')
+      process.exit(2)
+    }
+    // cross-spawn, as the MCP SDK starts a server for Light Code: an npm `.cmd` launcher (npx, uv) starts on Windows too.
+    const { default: crossSpawn } = await import('cross-spawn')
+    const child = crossSpawn(rest[0] as string, rest.slice(1), { cwd: folder, stdio: 'inherit', windowsHide: true })
+    child.on('error', (error) => {
+      process.stderr.write(`Could not start ${rest[0] as string} in ${folder}: ${error.message}\n`)
+      process.exit(127)
+    })
+    child.on('exit', (code) => process.exit(code ?? 1))
+    return
+  }
+  // Fire Open Code: OpenCode starts this as its `firecode` MCP server; it relays to the codebase's host.
   if (args.includes('--opencode-mcp')) {
     await runOpenCodeRelay()
     return

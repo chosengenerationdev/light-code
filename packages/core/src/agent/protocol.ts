@@ -811,6 +811,11 @@ export type UiToHostMessage =
   | { type: 'openCodePrefill'; text: string }
   /** Fire Open Code: a handoff of OpenCode's current session into a new one. */
   | { type: 'openCodeHandoff' }
+  /**
+   * Fire Open Code: a picture pasted into OpenCode's terminal, base64. Saved by the host, which answers with what to
+   * paste into OpenCode (`opencodePastedImage`).
+   */
+  | { type: 'opencodePasteImage'; requestId: string; data: string; mediaType: string }
   /** MCP servers set up elsewhere on this machine, and copying chosen ones into this codebase's settings. */
   | { type: 'requestMcpOnboarding' }
   | { type: 'importMcpServers'; items: { file: string; name: string; as?: string }[] }  /** An installed add-on's own settings tab. */
@@ -1692,6 +1697,11 @@ export interface WebChatTestResult {
 export type TeamSkillSendReason = 'new' | 'changed' | 'asked' | 'model' | 'unread'
 
 export type HostToUiMessage =
+  /**
+   * Fire Open Code: what to paste into OpenCode for a pasted picture - its saved path (OpenCode attaches it) or a line
+   * naming it for `look_at_image` when OpenCode's model cannot see pictures. `error` when it could not be saved.
+   */
+  | { type: 'opencodePastedImage'; requestId: string; text?: string; error?: string }
   /** Fire Open Code's companion: OpenCode's current session (todo list, size, model) and the providers for the picker. */
   | {
       type: 'openCode'
