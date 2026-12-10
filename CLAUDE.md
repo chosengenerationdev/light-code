@@ -4960,7 +4960,13 @@ read it before changing anything here. The load-bearing rules:
   `openCode.profileId`/`model`; a provider change rebuilds the layer and reloads (`/instance/dispose`) or restarts
   OpenCode with `-m`/`-s` - never mid-reply. **`-s` overrides `-m`**: OpenCode's TUI reopens a session on its last
   user message's model, so a chosen model is first put on the session as a silent synthetic message
-  (`OpenCodeLink.chooseModel`) - reported as the picker "not using the selected model". **Fire Code's vault, mirrors and codebase folders are used when Fire
+  (`OpenCodeLink.chooseModel`) - reported as the picker "not using the selected model".
+  **OpenCode 2 is supported beside 1.x** (Fire Open Code 0.3.0; docs/fire-open-code.md "OpenCode 2"): 2.x has no
+  `--port`/`-m` and a different `/api`, so each tab starts a private `opencode serve` with `OPENCODE_PASSWORD` and the
+  TUI connects with `--server`; `OpenCodeServer`'s v2 mode and `opencode/v2.ts` turn 2.x answers into 1.x shapes. The
+  program is found by reading npm's launcher (error 193 was a `.cmd` started as a program) or chosen in Settings →
+  OpenCode. The command is `fire-opencode` (was `fire-open-code`; the exe stem accepts both, the data folder is
+  unchanged). **Fire Code's vault, mirrors and codebase folders are used when Fire
   Code is installed** (`edition::fire_code_root`), so skills, tools and approvals are one set. MCP servers found
   elsewhere on the PC are onboarded from the panel (`opencode/mcpSources.ts`). `http_request` takes the session's
   user messages as the user's words. **Native OpenCode approval prompts are impossible on 1.19.6** (a v2 permission is
@@ -6069,7 +6075,9 @@ Also on npm: `@chosengeneration/light-code` (the Node host, §14). **0.80.1 is l
 2026-09-21**, queried from the registry. The local manifest is **0.91.0**, built and smoke-tested
 (`pnpm smoke:npm`), unpublished. The bare name
 `light-code` belongs to an unrelated package, hence the scope. **Publishing automation is not wanted** — the user decided against it
-on 2026-08-19 and manual upload stays, for both registries.
+on 2026-08-19 and manual upload stays, for both registries. **Reversed for npm on 2026-12-10**: build, then publish
+to npm automatically (`scripts\publish-npm.bat`), with an access token stored in the user's own `~/.npmrc` - never in
+the repository. The Marketplace stays manual.
 
 **Check the gallery rather than this file before claiming a published version** — the query is
 `POST https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery` with

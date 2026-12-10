@@ -81,6 +81,8 @@ enum UserEvent {
     PtyOut { id: String, generation: u64, data: Vec<u8> },
     /// Fire Open Code: OpenCode's terminal program ended.
     PtyExit { id: String, generation: u64, code: u32 },
+    /// Fire Open Code, OpenCode 2: the tab's own `opencode serve` answers (or never did), so its screen can start.
+    OpenCodeServerUp { id: String, generation: u64, up: bool },
     Host(HostEvent),
     Toast { id: String, action: Option<String> },
     Tick,
@@ -185,6 +187,10 @@ struct Runtime {
     opencode_port: Option<u16>,
     /// Which terminal start this is: output and the exit of a terminal since replaced are ignored.
     pty_serial: u64,
+    /// OpenCode 2: the tab's private `opencode serve`, killed when the terminal is replaced or the chat stops.
+    opencode_server: Option<std::process::Child>,
+    /// OpenCode 2: how to start the screen once that server answers.
+    opencode_pending: Option<opencode_app::PendingTui>,
 }
 
 impl Runtime {
@@ -207,6 +213,8 @@ impl Runtime {
             pty_size: (120, 32),
             opencode_port: None,
             pty_serial: 0,
+            opencode_server: None,
+            opencode_pending: None,
         }
     }
 }
@@ -233,6 +241,8 @@ struct App {
     setup_import: Option<setup::SetupFile>,
     /// A problem with Fire Code's environment (a deleted credential) has been said; said again after a save.
     env_warned: bool,
+    /// Fire Open Code: notices already shown, by codebase - a missing key is said once, not once per chat that starts.
+    opencode_notices: std::collections::HashSet<String>,
     script: ScriptState,
     /// Chats waiting for the startup script before they start.
     waiting: Vec<String>,
@@ -351,6 +361,12 @@ enum Command {
     CheckFolders { path_prefix: Vec<String> },
     /// Choose a folder for a PATH entry; the answer names the row it was for.
     PickEnvFolder { index: usize },
+    /// Fire Open Code: which OpenCode runs, its version, and where it was found (Settings > OpenCode).
+    OpenCodeProgram,
+    /// Fire Open Code: choose the OpenCode program with a file dialog (a program, or npm's launcher).
+    PickOpenCodeProgram,
+    /// Fire Open Code: use this OpenCode (a program, npm's launcher or its folder), or none to find it again.
+    SaveOpenCodeProgram { path: Option<String> },
     /// Every running agent stopped and started again, to take a new environment.
     RestartAll,
     /// Another chat on a codebase: its own agent, same folder, settings and keys. Blank, or an
@@ -431,6 +447,7 @@ fn main() {
     // Fire Code approved before (its old list stays, unread, for anybody going back a version).
     system::merge_approvals(&paths.root.join("approved-tools.json"), &system::shared_approvals_file());
     let mut state = State::load(&paths);
+    edition::set_opencode_program(state.settings.opencode_program.as_ref().map(std::path::PathBuf::from));
     let mut moved = false;
     for old in paths.previous_roots() {
         moved |= state.rebase(&old, &paths.root);
@@ -563,6 +580,7 @@ fn main() {
         jetbrains_keys: None,
         setup_import: None,
         env_warned: false,
+        opencode_notices: std::collections::HashSet::new(),
         script: ScriptState::None,
         waiting: Vec::new(),
         git: HashMap::new(),
@@ -671,6 +689,7 @@ fn main() {
             Event::UserEvent(UserEvent::Host(event)) => app.handle_host(event, &webview),
             Event::UserEvent(UserEvent::PtyOut { id, generation, data }) => app.pty_output(&id, generation, &data, &webview),
             Event::UserEvent(UserEvent::PtyExit { id, generation, code }) => app.pty_exited(&id, generation, code, &webview),
+            Event::UserEvent(UserEvent::OpenCodeServerUp { id, generation, up }) => app.opencode_server_up(&id, generation, up, &webview),
             Event::UserEvent(UserEvent::Toast { id, action }) => {
                 window.set_minimized(false);
                 window.set_visible(true);
@@ -1262,6 +1281,19 @@ impl App {
                     send(webview, json!({ "type": "envFolderPicked", "index": index, "path": folder.to_string_lossy() }));
                 }
             }
+            Command::OpenCodeProgram => self.opencode_program_status(webview),
+            Command::PickOpenCodeProgram => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Choose OpenCode (opencode.exe, or npm's opencode.cmd)")
+                    .add_filter("OpenCode", &["exe", "cmd", "ps1"])
+                    .add_filter("Any file", &["*"])
+                    .set_parent(window)
+                    .pick_file();
+                if let Some(file) = picked {
+                    self.save_opencode_program(Some(file.to_string_lossy().into_owned()), webview);
+                }
+            }
+            Command::SaveOpenCodeProgram { path } => self.save_opencode_program(path, webview),
             Command::RestartAll => {
                 let running: Vec<String> = self.runtime.iter().filter(|(_, r)| r.process.is_some()).map(|(k, _)| k.clone()).collect();
                 for key in &running {
@@ -2168,7 +2200,17 @@ impl App {
             reach_anywhere: self.state.settings.reach_anywhere,
             fast_fs: system::fast_fs(),
             qdrant: system::bundled_qdrant(),
-            env: environment.vars,
+            env: {
+                let mut vars = environment.vars;
+                // The OpenCode this window runs, so the host prepares (and reads the version of) the same one.
+                if edition::open_code() {
+                    if let Some(program) = pty::find_opencode() {
+                        vars.retain(|(name, _)| name != "FIRE_OPEN_CODE_OPENCODE");
+                        vars.push(("FIRE_OPEN_CODE_OPENCODE".into(), program.to_string_lossy().into_owned()));
+                    }
+                }
+                vars
+            },
             path: environment.path,
             no_schedules: state::chat_of(id).is_some(),
             resume_interrupted,
@@ -2352,6 +2394,7 @@ impl App {
             rt.generation += 1;
             // OpenCode's terminal first: it is in the host's job, but its pseudoconsole is ours to close.
             rt.pty = None;
+            opencode_app::stop_server(rt);
             rt.opencode_port = None;
             if let Some(process) = rt.process.take() {
                 process.stop();
@@ -2398,6 +2441,7 @@ impl App {
                     return;
                 }
                 rt.pty = None;
+                opencode_app::stop_server(rt);
                 rt.opencode_port = None;
                 rt.process = None;
                 rt.url = None;

@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 'use strict'
 /*
- * `fire-open-code` - your own OpenCode, with Light Code's tools (docs/fire-open-code.md).
+ * `fire-opencode` - your own OpenCode, with Light Code's tools (docs/fire-open-code.md).
  *
- *   fire-open-code             opens the window: one tab per chat, each OpenCode's own terminal interface
- *   fire-open-code --cli       OpenCode in this terminal, as you normally run it, with the tools added
- *   fire-open-code --cli -- run "fix the build"     everything after -- goes to opencode unchanged
+ *   fire-opencode             opens the window: one tab per chat, each OpenCode's own terminal interface
+ *   fire-opencode --cli       OpenCode in this terminal, as you normally run it, with the tools added
+ *   fire-opencode --cli -- run "fix the build"     everything after -- goes to opencode unchanged
  *
  * OpenCode is not in this package: the one you installed is used, and its own settings are never written. Fire Open
  * Code's settings are a layer kept in %LOCALAPPDATA%\fire-open-code and handed to OpenCode with OPENCODE_CONFIG.
@@ -27,7 +27,7 @@ if (ours.includes('--version') || ours.includes('-v')) {
   process.exit(0)
 }
 if (ours.includes('--help') || ours.includes('-h')) {
-  process.stdout.write(`fire-open-code ${version}
+  process.stdout.write(`fire-opencode ${version}
 
 Your own OpenCode with Light Code's tools: search_docs first, then the DevOps, Excel, Outlook,
 data, Python and search tools, with approvals, plans and settings in Fire Open Code.
@@ -37,8 +37,8 @@ data, Python and search tools, with approvals, plans and settings in Fire Open C
   --version, -v       Print the version
   --help, -h          This text
 
-OpenCode itself is the one you installed (npm i -g opencode-ai, or any other way) - set
-FIRE_OPEN_CODE_OPENCODE to its executable if it is not on PATH. Its settings are never changed.
+OpenCode itself is the one you installed (npm i -g @opencode/cli for 2.x, opencode-ai for 1.x) -
+choose it in Settings > OpenCode, or set FIRE_OPEN_CODE_OPENCODE, if it is not on PATH. Its settings are never changed.
 Data lives in %LOCALAPPDATA%\\fire-open-code (set FIRE_OPEN_CODE_HOME to move it).
 `)
   process.exit(0)
@@ -64,16 +64,16 @@ if (ours.includes('--cli')) {
     { stdio: 'inherit', env },
   )
   child.on('error', (error) => {
-    process.stderr.write(`fire-open-code: could not start Node: ${error.message}\n`)
+    process.stderr.write(`fire-opencode: could not start Node: ${error.message}\n`)
     process.exit(1)
   })
   child.on('exit', (code) => process.exit(code ?? 0))
   return
 }
 
-const exe = path.join(dist, 'fire-open-code.exe')
+const exe = path.join(dist, 'fire-opencode.exe')
 if (!fs.existsSync(exe)) {
-  process.stderr.write(`fire-open-code: ${exe} is missing. Reinstall with: npm i -g @chosengeneration/fire-open-code\n`)
+  process.stderr.write(`fire-opencode: ${exe} is missing. Reinstall with: npm i -g @chosengeneration/fire-open-code\n`)
   process.exit(1)
 }
 const child = spawn(exe, [], {
@@ -82,7 +82,7 @@ const child = spawn(exe, [], {
   env: { ...env, FIRE_OPEN_CODE: '1', FIRE_CODE_NODE: process.execPath, FIRE_CODE_HOST: host },
 })
 child.on('error', (error) => {
-  process.stderr.write(`fire-open-code: could not start ${exe}: ${error.message}\n`)
+  process.stderr.write(`fire-opencode: could not start ${exe}: ${error.message}\n`)
   process.exit(1)
 })
 child.unref()

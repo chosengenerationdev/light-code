@@ -314,6 +314,10 @@ const HANDLERS = {
   envFolderPicked(m) {
     if (openModal?.kind === 'environment') openModal.picked(m.index, m.path)
   },
+  opencodeProgram(m) {
+    model.opencodeProgram = m
+    if (openModal?.kind === 'settings') openModal.refresh()
+  },
   credentialSaved() {
     if (openModal?.kind === 'credentials') openModal.saved()
   },
@@ -2713,7 +2717,33 @@ function openConfigChooser(project) {
   })
 }
 
+/**
+ * Fire Open Code: which OpenCode runs (Settings > OpenCode). Chosen with Browse - opencode.exe, npm's opencode.cmd,
+ * or its folder - or found by itself (the environment variable, then PATH, either OpenCode 1 or 2).
+ */
+function openCodeProgramRow() {
+  const p = model.opencodeProgram
+  const status =
+    p === undefined
+      ? 'Looking for OpenCode…'
+      : p.program == null
+        ? 'OpenCode was not found. Install it (npm i -g @opencode/cli), or choose its program with Browse.'
+        : `${p.checking ? 'Checking the version of' : p.version ?? 'Did not answer --version:'} ${p.checking || p.version == null ? p.program : `— ${p.program}`}${p.chosen ? '' : ' (found by itself)'}`
+  return el(
+    'div',
+    { class: 'row' },
+    el('span', { class: 'meta' }, el('b', { text: 'OpenCode' }), el('span', { text: status })),
+    el(
+      'div',
+      { class: 'inline' },
+      el('button', { class: 'secondary', text: 'Browse…', title: 'Choose opencode.exe, or the opencode.cmd npm installed', onclick: () => send('pickOpenCodeProgram') }),
+      p?.chosen ? el('button', { class: 'secondary', text: 'Find by itself', title: 'Forget the chosen program and find OpenCode on PATH again', onclick: () => send('saveOpenCodeProgram', { path: null }) }) : null,
+    ),
+  )
+}
+
 function openSettings() {
+  if (model.openCode) send('openCodeProgram')
   showModal('settings', (scrim, modal) => {
     const card = el('div', { class: 'modal', style: 'width: min(560px, calc(100vw - 48px))' })
     scrim.append(card)
@@ -2855,6 +2885,7 @@ function openSettings() {
             ),
             el('button', { class: 'secondary', text: 'Edit…', onclick: openEnvironment }),
           ),
+          model.openCode ? openCodeProgramRow() : null,
           el(
             'div',
             { class: 'row' },

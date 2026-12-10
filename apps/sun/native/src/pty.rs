@@ -247,12 +247,70 @@ impl Drop for Pty {
     }
 }
 
-/// The user's own OpenCode: on PATH as an exe, or behind npm's shim (its package's own binary). Never a shell.
+/// The program a launcher names: npm's `opencode.cmd`, `opencode.ps1` and extensionless `opencode` script each say
+/// `"<their folder>/node_modules/<package>/bin/opencode.exe"`. Read, never run - starting a `.cmd` directly is what
+/// Windows refuses with error 193. Covers OpenCode 1 (`opencode-ai`) and 2 (`@opencode/cli`) and any later package.
+fn exe_named_in_launcher(launcher: &std::path::Path) -> Option<std::path::PathBuf> {
+    let text = std::fs::read_to_string(launcher).ok()?;
+    let folder = launcher.parent()?;
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("node_modules") {
+        let tail = &rest[at..];
+        let end = tail.find(|c: char| c == '"' || c == '\'' || c.is_whitespace()).unwrap_or(tail.len());
+        let relative = &tail[..end];
+        if relative.to_ascii_lowercase().ends_with(".exe") {
+            let path = folder.join(relative.replace('/', "\\"));
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        rest = &tail[end.max(1)..];
+    }
+    // Known package layouts, for an OpenCode launcher this cannot read - never for some other file beside them.
+    let named_opencode = launcher.file_stem().map(|s| s.to_string_lossy().eq_ignore_ascii_case("opencode")).unwrap_or(false);
+    if !named_opencode {
+        return None;
+    }
+    for package in [["@opencode", "cli"].as_slice(), ["opencode-ai"].as_slice()] {
+        let mut path = folder.join("node_modules");
+        for part in package {
+            path = path.join(part);
+        }
+        let path = path.join("bin").join("opencode.exe");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// What someone chose as "OpenCode" - the program, npm's launcher beside it, or a folder holding either - as the
+/// program to start. `None` when it names nothing OpenCode can be started from.
+pub fn resolve_opencode(given: &std::path::Path) -> Option<std::path::PathBuf> {
+    if given.is_dir() {
+        for name in ["opencode.exe", "opencode.cmd", "opencode"] {
+            if let Some(found) = resolve_opencode(&given.join(name)) {
+                return Some(found);
+            }
+        }
+        return exe_named_in_launcher(&given.join("opencode.cmd"));
+    }
+    if !given.is_file() {
+        return None;
+    }
+    let is_exe = given.extension().map(|e| e.eq_ignore_ascii_case("exe")).unwrap_or(false);
+    if is_exe {
+        return Some(given.to_path_buf());
+    }
+    exe_named_in_launcher(given)
+}
+
+/// The user's own OpenCode: the program chosen in Settings, else `FIRE_OPEN_CODE_OPENCODE`, else on PATH as an exe
+/// or behind npm's launcher (its package's own binary). Never a shell.
 pub fn find_opencode() -> Option<std::path::PathBuf> {
-    if let Some(given) = std::env::var_os("FIRE_OPEN_CODE_OPENCODE") {
-        let given = std::path::PathBuf::from(given);
-        if given.is_file() {
-            return Some(given);
+    for given in [crate::edition::opencode_program(), std::env::var_os("FIRE_OPEN_CODE_OPENCODE").map(std::path::PathBuf::from)].into_iter().flatten() {
+        if let Some(found) = resolve_opencode(&given) {
+            return Some(found);
         }
     }
     let path = std::env::var_os("PATH")?;
@@ -261,10 +319,11 @@ pub fn find_opencode() -> Option<std::path::PathBuf> {
         if direct.is_file() {
             return Some(direct);
         }
-        if folder.join("opencode.cmd").is_file() {
-            let packaged = folder.join("node_modules").join("opencode-ai").join("bin").join("opencode.exe");
-            if packaged.is_file() {
-                return Some(packaged);
+        for launcher in ["opencode.cmd", "opencode.ps1", "opencode"] {
+            if folder.join(launcher).is_file() {
+                if let Some(found) = exe_named_in_launcher(&folder.join(launcher)) {
+                    return Some(found);
+                }
             }
         }
     }

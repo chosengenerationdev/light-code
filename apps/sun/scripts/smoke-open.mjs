@@ -3,12 +3,13 @@
 //   node apps/sun/scripts/smoke-open.mjs
 //
 // - No install scripts and no dependencies (the promise that makes office installs work).
-// - `npm i -g` into an empty prefix gives a working `fire-open-code` with every file present.
-// - `fire-open-code --cli -- mcp list` runs the installed OpenCode with our layer, and OpenCode reports the
+// - `npm i -g` into an empty prefix gives a working `fire-opencode` with every file present.
+// - `fire-opencode --cli -- mcp list` runs the installed OpenCode with our layer, and OpenCode reports the
 //   `lightcode` server connected - the whole tool path, through the real OpenCode. Skipped, and said so, when no
 //   OpenCode is installed here.
-// - The window, as fire-open-code.exe, starts a chat's host, writes the layer only inside its own data folder, starts
-//   OpenCode in a terminal, and killing the window ends both.
+// - The window, as fire-opencode.exe, starts a chat's host, writes the layer only inside its own data folder, starts
+//   OpenCode in a terminal (2.x: its own `opencode serve` and the screen on it), and killing the window ends them all.
+//   Only processes this run started are counted, so an OpenCode already open on this machine is not mistaken for one.
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -38,14 +39,14 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'foc-smoke-'))
 const prefix = path.join(work, 'prefix')
 execFileSync('npm', ['install', '-g', '--prefix', JSON.stringify(prefix), '--no-audit', '--no-fund', JSON.stringify(tarball)], { stdio: 'inherit', shell: true })
 const installed = path.join(prefix, 'node_modules', '@chosengeneration', 'fire-open-code')
-for (const file of ['bin/fire-open-code.cjs', 'dist/fire-open-code.exe', 'dist/fire-fs.exe', 'dist/host/light-code.cjs', 'dist/rg.exe', 'dist/qdrant/qdrant.exe', 'dist/qdrant/LICENSE', 'dist/source.zip', 'README.md', 'LICENSE']) {
+for (const file of ['bin/fire-opencode.cjs', 'dist/fire-opencode.exe', 'dist/fire-fs.exe', 'dist/host/light-code.cjs', 'dist/rg.exe', 'dist/qdrant/qdrant.exe', 'dist/qdrant/LICENSE', 'dist/source.zip', 'README.md', 'LICENSE']) {
   if (!fs.existsSync(path.join(installed, file))) fail(`installed package lacks ${file}`)
 }
 ok('installed with plain npm; every file present, Qdrant included')
-const launcher = JSON.stringify(path.join(prefix, 'fire-open-code.cmd'))
+const launcher = JSON.stringify(path.join(prefix, 'fire-opencode.cmd'))
 const printed = execFileSync(launcher, ['--version'], { encoding: 'utf8', shell: true }).trim()
-if (printed !== manifest.version) fail(`fire-open-code --version printed "${printed}", expected ${manifest.version}`)
-ok(`fire-open-code --version -> ${printed}`)
+if (printed !== manifest.version) fail(`fire-opencode --version printed "${printed}", expected ${manifest.version}`)
+ok(`fire-opencode --version -> ${printed}`)
 
 const home = path.join(work, 'home')
 const repo = path.join(work, 'repo')
@@ -63,11 +64,18 @@ const haveOpenCode = findOpenCode()
 if (haveOpenCode) {
   const listed = execFileSync(launcher, ['--cli', '--', 'mcp', 'list'], { cwd: repo, encoding: 'utf8', shell: true, env: { ...process.env, FIRE_OPEN_CODE_HOME: home }, timeout: 120_000 })
   if (!/lightcode/.test(listed) || !/connected/i.test(listed)) fail(`opencode mcp list did not show lightcode connected:\n${listed}`)
-  ok('fire-open-code --cli: the installed OpenCode reports lightcode connected')
+  ok('fire-opencode --cli: the installed OpenCode reports lightcode connected')
 } else {
   console.log('skip --cli check: no OpenCode installed on this machine')
 }
 
+const listProcesses = () =>
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'node.exe','opencode.exe' } | ForEach-Object { [string]$_.ProcessId + ' ' + $_.Name + ' ' + $_.CommandLine }"], { encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => ({ pid: line.split(' ')[0], line: line.slice(line.indexOf(' ') + 1) }))
+// What was running before the window started - someone's own OpenCode, another Fire Open Code - is not ours.
+const before = new Set(listProcesses().map((p) => p.pid))
 fs.mkdirSync(home, { recursive: true })
 fs.writeFileSync(
   path.join(home, 'state.json'),
@@ -76,7 +84,7 @@ fs.writeFileSync(
     settings: { lastProject: 'psmoke', startRecent: false, notifications: false },
   }),
 )
-const exe = spawn(path.join(installed, 'dist', 'fire-open-code.exe'), [], {
+const exe = spawn(path.join(installed, 'dist', 'fire-opencode.exe'), [], {
   env: {
     ...process.env,
     FIRE_OPEN_CODE_HOME: home,
@@ -103,9 +111,10 @@ if (parsed.mcp?.lightcode === undefined) fail('the layer has no lightcode MCP se
 ok('the window wrote the layer inside its own data folder, with the lightcode server')
 
 const processes = () =>
-  execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'node.exe','opencode.exe' } | ForEach-Object { $_.Name + ' ' + $_.CommandLine }"], { encoding: 'utf8' })
-    .split(/\r?\n/)
-    .filter((line) => line.includes(home) || (line.startsWith('opencode.exe') && line.includes('--port')))
+  listProcesses()
+    .filter((p) => !before.has(p.pid))
+    .map((p) => p.line)
+    .filter((line) => line.includes(home) || (line.startsWith('opencode.exe') && /--port|--server/.test(line)))
 if (haveOpenCode) {
   let terminal = false
   for (let waited = 0; waited < 30_000 && !terminal; waited += 500) {

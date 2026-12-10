@@ -1,10 +1,10 @@
 {
   "name": "@chosengeneration/fire-open-code",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Fire Open Code: your own OpenCode in a Windows window of tabs, with Light Code's tools, approvals and settings beside it",
   "license": "MIT",
   "bin": {
-    "fire-open-code": "bin/fire-open-code.cjs"
+    "fire-opencode": "bin/fire-opencode.cjs"
   },
   "files": [
     "bin/",

@@ -2176,15 +2176,22 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'fire code codebases in opencode',
+      'opencode plugin', 'opencode addon', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
     ],
     body: `
-**What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-open-code\` opens a window like Fire Code's where
-each chat tab is **your own OpenCode** - its own terminal interface, drawn in the tab - and \`fire-open-code --cli\`
-runs OpenCode in the current terminal. Either way OpenCode gets one MCP server, \`lightcode\`, with Light Code's tools.
+**What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-opencode\` opens a window like Fire Code's where
+each chat tab is **your own OpenCode** - its own terminal interface, drawn in the tab - and \`fire-opencode --cli\`
+runs OpenCode in the current terminal. (The command was \`fire-open-code\` before 0.3.0.) Either way OpenCode gets one MCP server, \`lightcode\`, with Light Code's tools.
 
-**Your OpenCode is left alone**: Fire Open Code brings no OpenCode (set \`FIRE_OPEN_CODE_OPENCODE\` if yours is not on
-PATH) and never writes its settings. Its own settings are a layer in \`%LOCALAPPDATA%\\fire-open-code\` handed to
+**Which OpenCode**: OpenCode 1.x (\`npm i -g opencode-ai\`) and 2.x (\`npm i -g @opencode/cli\`) both work. It is found on
+PATH by itself; otherwise choose it in **Settings → OpenCode → Browse** (opencode.exe, npm's opencode.cmd, or the folder
+holding either), or set \`FIRE_OPEN_CODE_OPENCODE\`. "Windows error 193" meant a launcher (.cmd) was given where a program
+was expected; it is read for the program it names now. With 2.x each tab runs a private, password-protected
+\`opencode serve\` on loopback and the screen connects to it - your background OpenCode service is not used. 2.x has no
+to-do list, so the panel's plan stays empty there; text cannot be put into its message box from the panel.
+
+**Your OpenCode is left alone**: Fire Open Code brings no OpenCode and never writes its settings. Its own settings are a layer in \`%LOCALAPPDATA%\\fire-open-code\` handed to
 OpenCode with \`OPENCODE_CONFIG\`; your providers, agents, skills and MCP servers keep working, and ours are added.
 
 **Finding tools**: OpenCode's model is told to call \`lightcode_search_docs\` first and run what it found with

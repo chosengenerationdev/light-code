@@ -16,9 +16,24 @@ pub fn open_code() -> bool {
         std::env::current_exe()
             .ok()
             .and_then(|exe| exe.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
-            .is_some_and(|stem| stem == "fire-open-code")
+            // `fire-opencode` is the command's name since 0.3.0; `fire-open-code` is what 0.1-0.2 installed.
+            .is_some_and(|stem| stem == "fire-opencode" || stem == "fire-open-code")
     })
 }
+
+/// The OpenCode program chosen in Settings > OpenCode, when one is (a program, npm's launcher, or its folder).
+/// Read by `pty::find_opencode` before `FIRE_OPEN_CODE_OPENCODE` and PATH.
+pub fn opencode_program() -> Option<std::path::PathBuf> {
+    OPENCODE_PROGRAM.get_or_init(|| std::sync::Mutex::new(None)).lock().ok().and_then(|chosen| chosen.clone())
+}
+
+pub fn set_opencode_program(program: Option<std::path::PathBuf>) {
+    if let Ok(mut chosen) = OPENCODE_PROGRAM.get_or_init(|| std::sync::Mutex::new(None)).lock() {
+        *chosen = program;
+    }
+}
+
+static OPENCODE_PROGRAM: OnceLock<std::sync::Mutex<Option<std::path::PathBuf>>> = OnceLock::new();
 
 /// The name people see: window title, notifications, dialogs.
 pub fn name() -> &'static str {

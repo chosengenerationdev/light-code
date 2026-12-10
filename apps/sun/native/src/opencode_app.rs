@@ -24,6 +24,66 @@ fn free_port() -> Option<u16> {
     std::net::TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port())
 }
 
+/// OpenCode 2's own server for one tab: `opencode serve` on loopback, with no window, its output in the chat's
+/// folder (`opencode-server.log`) for when it does not come up, and in the host's job so it ends with the chat.
+fn spawn_server(
+    program: &Path,
+    port: u16,
+    env: &[(String, String)],
+    workspace: &Path,
+    job: Option<windows_sys::Win32::Foundation::HANDLE>,
+    log: &Path,
+) -> std::io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    let out = std::fs::File::create(log)?;
+    let err = out.try_clone()?;
+    let mut command = std::process::Command::new(program);
+    command
+        .args(["serve", "--hostname", "127.0.0.1", "--port", &port.to_string()])
+        .current_dir(workspace)
+        .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(std::process::Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    let child = command.spawn()?;
+    if let Some(job) = job {
+        use std::os::windows::io::AsRawHandle;
+        unsafe {
+            windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job, child.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE);
+        }
+    }
+    Ok(child)
+}
+
+/// `opencode --version`, as printed ("opencode v2.5.1", "1.19.6"); `None` when it does not answer in 20 seconds.
+pub(crate) fn opencode_version(program: &Path) -> Option<String> {
+    use std::os::windows::process::CommandExt;
+    let mut child = std::process::Command::new(program)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(child.stdout.as_mut()?, &mut out).ok()?;
+    let line = out.lines().map(str::trim).find(|l| !l.is_empty())?.to_string();
+    Some(line)
+}
+
 /// What the host said when the layer was ready.
 struct Ready {
     opencode: Option<PathBuf>,
@@ -32,6 +92,26 @@ struct Ready {
     args: Vec<String>,
     /// Replace a terminal already running (the environment or the model changed); otherwise one already running stays.
     restart: bool,
+    /// The OpenCode's major version, as the host found it. 2.x has no `--port`: its screen connects (`--server`) to a
+    /// private `opencode serve` the tab starts, with the password the host put in `env` (`OPENCODE_PASSWORD`).
+    api: u8,
+}
+
+/// OpenCode 2: the screen to start once the tab's own server answers.
+pub(crate) struct PendingTui {
+    program: PathBuf,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+    workspace: PathBuf,
+}
+
+/// Ends the tab's private OpenCode 2 server, if one runs (its screen is ended by dropping the terminal).
+pub(crate) fn stop_server(rt: &mut crate::Runtime) {
+    rt.opencode_pending = None;
+    if let Some(mut child) = rt.opencode_server.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// Arguments the host may ask OpenCode to be started with. Only these two options, each with one value that cannot
@@ -62,7 +142,8 @@ fn read_ready(payload: &Value) -> Option<Ready> {
         .unwrap_or_default();
     let args = safe_args(ready.get("args"));
     let restart = ready.get("restart").and_then(Value::as_bool).unwrap_or(false);
-    Some(Ready { opencode, env, args, restart })
+    let api = if ready.get("api").and_then(Value::as_u64) == Some(2) { 2 } else { 1 };
+    Some(Ready { opencode, env, args, restart, api })
 }
 
 /// Bytes for the terminal as the page receives them: base64, so any byte the program writes arrives unchanged.
@@ -105,8 +186,11 @@ impl App {
         let Some(ready) = read_ready(&payload) else { return };
         // Said by the host in words (which provider or server, and where to enter the key); shown once per start.
         if let Some(text) = payload.pointer("/ready/missingText").and_then(Value::as_str).filter(|t| !t.is_empty()) {
-            if !ready.restart {
-                send(webview, json!({ "type": "notice", "level": "error", "text": text }));
+            // Once per codebase while Fire Open Code runs: every chat on it starts with the same settings.
+            let key = format!("{}\u{0}{text}", crate::state::project_of(id));
+            if !ready.restart && self.opencode_notices.insert(key) {
+                let name = self.state.project(id).map(|p| p.name.clone()).unwrap_or_default();
+                send(webview, json!({ "type": "notice", "level": "error", "text": format!("{name}: {text}") }));
             }
         }
         if let Some(rt) = self.runtime.get_mut(id) {
@@ -117,38 +201,103 @@ impl App {
                 // Ending it is enough: its exit arrives under an older serial and is ignored.
                 rt.pty = None;
                 rt.opencode_port = None;
+            } else if rt.opencode_pending.is_some() && !ready.restart {
+                // OpenCode 2 is still coming up: the screen starts when its server answers.
+                return;
             }
+            stop_server(rt);
         }
         self.start_terminal(id, ready, webview);
     }
 
     fn start_terminal(&mut self, id: &str, ready: Ready, webview: &WebView) {
         let workspace = match self.state.chat_folder(id).or_else(|| self.state.project(id).map(|p| p.path.clone())) {
-            Some(folder) => folder,
+            Some(folder) => PathBuf::from(folder),
             None => return,
         };
+        let server_log = self.paths.project_dir(id).join("opencode-server.log");
         let Some(rt) = self.runtime.get_mut(id) else { return };
         let Some(program) = ready.opencode.or_else(pty::find_opencode) else {
-            let text = "OpenCode was not found on PATH. Install it as you normally would (for example npm i -g opencode-ai), \
-                        or set FIRE_OPEN_CODE_OPENCODE to its executable, then press Restart. Fire Open Code uses the OpenCode \
-                        you have; it does not bring one.";
+            let text = "OpenCode was not found. Install it as you normally would (npm i -g @opencode/cli for OpenCode 2, \
+                        npm i -g opencode-ai for 1.x), or choose its program in Settings > OpenCode, then press Restart. \
+                        Fire Open Code uses the OpenCode you have; it does not bring one.";
             send(webview, terminal_message(id, format!("\r\n\x1b[33m{text}\x1b[0m\r\n").as_bytes()));
             return;
         };
+        stop_server(rt);
         let port = free_port();
         rt.opencode_port = port;
-        let mut args: Vec<String> = port.map(|p| vec!["--port".to_string(), p.to_string()]).unwrap_or_default();
-        args.extend(ready.args);
-        let job = rt.process.as_ref().map(|p| p.job());
         rt.pty_serial += 1;
         let generation = rt.pty_serial;
+        if ready.api != 2 {
+            // OpenCode 1.x serves its API beside the TUI on the port it is given.
+            let mut args: Vec<String> = port.map(|p| vec!["--port".to_string(), p.to_string()]).unwrap_or_default();
+            args.extend(ready.args);
+            self.spawn_tui(id, generation, &program, args, &ready.env, &workspace, webview);
+            return;
+        }
+        // OpenCode 2: no --port. A private server for this tab (never the user's background service, which would not
+        // see our layer), then the screen connected to it. Both are in the host's job, so they end with the chat.
+        let Some(port) = port else {
+            send(webview, terminal_message(id, b"\r\n\x1b[31mNo free port for OpenCode's server.\x1b[0m\r\n"));
+            return;
+        };
+        match spawn_server(&program, port, &ready.env, &workspace, rt.process.as_ref().map(|p| p.job()), &server_log) {
+            Ok(child) => rt.opencode_server = Some(child),
+            Err(error) => {
+                send(webview, terminal_message(id, format!("\r\n\x1b[31mOpenCode's server could not be started: {error}\x1b[0m\r\n").as_bytes()));
+                return;
+            }
+        }
+        let mut args = vec!["--server".to_string(), format!("http://127.0.0.1:{port}")];
+        args.extend(ready.args);
+        rt.opencode_pending = Some(PendingTui { program, args, env: ready.env, workspace });
+        send(webview, terminal_message(id, b"\r\n\x1b[90mStarting OpenCode's server...\x1b[0m\r\n"));
+        let (proxy, key) = (self.proxy.clone(), id.to_string());
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+            let mut up = false;
+            while std::time::Instant::now() < deadline {
+                if std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(500)).is_ok() {
+                    up = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let _ = proxy.send_event(UserEvent::OpenCodeServerUp { id: key, generation, up });
+        });
+    }
+
+    /// OpenCode 2: the tab's server answers (or never did) - start the screen on it, and tell the host where it is.
+    pub(crate) fn opencode_server_up(&mut self, id: &str, generation: u64, up: bool, webview: &WebView) {
+        let Some(rt) = self.runtime.get_mut(id) else { return };
+        if rt.pty_serial != generation {
+            return;
+        }
+        let Some(pending) = rt.opencode_pending.take() else { return };
+        if !up {
+            let log = self.paths.project_dir(id).join("opencode-server.log");
+            let text = format!("OpenCode's server did not answer within 90 seconds. What it wrote is in {}. Press Restart to try again.", log.display());
+            send(webview, terminal_message(id, format!("\r\n\x1b[31m{text}\x1b[0m\r\n").as_bytes()));
+            if let Some(rt) = self.runtime.get_mut(id) {
+                stop_server(rt);
+            }
+            return;
+        }
+        self.spawn_tui(id, generation, &pending.program, pending.args, &pending.env, &pending.workspace, webview);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_tui(&mut self, id: &str, generation: u64, program: &Path, args: Vec<String>, env: &[(String, String)], workspace: &Path, webview: &WebView) {
+        let Some(rt) = self.runtime.get_mut(id) else { return };
+        let job = rt.process.as_ref().map(|p| p.job());
         let (cols, rows) = rt.pty_size;
         let (out_proxy, exit_proxy, out_id, exit_id) = (self.proxy.clone(), self.proxy.clone(), id.to_string(), id.to_string());
         let started = pty::Pty::spawn(
-            &program,
+            program,
             &args,
-            Path::new(&workspace),
-            &ready.env,
+            workspace,
+            env,
             cols,
             rows,
             job,
@@ -163,12 +312,13 @@ impl App {
             Ok(terminal) => {
                 rt.pty = Some(terminal);
                 // The host talks to OpenCode's own server from here on: config reloads, the plan panel, handoff.
-                if let (Some(port), Some(process)) = (port, rt.process.as_ref()) {
+                if let (Some(port), Some(process)) = (rt.opencode_port, rt.process.as_ref()) {
                     process.send_line(&json!({ "type": "opencode", "op": "attach", "port": port }));
                 }
                 send(webview, json!({ "type": "ptyStarted", "id": id }));
             }
             Err(error) => {
+                stop_server(rt);
                 send(webview, terminal_message(id, format!("\r\n\x1b[31mOpenCode could not be started: {error}\x1b[0m\r\n").as_bytes()));
             }
         }
@@ -190,6 +340,8 @@ impl App {
         }
         rt.pty = None;
         rt.opencode_port = None;
+        // OpenCode 2: its screen was quit, so its server goes too; Restart starts both again.
+        stop_server(rt);
         send(webview, json!({ "type": "ptyExited", "id": id, "code": code }));
     }
 
@@ -278,10 +430,47 @@ impl App {
         }
     }
 
+    /// Settings > OpenCode: what was chosen, the program that runs, and its version (read off the window's thread -
+    /// OpenCode 2's program is large and takes a moment to answer `--version`).
+    pub(crate) fn opencode_program_status(&self, webview: &WebView) {
+        let chosen = self.state.settings.opencode_program.clone();
+        let program = pty::find_opencode();
+        send(webview, json!({ "type": "opencodeProgram", "chosen": chosen, "program": program.as_ref().map(|p| p.to_string_lossy()), "version": null, "checking": program.is_some() }));
+        let Some(program) = program else { return };
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let version = opencode_version(&program);
+            let _ = proxy.send_event(UserEvent::Page(json!({ "type": "opencodeProgram", "chosen": chosen, "program": program.to_string_lossy(), "version": version, "checking": false })));
+        });
+    }
+
+    /// Use this OpenCode from now on (or none: find it again). Refused unless it names something OpenCode starts from.
+    /// Running chats are told, and start OpenCode again on it.
+    pub(crate) fn save_opencode_program(&mut self, path: Option<String>, webview: &WebView) {
+        let path = path.map(|p| p.trim().trim_matches('"').to_string()).filter(|p| !p.is_empty());
+        if let Some(given) = &path {
+            if pty::resolve_opencode(Path::new(given)).is_none() {
+                send(webview, json!({ "type": "notice", "level": "error", "text": format!("{given} is not OpenCode: choose opencode.exe, npm's opencode.cmd, or the folder that holds either.") }));
+                return;
+            }
+        }
+        self.state.settings.opencode_program = path.clone();
+        crate::edition::set_opencode_program(path.map(PathBuf::from));
+        self.state.save(&self.paths);
+        if let Some(program) = pty::find_opencode() {
+            for rt in self.runtime.values() {
+                if let Some(process) = rt.process.as_ref() {
+                    process.send_line(&json!({ "type": "opencode", "op": "program", "path": program.to_string_lossy() }));
+                }
+            }
+        }
+        self.opencode_program_status(webview);
+    }
+
     /// OpenCode was quit (or never found): start it again on the layer the running host already wrote.
     pub(crate) fn pty_restart(&mut self, id: &str, webview: &WebView) {
         let Some(rt) = self.runtime.get(id) else { return };
-        if rt.pty.is_some() || rt.process.is_none() {
+        if rt.pty.is_some() || rt.opencode_pending.is_some() || rt.process.is_none() {
             return;
         }
         // The host has the layer and the token; asking it to say so again is the one source of truth for both.
@@ -311,5 +500,39 @@ mod tests {
         let again = read_ready(&json!({ "ready": { "env": {}, "restart": true, "args": ["-s", "ses_1"] } })).unwrap();
         assert!(again.restart);
         assert_eq!(again.args, vec!["-s", "ses_1"]);
+    }
+
+    #[test]
+    fn the_host_says_which_opencode_it_found_and_nothing_else_becomes_an_argument() {
+        assert_eq!(read_ready(&json!({ "ready": { "env": {}, "api": 2 } })).unwrap().api, 2);
+        assert_eq!(read_ready(&json!({ "ready": { "env": {} } })).unwrap().api, 1);
+        // Anything but -m / -s pairs is dropped, so the line cannot add --server or another program's flags.
+        let ready = read_ready(&json!({ "ready": { "env": {}, "args": ["--server", "http://evil", "-s", "ses_2", "-m", "--yolo"] } })).unwrap();
+        assert_eq!(ready.args, vec!["-s", "ses_2"]);
+    }
+}
+
+#[cfg(test)]
+mod finding {
+    use crate::pty::resolve_opencode;
+
+    /// npm's launchers, as installed for OpenCode 2 (`@opencode/cli`) and 1.x (`opencode-ai`). Reported: choosing the
+    /// launcher gave Windows error 193 - a .cmd is not a program - and 2.x was not found at all.
+    #[test]
+    fn a_launcher_or_its_folder_resolves_to_the_program_it_names() {
+        for package in ["@opencode\\cli", "opencode-ai"] {
+            let folder = std::env::temp_dir().join(format!("foc-find-{}-{}", std::process::id(), package.replace(['@', '\\'], "-")));
+            let exe = folder.join("node_modules").join(package).join("bin").join("opencode.exe");
+            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            std::fs::write(&exe, b"MZ").unwrap();
+            std::fs::write(folder.join("opencode.cmd"), format!("@ECHO off\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\{package}\\bin\\opencode.exe\"   %*\r\n")).unwrap();
+            std::fs::write(folder.join("other.cmd"), "@echo hello\r\n").unwrap();
+            assert_eq!(resolve_opencode(&folder.join("opencode.cmd")), Some(exe.clone()));
+            assert_eq!(resolve_opencode(&folder), Some(exe.clone()));
+            assert_eq!(resolve_opencode(&exe), Some(exe.clone()));
+            assert_eq!(resolve_opencode(&folder.join("other.cmd")), None);
+            assert_eq!(resolve_opencode(&folder.join("missing.exe")), None);
+            let _ = std::fs::remove_dir_all(&folder);
+        }
     }
 }

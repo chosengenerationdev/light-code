@@ -9,30 +9,99 @@
  * The terminal belongs to OpenCode while it runs: nothing here prints after it starts, and a tool waiting for approval
  * opens this host's page (where Light Code's approval card is) instead of writing a line.
  */
-import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { execFile, spawn } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
+import { createServer } from 'node:net'
 import path from 'node:path'
-import { openCodeInstructions, TOOLS_TOKEN_ENV, TOOLS_URL_ENV } from '@light-code/core'
+import { FetchHttpClient, openCodeInstructions, openCodeMajor, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type OpenCodeApi } from '@light-code/core'
 
-/** Where the user's OpenCode is, without running a shell: on PATH as an exe, or the npm shim's own package binary. */
+/**
+ * The program an npm launcher names. `opencode.cmd`, `opencode.ps1` and the extensionless `opencode` script each say
+ * `<their folder>/node_modules/<package>/bin/opencode.exe` - `opencode-ai` for OpenCode 1, `@opencode/cli` for 2.
+ * Read, never run: starting a `.cmd` directly is what Windows refuses with error 193 ("not a valid Win32 application").
+ */
+export function exeNamedInLauncher(launcher: string): string | undefined {
+  let text: string
+  try {
+    text = readFileSync(launcher, 'utf8')
+  } catch {
+    return undefined
+  }
+  const folder = path.dirname(launcher)
+  for (const match of text.matchAll(/node_modules[^"'\s]*?\.exe/gi)) {
+    const candidate = path.join(folder, match[0].replace(/\//g, path.sep))
+    if (existsSync(candidate)) return candidate
+  }
+  // Known package layouts, for an OpenCode launcher this cannot read - never for some other file beside them.
+  if (path.parse(launcher).name.toLowerCase() !== 'opencode') return undefined
+  for (const pkg of [['@opencode', 'cli'], ['opencode-ai']]) {
+    const candidate = path.join(folder, 'node_modules', ...pkg, 'bin', 'opencode.exe')
+    if (existsSync(candidate)) return candidate
+  }
+  return undefined
+}
+
+/** What someone gave as "OpenCode" - the program, npm's launcher, or a folder holding either - as a program to start. */
+export function resolveOpenCode(given: string): string | undefined {
+  if (given.length === 0 || !existsSync(given)) return undefined
+  if (statSync(given).isDirectory()) {
+    for (const name of ['opencode.exe', 'opencode.cmd', 'opencode']) {
+      const found = resolveOpenCode(path.join(given, name))
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  if (process.platform !== 'win32' || given.toLowerCase().endsWith('.exe')) return given
+  return exeNamedInLauncher(given)
+}
+
+/** Where the user's OpenCode is, without running a shell: chosen (`FIRE_OPEN_CODE_OPENCODE`), on PATH, or behind npm's launcher. */
 export function findOpenCode(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const override = env.FIRE_OPEN_CODE_OPENCODE
-  if (override !== undefined && override.length > 0 && existsSync(override)) return override
+  if (override !== undefined && override.length > 0) {
+    const found = resolveOpenCode(override)
+    if (found !== undefined) return found
+  }
   const pathVar = env.PATH ?? env.Path ?? ''
   const folders = pathVar.split(path.delimiter).filter((folder) => folder.length > 0)
   const windows = process.platform === 'win32'
   for (const folder of folders) {
     const direct = path.join(folder, windows ? 'opencode.exe' : 'opencode')
     if (existsSync(direct)) return direct
-    if (windows && existsSync(path.join(folder, 'opencode.cmd'))) {
-      // npm's shim: the real binary sits in the package it installed beside it.
-      const packaged = path.join(folder, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe')
-      if (existsSync(packaged)) return packaged
+    if (windows) {
+      for (const launcher of ['opencode.cmd', 'opencode.ps1', 'opencode']) {
+        const file = path.join(folder, launcher)
+        if (!existsSync(file)) continue
+        const found = exeNamedInLauncher(file)
+        if (found !== undefined) return found
+      }
     }
   }
   return undefined
+}
+
+const majors = new Map<string, { stamp: string; api: OpenCodeApi }>()
+
+/** The OpenCode's major version (`opencode --version`): 2.x is started and driven differently. Kept per program file. */
+export async function openCodeApiOf(program: string): Promise<OpenCodeApi> {
+  let stamp: string
+  try {
+    const info = statSync(program)
+    stamp = `${String(info.size)}:${String(info.mtimeMs)}`
+  } catch {
+    return 1
+  }
+  const known = majors.get(program)
+  if (known !== undefined && known.stamp === stamp) return known.api
+  const api = await new Promise<OpenCodeApi>((resolve) => {
+    execFile(program, ['--version'], { timeout: 20_000, windowsHide: true }, (error, stdout) => {
+      resolve(error === null ? openCodeMajor(String(stdout)) : 1)
+    })
+  })
+  majors.set(program, { stamp, api })
+  return api
 }
 
 /** Fire Open Code's folder for one codebase's layered config: inside our data folder, named from the folder's path. */
@@ -103,27 +172,118 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
 export async function runOpenCodeCli(options: OpenCodeCliOptions): Promise<number> {
   if (findOpenCode() === undefined) {
     process.stderr.write(
-      'fire-open-code: OpenCode was not found on PATH. Install it as you normally would (for example `npm i -g opencode-ai`),\n' +
-        'or set FIRE_OPEN_CODE_OPENCODE to its executable. Fire Open Code uses the OpenCode you have; it does not bring one.\n',
+      'fire-opencode: OpenCode was not found on PATH. Install it as you normally would (npm i -g @opencode/cli, or opencode-ai for 1.x),\n' +
+        'or set FIRE_OPEN_CODE_OPENCODE to its program. Fire Open Code uses the OpenCode you have; it does not bring one.\n',
     )
     return 2
   }
   const prepared = await prepareOpenCode(options)
   const opencode = prepared.opencode ?? 'opencode'
   if (prepared.missingSecrets.length > 0) {
-    process.stderr.write(`fire-open-code: ${prepared.missingText.length > 0 ? prepared.missingText : `no value is stored for ${prepared.missingSecrets.join(', ')}.`}\n`)
+    process.stderr.write(`fire-opencode: ${prepared.missingText.length > 0 ? prepared.missingText : `no value is stored for ${prepared.missingSecrets.join(', ')}.`}\n`)
   }
-  return new Promise<number>((resolve) => {
-    const child = spawn(opencode, options.passThrough, {
-      cwd: options.workspaceRoot,
-      stdio: 'inherit',
-      env: { ...process.env, ...prepared.environment },
-      windowsHide: false,
+  /*
+   * OpenCode 2 talks to a background service by default, which was started without our layer and would not see it -
+   * and that service is the user's, never ours to touch. This run gets a private `opencode serve` with our layer,
+   * and OpenCode is pointed at it with `--server`. (`--standalone` did not apply OPENCODE_CONFIG, measured on 2.5.1.)
+   */
+  let env: NodeJS.ProcessEnv = { ...process.env, ...prepared.environment }
+  let passThrough = options.passThrough
+  let server: { stop: () => void } | undefined
+  if ((await openCodeApiOf(opencode)) === 2 && !passThrough.includes('--server') && !passThrough.includes('--standalone')) {
+    const started = await startPrivateServer(opencode, options.workspaceRoot, env)
+    if (started === undefined) {
+      process.stderr.write(`fire-opencode: OpenCode's server (${opencode} serve) did not start.\n`)
+      return 2
+    }
+    server = started
+    env = { ...env, OPENCODE_PASSWORD: started.password }
+    passThrough = [...passThrough, '--server', started.url]
+  }
+  try {
+    return await new Promise<number>((resolve) => {
+      const child = spawn(opencode, passThrough, {
+        cwd: options.workspaceRoot,
+        stdio: 'inherit',
+        env,
+        windowsHide: false,
+      })
+      child.on('error', (error) => {
+        process.stderr.write(`fire-opencode: could not start ${opencode}: ${error.message}\n`)
+        resolve(2)
+      })
+      child.on('exit', (code) => resolve(code ?? 0))
     })
-    child.on('error', (error) => {
-      process.stderr.write(`fire-open-code: could not start ${opencode}: ${error.message}\n`)
-      resolve(2)
+  } finally {
+    server?.stop()
+  }
+}
+
+/**
+ * A private OpenCode 2 server for this run, on a free loopback port, with a password only this process and the
+ * OpenCode it starts know. Ready once it answers and has begun connecting its MCP servers: OpenCode 2 lists them
+ * only from then on, so a subcommand like `mcp list` run sooner says none are configured.
+ */
+async function startPrivateServer(
+  opencode: string,
+  workspaceRoot: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ url: string; password: string; stop: () => void } | undefined> {
+  const port = await freePort()
+  const password = randomBytes(24).toString('base64url')
+  const child = spawn(opencode, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
+    cwd: workspaceRoot,
+    stdio: 'ignore',
+    env: { ...env, OPENCODE_PASSWORD: password },
+    windowsHide: true,
+  })
+  let exited = false
+  child.on('error', () => {
+    exited = true
+  })
+  child.on('exit', () => {
+    exited = true
+  })
+  const stop = (): void => {
+    if (!exited) child.kill()
+  }
+  const url = `http://127.0.0.1:${String(port)}`
+  const http = new FetchHttpClient()
+  const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }
+  const where = `location%5Bdirectory%5D=${encodeURIComponent(workspaceRoot)}`
+  const deadline = Date.now() + 90_000
+  let answered = false
+  while (Date.now() < deadline && !exited) {
+    try {
+      const response = await http.request(`${url}/api/${answered ? 'mcp' : 'info'}?${where}`, { method: 'GET', headers })
+      if (response.status === 200) {
+        if (!answered) {
+          answered = true
+          continue
+        }
+        const body = await response.json<{ data?: { status?: { status?: string } }[] }>()
+        const listed = body.data ?? []
+        // Every server listed and settled (connected or failed); after 30 s, whatever there is.
+        const settled = listed.length > 0 && listed.every((server) => server.status?.status !== 'pending')
+        if (settled || Date.now() > deadline - 60_000) return { url, password, stop }
+      } else if (answered) return { url, password, stop }
+    } catch {
+      // Not listening yet.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300))
+  }
+  stop()
+  return undefined
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      probe.close(() => resolve(port))
     })
-    child.on('exit', (code) => resolve(code ?? 0))
   })
 }

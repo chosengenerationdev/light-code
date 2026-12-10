@@ -4,8 +4,8 @@ Your own [OpenCode](https://opencode.ai), with Light Code's tools - in a Windows
 
 ```
 npm i -g @chosengeneration/fire-open-code
-fire-open-code            # the window: one tab per chat, each OpenCode's own terminal interface
-fire-open-code --cli      # OpenCode in this terminal, with the tools added
+fire-opencode             # the window: one tab per chat, each OpenCode's own terminal interface
+fire-opencode --cli       # OpenCode in this terminal, with the tools added
 ```
 
 ## What it adds, and what it leaves alone
@@ -24,7 +24,11 @@ fire-open-code --cli      # OpenCode in this terminal, with the tools added
 
 ## Requirements
 
-Windows 10 or 11 (x64), Node 18 or later, and OpenCode installed (`npm i -g opencode-ai` or any other way). If
-OpenCode is not on PATH, set `FIRE_OPEN_CODE_OPENCODE` to its executable.
+Windows 10 or 11 (x64), Node 18 or later, and OpenCode installed - 2.x (`npm i -g @opencode/cli`) or 1.x
+(`npm i -g opencode-ai`), or any other way. If it is not on PATH, choose it in Settings > OpenCode (Browse), or set
+`FIRE_OPEN_CODE_OPENCODE` to it - the program, npm's `opencode.cmd`, or the folder holding either.
+
+With OpenCode 2 each tab runs a private `opencode serve` on loopback, password-protected, and OpenCode's screen
+connects to it; your background OpenCode service is not used or changed.
 
 No telemetry, no update checks, no default endpoints: Fire Open Code contacts only what you configure.

@@ -484,7 +484,8 @@ import { OPENCODE_DISCOVERY_TOOLS, shapeForOpenCode } from '../opencode/surface.
 import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
 import type { ChatMessage } from '../providers/types.js'
 import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../opencode/link.js'
-import { toChatMessages, userTextOf } from '../opencode/server.js'
+import { toChatMessages, userTextOf, type OpenCodeServerOptions } from '../opencode/server.js'
+import type { OpenCodeApi } from '../opencode/v2.js'
 import { findMcpSources, readMcpSource } from '../opencode/mcpSources.js'
 import type { ApprovalGate } from '../approval/types.js'
 import { fileMcpToolCache, mcpToolCacheFile } from '../mcp/toolCache.js'
@@ -699,10 +700,11 @@ export interface ChatBridge {
    * `reload` has a running OpenCode re-read it; `startArgs` is the model and session to start with. Absent elsewhere.
    */
   openCode?: {
-    attach: (port: number) => void
+    attach: (port: number, options?: OpenCodeServerOptions) => void
     onLayerChange: (listener: (change: { restart: boolean }) => void) => void
     reload: () => Promise<void>
-    startArgs: () => Promise<string[]>
+    /** OpenCode 2 has no `-m`: its model is the layer's and the session's own. */
+    startArgs: (api?: OpenCodeApi) => Promise<string[]>
   }
   dispose: () => void
 }
@@ -795,6 +797,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             recordWork('OpenCode', usage.model, counted)
           },
           log: (text) => logger.warn(text),
+          // OpenCode 2: the screen cannot switch sessions over HTTP; start it again on the one just opened.
+          onSessionOpened: () => {
+            openCodeRestartWanted = true
+            scheduleOpenCodeCheck()
+          },
         })
       : undefined
   /** Fire Code's bundled Qdrant on this machine, when Fire Code is installed (platform/node/localQdrant.ts). */
@@ -12127,7 +12134,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       other.push(name)
     }
     const parts: string[] = []
-    if (providers.length > 0) parts.push(`No API key is stored for ${providers.length === 1 ? 'provider' : 'providers'} ${providers.map((p) => `"${p}"`).join(', ')} - OpenCode lists ${providers.length === 1 ? 'it' : 'them'} but cannot use ${providers.length === 1 ? 'it' : 'them'} until the key is entered in the side panel (Settings → Providers).`)
+    if (providers.length > 0) {
+      parts.push(
+        `No API key is stored here for ${providers.length === 1 ? 'provider' : 'providers'} ${providers.map((p) => `"${p}"`).join(', ')}, so OpenCode lists ${providers.length === 1 ? 'it' : 'them'} but cannot use ${providers.length === 1 ? 'it' : 'them'}. ` +
+          'Enter the key in the side panel (Settings → Providers), or, if it was typed into VS Code, send it across there with "Light Code: Share credentials with Fire Code" - VS Code keeps keys in storage no other program can read.',
+      )
+    }
     if (servers.length > 0) parts.push(`MCP ${servers.length === 1 ? 'server' : 'servers'} ${servers.map((s) => `"${s}"`).join(', ')} ${servers.length === 1 ? 'refers' : 'refer'} to a secret with no value here; enter it in Settings → MCP.`)
     if (other.length > 0) parts.push(`No value is stored for ${other.join(', ')}.`)
     return parts.join(' ')
@@ -12233,12 +12245,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /** The arguments OpenCode is (re)started with: the chosen model and, on a restart, the session to carry on. */
-  async function openCodeStartArgs(): Promise<string[]> {
+  async function openCodeStartArgs(api: OpenCodeApi = 1): Promise<string[]> {
     const config = (await configManager.load()).config
     const args: string[] = []
     const chosen = config.openCode
     const profile = chosen === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === chosen.profileId)
-    if (chosen !== undefined && profile !== undefined) args.push('-m', `${openCodeProviderId(profile)}/${chosen.model}`)
+    if (api === 1 && chosen !== undefined && profile !== undefined) args.push('-m', `${openCodeProviderId(profile)}/${chosen.model}`)
     const session = openCodeLink?.session
     if (session !== undefined) args.push('-s', session.id)
     return args
@@ -21767,8 +21779,8 @@ ${contents}
     ...(openCodeLink !== undefined
       ? {
           openCode: {
-            attach: (port: number) => {
-              openCodeLink.attach(port)
+            attach: (port: number, options?: OpenCodeServerOptions) => {
+              openCodeLink.attach(port, options)
               // What it was started with is what it has now: compare later changes against this.
               void openCodeFingerprint()
                 .then((fingerprint) => {

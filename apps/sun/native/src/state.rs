@@ -243,6 +243,9 @@ pub struct Settings {
     pub env: Vec<crate::environment::EnvVar>,
     /// A .cmd, .bat or .ps1 run when Fire Code starts; the environment it leaves is given to every agent.
     pub startup_script: Option<String>,
+    /// Fire Open Code: the OpenCode to run, chosen with Browse (a program, npm's launcher, or its folder). Unset means
+    /// `FIRE_OPEN_CODE_OPENCODE`, then PATH.
+    pub opencode_program: Option<String>,
     pub window: Option<WindowBounds>,
 }
 
@@ -263,6 +266,7 @@ impl Default for Settings {
             path_prefix: Vec::new(),
             env: Vec::new(),
             startup_script: None,
+            opencode_program: None,
             window: None,
         }
     }

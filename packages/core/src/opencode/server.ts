@@ -10,6 +10,7 @@
  * restarts, and a failure here must never stop a tool call or a settings save.
  */
 import type { HttpClient } from '../platform/http.js'
+import { V2EventMemo, v2EventToV1, v2MessagesToV1, v2SessionToInfo, type OpenCodeApi } from './v2.js'
 
 export interface OpenCodeTodo {
   content: string
@@ -61,20 +62,40 @@ export interface OpenCodeEvent {
   properties: Record<string, unknown>
 }
 
+/** How to reach one OpenCode's server: 1.x answers on the port as is; 2.x needs its password and the folder. */
+export interface OpenCodeServerOptions {
+  api?: OpenCodeApi
+  /** 2.x: the `OPENCODE_PASSWORD` the server was started with (sent as Basic `opencode:<password>`). */
+  password?: string
+  /** 2.x: the folder the tab works in, sent as `location[directory]` so every answer is about this codebase. */
+  directory?: string
+}
+
 export class OpenCodeServer {
+  readonly api: OpenCodeApi
+
   constructor(
     private readonly http: HttpClient,
     readonly port: number,
-  ) {}
+    private readonly options: OpenCodeServerOptions = {},
+  ) {
+    this.api = options.api ?? 1
+  }
 
   private url(path: string): string {
-    return `http://127.0.0.1:${this.port}${path}`
+    if (this.api === 1 || this.options.directory === undefined) return `http://127.0.0.1:${this.port}${path}`
+    return `http://127.0.0.1:${this.port}${path}${path.includes('?') ? '&' : '?'}location%5Bdirectory%5D=${encodeURIComponent(this.options.directory)}`
+  }
+
+  private headers(extra: Record<string, string>): Record<string, string> {
+    if (this.api === 1 || this.options.password === undefined) return extra
+    return { ...extra, authorization: `Basic ${Buffer.from(`opencode:${this.options.password}`).toString('base64')}` }
   }
 
   private async call<T>(method: string, path: string, body?: unknown, timeoutMs = 10_000): Promise<T | undefined> {
     const response = await this.http.request(this.url(path), {
       method,
-      headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      headers: this.headers({ accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(timeoutMs),
     })
@@ -86,10 +107,15 @@ export class OpenCodeServer {
     return text.length === 0 ? undefined : (JSON.parse(text) as T)
   }
 
+  /** 2.x wraps answers as `{ data }`. */
+  private async data<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T | undefined> {
+    return (await this.call<{ data?: T }>(method, path, body, timeoutMs))?.data
+  }
+
   /** Whether OpenCode's server answers at all. */
   async healthy(): Promise<boolean> {
     try {
-      await this.call('GET', '/global/health', undefined, 3_000)
+      await this.call('GET', this.api === 2 ? '/api/info' : '/global/health', undefined, 3_000)
       return true
     } catch {
       return false
@@ -98,45 +124,94 @@ export class OpenCodeServer {
 
   /**
    * Re-read the configuration, our layer included. Measured on 1.19.6: providers and models added to the file named by
-   * `OPENCODE_CONFIG` appear after this, with no restart.
+   * `OPENCODE_CONFIG` appear after this, with no restart. 2.x: `/api/location/reload`, which rebuilds the folder's
+   * services and lets a running reply carry on at its next step.
    */
   async reloadConfig(): Promise<void> {
-    await this.call('POST', '/instance/dispose')
+    await this.call('POST', this.api === 2 ? '/api/location/reload' : '/instance/dispose', undefined, 60_000)
   }
 
   async sessions(): Promise<OpenCodeSessionInfo[]> {
+    if (this.api === 2) {
+      const directory = this.options.directory !== undefined ? `&directory=${encodeURIComponent(this.options.directory)}` : ''
+      const list = (await this.data<Parameters<typeof v2SessionToInfo>[0][]>('GET', `/api/session?parentID=null&limit=50${directory}`)) ?? []
+      return list.map(v2SessionToInfo)
+    }
     return (await this.call<OpenCodeSessionInfo[]>('GET', '/session')) ?? []
   }
 
   /** Every session's state: `idle`, `busy` or `retry`. Absent means idle. */
   async statuses(): Promise<Record<string, { type: string }>> {
+    if (this.api === 2) {
+      const active = (await this.data<Record<string, { type?: string }>>('GET', '/api/session/active')) ?? {}
+      return Object.fromEntries(Object.keys(active).map((id) => [id, { type: 'busy' }]))
+    }
     return (await this.call<Record<string, { type: string }>>('GET', '/session/status')) ?? {}
   }
 
   async messages(sessionId: string): Promise<OpenCodeMessage[]> {
+    if (this.api === 2) {
+      // Oldest first, page by page; a long session is read to 2,000 messages, which is more than a handoff reads.
+      const all: Parameters<typeof v2MessagesToV1>[0][number][] = []
+      let path = `/api/session/${encodeURIComponent(sessionId)}/message?order=asc&limit=200`
+      for (let page = 0; page < 10; page++) {
+        const answer = await this.call<{ data?: Parameters<typeof v2MessagesToV1>[0][number][]; cursor?: { next?: string } }>('GET', path, undefined, 30_000)
+        const batch = answer?.data ?? []
+        all.push(...batch)
+        const next = answer?.cursor?.next
+        if (batch.length < 200 || next === undefined) break
+        path = `/api/session/${encodeURIComponent(sessionId)}/message?limit=200&cursor=${encodeURIComponent(next)}`
+      }
+      return v2MessagesToV1(all, sessionId)
+    }
     return (await this.call<OpenCodeMessage[]>('GET', `/session/${encodeURIComponent(sessionId)}/message`, undefined, 30_000)) ?? []
   }
 
+  /** 2.x has no todo list (measured on 2.5.1: no todo tool), so the plan panel is empty there. */
   async todos(sessionId: string): Promise<OpenCodeTodo[]> {
+    if (this.api === 2) return []
     return (await this.call<OpenCodeTodo[]>('GET', `/session/${encodeURIComponent(sessionId)}/todo`)) ?? []
   }
 
   async createSession(title?: string): Promise<OpenCodeSessionInfo> {
+    if (this.api === 2) {
+      const created = await this.data<Parameters<typeof v2SessionToInfo>[0]>('POST', '/api/session', title !== undefined ? { title } : {})
+      if (created === undefined) throw new Error('OpenCode did not return the new session.')
+      return v2SessionToInfo(created)
+    }
     const created = await this.call<OpenCodeSessionInfo>('POST', '/session', title !== undefined ? { title } : {})
     if (created === undefined) throw new Error('OpenCode did not return the new session.')
     return created
   }
 
-  /** Show a session in the TUI. */
+  /** Whether the TUI can be told what to show (1.x). 2.x's TUI is not controlled over HTTP: the host restarts it on a session instead. */
+  get controlsTui(): boolean {
+    return this.api === 1
+  }
+
+  /** Show a session in the TUI (1.x only). */
   async selectSession(sessionId: string): Promise<void> {
+    if (this.api === 2) return
     await this.call('POST', '/tui/select-session', { sessionID: sessionId })
   }
 
   /**
    * Send a message into a session and return at once. `noReply` adds it without starting a reply - used for an
-   * observer's note, which the model should read with the next turn rather than answer on its own.
+   * observer's note, which the model should read with the next turn rather than answer on its own. 2.x: a typed
+   * message is `/prompt`; anything else is `/synthetic` (read as user input the user did not type), with
+   * `resume: false` for `noReply`, which waits in the session's inbox for the next turn.
    */
   async prompt(sessionId: string, text: string, options: { noReply?: boolean; synthetic?: boolean; model?: { providerID: string; modelID: string } } = {}): Promise<void> {
+    if (this.api === 2) {
+      if (options.model !== undefined) await this.switchModel(sessionId, options.model.providerID, options.model.modelID)
+      const session = encodeURIComponent(sessionId)
+      if (options.noReply === true || options.synthetic === true) {
+        await this.call('POST', `/api/session/${session}/synthetic`, { text, ...(options.noReply === true ? { resume: false } : {}) })
+      } else {
+        await this.call('POST', `/api/session/${session}/prompt`, { text })
+      }
+      return
+    }
     await this.call('POST', `/session/${encodeURIComponent(sessionId)}/prompt_async`, {
       parts: [{ type: 'text', text, ...(options.synthetic === true ? { synthetic: true } : {}) }],
       ...(options.noReply === true ? { noReply: true } : {}),
@@ -144,8 +219,9 @@ export class OpenCodeServer {
     })
   }
 
-  /** Put text in the TUI's prompt box, for the person to read and send. */
+  /** Put text in the TUI's prompt box, for the person to read and send (1.x only). */
   async appendPrompt(text: string): Promise<void> {
+    if (this.api === 2) throw new Error('OpenCode 2 cannot be given text to put in its message box. Copy it from the Light Code panel instead.')
     await this.call('POST', '/tui/append-prompt', { text })
   }
 
@@ -155,11 +231,17 @@ export class OpenCodeServer {
   }
 
   async showToast(message: string, variant: 'info' | 'success' | 'warning' | 'error' = 'info'): Promise<void> {
+    if (this.api === 2) return
     await this.call('POST', '/tui/show-toast', { title: 'Light Code', message, variant, duration: 8000 })
   }
 
   /** A model's context window as OpenCode knows it (its catalogue, or our layer's `limit`), when it knows one. */
   async contextWindow(providerID: string, modelID: string): Promise<number | undefined> {
+    if (this.api === 2) {
+      const models = (await this.data<{ id?: string; modelID?: string; providerID?: string; limit?: { context?: number } }[]>('GET', '/api/model')) ?? []
+      const context = models.find((m) => m.providerID === providerID && (m.modelID ?? m.id) === modelID)?.limit?.context
+      return typeof context === 'number' && context > 0 ? context : undefined
+    }
     const answer = await this.call<{ providers?: { id: string; models?: Record<string, { limit?: { context?: number } }> }[] }>('GET', '/config/providers')
     const context = answer?.providers?.find((p) => p.id === providerID)?.models?.[modelID]?.limit?.context
     return typeof context === 'number' && context > 0 ? context : undefined
@@ -167,11 +249,13 @@ export class OpenCodeServer {
 
   /**
    * The event stream, until `signal` aborts or the connection ends. Each `data:` line is one JSON event; anything
-   * unreadable is skipped. Resolves when the stream ends, so the caller reconnects.
+   * unreadable is skipped. Resolves when the stream ends, so the caller reconnects. 2.x events are converted to the
+   * 1.x events they correspond to (`v2EventToV1`).
    */
   async events(signal: AbortSignal, onEvent: (event: OpenCodeEvent) => void): Promise<void> {
-    const response = await this.http.request(this.url('/event'), { headers: { accept: 'text/event-stream' }, signal })
+    const response = await this.http.request(this.url(this.api === 2 ? '/api/event' : '/event'), { headers: this.headers({ accept: 'text/event-stream' }), signal })
     if (response.status !== 200 || response.body === null) throw new Error(`OpenCode's event stream answered HTTP ${response.status}.`)
+    const memo = new V2EventMemo()
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
@@ -187,8 +271,13 @@ export class OpenCodeServer {
           newline = buffer.indexOf('\n')
           if (!line.startsWith('data:')) continue
           try {
-            const event = JSON.parse(line.slice(5).trim()) as OpenCodeEvent
-            if (typeof event?.type === 'string') onEvent({ type: event.type, properties: event.properties ?? {} })
+            const event = JSON.parse(line.slice(5).trim()) as { type?: unknown; properties?: Record<string, unknown>; data?: Record<string, unknown>; created?: number }
+            if (typeof event?.type !== 'string') continue
+            if (this.api === 2) {
+              for (const converted of v2EventToV1(event as Parameters<typeof v2EventToV1>[0], memo)) onEvent(converted)
+            } else {
+              onEvent({ type: event.type, properties: event.properties ?? {} })
+            }
           } catch {
             // A line that is not JSON is not an event.
           }

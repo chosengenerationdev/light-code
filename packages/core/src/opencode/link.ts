@@ -11,7 +11,7 @@
  * replaces the server and keeps listening.
  */
 import type { HttpClient } from '../platform/http.js'
-import { currentSession, OpenCodeServer, type OpenCodeEvent, type OpenCodeMessage, type OpenCodeTodo } from './server.js'
+import { currentSession, OpenCodeServer, type OpenCodeEvent, type OpenCodeMessage, type OpenCodeServerOptions, type OpenCodeTodo } from './server.js'
 
 export interface OpenCodeSessionState {
   id: string
@@ -42,6 +42,8 @@ export interface OpenCodeLinkListeners {
   onUsage?: (usage: { sessionId: string; model: string; inputTokens: number; outputTokens: number; cachedTokens: number }) => void
   /** Something worth logging. */
   log?: (text: string) => void
+  /** OpenCode 2: a session was opened for work its screen cannot be told to show - start the screen on it. */
+  onSessionOpened?: (sessionId: string) => void
 }
 
 export class OpenCodeLink {
@@ -73,11 +75,11 @@ export class OpenCodeLink {
     return this.sessionId === undefined ? undefined : this.states.get(this.sessionId)
   }
 
-  /** OpenCode (re)started on this port: follow it. */
-  attach(port: number): void {
-    if (this.server?.port === port) return
+  /** OpenCode (re)started on this port: follow it. 2.x also needs its password and the tab's folder (options). */
+  attach(port: number, options: OpenCodeServerOptions = {}): void {
+    if (this.server?.port === port && this.server.api === (options.api ?? 1)) return
     this.detach()
-    const server = new OpenCodeServer(this.http, port)
+    const server = new OpenCodeServer(this.http, port, options)
     this.server = server
     const abort = new AbortController()
     this.abort = abort
@@ -174,6 +176,14 @@ export class OpenCodeLink {
         this.roots.set(info.id, info.parentID === undefined)
         if (info.title !== undefined) this.stateOf(info.id).title = info.title
         if (info.id === this.sessionId) this.listeners.onState?.(this.stateOf(info.id))
+        return
+      }
+      case 'lightcode.session.model': {
+        // OpenCode 2 says when a session's model changes; 1.x only showed it on the next reply.
+        if (sessionId === undefined || typeof p['providerID'] !== 'string' || typeof p['modelID'] !== 'string') return
+        const state = this.stateOf(sessionId)
+        state.model = { providerID: p['providerID'], modelID: p['modelID'] }
+        if (sessionId === this.sessionId) this.listeners.onState?.(state)
         return
       }
       case 'todo.updated': {
@@ -304,6 +314,8 @@ export class OpenCodeLink {
       await server.selectSession(sessionId).catch(() => undefined)
     }
     await server.prompt(sessionId, text, options.noReply === true ? { noReply: true } : {})
+    // OpenCode 2's screen cannot be told to show another session: the host starts it again on this one.
+    if (!server.controlsTui && options.newSession !== undefined) this.listeners.onSessionOpened?.(sessionId)
     return sessionId
   }
 
@@ -318,6 +330,11 @@ export class OpenCodeLink {
     const server = this.server
     const sessionId = this.sessionId
     if (server === undefined || sessionId === undefined) return false
+    if (server.api === 2) {
+      // OpenCode 2 keeps a model per session, and its screen follows it: nothing more is needed.
+      await server.switchModel(sessionId, providerID, modelID)
+      return true
+    }
     await server.prompt(sessionId, `Model changed to ${modelID} from the Light Code panel.`, { noReply: true, synthetic: true, model: { providerID, modelID } })
     await server.switchModel(sessionId, providerID, modelID).catch(() => undefined)
     return true

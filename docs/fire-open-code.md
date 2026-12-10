@@ -203,3 +203,38 @@ Measured OpenCode 1.19.6 endpoints used: `/instance/dispose`, `/session`, `/sess
 it runs regardless) - test against it.
 
 Sources: opencode.ai docs, [config](https://opencode.ai/docs/config/), [server](https://opencode.ai/docs/server/).
+
+## OpenCode 2 (2026-12-10)
+
+Reported: after upgrading to OpenCode 2.5.1 Fire Open Code no longer worked, and pointing `FIRE_OPEN_CODE_OPENCODE` at
+npm's `opencode.cmd` gave "OpenCode could not be started (windows error 193)". 1.x (1.14.19 at the office, 1.19.6
+here) must keep working. Measured against 2.5.1's `/openapi.json` and a live session:
+
+- **Package and program**: 2.x is npm's `@opencode/cli` (`node_modules\@opencode\cli\bin\opencode.exe`), not
+  `opencode-ai`. Finding OpenCode now reads the program out of npm's launcher (`.cmd`, `.ps1`, extensionless) for
+  any package (`pty::resolve_opencode`, `opencodeCli.ts` `resolveOpenCode`), so a launcher - error 193, a .cmd is not
+  a program - or its folder works. Settings → OpenCode (Fire Open Code only) chooses it with Browse; stored in
+  `Settings.opencode_program`, passed to each host as `FIRE_OPEN_CODE_OPENCODE` and, when changed, sent to running
+  hosts (`op: program`), which start OpenCode again on it. Machine-specific, so not in setup export.
+- **Starting it**: 2.x has no `--port` and no `-m`. Its TUI talks to a background service (`opencode service`) or,
+  with `--server URL`, to any server. That service is the user's and would not see our layer, so each tab starts its
+  own hidden `opencode serve --hostname 127.0.0.1 --port N` (in the host's job, output in `opencode-server.log`) with
+  the layer's environment plus `OPENCODE_PASSWORD` (random per host), waits for it on a thread, then runs the TUI with
+  `--server http://127.0.0.1:N` (and `-s session`). The server answers only Basic `opencode:<password>`. `--cli`
+  does the same in `opencodeCli.ts` (`startPrivateServer`, stopped when OpenCode exits) - `--standalone` did not
+  apply `OPENCODE_CONFIG`. **OpenCode 2 lists an MCP server only once it has started connecting it**: the first
+  `/api/mcp` answers `[]`, then `pending`, then connected or failed. `--cli` waits for every server to settle (30 s
+  at most) before running the subcommand, or `mcp list` says none are configured. The host learns the major version from
+  `opencode --version` (`openCodeApiOf`) and says `api: 2` on its ready line.
+- **The API**: everything is under `/api`, answers are `{ data }`, every call carries `location[directory]`.
+  `OpenCodeServer` has a v2 mode and `opencode/v2.ts` converts 2.x's sessions, messages (newest first, typed
+  `user`/`synthetic`/`assistant`/`model-switched`...) and step events (`session.execution.*`, `session.step.ended`
+  with tokens, `session.text.ended`, `session.tool.success`...) into the 1.x shapes, so the link, handoff, agentic
+  workspace and observers are unchanged. A silent note is `/synthetic` with `resume: false`. Sessions carry their own
+  model (`/api/session/{id}/model`), so the panel's model switch needs no restart note.
+- **Not in 2.x**: no to-do tool (the plan panel is empty); the TUI cannot be driven over HTTP (no select-session,
+  append-prompt, toast) - a new session for agentic work restarts the screen on it (`onSessionOpened`), and "put
+  this in the message box" says it cannot.
+- Verified against a live 2.5.1 server: health, sessions, busy/idle, a prompt with a tool call (steps, text, tokens per
+  step), stored messages, silent note, context window, reload. **The TUI launch in a Fire Open Code tab is checked by the
+  smoke test only.**

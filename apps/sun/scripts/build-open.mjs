@@ -4,7 +4,7 @@
 //   node apps/sun/scripts/build-open.mjs --skip-host  # reuse apps/host/dist/cli.cjs as it is
 //   node apps/sun/scripts/build-open.mjs --skip-exe   # reuse the release fire-code.exe as it is
 //
-// The same exe as Fire Code, installed under the name fire-open-code.exe: that name is what makes it Fire Open Code
+// The same exe as Fire Code, installed under the name fire-opencode.exe: that name is what makes it Fire Open Code
 // (`edition.rs`) - its own data folder, lock, notifications and title. Like Fire Code's package it carries
 // everything prebuilt (exe, host, rg.exe, fire-fs.exe, Qdrant pinned by SHA-256, source.zip) and has no install
 // scripts and no dependencies. It does not carry OpenCode: the user's own is used.
@@ -57,7 +57,7 @@ fs.mkdirSync(stage, { recursive: true })
 for (const entry of fs.readdirSync(stage)) fs.rmSync(path.join(stage, entry), { recursive: true, force: true })
 fs.mkdirSync(path.join(stage, 'dist', 'host'), { recursive: true })
 fs.cpSync(path.join(sun, 'npm-open'), stage, { recursive: true })
-fs.copyFileSync(exe, path.join(stage, 'dist', 'fire-open-code.exe'))
+fs.copyFileSync(exe, path.join(stage, 'dist', 'fire-opencode.exe'))
 fs.copyFileSync(helper, path.join(stage, 'dist', 'fire-fs.exe'))
 fs.copyFileSync(host, path.join(stage, 'dist', 'host', 'light-code.cjs'))
 fs.copyFileSync(ripgrep, path.join(stage, 'dist', 'rg.exe'))

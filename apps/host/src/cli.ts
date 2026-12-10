@@ -47,10 +47,10 @@ import { SharedConfigStore } from './sharedConfig.js'
 import { startServer } from './server.js'
 import { StdioControl } from './controlChannel.js'
 import { runOpenCodeRelay } from './opencodeRelay.js'
-import { prepareOpenCode, runOpenCodeCli } from './opencodeCli.js'
+import { openCodeApiOf, prepareOpenCode, runOpenCodeCli } from './opencodeCli.js'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
-import { openWithDefaultApp } from '@light-code/core'
+import { openWithDefaultApp, type OpenCodeApi } from '@light-code/core'
 
 /**
  * The line of a failure that actually says what went wrong.
@@ -651,14 +651,23 @@ async function main(): Promise<void> {
     const openCode = await server.openCode()
     /** The environment OpenCode was last started with: a change to it (a new API key) needs a restart to reach it. */
     let startedWith = ''
+    /*
+     * OpenCode 2 runs a private `opencode serve` per tab (Fire Open Code starts it) that only answers with this
+     * password, as Basic `opencode:<password>`. One per host process: the server and its screen get it in their
+     * environment, the link sends it, and nothing else knows it.
+     */
+    const serverPassword = randomBytes(24).toString('base64url')
+    let api: OpenCodeApi = 1
     const announce = async (restart = false): Promise<void> => {
       if (openCode === undefined) return
       try {
         const prepared = await prepareOpenCode({ dataDir, workspaceRoot, toolsUrl: server.url, token: openCodeToken, layer: openCode.layer })
+        api = prepared.opencode === undefined ? 1 : await openCodeApiOf(prepared.opencode)
+        const env = api === 2 ? { ...prepared.environment, OPENCODE_PASSWORD: serverPassword } : prepared.environment
         startedWith = JSON.stringify(prepared.environment)
-        const args = (await openCode.link?.startArgs()) ?? []
+        const args = (await openCode.link?.startArgs(api)) ?? []
         process.stdout.write(
-          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, config: prepared.configPath, env: prepared.environment, args, restart, missingSecrets: prepared.missingSecrets, missingText: prepared.missingText, skippedProviders: prepared.skippedProviders } })}\n`,
+          `light-code-opencode: ${JSON.stringify({ ready: { opencode: prepared.opencode ?? null, api, config: prepared.configPath, env, args, restart, missingSecrets: prepared.missingSecrets, missingText: prepared.missingText, skippedProviders: prepared.skippedProviders } })}\n`,
         )
       } catch (error) {
         process.stdout.write(`light-code-opencode: ${JSON.stringify({ failed: error instanceof Error ? error.message : String(error) })}\n`)
@@ -669,7 +678,14 @@ async function main(): Promise<void> {
       control?.onOpenCode((op, message) => {
         if (op === 'announce') void announce()
         // Fire Open Code started OpenCode on this port: follow it (plans, handoff, observers, config reloads).
-        if (op === 'attach' && typeof message['port'] === 'number') openCode.link?.attach(message['port'])
+        if (op === 'attach' && typeof message['port'] === 'number') {
+          openCode.link?.attach(message['port'], api === 2 ? { api: 2, password: serverPassword, directory: workspaceRoot } : {})
+        }
+        // Another OpenCode was chosen in Settings > OpenCode: prepare it, and have it started in place of this one.
+        if (op === 'program' && typeof message['path'] === 'string') {
+          process.env.FIRE_OPEN_CODE_OPENCODE = message['path']
+          void announce(true)
+        }
       })
       /*
        * A setting changed what OpenCode should have (opencode/config.ts). The layer is rewritten; a running OpenCode
