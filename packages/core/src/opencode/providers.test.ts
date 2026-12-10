@@ -32,8 +32,8 @@ describe("Fire Open Code's providers in OpenCode", () => {
       ],
       secrets,
     )
-    const a = providers['lightcode-a'] as { npm: string; options: { apiKey: string } }
-    const g = providers['lightcode-g'] as { npm: string; options: { headers: Record<string, string> } }
+    const a = providers['firecode-a'] as { npm: string; options: { apiKey: string } }
+    const g = providers['firecode-g'] as { npm: string; options: { headers: Record<string, string> } }
     expect(a.npm).toBe('@ai-sdk/anthropic')
     expect(a.options.apiKey).toBe('{env:ANTHROPIC_KEY}')
     expect(g.npm).toBe('@ai-sdk/google')
@@ -51,7 +51,7 @@ describe("Fire Open Code's providers in OpenCode", () => {
 
   it('puts the providers in the layer without writing a secret into it', () => {
     const layer = buildOpenCodeLayer({ relayCommand: ['node', 'host.cjs', '--opencode-mcp'], instructionsPath: 'i.md', skillPaths: [], profiles: [base({ auth: { type: 'apiKey', apiKeyRef: 'profile:gw:apiKey' } })] })
-    expect(Object.keys(layer.config['provider'] as object)).toEqual(['lightcode-gw'])
+    expect(Object.keys(layer.config['provider'] as object)).toEqual(['firecode-gw'])
     expect(JSON.stringify(layer.config)).not.toContain('profile:gw:apiKey')
     expect(Object.values(layer.secretEnvironment)).toContain('profile:gw:apiKey')
     // The user's own default model is left alone unless one is chosen.

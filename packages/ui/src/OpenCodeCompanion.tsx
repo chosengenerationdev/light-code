@@ -265,7 +265,7 @@ export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
       >
         <div style={{ color: colors.muted, fontSize: fs(12) }}>
           {session?.title !== undefined ? <>Session: <strong style={{ color: colors.foreground }}>{session.title}</strong>. </> : null}
-          Type in OpenCode on the left. Light Code&apos;s tools, skills and settings are behind it; this panel shows what they need from you.
+          Type in OpenCode on the left. Fire Code&apos;s tools, skills and settings are behind it; this panel shows what they need from you.
         </div>
       </Section>
       {session !== undefined && session.todos.length > 0 && (
@@ -307,7 +307,7 @@ export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
       <Section title="MCP servers">
         <McpOnboarding transport={props.transport} />
       </Section>
-      <Section title="Light Code">
+      <Section title="Fire Code">
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {[
             ['providers', 'Providers'],

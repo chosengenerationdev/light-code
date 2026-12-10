@@ -70,7 +70,7 @@ describe('the OpenCode link', () => {
         type: 'message.updated',
         properties: {
           sessionID: sid,
-          info: { id: 'msg_a', sessionID: sid, role: 'assistant', providerID: 'lightcode-gw', modelID: 'qwen3', time: { created: 1, completed: 2 }, tokens: { input: 1000, output: 50, reasoning: 0, cache: { read: 9000, write: 0 } } },
+          info: { id: 'msg_a', sessionID: sid, role: 'assistant', providerID: 'firecode-gw', modelID: 'qwen3', time: { created: 1, completed: 2 }, tokens: { input: 1000, output: 50, reasoning: 0, cache: { read: 9000, write: 0 } } },
         },
       },
       // The same finished message again (OpenCode repeats updates): its tokens must not count twice.
@@ -78,7 +78,7 @@ describe('the OpenCode link', () => {
         type: 'message.updated',
         properties: {
           sessionID: sid,
-          info: { id: 'msg_a', sessionID: sid, role: 'assistant', providerID: 'lightcode-gw', modelID: 'qwen3', time: { created: 1, completed: 2 }, tokens: { input: 1000, output: 50, reasoning: 0, cache: { read: 9000, write: 0 } } },
+          info: { id: 'msg_a', sessionID: sid, role: 'assistant', providerID: 'firecode-gw', modelID: 'qwen3', time: { created: 1, completed: 2 }, tokens: { input: 1000, output: 50, reasoning: 0, cache: { read: 9000, write: 0 } } },
         },
       },
       { type: 'session.status', properties: { sessionID: sid, status: { type: 'idle' } } },
@@ -93,7 +93,7 @@ describe('the OpenCode link', () => {
     link.detach()
     expect(link.session?.id).toBe(sid)
     expect(link.session?.todos.map((t) => t.status)).toEqual(['completed', 'in_progress'])
-    expect(link.session?.model).toEqual({ providerID: 'lightcode-gw', modelID: 'qwen3' })
+    expect(link.session?.model).toEqual({ providerID: 'firecode-gw', modelID: 'qwen3' })
     // The request's size: input and cache, which is what fills the window.
     expect(link.session?.contextTokens).toBe(10_000)
     expect(steps).toContainEqual({ kind: 'assistant', sessionId: sid, text: 'Done it.', reasoning: 'thinking' })
@@ -135,14 +135,14 @@ describe('the OpenCode link', () => {
     expect(await link.chooseModel('p', 'm')).toBe(false)
     link.attach(6060)
     await until(() => link.session?.id === sid)
-    expect(await link.chooseModel('lightcode-gw', 'gemini-4-neon')).toBe(true)
+    expect(await link.chooseModel('firecode-gw', 'gemini-4-neon')).toBe(true)
     link.detach()
     const posted = calls.filter((c) => c.options?.method === 'POST').map((c) => [new URL(c.url).pathname, JSON.parse(String(c.options?.body)) as unknown])
     expect(posted).toContainEqual([
       `/session/${sid}/prompt_async`,
-      { parts: [{ type: 'text', text: 'Model changed to gemini-4-neon from the Light Code panel.', synthetic: true }], noReply: true, model: { providerID: 'lightcode-gw', modelID: 'gemini-4-neon' } },
+      { parts: [{ type: 'text', text: 'Model changed to gemini-4-neon from the Fire Code panel.', synthetic: true }], noReply: true, model: { providerID: 'firecode-gw', modelID: 'gemini-4-neon' } },
     ])
-    expect(posted).toContainEqual([`/api/session/${sid}/model`, { model: { providerID: 'lightcode-gw', id: 'gemini-4-neon' } }])
+    expect(posted).toContainEqual([`/api/session/${sid}/model`, { model: { providerID: 'firecode-gw', id: 'gemini-4-neon' } }])
   })
 })
 
@@ -188,7 +188,7 @@ describe('the layer offers every model a provider lists, and the chosen one', ()
     const layer = buildOpenCodeLayer({ relayCommand: ['r'], instructionsPath: 'i', skillPaths: [], profiles: [profile], listedModels: { gw: ['qwen3', 'glm-5', 'gemma-4'] }, model: `${openCodeProviderId(profile)}/glm-5` })
     const provider = (layer.config['provider'] as Record<string, { models: Record<string, unknown> }>)[openCodeProviderId(profile)]
     expect(Object.keys(provider?.models ?? {})).toEqual(['qwen3', 'glm-5', 'gemma-4'])
-    expect(layer.config['model']).toBe('lightcode-gw/glm-5')
+    expect(layer.config['model']).toBe('firecode-gw/glm-5')
     // Still no secret in the file.
     expect(JSON.stringify(layer.config)).not.toContain('sk-')
   })

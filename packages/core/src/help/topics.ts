@@ -2172,7 +2172,7 @@ always asks you).
     id: 'fire-open-code',
     title: 'Fire Open Code: your own OpenCode with Light Code\'s tools',
     keywords: [
-      'opencode', 'open code', 'fire open code', 'fire-open-code', 'opencode tools', 'opencode mcp', 'lightcode mcp',
+      'opencode', 'open code', 'fire open code', 'fire-open-code', 'opencode tools', 'opencode mcp', 'lightcode mcp', 'firecode mcp', 'firecode_call_tool', 'firecode_search_docs',
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
@@ -2182,7 +2182,7 @@ always asks you).
     body: `
 **What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-opencode\` opens a window like Fire Code's where
 each chat tab is **your own OpenCode** - its own terminal interface, drawn in the tab - and \`fire-opencode --cli\`
-runs OpenCode in the current terminal. (The command was \`fire-open-code\` before 0.3.0.) Either way OpenCode gets one MCP server, \`lightcode\`, with Light Code's tools.
+runs OpenCode in the current terminal. (The command was \`fire-open-code\` before 0.3.0.) Either way OpenCode gets one MCP server, \`firecode\` (named \`lightcode\` before 0.3.1), with Fire Code's tools; our provider profiles appear in OpenCode as \`firecode-<profile>\`.
 
 **Which OpenCode**: OpenCode 1.x (\`npm i -g opencode-ai\`) and 2.x (\`npm i -g @opencode/cli\`) both work. It is found on
 PATH by itself; otherwise choose it in **Settings → OpenCode → Browse** (opencode.exe, npm's opencode.cmd, or the folder
@@ -2194,11 +2194,11 @@ to-do list, so the panel's plan stays empty there; text cannot be put into its m
 **Your OpenCode is left alone**: Fire Open Code brings no OpenCode and never writes its settings. Its own settings are a layer in \`%LOCALAPPDATA%\\fire-open-code\` handed to
 OpenCode with \`OPENCODE_CONFIG\`; your providers, agents, skills and MCP servers keep working, and ours are added.
 
-**Finding tools**: OpenCode's model is told to call \`lightcode_search_docs\` first and run what it found with
-\`lightcode_call_tool\`. Tools OpenCode already has (read, edit, write, grep, glob, bash, question, task) are not
+**Finding tools**: OpenCode's model is told to call \`firecode_search_docs\` first and run what it found with
+\`firecode_call_tool\` (\`firecode_help\` for questions about Fire Open Code). Tools OpenCode already has (read, edit, write, grep, glob, bash, question, task) are not
 duplicated. Skills from Light Code's skill folders load as native OpenCode skills.
 
-**Approvals**: a Light Code tool that changes something waits for a yes in the **Light Code** panel beside the
+**Approvals**: a Fire Code tool that changes something waits for a yes in the **Fire Code** panel beside the
 terminal (the button at the top right opens it; an approval opens it by itself, and a Windows notification says so
 when the window is not in front). It shows the literal command, diff or request; "Always allow" works as in Light Code.
 With \`--cli\` the panel opens in your browser.

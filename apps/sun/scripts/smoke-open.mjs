@@ -63,8 +63,8 @@ const haveOpenCode = findOpenCode()
 
 if (haveOpenCode) {
   const listed = execFileSync(launcher, ['--cli', '--', 'mcp', 'list'], { cwd: repo, encoding: 'utf8', shell: true, env: { ...process.env, FIRE_OPEN_CODE_HOME: home }, timeout: 120_000 })
-  if (!/lightcode/.test(listed) || !/connected/i.test(listed)) fail(`opencode mcp list did not show lightcode connected:\n${listed}`)
-  ok('fire-opencode --cli: the installed OpenCode reports lightcode connected')
+  if (!/firecode/.test(listed) || !/connected/i.test(listed)) fail(`opencode mcp list did not show firecode connected:\n${listed}`)
+  ok('fire-opencode --cli: the installed OpenCode reports firecode connected')
 } else {
   console.log('skip --cli check: no OpenCode installed on this machine')
 }
@@ -107,8 +107,8 @@ if (layer === undefined) {
   fail('the window did not prepare the OpenCode layer within 90s')
 }
 const parsed = JSON.parse(fs.readFileSync(layer, 'utf8'))
-if (parsed.mcp?.lightcode === undefined) fail('the layer has no lightcode MCP server')
-ok('the window wrote the layer inside its own data folder, with the lightcode server')
+if (parsed.mcp?.firecode === undefined) fail('the layer has no firecode MCP server')
+ok('the window wrote the layer inside its own data folder, with the firecode server')
 
 const processes = () =>
   listProcesses()

@@ -64,6 +64,24 @@ export const ADVERTISED_TO_OPENCODE: ReadonlySet<string> = new Set([
  */
 export const OPENCODE_DISCOVERY_TOOLS: ReadonlySet<string> = new Set(['search_docs', 'forget_docs', 'light_code_help', 'read_tool_result'])
 
+/**
+ * Our names that read wrongly under Fire Open Code, and what OpenCode is shown instead. OpenCode prefixes the server
+ * name, so `light_code_help` would appear as `firecode_light_code_help`. Only the relay and the layer's permissions use
+ * these; inside the host every tool keeps its own name.
+ */
+const OPENCODE_TOOL_NAMES: ReadonlyMap<string, string> = new Map([['light_code_help', 'help']])
+
+/** The name OpenCode is shown for one of our tools. */
+export function openCodeToolName(name: string): string {
+  return OPENCODE_TOOL_NAMES.get(name) ?? name
+}
+
+/** Our tool's name, from the name OpenCode used. */
+export function toolNameFromOpenCode(name: string): string {
+  for (const [ours, shown] of OPENCODE_TOOL_NAMES) if (shown === name) return ours
+  return name
+}
+
 export function isLeftOutForOpenCode(name: string): boolean {
   return LEFT_OUT_FOR_OPENCODE.has(name)
 }
@@ -86,14 +104,14 @@ export function openCodeInstructions(): string {
   return [
     '# Fire Open Code',
     '',
-    'You are running inside Fire Open Code, which adds the organisation\'s tools to OpenCode through the `lightcode` MCP server.',
+    'You are running inside Fire Open Code, which adds the organisation\'s tools to OpenCode through the `firecode` MCP server.',
     '',
     'Your own OpenCode tools (read, edit, write, bash, grep, glob, skill, task, webfetch, todowrite and the rest) work exactly as usual.',
     '',
     'For anything beyond them - Jira, Confluence, Bitbucket, Jenkins, AutoSys, S3, JupyterHub, Excel and Outlook, indexed codebase or',
     'mail search, team skills, Python tools, monitoring, specialists of the agent team, plans, images for a model that cannot see them -',
-    '**call `lightcode_search_docs` first** with what you need, then run the tool it names with `lightcode_call_tool`',
-    '(`name` and `arguments`). Do not guess a tool name; search for it. Use `lightcode_light_code_help` for questions about',
+    '**call `firecode_search_docs` first** with what you need, then run the tool it names with `firecode_call_tool`',
+    '(`name` and `arguments`). Do not guess a tool name; search for it. Use `firecode_help` for questions about',
     'Fire Open Code itself.',
     '',
     'Some of these tools ask the user before they run; that is expected. If one is refused, say so and continue another way.',

@@ -487,8 +487,8 @@ mod tests {
 
     #[test]
     fn only_the_model_and_session_options_reach_opencode() {
-        let args = json!(["-m", "lightcode-gw/glm-5", "-s", "ses_abc", "--auto", "x", "-m", "--port", "-s", "ses\nevil"]);
-        assert_eq!(safe_args(Some(&args)), vec!["-m", "lightcode-gw/glm-5", "-s", "ses_abc"]);
+        let args = json!(["-m", "firecode-gw/glm-5", "-s", "ses_abc", "--auto", "x", "-m", "--port", "-s", "ses\nevil"]);
+        assert_eq!(safe_args(Some(&args)), vec!["-m", "firecode-gw/glm-5", "-s", "ses_abc"]);
         assert!(safe_args(None).is_empty());
     }
 

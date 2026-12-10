@@ -43,13 +43,13 @@ const state: OpenCodeState = {
       { content: 'Fix the check', status: 'in_progress', priority: 'high' },
       { content: 'Run everything', status: 'pending', priority: 'low' },
     ],
-    model: { providerID: 'lightcode-gw', modelID: 'qwen3' },
+    model: { providerID: 'firecode-gw', modelID: 'qwen3' },
     contextTokens: 90_000,
     contextWindow: 128_000,
   },
   providers: [
-    { profileId: 'gw', label: 'Gateway', providerId: 'lightcode-gw', models: ['qwen3', 'glm-5', 'gemma-4'] },
-    { profileId: 'apigee', label: 'Apigee', providerId: 'lightcode-apigee', models: ['x'], unusable: 'OpenCode cannot present a client certificate or fetch a gateway token.' },
+    { profileId: 'gw', label: 'Gateway', providerId: 'firecode-gw', models: ['qwen3', 'glm-5', 'gemma-4'] },
+    { profileId: 'apigee', label: 'Apigee', providerId: 'firecode-apigee', models: ['x'], unusable: 'OpenCode cannot present a client certificate or fetch a gateway token.' },
   ],
   autoHandoff: true,
 }

@@ -4972,7 +4972,7 @@ read it before changing anything here. The load-bearing rules:
   user messages as the user's words. **Native OpenCode approval prompts are impossible on 1.19.6** (a v2 permission is
   answered allow, the v1 TUI lists none): a TUI toast points at the panel.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
-  delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `lightcode_call_tool` for
+  delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted
   per issue (`OpenCodeLink` `onUsage`); the page reports OpenCode's busy/idle to Fire Code. `opencode/agentic.test.ts`.
   **Not run against a live Jira from Fire Open Code.**

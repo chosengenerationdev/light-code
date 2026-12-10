@@ -13,10 +13,10 @@
 import { createHash } from 'node:crypto'
 import { isStdioServer, type McpServersConfig } from '../mcp/types.js'
 import type { ProviderProfile } from '../providers/types.js'
-import { ADVERTISED_TO_OPENCODE } from './surface.js'
+import { ADVERTISED_TO_OPENCODE, openCodeToolName } from './surface.js'
 
-/** The name our tool server has in OpenCode. Its tools appear as `lightcode_<tool>`. */
-export const OPENCODE_SERVER_NAME = 'lightcode'
+/** The name our tool server has in OpenCode. Its tools appear as `firecode_<tool>`. */
+export const OPENCODE_SERVER_NAME = 'firecode'
 /** Environment the relay reads to reach the codebase's host (`apps/host` `--opencode-mcp`). */
 export const TOOLS_URL_ENV = 'LIGHTCODE_TOOLS_URL'
 export const TOOLS_TOKEN_ENV = 'LIGHTCODE_TOOLS_TOKEN'
@@ -125,7 +125,7 @@ export const MAX_LISTED_MODELS = 300
 
 /** OpenCode's id for one of our profiles: stable, and never one of OpenCode's own provider ids. */
 export function openCodeProviderId(profile: Pick<ProviderProfile, 'id'>): string {
-  return `lightcode-${profile.id.replace(/[^A-Za-z0-9_-]+/g, '-').toLowerCase()}`
+  return `firecode-${profile.id.replace(/[^A-Za-z0-9_-]+/g, '-').toLowerCase()}`
 }
 
 export interface OpenCodeProviders {
@@ -200,13 +200,13 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
     },
   }
   /*
-   * OpenCode would ask before every MCP call under one name - `lightcode_call_tool` - so a single "always" there would
+   * OpenCode would ask before every MCP call under one name - `firecode_call_tool` - so a single "always" there would
    * cover every tool behind it. Our host asks per inner tool instead, with Light Code's rules (never-auto-approved tools,
    * risky commands, per-tool "always allow"), so OpenCode is told to let our few tools through. Only ours: the user's
    * own permission settings are untouched.
    */
   const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels)
-  const permission = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${tool}`, 'allow']))
+  const permission = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
   const config: Record<string, unknown> = {
     $schema: 'https://opencode.ai/config.json',
     instructions: [input.instructionsPath],

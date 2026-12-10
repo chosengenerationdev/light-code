@@ -335,7 +335,7 @@ export class OpenCodeLink {
       await server.switchModel(sessionId, providerID, modelID)
       return true
     }
-    await server.prompt(sessionId, `Model changed to ${modelID} from the Light Code panel.`, { noReply: true, synthetic: true, model: { providerID, modelID } })
+    await server.prompt(sessionId, `Model changed to ${modelID} from the Fire Code panel.`, { noReply: true, synthetic: true, model: { providerID, modelID } })
     await server.switchModel(sessionId, providerID, modelID).catch(() => undefined)
     return true
   }

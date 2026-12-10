@@ -12231,6 +12231,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     services.configStore.watch('user', () => scheduleOpenCodeCheck())
   }
 
+  /**
+   * Our providers were named `lightcode-<profile>` in OpenCode before Fire Open Code 0.3.1 and are `firecode-<profile>`
+   * now. A session reopened from before carries the old name on its last message, and OpenCode would keep using a
+   * provider that no longer exists - so once the link has read the session, it is moved onto the chosen model.
+   */
+  async function moveSessionOffOldProviderNames(): Promise<void> {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      const model = openCodeLink?.session?.model
+      if (model === undefined) continue
+      if (model.providerID.startsWith('lightcode-')) await applyOpenCodeModelToSession()
+      return
+    }
+  }
+
   /** Puts the chosen model on the running session (link.chooseModel), so the restart reopens it on that model. */
   async function applyOpenCodeModelToSession(): Promise<void> {
     const config = (await configManager.load()).config
@@ -12404,10 +12419,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       text,
       '---',
       agenticGuidance(agenticContext),
-      'In OpenCode, the Light Code tools named above (agentic_propose_work, agentic_report, agentic_coordinate, update_plan, ' +
-        'jira_write_issue, bitbucket_* and the rest) are run with lightcode_call_tool, giving the tool name and its arguments; ' +
-        'call lightcode_search_docs with the tool name first when you are not sure of its arguments. Forms and approvals ' +
-        'appear in the Light Code panel beside this terminal.',
+      'In OpenCode, the Fire Code tools named above (agentic_propose_work, agentic_report, agentic_coordinate, update_plan, ' +
+        'jira_write_issue, bitbucket_* and the rest) are run with firecode_call_tool, giving the tool name and its arguments; ' +
+        'call firecode_search_docs with the tool name first when you are not sure of its arguments. Forms and approvals ' +
+        'appear in the Fire Code panel beside this terminal.',
     ].join('\n\n')
   }
 
@@ -21781,6 +21796,7 @@ ${contents}
           openCode: {
             attach: (port: number, options?: OpenCodeServerOptions) => {
               openCodeLink.attach(port, options)
+              void moveSessionOffOldProviderNames()
               // What it was started with is what it has now: compare later changes against this.
               void openCodeFingerprint()
                 .then((fingerprint) => {

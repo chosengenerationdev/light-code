@@ -9,7 +9,7 @@
  * Reached through core's HttpClient (invariant 2), on loopback, with the token Fire Open Code gave both sides in the
  * environment (never on a command line, where any process could read it).
  */
-import { FetchHttpClient, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type HttpClient } from '@light-code/core'
+import { FetchHttpClient, OPENCODE_SERVER_NAME, openCodeToolName, toolNameFromOpenCode, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type HttpClient } from '@light-code/core'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -57,13 +57,13 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
     return response.json<T>()
   }
 
-  const server = new Server({ name: 'lightcode', version: '1.0.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: OPENCODE_SERVER_NAME, version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const { tools } = await ask<{ tools: RelayedTool[] }>('/api/opencode/tools')
-    return { tools: tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema as { type: 'object' } })) }
+    return { tools: tools.map((tool) => ({ name: openCodeToolName(tool.name), description: tool.description, inputSchema: tool.inputSchema as { type: 'object' } })) }
   })
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const result = await ask<RelayedResult>('/api/opencode/call', { name: request.params.name, arguments: request.params.arguments ?? {} }, extra.signal)
+    const result = await ask<RelayedResult>('/api/opencode/call', { name: toolNameFromOpenCode(request.params.name), arguments: request.params.arguments ?? {} }, extra.signal)
     return {
       content: [
         { type: 'text' as const, text: result.content },

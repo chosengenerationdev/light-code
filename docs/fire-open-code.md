@@ -33,8 +33,8 @@ same tools. The user's own OpenCode setup is never written to.
 
 - **Approvals.** Measured in 1.19.6: OpenCode asks permission for every MCP tool call itself
   (`ctx.ask({ permission: <server_tool>, patterns: ["*"], always: ["*"] })`), with once / always / reject. A single
-  "always" on `lightcode_call_tool` would then cover every tool it reaches, so the layer sets `permission:
-  { lightcode_<tool>: "allow" }` for our five advertised tools, and **the decision is made by Light Code's own gate in
+  "always" on `firecode_call_tool` would then cover every tool it reaches, so the layer sets `permission:
+  { firecode_<tool>: "allow" }` for our five advertised tools, and **the decision is made by Light Code's own gate in
   the chat's host**, judged under the *inner* tool's name: the card in the Light Code side panel shows the computed
   preview (invariant 8), "Always allow" is Light Code's exact-match per workspace, and `ALWAYS_ASK_TOOLS`, risky
   commands and outside-workspace writes ask every time. Discovery (`OPENCODE_DISCOVERY_TOOLS`: search_docs,
@@ -238,3 +238,13 @@ here) must keep working. Measured against 2.5.1's `/openapi.json` and a live ses
 - Verified against a live 2.5.1 server: health, sessions, busy/idle, a prompt with a tool call (steps, text, tokens per
   step), stored messages, silent note, context window, reload. **The TUI launch in a Fire Open Code tab is checked by the
   smoke test only.**
+
+## Named firecode (Fire Open Code 0.3.1, 2026-12-10)
+
+Asked for: OpenCode should see Fire Code, not Light Code. The MCP server is `firecode` (`OPENCODE_SERVER_NAME`), so
+its tools are `firecode_search_docs`, `firecode_call_tool` and so on; `light_code_help` is shown as `firecode_help`
+(`openCodeToolName` / `toolNameFromOpenCode` in `opencode/surface.ts`, applied only by the relay and the layer's
+permissions - inside the host every tool keeps its name). Provider profiles are `firecode-<profile>`. A session saved
+under an old `lightcode-` provider is moved onto the chosen model once the host has read it
+(`moveSessionOffOldProviderNames`). The project folder `.lightcode` is unchanged: VS Code's Light Code reads it too.
+Earlier notes in this file that say `lightcode` describe the releases before 0.3.1.

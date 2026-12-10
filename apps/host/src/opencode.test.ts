@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { ADVERTISED_TO_OPENCODE, LEFT_OUT_FOR_OPENCODE, buildOpenCodeLayer, secretVariable } from '@light-code/core'
+import { ADVERTISED_TO_OPENCODE, LEFT_OUT_FOR_OPENCODE, buildOpenCodeLayer, secretVariable, toolNameFromOpenCode } from '@light-code/core'
 import { afterEach, expect, it } from 'vitest'
 
 import { createOpenCodeRelay } from './opencodeRelay.js'
@@ -56,8 +56,12 @@ it('tells OpenCode only about search_docs, call_tool and help - never a tool Ope
   const names = (await client.listTools()).tools.map((tool) => tool.name)
   expect(names).toContain('search_docs')
   expect(names).toContain('call_tool')
-  expect(names).toContain('light_code_help')
-  for (const name of names) expect(ADVERTISED_TO_OPENCODE.has(name)).toBe(true)
+  // Shown as help (firecode_help in OpenCode), not light_code_help; the relay maps it back.
+  expect(names).toContain('help')
+  expect(names).not.toContain('light_code_help')
+  for (const name of names) expect(ADVERTISED_TO_OPENCODE.has(toolNameFromOpenCode(name))).toBe(true)
+  const help = await client.callTool({ name: 'help', arguments: { question: 'how do I add an MCP server' } })
+  expect(help.isError).not.toBe(true)
   for (const left of LEFT_OUT_FOR_OPENCODE.keys()) expect(names).not.toContain(left)
 }, 60_000)
 
@@ -120,7 +124,7 @@ it('writes no secret into the layer, and keeps it inside our own folder', () => 
   const mcp = layer.config.mcp as Record<string, { type: string; command?: string[] }>
   expect(mcp.jira).toMatchObject({ type: 'local', command: ['jira-mcp'] })
   expect(mcp.docs?.type).toBe('remote')
-  expect(mcp.lightcode?.command).toEqual(['node', 'cli.cjs', '--opencode-mcp'])
+  expect(mcp.firecode?.command).toEqual(['node', 'cli.cjs', '--opencode-mcp'])
   const dataDir = path.join(os.tmpdir(), 'foc')
   expect(layerDirFor(dataDir, 'C:/work/My Repo').startsWith(path.join(dataDir, 'opencode') + path.sep)).toBe(true)
 })
