@@ -504,12 +504,10 @@ impl App {
                 process.send_line(&json!({ "type": "opencode", "op": "web" }));
             }
             _ => {
-                let text = if rt.pty.is_some() && rt.opencode_password.is_none() {
-                    "The web page needs OpenCode 2; this tab runs OpenCode 1.x."
-                } else {
-                    "OpenCode is not running in this tab yet."
-                };
-                send(webview, json!({ "type": "opencodeWeb", "id": id, "error": text }));
+                // OpenCode 1.x has no web page: the tab says so once and shows the terminal.
+                let unsupported = rt.pty.is_some() && rt.opencode_password.is_none();
+                let text = if unsupported { "The web page needs OpenCode 2; this tab runs OpenCode 1.x." } else { "OpenCode is not running in this tab yet." };
+                send(webview, json!({ "type": "opencodeWeb", "id": id, "error": text, "unsupported": unsupported }));
             }
         }
     }

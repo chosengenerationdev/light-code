@@ -122,12 +122,53 @@ function terminalFor(pane, key) {
   return entry
 }
 
-/** The view new tabs open in, remembered for the window: whoever prefers OpenCode's web page wants it in every tab. */
+/**
+ * The view tabs open in: OpenCode's web page unless the terminal was chosen, remembered for the window - whoever
+ * prefers one wants it in every tab. OpenCode 1.x has no web page; those tabs show the terminal whatever this says.
+ */
 function preferredView() {
   try {
-    return localStorage.getItem('fire-open-code:view') === 'web' ? 'web' : 'terminal'
+    return localStorage.getItem('fire-open-code:view') === 'terminal' ? 'terminal' : 'web'
   } catch {
-    return 'terminal'
+    return 'web'
+  }
+}
+
+/** The mode and accent a tab's OpenCode web page is drawn in: the window's mode, the codebase's accent (opencode-web-theme.js). */
+function openCodeWebTheme(key) {
+  const project = model.projects.find((p) => p.id === projectOf(key))
+  return { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project) }
+}
+
+/** A frame for a tab's OpenCode web page, named with the theme opencode-web-theme.js reads inside it before it draws. */
+function webFrame(key, url) {
+  const frame = el('iframe', { title: 'OpenCode', allow: 'clipboard-read; clipboard-write', referrerpolicy: 'no-referrer' })
+  frame.name = 'fire-open-code-theme:' + JSON.stringify(openCodeWebTheme(key))
+  frame.dataset.ocWeb = ''
+  frame.src = url
+  return frame
+}
+
+/** Tells an open OpenCode web page the window's mode or accent changed (shell.js applyAppearance). */
+function sendOpenCodeWebTheme(frame) {
+  const key = frame.closest('.pane')?.dataset.id
+  if (key === undefined || frame.contentWindow === null) return
+  const theme = openCodeWebTheme(key)
+  const name = 'fire-open-code-theme:' + JSON.stringify(theme)
+  if (frame.name === name) return
+  const scheme = JSON.parse(frame.name.slice('fire-open-code-theme:'.length) || '{}').scheme
+  const webUrl = terminals[key]?.webUrl
+  if (scheme !== theme.scheme && webUrl !== undefined) {
+    // The page reads its mode once, at start, and keeps its sign-in only from the address it was opened with: a new
+    // frame (a page keeps the name it started with) from that address. Its conversation is on its server.
+    frame.replaceWith(webFrame(key, webUrl))
+    return
+  }
+  frame.name = name
+  try {
+    frame.contentWindow.postMessage({ fireOpenCodeTheme: theme }, new URL(frame.src).origin)
+  } catch {
+    /* not loaded yet: it reads its name when it starts */
   }
 }
 
@@ -344,6 +385,13 @@ Object.assign(HANDLERS, {
   opencodeWeb(m) {
     const entry = terminals[m.id]
     if (entry === undefined) return
+    if (typeof m.url !== 'string' && m.unsupported === true) {
+      // OpenCode 1.x: no web page to show. The terminal, without changing what other tabs open in.
+      entry.web.replaceChildren()
+      entry.viewToggle.hidden = true
+      setView(m.id, 'terminal', false)
+      return
+    }
     if (typeof m.url !== 'string') {
       entry.web.replaceChildren(
         el('div', { class: 'oc-web-wait' }, el('span', { text: String(m.error ?? 'OpenCode' + String.fromCharCode(8217) + 's web page is not available.') }), el('button', { text: 'Back to the terminal', onclick: () => setView(m.id, 'terminal') })),
@@ -351,8 +399,7 @@ Object.assign(HANDLERS, {
       return
     }
     entry.webUrl = m.url
-    const frame = el('iframe', { title: 'OpenCode', allow: 'clipboard-read; clipboard-write', referrerpolicy: 'no-referrer' })
-    frame.src = m.url
+    const frame = webFrame(m.id, m.url)
     entry.web.replaceChildren(frame)
     if (m.id === model.active && entry.view === 'web') requestAnimationFrame(() => frame.focus())
   },

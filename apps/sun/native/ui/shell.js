@@ -367,6 +367,11 @@ const HANDLERS = {
 const ACCENTS = ['#f26b1d', '#f59e0b', '#e11d48', '#db2777', '#9333ea', '#4f46e5', '#2563eb', '#0891b2', '#0d9488', '#16a34a', '#64748b']
 const DEFAULT_ACCENT = '#f26b1d'
 const darkQuery = matchMedia('(prefers-color-scheme: dark)')
+/**
+ * Fire Open Code's accent until one is chosen: OpenCode's own (blue for OpenCode 2, peach for 1.x), so the window, the
+ * Light Code panel and OpenCode's web page start as one. A chosen accent then applies to all of them, in light and dark.
+ */
+const defaultAccent = () => (model.openCode ? (document.documentElement.classList.contains('oc-v1') ? '#fab283' : '#3b5cf6') : DEFAULT_ACCENT)
 
 const validHex = (value) => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
@@ -377,7 +382,7 @@ const mix = (hex, target, amount) => {
 }
 const appearance = () => ({
   theme: ['system', 'light', 'dark'].includes(model.settings.theme) ? model.settings.theme : 'system',
-  accent: validHex(model.settings.accent) ? model.settings.accent.toLowerCase() : DEFAULT_ACCENT,
+  accent: validHex(model.settings.accent) ? model.settings.accent.toLowerCase() : defaultAccent(),
   // Fonts chosen in any chat's Appearance tab, for every chat.
   font: model.settings.font !== null && typeof model.settings.font === 'object' ? model.settings.font : {},
 })
@@ -394,8 +399,6 @@ function applyAppearance() {
   root.style.setProperty('--accent-strong', dark ? mix(accent, 'white', 0.3) : mix(accent, 'black', 0.1))
   root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, ${dark ? 0.16 : 0.13})`)
   root.style.setProperty('--accent-ring', `rgba(${r}, ${g}, ${b}, 0.45)`)
-  // Fire Open Code in dark takes OpenCode's own colours, accent included (shell.css `:root.open-code.dark`).
-  if (model.openCode && dark) for (const name of ['--accent', '--accent-strong', '--accent-soft', '--accent-ring']) root.style.removeProperty(name)
   root.style.setProperty(
     '--sun-gradient',
     `linear-gradient(135deg, ${mix(accent, 'black', 0.08)} 0%, ${accent} 55%, ${mix(accent, 'white', 0.32)} 100%)`,
@@ -409,16 +412,19 @@ function applyAppearance() {
  * it was given one in its Appearance tab, Fire Code's otherwise.
  */
 function sendAppearance(frame) {
+  // Fire Open Code: OpenCode's own web page in a tab takes the mode and accent its own way (opencode.js).
+  if (frame?.dataset.ocWeb !== undefined) {
+    if (typeof sendOpenCodeWebTheme === 'function') sendOpenCodeWebTheme(frame)
+    return
+  }
   const url = frame?.dataset.url
   if (url === undefined || frame.contentWindow === null) return
   const project = model.projects.find((p) => p.id === projectOf(frame.closest('.pane')?.dataset.id ?? ''))
   const own = validHex(project?.accent)
   const message = { ...appearance(), ...(own ? { accent: project.accent } : {}), own }
   if (model.openCode) {
-    // Fire Open Code: the panel takes OpenCode's palette too, and in dark OpenCode's own accent, so it matches the terminal.
-    const v1 = document.documentElement.classList.contains('oc-v1')
-    message.palette = v1 ? 'opencode1' : 'opencode'
-    if (document.documentElement.classList.contains('dark')) Object.assign(message, { accent: v1 ? '#fab283' : '#7699fe', own: false })
+    // Fire Open Code: the panel takes OpenCode's greys too; the accent is the same one the window and the web page use.
+    message.palette = document.documentElement.classList.contains('oc-v1') ? 'opencode1' : 'opencode'
   }
   frame.contentWindow.postMessage({ source: 'sun', appearance: message }, new URL(url).origin)
 }

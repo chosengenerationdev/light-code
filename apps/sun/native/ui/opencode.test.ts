@@ -173,31 +173,53 @@ describe("OpenCode's terminal", () => {
     expect(sent.at(-1)).toMatchObject({ cmd: 'ptyResize', id: 'p1', cols: 120, rows: 40 })
   })
 
-  it("switches a tab to OpenCode's own web page from its server, behind the chat page's frame, and back", async () => {
+  it("opens OpenCode's own web page by default, behind the chat page's frame, in the window's mode and accent", async () => {
+    localStorage.clear()
+    await flush()
+    const mark = sent.length
+    receive({ type: 'ptyStarted', id: 'p1' })
+    // Web is the default: the tab asks for its page as soon as OpenCode is up.
+    expect(sent.slice(mark)).toContainEqual({ cmd: 'openCodeWeb', id: 'p1' })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    expect(pane.classList.contains('oc-web-on')).toBe(true)
+    const chatPage = frameOf('p1')
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s?auth_token=t' })
+    const web = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    expect(web.src).toBe('http://127.0.0.1:47831/server/k/session/s?auth_token=t')
+    // What opencode-web-theme.js reads inside the page: the window's mode and the codebase's accent.
+    expect(web.name.startsWith('fire-open-code-theme:')).toBe(true)
+    const theme = JSON.parse(web.name.slice('fire-open-code-theme:'.length)) as { scheme: string; accent: string }
+    expect(theme.scheme).toMatch(/^(light|dark)$/)
+    expect(theme.accent).toMatch(/^#[0-9a-f]{6}$/)
+    // The shell talks to the chat's page as the pane's first frame: that must still be the chat's page.
+    expect(frameOf('p1')).toBe(chatPage)
+    // The window turns dark: a new frame in the new mode (a page keeps the name it started with), from the signed-in address.
+    receive({ type: 'settings', settings: { sleepMinutes: 30, unloadMinutes: 5, theme: theme.scheme === 'dark' ? 'light' : 'dark', accent: '#9333ea', sidebarWidth: 264 } })
+    const reopened = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    expect(reopened).not.toBe(web)
+    expect(JSON.parse(reopened.name.slice('fire-open-code-theme:'.length)).scheme).toBe(theme.scheme === 'dark' ? 'light' : 'dark')
+    expect(reopened.src).toBe('http://127.0.0.1:47831/server/k/session/s?auth_token=t')
+    // One accent: the window's, for the page as for the panel.
+    expect(JSON.parse(reopened.name.slice('fire-open-code-theme:'.length)).accent).toBe('#9333ea')
+    expect(frameOf('p1')).toBe(chatPage)
+    // Terminal chosen: remembered, and the next OpenCode started opens on the terminal.
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    expect(pane.classList.contains('oc-web-on')).toBe(false)
+    expect(localStorage.getItem('fire-open-code:view')).toBe('terminal')
+    const again = sent.length
+    receive({ type: 'ptyStarted', id: 'p1' })
+    expect(sent.slice(again)).not.toContainEqual({ cmd: 'openCodeWeb', id: 'p1' })
+    localStorage.clear()
+  })
+
+  it('shows the terminal for OpenCode 1.x, which has no web page, without changing what other tabs open in', async () => {
     localStorage.clear()
     await flush()
     receive({ type: 'ptyStarted', id: 'p1' })
     const pane = document.querySelector('.pane[data-id="p1"]')!
-    const chatPage = frameOf('p1')
-    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
-    expect(sent.at(-1)).toMatchObject({ cmd: 'openCodeWeb', id: 'p1' })
-    expect(pane.classList.contains('oc-web-on')).toBe(true)
-    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s?auth_token=t' })
-    const web = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
-    expect(web.src).toBe('http://127.0.0.1:47831/server/k/session/s?auth_token=t')
-    // The shell talks to the chat's page as the pane's first frame: that must still be the chat's page.
-    expect(frameOf('p1')).toBe(chatPage)
-    // Remembered: the next OpenCode started in a tab opens on its web page.
-    expect(localStorage.getItem('fire-open-code:view')).toBe('web')
-    const mark = sent.length
-    receive({ type: 'ptyStarted', id: 'p1' })
-    expect(pane.querySelector('.oc-web iframe')).toBeNull()
-    expect(sent.slice(mark)).toContainEqual({ cmd: 'openCodeWeb', id: 'p1' })
-    receive({ type: 'opencodeWeb', id: 'p1', error: 'The web page needs OpenCode 2; this tab runs OpenCode 1.x.' })
-    expect(pane.querySelector('.oc-web')!.textContent).toContain('needs OpenCode 2')
-    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    receive({ type: 'opencodeWeb', id: 'p1', error: 'The web page needs OpenCode 2; this tab runs OpenCode 1.x.', unsupported: true })
     expect(pane.classList.contains('oc-web-on')).toBe(false)
-    expect(localStorage.getItem('fire-open-code:view')).toBe('terminal')
-    localStorage.clear()
+    expect((pane.querySelector('.oc-view-toggle') as HTMLButtonElement).hidden).toBe(true)
+    expect(localStorage.getItem('fire-open-code:view')).toBeNull()
   })
 })

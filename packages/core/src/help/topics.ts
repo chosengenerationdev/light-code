@@ -2201,7 +2201,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2301,10 +2301,15 @@ Code's data folder (%LOCALAPPDATA%\\fire-open-code). Send it with a report.
 but not its own, so the model picked the first one listed. Since 0.3.6 its instructions start by naming this tab's
 codebase and folder.
 
-**OpenCode's web page instead of the terminal** (OpenCode 2): the **Web** button at the top right of a tab shows
-OpenCode's own web interface, served by that tab's private OpenCode server on this computer - nothing is loaded from
-opencode.ai - opened on the tab's conversation. **Terminal** goes back; the terminal keeps running underneath, and the
-choice is remembered for new tabs. OpenCode 1.x has no such page.
+**OpenCode's web page, the default view** (OpenCode 2): a tab shows OpenCode's own web interface, served by that tab's
+private OpenCode server on this computer - nothing is loaded from opencode.ai - opened on the tab's conversation.
+**Terminal** (top right of the tab) switches to the terminal, which keeps running underneath; the choice is remembered
+for new tabs. OpenCode 1.x has no such page, so its tabs show the terminal.
+
+**One look everywhere**: Fire Open Code's light/dark setting and accent (Settings, or a codebase's own accent) apply to
+the window, the Light Code panel and OpenCode's web page alike; switching light/dark reopens the web page on the same
+conversation. New installs start in OpenCode's blue. OpenCode's terminal keeps its own colours. Do not change the theme
+inside OpenCode's web page - Fire Open Code sets it each time the page opens.
 
 **"firecode" failing to connect until you retry**: OpenCode gave our server only a few seconds, and on a machine with a
 virus scanner starting it took longer. Since 0.3.6 it gets two minutes and waits for a chat that is still starting.

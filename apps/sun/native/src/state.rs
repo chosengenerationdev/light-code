@@ -260,7 +260,8 @@ impl Default for Settings {
             start_recent: true,
             notifications: true,
             theme: "system".into(),
-            accent: "#f26b1d".into(),
+            // Fire Open Code starts in OpenCode's own blue, so the window, the panel and OpenCode's web page match.
+            accent: if crate::edition::open_code() { "#3b5cf6".into() } else { "#f26b1d".into() },
             font: FontChoice::default(),
             reach_anywhere: true,
             path_prefix: Vec::new(),

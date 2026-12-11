@@ -55,6 +55,9 @@ use state::{ConfigMode, Paths, Project, State};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// WebView2 options. Every webview sharing the data folder must be created with the same ones, or WebView2 refuses
 /// the second - which is how a monitor's grid window once failed to open.
+/// ui/opencode-web-theme.js, run in every frame of the main window under Fire Open Code.
+const OPENCODE_WEB_THEME: &str = include_str!("../ui/opencode-web-theme.js");
+
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disk-cache-size=33554432";
 /// What the page's own origin is on Windows, where wry maps `sun://` to `http://sun.localhost`.
 const SHELL_ORIGIN: &str = "http://sun.localhost";
@@ -555,6 +558,9 @@ fn main() {
         // replaces wry's defaults, which are repeated first.
         .with_additional_browser_args(BROWSER_ARGS)
         .with_default_context_menus(cfg!(debug_assertions))
+        // Fire Open Code: OpenCode's web page in a tab follows the window's mode and accent. Runs in sub frames too, and
+        // does nothing outside a frame opencode.js named for it (ui/opencode-web-theme.js).
+        .with_initialization_script_for_main_only(if edition::open_code() { OPENCODE_WEB_THEME } else { "" }, false)
         .with_custom_protocol("sun".into(), |_id, request| serve(request))
         .with_ipc_handler(move |request: Request<String>| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(request.body().clone()));

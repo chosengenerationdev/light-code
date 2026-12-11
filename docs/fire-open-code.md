@@ -381,3 +381,23 @@ them all again; a panel per chat; a grey that was not OpenCode's.
   the relay is Node loading the host bundle and the first list waits for the host's start-up. It now has
   `RELAYED_MCP_TIMEOUT_MS`, and the relay asks again while the host answers 503 or not at all (100 s); a 401 still fails
   at once.
+
+## Web by default, one look everywhere (Fire Open Code 0.3.7, 2026-12-11)
+
+- **Web is the default view** (`preferredView`: web unless `fire-open-code:view` is `terminal`). OpenCode 1.x answers
+  `unsupported` and the tab shows the terminal without changing the preference.
+- **One accent and mode for the window, the Light Code panel and OpenCode's web page.** 0.3.6 and earlier forced
+  OpenCode's blue in dark and kept Fire Code's accent in light, and the panel's palette hard-coded the blue for its
+  buttons - the accent changed with the mode. Now the chosen accent (or the codebase's own) applies everywhere; the
+  panel palettes (`client.css`, OpenCode 2 light and dark) take `--lc-accent` for buttons and focus; new installs start
+  in OpenCode's blue (`state.rs`, `#3b5cf6`; peach for 1.x when unset in the shell).
+- **The web page's theme**: `ui/opencode-web-theme.js`, run by WebView2 in every frame of the main window
+  (`with_initialization_script_for_main_only(.., false)`, Fire Open Code only), acts only in a frame on 127.0.0.1 named
+  `fire-open-code-theme:{scheme, accent}` by opencode.js. It writes `opencode-color-scheme` / `opencode-theme-id` into
+  the page's storage before the page's own preload reads them, and sets the accent variables (`--v2-*-accent*`) inline
+  on the root element, `important`, re-applied by a MutationObserver because the page rewrites that style after start.
+  Accent changes are posted (origin-checked); a mode change opens a **new frame** from the signed-in address: the page
+  reads its mode once, keeps the frame name it started with, and a plain reload lands on "Connect to a server" because
+  the `auth_token` is gone from its address.
+- OpenCode's terminal (TUI) keeps its own theme: a custom TUI theme needs files in the user's OpenCode folders, which we
+  never write.

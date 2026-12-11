@@ -276,6 +276,7 @@ describe('finding the right topic', () => {
       ['can I use the opencode web ui instead of the terminal', 'fire-open-code'],
       ['opencode says it works on the wrong codebase', 'fire-open-code'],
       ['firecode mcp fails to connect in opencode until I retry', 'fire-open-code'],
+      ['the accent colour in opencode does not match light code', 'fire-open-code'],
       ['mcp servers failing in opencode but fine in light code', 'fire-open-code'],
       ['why is opencode dark mode a different grey', 'fire-open-code'],
       ['how do skills work in fire open code, will it create opencode skills', 'fire-open-code'],
