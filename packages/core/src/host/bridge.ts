@@ -712,6 +712,12 @@ export interface ChatBridge {
     reload: () => Promise<void>
     /** OpenCode 2 has no `-m`: its model is the layer's and the session's own. */
     startArgs: (api?: OpenCodeApi) => Promise<string[]>
+    /**
+     * OpenCode 2's own web page for this tab's conversation, as a path on the tab's private server (its web UI is
+     * served by that server, from this machine). A new conversation in this folder when there is none yet, so the
+     * page never opens on another folder's. Undefined while OpenCode is not attached.
+     */
+    webPath: () => Promise<string | undefined>
   }
   dispose: () => void
 }
@@ -8413,6 +8419,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             parts.push(
               [
                 '## Other codebases open in Fire Code',
+                `This chat works in ${services.mentionName !== undefined ? `${services.mentionName} (${workspaceRoot ?? 'its workspace'})` : (workspaceRoot ?? 'its own workspace')}; the codebases below are other ones.`,
                 'The user also works on these. You may read their files (use the full paths below with read_file,',
                 'search_files and the file tools); writing there asks the user every time. When the user writes',
                 '`@name:path`, that file is attached from that codebase.',
@@ -12239,6 +12246,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     // What else OpenCode can look at: other codebases open in Fire Code, and (with reach) any drive or share.
     const instructions = openCodeInstructions({
+      ...(workspaceRoot !== undefined ? { current: { ...(services.mentionName !== undefined ? { name: services.mentionName } : {}), path: workspaceRoot } } : {}),
       codebases: services.siblings ?? [],
       hubCodebases: (services.siblingHubs ?? []).map((hub) => hub.name),
       reachAnywhere: services.fileReach === 'anywhere',
@@ -22074,6 +22082,15 @@ ${contents}
               await openCodeLink.current?.reloadConfig()
             },
             startArgs: openCodeStartArgs,
+            webPath: async () => {
+              const server = openCodeLink.current
+              if (server === undefined || server.api !== 2) return undefined
+              await openCodeLink.refresh(server).catch(() => undefined)
+              const id = openCodeLink.session?.id ?? (await server.createSession()).id
+              // The web app names a server by its address in base64url; this is the address the page is loaded from.
+              const key = Buffer.from(`http://127.0.0.1:${String(server.port)}`).toString('base64url')
+              return `/server/${key}/session/${encodeURIComponent(id)}`
+            },
           },
         }
       : {}),

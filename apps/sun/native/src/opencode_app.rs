@@ -146,6 +146,19 @@ fn read_ready(payload: &Value) -> Option<Ready> {
     Some(Ready { opencode, env, args, restart, api })
 }
 
+/// A path the host may send for the web page: on the tab's own server, nothing that could leave it.
+fn web_path_ok(path: &str) -> bool {
+    path.starts_with('/') && !path.starts_with("//") && path.len() < 600 && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~%".contains(c))
+}
+
+/// OpenCode 2's web page on the tab's private server. The app reads `auth_token` (base64 of `opencode:<password>`,
+/// as its own pairing links carry it) and takes it out of the address once read. Loopback only.
+fn web_url(port: u16, password: &str, path: &str) -> String {
+    let token = system::base64_encode(format!("opencode:{password}").as_bytes());
+    let token: String = token.chars().map(|c| match c { '+' => "%2B".to_string(), '/' => "%2F".to_string(), '=' => "%3D".to_string(), c => c.to_string() }).collect();
+    format!("http://127.0.0.1:{port}{path}?auth_token={token}")
+}
+
 /// Bytes for the terminal as the page receives them: base64, so any byte the program writes arrives unchanged.
 fn terminal_message(id: &str, data: &[u8]) -> Value {
     json!({ "type": "pty", "id": id, "data": system::base64_encode(data) })
@@ -176,6 +189,19 @@ impl App {
                     },
                 );
             }
+            return;
+        }
+        if let Some(web) = payload.get("web") {
+            let reply = match (web.get("path").and_then(Value::as_str), rt.opencode_port, rt.opencode_password.as_deref()) {
+                (Some(path), Some(port), Some(password)) if web_path_ok(path) => {
+                    json!({ "type": "opencodeWeb", "id": id, "url": web_url(port, password, path) })
+                }
+                _ => {
+                    let text = web.get("error").and_then(Value::as_str).unwrap_or("OpenCode's web page is not available in this tab.");
+                    json!({ "type": "opencodeWeb", "id": id, "error": text })
+                }
+            };
+            send(webview, reply);
             return;
         }
         if let Some(reason) = payload.get("failed").and_then(Value::as_str) {
@@ -242,6 +268,7 @@ impl App {
             send(webview, terminal_message(id, b"\r\n\x1b[31mNo free port for OpenCode's server.\x1b[0m\r\n"));
             return;
         };
+        rt.opencode_password = ready.env.iter().find(|(k, _)| k == "OPENCODE_PASSWORD").map(|(_, v)| v.clone());
         match spawn_server(&program, port, &ready.env, &workspace, rt.process.as_ref().map(|p| p.job()), &server_log) {
             Ok(child) => rt.opencode_server = Some(child),
             Err(error) => {
@@ -468,6 +495,25 @@ impl App {
     }
 
     /// OpenCode was quit (or never found): start it again on the layer the running host already wrote.
+    /// The tab asks for OpenCode's web page: the host says which conversation to open (opencode_line, `web`).
+    pub(crate) fn opencode_web(&mut self, id: &str, webview: &WebView) {
+        let Some(rt) = self.runtime.get(id) else { return };
+        let ready = rt.pty.is_some() && rt.opencode_password.is_some() && rt.opencode_port.is_some();
+        match rt.process.as_ref() {
+            Some(process) if ready => {
+                process.send_line(&json!({ "type": "opencode", "op": "web" }));
+            }
+            _ => {
+                let text = if rt.pty.is_some() && rt.opencode_password.is_none() {
+                    "The web page needs OpenCode 2; this tab runs OpenCode 1.x."
+                } else {
+                    "OpenCode is not running in this tab yet."
+                };
+                send(webview, json!({ "type": "opencodeWeb", "id": id, "error": text }));
+            }
+        }
+    }
+
     pub(crate) fn pty_restart(&mut self, id: &str, webview: &WebView) {
         let Some(rt) = self.runtime.get(id) else { return };
         if rt.pty.is_some() || rt.opencode_pending.is_some() || rt.process.is_none() {
@@ -478,6 +524,21 @@ impl App {
             process.send_line(&json!({ "type": "opencode", "op": "announce" }));
         }
         let _ = webview;
+    }
+}
+
+#[cfg(test)]
+mod web_tests {
+    use super::*;
+
+    #[test]
+    fn the_web_page_stays_on_the_tabs_own_server() {
+        assert!(web_path_ok("/server/aHR0cDovLzEyNy4wLjAuMTo0NzgzMQ/session/ses_d9ca0a"));
+        assert!(!web_path_ok("//evil.example/x"));
+        assert!(!web_path_ok("http://evil.example/"));
+        assert!(!web_path_ok("/x?y=1"));
+        assert!(!web_path_ok("/x@y"));
+        assert_eq!(web_url(47831, "pw", "/"), "http://127.0.0.1:47831/?auth_token=b3BlbmNvZGU6cHc%3D");
     }
 }
 

@@ -2201,7 +2201,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2292,8 +2292,22 @@ you only, or for the team - without changing the originals.
 server on 127.0.0.1, and with HTTP_PROXY set in the terminal (common in an office) that went to the proxy. Loopback is
 now always in NO_PROXY for OpenCode.
 
-**Codebases waking or sleeping together**: every start and stop of a codebase's agent is written, with what asked for
-it, to lifecycle.log in Fire Open Code's data folder (%LOCALAPPDATA%\\fire-open-code). Send it with a report.
+**Codebases waking or sleeping together**: up to 0.3.4, codebases sharing a schedule were woken together and put back
+to sleep together two idle minutes later; since 0.3.5 Fire Open Code wakes nothing for schedules, and clicking a
+codebase starts only that one. Every start and stop is written, with what asked for it, to lifecycle.log in Fire Open
+Code's data folder (%LOCALAPPDATA%\\fire-open-code). Send it with a report.
+
+**"Which codebase are you on?" answered with another one**: each tab's OpenCode was told the other codebases' folders
+but not its own, so the model picked the first one listed. Since 0.3.6 its instructions start by naming this tab's
+codebase and folder.
+
+**OpenCode's web page instead of the terminal** (OpenCode 2): the **Web** button at the top right of a tab shows
+OpenCode's own web interface, served by that tab's private OpenCode server on this computer - nothing is loaded from
+opencode.ai - opened on the tab's conversation. **Terminal** goes back; the terminal keeps running underneath, and the
+choice is remembered for new tabs. OpenCode 1.x has no such page.
+
+**"firecode" failing to connect until you retry**: OpenCode gave our server only a few seconds, and on a machine with a
+virus scanner starting it took longer. Since 0.3.6 it gets two minutes and waits for a chat that is still starting.
 
 **The panel is the companion**: OpenCode's session is followed live - its plan (todos), its context use, the model -
 and a message sent to "the agent" (from monitoring, another codebase's agent, a scheduled job, an agentic issue) is

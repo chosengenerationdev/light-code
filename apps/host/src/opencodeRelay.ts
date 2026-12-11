@@ -30,6 +30,9 @@ export interface RelayOptions {
   url: string
   token: string
   http?: HttpClient
+  /** How long the tool list waits for a host still starting (default 100 s), and how often it asks (default 1 s). */
+  listWaitMs?: number
+  pollMs?: number
 }
 
 /** The relay's MCP server, built on its own so a test can connect a client to it in memory. */
@@ -57,9 +60,27 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
     return response.json<T>()
   }
 
+  /**
+   * The tool list, waiting for a host that is still starting (its session opens a moment after OpenCode starts this
+   * relay): refused with 503 or not answering yet, asked again until `listWaitMs` - never failed on the first try.
+   */
+  async function listTools(): Promise<{ tools: RelayedTool[] }> {
+    const until = Date.now() + (options.listWaitMs ?? 100_000)
+    for (;;) {
+      try {
+        return await ask<{ tools: RelayedTool[] }>('/api/opencode/tools')
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error)
+        const starting = text.includes('(HTTP 503)') || text.includes('did not answer')
+        if (!starting || Date.now() > until) throw error
+        await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 1000))
+      }
+    }
+  }
+
   const server = new Server({ name: OPENCODE_SERVER_NAME, version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const { tools } = await ask<{ tools: RelayedTool[] }>('/api/opencode/tools')
+    const { tools } = await listTools()
     return { tools: tools.map((tool) => ({ name: openCodeToolName(tool.name), description: tool.description, inputSchema: tool.inputSchema as { type: 'object' } })) }
   })
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {

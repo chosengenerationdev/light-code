@@ -39,8 +39,17 @@ function terminalFor(pane, key) {
     onclick: () => setSideOpen(!sideOpen),
   })
   const notice = el('div', { class: 'oc-notice', hidden: true })
+  // OpenCode 2's own web page for this tab, from the tab's private server on this machine (never opencode.ai).
+  const web = el('div', { class: 'oc-web' })
+  const viewToggle = el('button', {
+    class: 'oc-view-toggle',
+    title: 'Switch between OpenCode' + String.fromCharCode(8217) + 's terminal and its web page. The web page is served by this tab' + String.fromCharCode(8217) + 's own OpenCode on this computer (OpenCode 2 only).',
+    text: 'Web',
+    onclick: () => setView(key, terminals[key]?.view === 'web' ? 'terminal' : 'web'),
+  })
   pane.classList.add('oc')
-  pane.append(host, side, toggle, notice)
+  // After the side panel: the shell finds the chat's own page as the pane's first frame.
+  pane.append(host, side, web, el('div', { class: 'oc-buttons' }, viewToggle, toggle), notice)
   const term = new Terminal({
     allowProposedApi: false,
     // OpenCode draws its own caret state; a blinking terminal cursor on top of its redraws reads as flicker.
@@ -107,10 +116,49 @@ function terminalFor(pane, key) {
     send('ptyResize', { id: key, cols: term.cols, rows: term.rows })
   }
   new ResizeObserver(() => resize()).observe(host)
-  const entry = { term, fit, host, side, toggle, notice, resize, running: false }
+  const entry = { term, fit, host, side, toggle, notice, resize, running: false, web, viewToggle, view: 'terminal', webUrl: undefined, pane }
   terminals[key] = entry
   requestAnimationFrame(resize)
   return entry
+}
+
+/** The view new tabs open in, remembered for the window: whoever prefers OpenCode's web page wants it in every tab. */
+function preferredView() {
+  try {
+    return localStorage.getItem('fire-open-code:view') === 'web' ? 'web' : 'terminal'
+  } catch {
+    return 'terminal'
+  }
+}
+
+/** Terminal or web page in one tab. The terminal keeps running underneath, so switching back loses nothing. */
+function setView(key, view, remember = true) {
+  const entry = terminals[key]
+  if (entry === undefined) return
+  entry.view = view
+  if (remember) {
+    try {
+      localStorage.setItem('fire-open-code:view', view)
+    } catch {
+      /* private mode: this tab only */
+    }
+  }
+  entry.pane.classList.toggle('oc-web-on', view === 'web')
+  entry.viewToggle.textContent = view === 'web' ? 'Terminal' : 'Web'
+  if (view === 'terminal') {
+    requestAnimationFrame(() => {
+      entry.resize(true)
+      if (key === model.active) entry.term.focus()
+    })
+    return
+  }
+  if (entry.webUrl !== undefined) {
+    entry.web.querySelector('iframe')?.focus()
+    return
+  }
+  // Fire Code asks the tab's host which conversation to open; the answer comes back as opencodeWeb.
+  entry.web.replaceChildren(el('div', { class: 'oc-web-wait', text: 'Opening OpenCode' + String.fromCharCode(8217) + 's web page' + String.fromCharCode(8230) }))
+  if (entry.running) send('openCodeWeb', { id: key })
 }
 
 /**
@@ -279,6 +327,10 @@ Object.assign(HANDLERS, {
     entry.running = true
     showNotice(m.id, '')
     entry.term.reset()
+    // A new OpenCode has a new server and port: the old web page points at nothing now.
+    entry.webUrl = undefined
+    entry.web.replaceChildren()
+    if (entry.view === 'web' || preferredView() === 'web') setView(m.id, 'web', false)
     // A new OpenCode starts at the console's default size: tell it this window's, even if the terminal has not changed.
     entry.resize(true)
     if (m.id === model.active) entry.term.focus()
@@ -288,6 +340,21 @@ Object.assign(HANDLERS, {
     if (entry === undefined) return
     entry.running = false
     showNotice(m.id, `OpenCode ended (exit code ${m.code}).`, el('button', { text: 'Start OpenCode again', onclick: () => send('ptyRestart', { id: m.id }) }))
+  },
+  opencodeWeb(m) {
+    const entry = terminals[m.id]
+    if (entry === undefined) return
+    if (typeof m.url !== 'string') {
+      entry.web.replaceChildren(
+        el('div', { class: 'oc-web-wait' }, el('span', { text: String(m.error ?? 'OpenCode' + String.fromCharCode(8217) + 's web page is not available.') }), el('button', { text: 'Back to the terminal', onclick: () => setView(m.id, 'terminal') })),
+      )
+      return
+    }
+    entry.webUrl = m.url
+    const frame = el('iframe', { title: 'OpenCode', allow: 'clipboard-read; clipboard-write', referrerpolicy: 'no-referrer' })
+    frame.src = m.url
+    entry.web.replaceChildren(frame)
+    if (m.id === model.active && entry.view === 'web') requestAnimationFrame(() => frame.focus())
   },
   opencodeApproval(m) {
     // One of Light Code's tools waits for a yes: open the panel holding the card, on this chat.

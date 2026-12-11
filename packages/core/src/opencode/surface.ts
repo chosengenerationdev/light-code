@@ -101,6 +101,11 @@ export function shapeForOpenCode(registry: ToolRegistry): void {
 
 /** The instructions file OpenCode reads (`instructions` in our generated config): search our tools first. */
 export interface OpenCodeInstructionsInput {
+  /**
+   * The codebase this tab works in. Said first and plainly: with only the other codebases listed, a model asked
+   * "which codebase is this?" answered with the first one in the list (reported: tab 7 said codebase 1).
+   */
+  current?: { name?: string; path: string }
   /** The other codebases open in Fire Code, by the name used for them (`HostServices.siblings`). */
   codebases?: readonly { name: string; path: string }[]
   /** Other codebases kept on a JupyterHub server, looked around with `hub_browse` (`HostServices.siblingHubs`). */
@@ -127,6 +132,8 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
     elsewhere.push(
       '## Other codebases open in Fire Code',
       '',
+      `These are other codebases, not the one you are working in${input.current !== undefined ? ` (that is \`${input.current.path}\`)` : ''}.`,
+      '',
       ...codebases.map((codebase) => `- **${codebase.name}**: \`${codebase.path}\``),
       ...hubs.map((name) => `- **${name}**: on a JupyterHub server - look around it with \`hub_browse\` (through \`firecode_call_tool\`)`),
       '',
@@ -142,6 +149,12 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
     '',
     'You are running inside Fire Open Code, which adds the organisation\'s tools to OpenCode through the `firecode` MCP server.',
     '',
+    ...(input.current !== undefined
+      ? [
+          `**This codebase.** You are working in ${input.current.name !== undefined ? `the codebase **${input.current.name}**, ` : 'the codebase '}folder \`${input.current.path}\`. When asked which codebase or project you are on, it is this one. Any other codebase named below is a different one.`,
+          '',
+        ]
+      : []),
     'Your own OpenCode tools (read, edit, write, bash, grep, glob, task, webfetch, todowrite and the rest) work exactly as usual.',
     '',
     '**Skills.** Skills are not listed here, to keep this prompt small - yours from OpenCode included. When a task might',

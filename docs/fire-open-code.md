@@ -354,3 +354,30 @@ them all again; a panel per chat; a grey that was not OpenCode's.
 - **Codebases waking or sleeping together** (reported, not reproduced: this machine's Fire Open Code has one
   codebase): every `start` and `stop` writes `lifecycle.log` with the caller's file and line (`#[track_caller]`) and
   the tab on screen. Read it before changing anything here.
+
+## The tab's own codebase, OpenCode's web page, a patient firecode (Fire Open Code 0.3.6, 2026-12-11)
+
+- **"Which codebase are you on?"** Reported: tab 7 answered codebase 1. Each tab's instructions listed the *other*
+  codebases (codebase-1 first) and never this one, so the model picked the first folder it saw. `openCodeInstructions`
+  takes `current` and says it first; the list of others says they are not the one you are in. Light Code's own prompt
+  for a Fire Code chat says the same before its sibling list.
+- **Codebases starting and sleeping together.** Driven in an isolated Fire Open Code 0.3.5 (`FIRE_OPEN_CODE_HOME`,
+  private `XDG_*`, three codebases, WebView2 driven over `--remote-debugging-port`): clicking codebase 2 started only
+  codebase 2, and sleeping it slept only it (`lifecycle.log`). Up to 0.3.4 the schedule wake woke every codebase sharing
+  a schedule and the "two idle minutes after a schedule wake" rule slept them together; 0.3.5 wakes nothing for
+  schedules in this edition.
+- **Measured on OpenCode 2.5.1**: two `opencode serve` started at the same moment on a fresh database - the second dies
+  on a migration ("CREATE TABLE account_state"). Not reachable now that a codebase starts only when opened; worth
+  remembering before anything starts several tabs at once.
+- **OpenCode's web page in the tab.** `opencode serve` is also OpenCode's web server; every asset comes from it (checked:
+  no remote script). The page loads without the password and its API needs it; the app reads `?auth_token=` (base64 of
+  `opencode:<password>`, as its pairing links carry it) and removes it from the address. A conversation opens at
+  `/server/<base64url of http://127.0.0.1:port>/session/<id>`. The tab's **Web** button sends `openCodeWeb`; Rust asks the
+  host (`op: web`), the host returns the path for the current session (creating one in this folder if there is none, so
+  the page never opens on another folder's), and Rust adds port and token (`web_url`, path checked by `web_path_ok`).
+  The frame sits after the chat page's in the pane: the shell finds the chat page as the pane's first frame. Choice
+  remembered (`fire-open-code:view`). Not `opencode pair` - it offers OpenTunnel remote access, which we never want.
+- **firecode failing until a retry.** The `firecode` entry had no `timeout`, so OpenCode's few-second default applied;
+  the relay is Node loading the host bundle and the first list waits for the host's start-up. It now has
+  `RELAYED_MCP_TIMEOUT_MS`, and the relay asks again while the host answers 503 or not at all (100 s); a 401 still fails
+  at once.

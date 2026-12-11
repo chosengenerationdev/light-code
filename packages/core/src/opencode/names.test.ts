@@ -125,6 +125,16 @@ describe('names OpenCode sees', () => {
     expect(openCodeInstructions()).not.toContain('Files outside this project')
   })
 
+  it('says which codebase this tab is before listing the others (reported: tab 7 answered codebase 1)', () => {
+    const text = openCodeInstructions({
+      current: { name: 'codebase-7', path: 'D:\\work\\seven' },
+      codebases: [{ name: 'codebase-1', path: 'D:\\work\\one' }],
+    })
+    expect(text).toContain('**codebase-7**, folder `D:\\work\\seven`')
+    expect(text.indexOf('D:\\work\\seven')).toBeLessThan(text.indexOf('D:\\work\\one'))
+    expect(text).toContain('not the one you are working in')
+  })
+
   it('tells OpenCode the names it will actually see', () => {
     const text = openCodeInstructions()
     expect(text).toContain('`firecode_search_docs`')

@@ -207,6 +207,8 @@ struct Runtime {
     opencode_server: Option<std::process::Child>,
     /// OpenCode 2: how to start the screen once that server answers.
     opencode_pending: Option<opencode_app::PendingTui>,
+    /// OpenCode 2: the password of that server (Basic `opencode:<password>`), for its web page in the tab.
+    opencode_password: Option<String>,
 }
 
 impl Runtime {
@@ -232,6 +234,7 @@ impl Runtime {
             pty_serial: 0,
             opencode_server: None,
             opencode_pending: None,
+            opencode_password: None,
         }
     }
 }
@@ -304,6 +307,8 @@ enum Command {
     PtyInput { id: String, data: String },
     PtyResize { id: String, cols: i16, rows: i16 },
     PtyRestart { id: String },
+    /// Show OpenCode 2's own web page in the tab (served by the tab's private server), in place of the terminal.
+    OpenCodeWeb { id: String },
     /// Fire Open Code: add these of Fire Code's codebases (by Fire Code's ids), sharing their settings and folders.
     ImportFireCode { ids: Vec<String> },
     PickFolder,
@@ -1243,6 +1248,7 @@ impl App {
             Command::PtyInput { id, data } => self.pty_input(&id, &data),
             Command::PtyResize { id, cols, rows } => self.pty_resize(&id, cols, rows),
             Command::PtyRestart { id } => self.pty_restart(&id, webview),
+            Command::OpenCodeWeb { id } => self.opencode_web(&id, webview),
             Command::ImportFireCode { ids } => self.import_fire_code(&ids, webview),
             Command::PickPath { id, purpose, kind, extensions } => {
                 // Only a chat that exists, and only an answer the user chose in a Windows dialog.

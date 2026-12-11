@@ -147,7 +147,8 @@ describe("OpenCode's terminal", () => {
     Object.defineProperty(paste, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => picture }] } })
     document.querySelector('.pane[data-id="p1"] .oc-term')!.dispatchEvent(paste)
     expect(paste.defaultPrevented).toBe(true)
-    await flush()
+    // The picture is read by a FileReader: under a full parallel test run that takes longer than one short tick.
+    for (let waited = 0; waited < 2000 && !delivered.some((d) => d.message['ask'] === 'opencodePasteImage'); waited += 20) await flush()
     const ask = delivered.find((d) => d.message['ask'] === 'opencodePasteImage')
     expect(ask?.message).toMatchObject({ source: 'sun', ask: 'opencodePasteImage', image: 'iVBORw==', mediaType: 'image/png' })
     expect(ask?.origin).toBe('http://127.0.0.1:5000')
@@ -170,5 +171,33 @@ describe("OpenCode's terminal", () => {
     receive({ type: 'ptyStarted', id: 'p1' })
     expect(sent.filter((m) => m.cmd === 'ptyResize').length).toBe(before + 2)
     expect(sent.at(-1)).toMatchObject({ cmd: 'ptyResize', id: 'p1', cols: 120, rows: 40 })
+  })
+
+  it("switches a tab to OpenCode's own web page from its server, behind the chat page's frame, and back", async () => {
+    localStorage.clear()
+    await flush()
+    receive({ type: 'ptyStarted', id: 'p1' })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const chatPage = frameOf('p1')
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'openCodeWeb', id: 'p1' })
+    expect(pane.classList.contains('oc-web-on')).toBe(true)
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s?auth_token=t' })
+    const web = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    expect(web.src).toBe('http://127.0.0.1:47831/server/k/session/s?auth_token=t')
+    // The shell talks to the chat's page as the pane's first frame: that must still be the chat's page.
+    expect(frameOf('p1')).toBe(chatPage)
+    // Remembered: the next OpenCode started in a tab opens on its web page.
+    expect(localStorage.getItem('fire-open-code:view')).toBe('web')
+    const mark = sent.length
+    receive({ type: 'ptyStarted', id: 'p1' })
+    expect(pane.querySelector('.oc-web iframe')).toBeNull()
+    expect(sent.slice(mark)).toContainEqual({ cmd: 'openCodeWeb', id: 'p1' })
+    receive({ type: 'opencodeWeb', id: 'p1', error: 'The web page needs OpenCode 2; this tab runs OpenCode 1.x.' })
+    expect(pane.querySelector('.oc-web')!.textContent).toContain('needs OpenCode 2')
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    expect(pane.classList.contains('oc-web-on')).toBe(false)
+    expect(localStorage.getItem('fire-open-code:view')).toBe('terminal')
+    localStorage.clear()
   })
 })

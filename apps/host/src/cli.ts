@@ -716,6 +716,17 @@ async function main(): Promise<void> {
         if (op === 'attach' && typeof message['port'] === 'number') {
           openCode.link?.attach(message['port'], api === 2 ? { api: 2, password: serverPassword, directory: workspaceRoot } : {})
         }
+        // The tab switched to OpenCode's web page: where on the tab's own server it should open.
+        if (op === 'web') {
+          void (async () => {
+            const path = await openCode.link?.webPath().catch((error: unknown) => {
+              process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: { error: error instanceof Error ? error.message : String(error) } })}\n`)
+              return null
+            })
+            if (path === null) return
+            process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: path === undefined ? { error: 'OpenCode is not running in this tab yet.' } : { path } })}\n`)
+          })()
+        }
         // Another OpenCode was chosen in Settings > OpenCode: prepare it, and have it started in place of this one.
         if (op === 'program' && typeof message['path'] === 'string') {
           process.env.FIRE_OPEN_CODE_OPENCODE = message['path']

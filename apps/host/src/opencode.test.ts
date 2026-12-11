@@ -207,3 +207,22 @@ it('relays an MCP server to OpenCode from the one copy Light Code runs, with Lig
   await expect(connectRelayedServer({ url, token: TOKEN, server: 'off', waitMs: 30_000, pollMs: 100 })).rejects.toThrow(/switched off/)
   await expect(connectRelayedServer({ url, token: TOKEN, server: 'nope', waitMs: 30_000, pollMs: 100 })).rejects.toThrow(/not one of this codebase/)
 }, 90_000)
+
+it('waits for a host still starting instead of failing firecode on the first refusal (reported: retry fixed it)', async () => {
+  let asked = 0
+  const http = {
+    request: async () => {
+      asked += 1
+      if (asked === 1) throw new Error('connect ECONNREFUSED')
+      if (asked === 2) return { status: 503, text: async () => 'The session is still starting.', json: async () => ({}) }
+      return { status: 200, text: async () => '', json: async () => ({ tools: [{ name: 'search_docs', description: 'd', inputSchema: { type: 'object' } }] }) }
+    },
+  } as unknown as import('@light-code/core').HttpClient
+  const relay = createOpenCodeRelay({ url: 'http://127.0.0.1:1', token: TOKEN, http, pollMs: 5 })
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+  await relay.connect(serverSide)
+  const client = new Client({ name: 'opencode-stand-in', version: '1' })
+  await client.connect(clientSide)
+  expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['search_docs'])
+  expect(asked).toBe(3)
+})

@@ -293,6 +293,12 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
       command: input.relayCommand,
       environment: { [TOOLS_URL_ENV]: `{env:${TOOLS_URL_ENV}}`, [TOOLS_TOKEN_ENV]: `{env:${TOOLS_TOKEN_ENV}}` },
       enabled: true,
+      /*
+       * OpenCode's own allowance for a local server is a few seconds. The relay is Node loading the host's bundle, and
+       * the host's first tool list waits for its start-up - on a machine with a virus scanner that often ran past it,
+       * so firecode failed until a retry found the files cached (reported).
+       */
+      timeout: RELAYED_MCP_TIMEOUT_MS,
     },
   }
   /*
