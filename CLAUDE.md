@@ -4978,7 +4978,7 @@ read it before changing anything here. The load-bearing rules:
   (`?auth_token=` = base64 `opencode:<password>`, path from the host's `op: web`, never `opencode pair`); `firecode`
   gets the relayed servers' 120 s and its relay waits while the host is starting. Two OpenCode 2 servers starting at the
   same moment on a fresh database break on a migration - never start several tabs at once. See docs/fire-open-code.md.
-- **0.3.7**: the web page is the default view; one accent and mode for the window, the panel and the web page (a frame
+- **0.3.7-0.3.8**: OpenCode's own tab row is hidden and each chat owns one conversation; the web page is the default view; one accent and mode for the window, the panel and the web page (a frame
   script, `ui/opencode-web-theme.js`, sets the page's own theme storage and accent variables; a mode change opens a new
   frame from the signed-in address - a reload loses the sign-in). See docs/fire-open-code.md.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is

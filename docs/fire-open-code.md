@@ -401,3 +401,10 @@ them all again; a panel per chat; a grey that was not OpenCode's.
   the `auth_token` is gone from its address.
 - OpenCode's terminal (TUI) keeps its own theme: a custom TUI theme needs files in the user's OpenCode folders, which we
   never write.
+- **Fire Code's chat tabs are the tabs.** The frame script hides OpenCode's title bar (`header[data-slot="titlebar-v2"]`:
+  Home, Search sessions, Automations, its conversation tabs, New session) with a constructed stylesheet (the page's
+  start-up replaces style elements in its head); the Terminal / Light Code buttons get a 44 px strip above the page,
+  themed like the window. Each chat owns one conversation (`opencode-conversation.json` in its storage folder): kept,
+  else the one worked in through its own OpenCode (`OpenCodeLink.workedHere`), else - first chat only - the folder's
+  latest, else a new one. Chats on one folder share OpenCode's history, so "the latest" alone gave a new chat another
+  chat's conversation.

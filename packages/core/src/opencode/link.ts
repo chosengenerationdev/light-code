@@ -50,6 +50,11 @@ export class OpenCodeLink {
   private server: OpenCodeServer | undefined
   private abort: AbortController | undefined
   private sessionId: string | undefined
+  /**
+   * The last top-level session worked in through this OpenCode (its own events). Unlike `session`, never a
+   * conversation another chat on the same folder left as the most recent one.
+   */
+  workedHere: string | undefined
   private readonly states = new Map<string, OpenCodeSessionState>()
   /** Parts seen, so a part updated many times is reported once, when it is done. */
   private readonly reported = new Set<string>()
@@ -84,6 +89,12 @@ export class OpenCodeLink {
     const abort = new AbortController()
     this.abort = abort
     void this.follow(server, abort.signal)
+  }
+
+  /** Follow this session from now on (the chat's own conversation, as its web page shows it). */
+  followSession(sessionId: string): void {
+    this.sessionId = sessionId
+    void this.refresh().catch(() => undefined)
   }
 
   detach(): void {
@@ -137,6 +148,7 @@ export class OpenCodeLink {
   /** A session is "current" once the person (or a reply) works in it. Sub-agent sessions never are. */
   private touch(sessionId: string, isRoot: boolean): void {
     if (!isRoot) return
+    this.workedHere = sessionId
     if (this.sessionId !== sessionId) {
       this.sessionId = sessionId
       this.listeners.onState?.(this.stateOf(sessionId))

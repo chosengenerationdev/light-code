@@ -12459,6 +12459,29 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /** The arguments OpenCode is (re)started with: the chosen model and, on a restart, the session to carry on. */
+  /**
+   * This chat's own OpenCode conversation. Chats on one folder share OpenCode's history, so "the most recent
+   * conversation here" may be another chat's: a chat keeps the one it works in (in its own storage), else the one
+   * worked in through its own OpenCode, else (the first chat only) the folder's latest, else a new one - so a new
+   * chat (+) opens on a new conversation.
+   */
+  async function ownOpenCodeConversation(server: NonNullable<OpenCodeLink['current']>): Promise<string> {
+    const file = path.join(storageDir, 'opencode-conversation.json')
+    const kept = await fs
+      .readFile(file, 'utf8')
+      .then((text) => (JSON.parse(text) as { id?: unknown }).id)
+      .catch(() => undefined)
+    const sessions = await server.sessions().catch(() => [])
+    const exists = (id: unknown): id is string => typeof id === 'string' && sessions.some((session) => session.id === id)
+    const worked = openCodeLink?.workedHere
+    // A codebase's first chat (the one that runs its schedules) carries on with the folder's latest conversation, as
+    // before chats kept their own; a chat opened beside it starts a new one.
+    const latest = services.runsSchedules !== false ? openCodeLink?.session?.id : undefined
+    const id = exists(kept) ? kept : exists(worked) ? worked : exists(latest) ? latest : (await server.createSession()).id
+    if (id !== kept) await writeFileAtomically(file, JSON.stringify({ id })).catch(() => undefined)
+    return id
+  }
+
   async function openCodeStartArgs(api: OpenCodeApi = 1): Promise<string[]> {
     const config = (await configManager.load()).config
     const args: string[] = []
@@ -22085,8 +22108,8 @@ ${contents}
             webPath: async () => {
               const server = openCodeLink.current
               if (server === undefined || server.api !== 2) return undefined
-              await openCodeLink.refresh(server).catch(() => undefined)
-              const id = openCodeLink.session?.id ?? (await server.createSession()).id
+              const id = await ownOpenCodeConversation(server)
+              openCodeLink.followSession(id)
               // The web app names a server by its address in base64url; this is the address the page is loaded from.
               const key = Buffer.from(`http://127.0.0.1:${String(server.port)}`).toString('base64url')
               return `/server/${key}/session/${encodeURIComponent(id)}`

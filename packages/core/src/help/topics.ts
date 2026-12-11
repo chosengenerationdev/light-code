@@ -2304,7 +2304,9 @@ codebase and folder.
 **OpenCode's web page, the default view** (OpenCode 2): a tab shows OpenCode's own web interface, served by that tab's
 private OpenCode server on this computer - nothing is loaded from opencode.ai - opened on the tab's conversation.
 **Terminal** (top right of the tab) switches to the terminal, which keeps running underneath; the choice is remembered
-for new tabs. OpenCode 1.x has no such page, so its tabs show the terminal.
+for new tabs. OpenCode 1.x has no such page, so its tabs show the terminal. The page's own tab row (Home, Search
+sessions, its conversation tabs, New session) is hidden: each Fire Open Code chat tab is one OpenCode conversation, and
+**+** starts a new chat with a new conversation. A codebase's first chat carries on with the folder's latest one.
 
 **One look everywhere**: Fire Open Code's light/dark setting and accent (Settings, or a codebase's own accent) apply to
 the window, the Light Code panel and OpenCode's web page alike; switching light/dark reopens the web page on the same

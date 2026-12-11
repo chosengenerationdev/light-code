@@ -3,7 +3,7 @@
  * frame as it is created (main.rs, Fire Open Code only), it does nothing unless this is a frame on 127.0.0.1 that
  * opencode.js named `fire-open-code-theme:{...}` - the tab's OpenCode web page and nothing else. It writes the mode
  * into the page's own settings before the page reads them, colours its accent, and follows later changes the window
- * posts (only from the window's own origin). A change of mode reopens the page (opencode.js): it reads its mode once.
+ * posts (only from the window's own origin), and hides the page's own conversation tabs. A change of mode reopens the page (opencode.js): it reads its mode once.
  */
 ;(function () {
   var TAG = 'fire-open-code-theme:'
@@ -47,6 +47,18 @@
     new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
   } catch (e) {
     /* no observer: the accent holds until the page rewrites the style */
+  }
+  /*
+   * No conversation tabs inside the page: each Fire Open Code chat tab is one OpenCode conversation, so OpenCode's own
+   * title bar (Home, Search sessions, Automations, its conversation tabs, New session) would switch the conversation out
+   * from under the chat. A constructed stylesheet, which the page's start-up does not replace as it does its head.
+   */
+  try {
+    var sheet = new CSSStyleSheet()
+    sheet.replaceSync('header[data-slot="titlebar-v2"]{display:none !important}')
+    document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet])
+  } catch (e) {
+    /* an older engine: the bar stays */
   }
   document.addEventListener('DOMContentLoaded', paint)
   window.addEventListener('load', paint)
