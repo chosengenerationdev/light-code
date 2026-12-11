@@ -19,7 +19,9 @@ describe('names OpenCode sees', () => {
     const layer = buildOpenCodeLayer({ relayCommand: ['r'], instructionsPath: 'i', skillPaths: [] })
     expect(Object.keys(layer.config['mcp'] as object)).toEqual(['firecode'])
     const permission = layer.config['permission'] as Record<string, string>
-    expect(Object.keys(permission).sort()).toEqual([...ADVERTISED_TO_OPENCODE].map((tool) => `firecode_${openCodeToolName(tool)}`).sort())
+    // Our tools allowed, and OpenCode's own skill listing off (skills are found with search_docs under Fire Open Code).
+    expect(Object.keys(permission).sort()).toEqual([...[...ADVERTISED_TO_OPENCODE].map((tool) => `firecode_${openCodeToolName(tool)}`), 'skill'].sort())
+    expect(permission['skill']).toBe('deny')
     expect(permission['firecode_help']).toBe('allow')
     expect(openCodeProviderId({ id: 'Gateway 1' })).toBe('firecode-gateway-1')
   })

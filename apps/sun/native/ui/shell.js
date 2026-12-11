@@ -152,6 +152,7 @@ const HANDLERS = {
     if (model.openCode) loadOpenCode()
     // Its dark theme takes OpenCode's own greys (shell.css `.open-code.dark`), so the shell and the terminal read as one.
     document.documentElement.classList.toggle('open-code', model.openCode)
+    if (model.openCode) send('openCodeProgram')
     // One shell, two names: the sidebar and the page title say which app this is.
     document.title = model.appName
     for (const node of document.querySelectorAll('.brand-name')) node.textContent = model.appName
@@ -320,6 +321,12 @@ const HANDLERS = {
   },
   opencodeProgram(m) {
     model.opencodeProgram = m
+    // OpenCode 1 and 2 draw different colours; dark mode follows the one installed (shell.css `.oc-v1`).
+    const v1 = typeof m.version === 'string' && /(^|v|\s)1\.\d/.test(m.version)
+    if (document.documentElement.classList.contains('oc-v1') !== v1) {
+      document.documentElement.classList.toggle('oc-v1', v1)
+      applyAppearance()
+    }
     if (openModal?.kind === 'settings') openModal.refresh()
   },
   credentialSaved() {
@@ -409,8 +416,9 @@ function sendAppearance(frame) {
   const message = { ...appearance(), ...(own ? { accent: project.accent } : {}), own }
   if (model.openCode) {
     // Fire Open Code: the panel takes OpenCode's palette too, and in dark OpenCode's own accent, so it matches the terminal.
-    message.palette = 'opencode'
-    if (document.documentElement.classList.contains('dark')) Object.assign(message, { accent: '#fab283', own: false })
+    const v1 = document.documentElement.classList.contains('oc-v1')
+    message.palette = v1 ? 'opencode1' : 'opencode'
+    if (document.documentElement.classList.contains('dark')) Object.assign(message, { accent: v1 ? '#fab283' : '#7699fe', own: false })
   }
   frame.contentWindow.postMessage({ source: 'sun', appearance: message }, new URL(url).origin)
 }

@@ -29,7 +29,7 @@ export interface MailStatusState {
 
 export interface OutlookTabProps {
   status: MailStatusState | undefined
-  tree: { folders: MailFolderNode[]; error?: string; loading: boolean; scannedAt?: number }
+  tree: { folders: MailFolderNode[]; error?: string; loading: boolean; scannedAt?: number; incomplete?: boolean }
   progress: IndexingProgressState | undefined
   onSave: (settings: {
     enabled: boolean
@@ -229,6 +229,12 @@ export function OutlookTab(props: OutlookTabProps): ReactElement {
 
         {props.tree.error !== undefined && (
           <span style={{ display: 'block', color: colors.error, fontSize: fs(11), marginBottom: 6 }}>{props.tree.error}</span>
+        )}
+        {props.tree.incomplete === true && (
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginBottom: 6 }}>
+            Outlook answered slowly, so only part of the mailbox is listed - every mailbox&apos;s top levels first. Refresh
+            to list more; a folder not shown can still be typed by its full path.
+          </span>
         )}
 
         <FolderTree

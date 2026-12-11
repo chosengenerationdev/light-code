@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { exeNamedInLauncher, findOpenCode, resolveOpenCode } from './opencodeCli.js'
+import { exeNamedInLauncher, findOpenCode, loopbackNoProxy, resolveOpenCode } from './opencodeCli.js'
 
 const CMD = (pkg: string): string =>
   `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\${pkg}\\bin\\opencode.exe"   %*\r\n`
@@ -43,5 +43,12 @@ describe.runIf(process.platform === 'win32')('finding OpenCode', () => {
     writeFileSync(path.join(folder, 'other.cmd'), '@echo hello\r\n')
     expect(resolveOpenCode(path.join(folder, 'other.cmd'))).toBeUndefined()
     expect(findOpenCode({ FIRE_OPEN_CODE_OPENCODE: path.join(folder, 'other.cmd'), PATH: '' })).toBeUndefined()
+  })
+})
+
+describe('loopbackNoProxy', () => {
+  it("keeps the user's NO_PROXY and always adds loopback, so OpenCode never sends its own server's requests to a proxy", () => {
+    expect(loopbackNoProxy({})).toEqual({ NO_PROXY: '127.0.0.1,localhost,::1', no_proxy: '127.0.0.1,localhost,::1' })
+    expect(loopbackNoProxy({ no_proxy: '.corp.example, LOCALHOST' }).NO_PROXY).toBe('.corp.example,LOCALHOST,127.0.0.1,::1')
   })
 })

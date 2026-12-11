@@ -2453,55 +2453,75 @@ function Invoke-OutlookFolders {
     param($Request)
 
     $ns = Get-OutlookNamespace
-    $script:folderList = @()
     # Deep enough for a real mailbox. Two levels cut off `Inbox\Alerts\Prod`, which is an
     # entirely ordinary shape, and the cut was silent.
-    $script:folderMaxDepth = 6
-    if ($Request -and $Request.depth) { $script:folderMaxDepth = [Math]::Min([int]$Request.depth, 8) }
-    $script:folderWithCounts = $false
-    if ($Request -and $Request.counts) { $script:folderWithCounts = $true }
-    $script:folderLimit = 400
+    $maxDepth = 6
+    if ($Request -and $Request.depth) { $maxDepth = [Math]::Min([int]$Request.depth, 8) }
+    $withCounts = $false
+    if ($Request -and $Request.counts) { $withCounts = $true }
+    $limit = 400
+    # Reported from real use: on a slow (online-mode) mailbox the walk ran past the request's time limit and returned
+    # nothing at all. It now stops at the budget the host gives it (its own limit, less a margin) and returns what it
+    # has, marked incomplete - and walks breadth-first, so what it has is every mailbox's top levels, the part people
+    # pick from, rather than all of one deep branch.
+    $deadline = $null
+    if ($Request -and $Request.budgetMs) { $deadline = [DateTime]::UtcNow.AddMilliseconds([double]$Request.budgetMs) }
+    $publicFolders = $false
+    if ($Request -and $Request.publicFolders) { $publicFolders = $true }
 
-    function Walk-Folder {
-        param($Folder, [string]$Path, [int]$Depth)
-
-        if ($script:folderList.Count -ge $script:folderLimit) { return }
-
-        $entry = [ordered]@{
-            name  = $Folder.Name
-            path  = $Path
-            depth = $Depth
-        }
-        # Stored on the folder, so it costs nothing extra.
-        try { $entry.unread = $Folder.UnReadItemCount } catch { $entry.unread = $null }
-        # A query over the folder's contents, and the reason this used to time out.
-        if ($script:folderWithCounts) {
-            try { $entry.items = $Folder.Items.Count } catch { $entry.items = $null }
-        }
-        $script:folderList += $entry
-
-        if ($Depth -ge $script:folderMaxDepth) { return }
-        foreach ($child in $Folder.Folders) {
-            Walk-Folder -Folder $child -Path "$Path\$($child.Name)" -Depth ($Depth + 1)
-        }
-    }
+    $list = New-Object System.Collections.Generic.List[object]
+    $queue = New-Object System.Collections.Generic.Queue[object]
+    $skipped = New-Object System.Collections.Generic.List[string]
+    $incomplete = $false
 
     <#
-      The mailbox itself is a node, not just a prefix on its children.
-
-      It used to be skipped, so the tree began at `Inbox` with nothing above it: the level that
-      says *which mailbox* was missing entirely, every folder sat one indent to the left of where
-      it belonged, and with two accounts open there was no way to tell two folders called Alerts
-      apart. Reported as a level not appearing, which is exactly what it was.
+      The mailbox itself is a node, not just a prefix on its children: it says which mailbox, and with two accounts
+      open it is how two folders called Alerts are told apart.
+      Public Folders are left out unless asked for: on Exchange they can hold thousands of folders, every one a server
+      round trip, and they are rarely what anyone files mail in.
     #>
     foreach ($store in $ns.Folders) {
-        Walk-Folder -Folder $store -Path "$($store.Name)" -Depth 0
+        $storeName = "$($store.Name)"
+        $isPublic = $false
+        try { $isPublic = ($store.Store.ExchangeStoreType -eq 2) } catch { $isPublic = $false }
+        if (-not $isPublic -and $storeName -like 'Public Folders*') { $isPublic = $true }
+        if ($isPublic -and -not $publicFolders) { $skipped.Add($storeName); continue }
+        $queue.Enqueue(@{ folder = $store; path = $storeName; depth = 0 })
+    }
+
+    while ($queue.Count -gt 0) {
+        if ($list.Count -ge $limit) { break }
+        if ($null -ne $deadline -and [DateTime]::UtcNow -gt $deadline) { $incomplete = $true; break }
+        $next = $queue.Dequeue()
+        $folder = $next.folder
+        $entry = [ordered]@{
+            name  = $folder.Name
+            path  = $next.path
+            depth = $next.depth
+        }
+        # Stored on the folder, so it costs nothing extra.
+        try { $entry.unread = $folder.UnReadItemCount } catch { $entry.unread = $null }
+        # A query over the folder's contents: a server round trip each on Exchange, so only when asked.
+        if ($withCounts) {
+            try { $entry.items = $folder.Items.Count } catch { $entry.items = $null }
+        }
+        $list.Add($entry)
+        if ($next.depth -ge $maxDepth) { continue }
+        try {
+            foreach ($child in $folder.Folders) {
+                $queue.Enqueue(@{ folder = $child; path = "$($next.path)\$($child.Name)"; depth = ($next.depth + 1) })
+            }
+        } catch {
+            # One folder that cannot be opened (a mailbox shared with no rights) must not cost the rest.
+        }
     }
     return @{
-        folders  = $script:folderList
-        depth    = $script:folderMaxDepth
+        folders    = $list.ToArray()
+        depth      = $maxDepth
         # Said rather than silently cut: a truncated list looks exactly like a complete one.
-        truncated = ($script:folderList.Count -ge $script:folderLimit)
+        truncated  = ($list.Count -ge $limit)
+        incomplete = $incomplete
+        skipped    = $skipped.ToArray()
     }
 }
 

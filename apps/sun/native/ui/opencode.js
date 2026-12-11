@@ -13,7 +13,8 @@ let shownKey
 
 /** OpenCode draws its own dark interface; the terminal's palette is a plain dark one that suits it. */
 const TERMINAL_THEME = {
-  background: '#0a0a0a',
+  // OpenCode 2's own background (measured); OpenCode paints over it, this is only the margin.
+  background: '#080808',
   foreground: '#eeeeee',
   cursor: '#eeeeee',
   selectionBackground: 'rgba(255, 138, 61, 0.35)',
@@ -42,7 +43,8 @@ function terminalFor(pane, key) {
   pane.append(host, side, toggle, notice)
   const term = new Terminal({
     allowProposedApi: false,
-    cursorBlink: true,
+    // OpenCode draws its own caret state; a blinking terminal cursor on top of its redraws reads as flicker.
+    cursorBlink: false,
     fontFamily: 'Cascadia Mono, Consolas, monospace',
     fontSize: 14,
     scrollback: 5000,
@@ -52,6 +54,7 @@ function terminalFor(pane, key) {
   term.loadAddon(fit)
   term.open(host)
   term.onData((data) => send('ptyInput', { id: key, data }))
+  steadyCursor(term)
   /*
    * Paste and copy as in Windows Terminal. xterm.js turns Ctrl+V into the ^V control character and cancels the
    * browser's paste, so OpenCode got a keystroke and tried to read the clipboard itself - nothing arrived. Here the
@@ -108,6 +111,36 @@ function terminalFor(pane, key) {
   terminals[key] = entry
   requestAnimationFrame(resize)
   return entry
+}
+
+/**
+ * OpenCode redraws its screen many times a second and hides the cursor around each redraw (CSI ?25l ... ?25h). xterm.js
+ * paints every hide, so the cursor flickered all the time, typing included. A hide is held back until the output burst
+ * that carries it has been drawn: shown again by then, nothing changes; still hidden, it is applied. Windows Terminal
+ * looks steady for the same reason - it draws once per frame, not once per sequence.
+ */
+function steadyCursor(term) {
+  let held = false
+  let applying = false
+  let timer
+  term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
+    if (applying || params.length !== 1 || params[0] !== 25) return false
+    held = true
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      if (!held) return
+      held = false
+      applying = true
+      term.write('\x1b[?25l', () => {
+        applying = false
+      })
+    }, 60)
+    return true
+  })
+  term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+    if (params.length === 1 && params[0] === 25) held = false
+    return false
+  })
 }
 
 /** Copies the terminal's selection: the clipboard API where the page has it, else the copy command on a scratch box. */

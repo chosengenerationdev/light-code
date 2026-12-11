@@ -357,7 +357,7 @@ if (embedder !== undefined) {
     }
     sunAppearance = { theme, accent, own: data.appearance.own === true, font }
     // Fire Open Code's panel: OpenCode's greys in dark (client.css `[data-palette='opencode']`).
-    if (data.appearance.palette === 'opencode') document.documentElement.dataset.palette = 'opencode'
+    if (data.appearance.palette === 'opencode' || data.appearance.palette === 'opencode1') document.documentElement.dataset.palette = data.appearance.palette
     else delete document.documentElement.dataset.palette
     applyTheme(theme)
     if (lastSettings !== undefined) transport.redeliver(lastSettings)

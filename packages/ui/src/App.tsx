@@ -400,6 +400,7 @@ export function App(props: AppProps): ReactElement {
     folders: MailFolderNode[]
     error?: string
     loading: boolean
+    incomplete?: boolean
   }>({
     folders: [],
     loading: false,
@@ -543,6 +544,7 @@ export function App(props: AppProps): ReactElement {
   const [schedulerState, setSchedulerState] = useState<SchedulerStatus | undefined>(undefined)
   const [runningScheduleId, setRunningScheduleId] = useState<string | undefined>(undefined)
   const [skillExtraDirs, setSkillExtraDirs] = useState<string[]>([])
+  const [openCodeSkillDirs, setOpenCodeSkillDirs] = useState<string[]>([])
   // What the user typed, not the resolved absolute path — the field must round-trip a
   // relative entry as the relative entry, or saving would silently rewrite it.
   const [skillConfiguredDir, setSkillConfiguredDir] = useState('')
@@ -1020,6 +1022,7 @@ export function App(props: AppProps): ReactElement {
         setSkillDefaults(message.skillDefaults ?? {})
         setSkillsDir(message.skillsDir)
         setSkillExtraDirs(message.extraDirs)
+        setOpenCodeSkillDirs(message.openCodeSkillDirs ?? [])
       } else if (message.type === 's3') {
         setS3(message)
       } else if (message.type === 'python') {
@@ -1069,6 +1072,7 @@ export function App(props: AppProps): ReactElement {
           folders: message.folders ?? [],
           loading: false,
           ...(message.error !== undefined ? { error: message.error } : {}),
+          ...(message.incomplete === true ? { incomplete: true } : {}),
         })
       } else if (message.type === 'indexingProgress') {
         setIndexingProgress({
@@ -2480,6 +2484,7 @@ export function App(props: AppProps): ReactElement {
               issues: skillIssues,
               skillsDir,
               extraDirs: skillExtraDirs,
+              openCodeSkillDirs,
               configuredDir: skillConfiguredDir,
               onOpenFile: openManagedFile,
               onOpenStandingSkill: () =>

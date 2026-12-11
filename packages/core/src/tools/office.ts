@@ -41,6 +41,8 @@ import type { Tool, ToolPreview, ToolResult } from './types.js'
 /** Shared by `officeVba.ts`, which holds the debugging half of the same feature. */
 export interface OfficeToolOptions {
   bridge: OfficeBridge
+  /** How long a walk of Outlook's folders may take before it answers with what it has (the request limit, less a margin). */
+  budgetMs?: () => number
 }
 
 const workbookField = z
@@ -1259,6 +1261,23 @@ const foldersSchema = z.object({
   counts: z.boolean().optional().describe('Include how many items each folder holds. Slow on a large mailbox.'),
 })
 
+/**
+ * Folders in tree order - each folder followed by its own sub-folders - whatever order Outlook's walk found them in
+ * (breadth-first since it got a time budget). Compared folder by folder, so `Inbox\\Sub` sits under `Inbox` and before
+ * `Inbox2`, which a plain string sort would not do.
+ */
+export function folderTreeOrder<T extends { path: string }>(folders: readonly T[]): T[] {
+  const parts = (folder: T): string[] => folder.path.split('\\').map((part) => part.toLowerCase())
+  return [...folders].sort((a, b) => {
+    const x = parts(a)
+    const y = parts(b)
+    for (let i = 0; i < Math.min(x.length, y.length); i++) {
+      if (x[i] !== y[i]) return (x[i] as string) < (y[i] as string) ? -1 : 1
+    }
+    return x.length - y.length
+  })
+}
+
 export function createOutlookFoldersTool(options: OfficeToolOptions): Tool<z.infer<typeof foldersSchema>> {
   return {
     name: 'outlook_folders',
@@ -1274,7 +1293,9 @@ export function createOutlookFoldersTool(options: OfficeToolOptions): Tool<z.inf
           folders: { name: string; path: string; depth: number; items?: number; unread?: number }[]
           depth: number
           truncated: boolean
-        }>({ op: 'outlook.folders', ...params })
+          incomplete?: boolean
+          skipped?: string[]
+        }>({ op: 'outlook.folders', ...params, ...(options.budgetMs !== undefined ? { budgetMs: options.budgetMs() } : {}) })
 
         if (result.folders.length === 0) return { content: 'Outlook is running but reports no mail folders.' }
         return {
@@ -1283,7 +1304,14 @@ export function createOutlookFoldersTool(options: OfficeToolOptions): Tool<z.inf
             ...(result.truncated
               ? ['(list truncated — this mailbox has more folders than are shown; narrow with depth)']
               : []),
-            ...result.folders.map(
+            ...(result.incomplete === true
+              ? [
+                  '(partial - Outlook answered slowly, so the walk stopped at its time limit; every mailbox\'s top levels come first. ' +
+                    'A folder not shown can still be searched by its full path with outlook_search.)',
+                ]
+              : []),
+            ...((result.skipped ?? []).length > 0 ? [`(not walked: ${(result.skipped ?? []).join(', ')} - public folders are very slow to list)`] : []),
+            ...folderTreeOrder(result.folders).map(
               (folder) =>
                 // Indented by depth so the shape of the tree is visible, but every line still
                 // carries the whole path: a nested name on its own is not something you can pass

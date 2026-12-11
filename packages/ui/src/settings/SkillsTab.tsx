@@ -1,4 +1,4 @@
-import { aliasProblem, formatAliases, parseAliases, type HostToUiMessage, type ProbeTarget, type TeamSkillState } from '@light-code/core/browser'
+import { aliasProblem, formatAliases, parseAliases, type HostToUiMessage, type ProbeTarget, type TeamSkillState, type UiToHostMessage } from '@light-code/core/browser'
 
 /** The whole publish report, as the host sent it (never copied field by field - a new field would be dropped). */
 export type TeamSkillsResult = Omit<Extract<HostToUiMessage, { type: 'teamSkillsPublished' }>, 'type'>
@@ -76,6 +76,8 @@ export interface SkillsTabProps {
     placeholders?: string[]
     /** In the user's personal folder - kept to themself, never shared, and theirs to remove. */
     personal?: boolean
+    /** Fire Open Code: one of the user's own OpenCode skills, read where it is. */
+    openCode?: boolean
   }[]
   /** This user's answers to skills' placeholders, by skill then placeholder. */
   skillDefaults?: Record<string, Record<string, string>> | undefined
@@ -93,6 +95,8 @@ export interface SkillsTabProps {
   skillsDir?: string | undefined
   /** Read-only folders searched after `skillsDir`. */
   extraDirs: string[]
+  /** Fire Open Code: the user's own OpenCode skill folders, read-only. Absent elsewhere. */
+  openCodeSkillDirs?: string[] | undefined
   /** The configured value rather than the resolved one, so the field round-trips what was typed. */
   configuredDir: string
   onDelete: (name: string) => void
@@ -710,6 +714,12 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
         </Panel>
       )}
 
+      {props.openCodeSkillDirs !== undefined && props.openCodeSkillDirs.length > 0 && props.transport !== undefined && (
+        <Panel id="skills.opencode" title="Your OpenCode skills" summary={`${String(props.skills.filter((skill) => skill.openCode === true).length)} found, read-only`}>
+          <OpenCodeSkills dirs={props.openCodeSkillDirs} count={props.skills.filter((skill) => skill.openCode === true).length} transport={props.transport} />
+        </Panel>
+      )}
+
       <Panel id="skills.folders" title="Folders" summary={props.skillsDir}>
         <FolderListEditor
           primary={props.configuredDir}
@@ -728,6 +738,38 @@ export function SkillsTab(props: SkillsTabProps): ReactElement {
           <ReadOnlySkillsSection transport={props.transport} />
         </Panel>
       )}
+    </div>
+  )
+}
+
+/**
+ * Fire Open Code: the user's own OpenCode skills. They already work here - found with search_docs like any skill - and
+ * stay exactly as they are; copying one in makes it a Light Code skill (editable with write_skill, shareable). Copied,
+ * never moved: the confirmation names every skill first, and a name already in Light Code is left alone.
+ */
+export function OpenCodeSkills(props: { dirs: string[]; count: number; transport: NonNullable<SkillsTabProps['transport']> }): ReactElement {
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <div style={{ color: colors.muted, fontSize: fs(12) }}>
+        {props.count === 0 ? 'No skills in these folders yet' : `${String(props.count)} skill${props.count === 1 ? '' : 's'}`} - found with search like
+        any skill, and never changed here:
+        {props.dirs.map((dir) => (
+          <div key={dir}>
+            <code style={{ fontFamily: monospace }}>{dir}</code>
+          </div>
+        ))}
+      </div>
+      <div style={{ color: colors.muted, fontSize: fs(12) }}>
+        Copy them into Light Code to edit them the Light Code way and share them. Your OpenCode skills stay as they are.
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" style={secondaryButtonStyle()} {...disabledWhen([props.count === 0, 'There are no OpenCode skills to copy.'], { enabledTitle: 'Copies them into your personal skills: only you get them.' })} onClick={() => props.transport.post({ type: 'adoptOpenCodeSkills', audience: 'me' } satisfies UiToHostMessage)}>
+          Copy into my skills (only me)
+        </button>
+        <button type="button" style={secondaryButtonStyle()} {...disabledWhen([props.count === 0, 'There are no OpenCode skills to copy.'], { enabledTitle: 'Copies them where new skills are saved, shared with the team as a new skill would be.' })} onClick={() => props.transport.post({ type: 'adoptOpenCodeSkills', audience: 'team' } satisfies UiToHostMessage)}>
+          Copy for the team
+        </button>
+      </div>
     </div>
   )
 }

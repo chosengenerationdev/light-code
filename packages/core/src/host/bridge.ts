@@ -221,6 +221,7 @@ import {
   createExcelSaveTool,
   createExcelSheetsTool,
   createOutlookFoldersTool,
+  folderTreeOrder,
   createOutlookSearchTool,
   createOutlookReadTool,
 } from '../tools/office.js'
@@ -483,6 +484,7 @@ import { truncateToolResult } from '../agent/truncate.js'
 import { CODE_MODE } from '../modes/builtin.js'
 import { OPENCODE_DISCOVERY_TOOLS, openCodeInstructions, shapeForOpenCode } from '../opencode/surface.js'
 import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
+import { openCodeSkillFolders } from '../opencode/skillFolders.js'
 import type { ChatMessage } from '../providers/types.js'
 import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../opencode/link.js'
 import { toChatMessages, userTextOf, type OpenCodeServerOptions } from '../opencode/server.js'
@@ -1180,6 +1182,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * (`skills/readOnlyIndex.ts`). Nothing here writes to them - the panel editor refuses, the team pool never gets them.
    */
   let readOnlySkillDirs: string[] = []
+  /** Fire Open Code: the user's own OpenCode skill folders, read-only (`opencode/skillFolders.ts`). Empty elsewhere. */
+  let openCodeSkillDirs: string[] = []
   let readOnlyIndexDirs: string[] = []
   let cachedReadOnlyIndexes: ReadOnlySkillIndex[] = []
   const readOnlyIndexStatus = new Map<string, Partial<ReadOnlySyncResult> & { error?: string; syncing?: boolean }>()
@@ -1365,6 +1369,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             ...(skill.sourceDir !== undefined ? { sourceDir: skill.sourceDir } : {}),
             ...(placeholders.length > 0 ? { placeholders } : {}),
             ...(isPersonalSkill(skill) ? { personal: true } : {}),
+            ...(openCodeSkillDirs.some((dir) => isWithin(skill.filePath, dir)) ? { openCode: true } : {}),
             ...(skill.always === true ? { always: true } : {}),
             ...(skill.author !== undefined ? { author: skill.author } : {}),
             ...(skill.project !== undefined ? { project: skill.project } : {}),
@@ -1383,6 +1388,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       extraDirs: extraSkillDirs,
       keepPrivate: [...new Set([...(skillsConfig.teamSkills?.keepPrivate ?? []), ...skills.filter((skill) => isPersonalSkill(skill) || isReadOnlySkill(skill)).map((skill) => skill.name)])],
       skillDefaults: skillsConfig.skillDefaults ?? {},
+      ...(openCodeSkillDirs.length > 0 ? { openCodeSkillDirs } : {}),
     })
     // Skills are part of the corpus, so a written, deleted or relocated one makes the index
     // stale. Debounced and fingerprinted, so the usual case costs nothing.
@@ -1787,6 +1793,93 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } catch (error) {
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /**
+   * Fire Open Code: copies the user's own OpenCode skills into Light Code, so they work the Light Code way - editable
+   * through write_skill, labelled on their next save, and, for the team, shared like any new skill. The copier is the
+   * folder migration's (`migrate/folders.ts`): nothing replaced, a name already in Light Code left alone, every name
+   * shown before anything is copied, and the OpenCode originals never touched. "me" goes to the personal folder (never
+   * shared); "team" to the save folder, uploaded to the bucket folder marked Publish and committed by the team
+   * repository's next sync, exactly as a skill written there would be.
+   */
+  async function handleAdoptOpenCodeSkills(audience: 'me' | 'team'): Promise<void> {
+    try {
+      if (openCodeSkillDirs.length === 0) {
+        ui.showInfo('No OpenCode skills were found for this project or this Windows user.')
+        return
+      }
+      const to = audience === 'me' ? personalSkillsDir : skillsDir
+      if (to === undefined) throw new Error(audience === 'me' ? 'There is no personal skills folder here.' : noFolderMessage('skills'))
+      const copy: Awaited<ReturnType<typeof planMigration>>['copy'] = []
+      const skip: string[] = []
+      for (const dir of openCodeSkillDirs) {
+        const plan = await planMigration({ from: dir, to, kind: 'skills' })
+        for (const item of plan.copy) {
+          // Two OpenCode folders with one name: the first (project, then home) is the one OpenCode itself uses.
+          if (copy.some((have) => have.name === item.name)) skip.push(item.name)
+          else copy.push(item)
+        }
+        skip.push(...plan.skip)
+      }
+      const skipped = [...new Set(skip)]
+      if (copy.length === 0) {
+        ui.showInfo(`Nothing to copy - every OpenCode skill is already in Light Code (${skipped.join(', ')}).`)
+        return
+      }
+      const shown = copy.slice(0, 12).map((item) => item.name).join(', ')
+      const more = copy.length > 12 ? `, and ${String(copy.length - 12)} more` : ''
+      const where = audience === 'me' ? 'your personal skills (only you)' : `${to} (${sharedWith('skills')})`
+      const confirmed = await ui.showActionMessage(
+        `Copy your OpenCode skills into ${where}: ${shown}${more}.` +
+          (skipped.length > 0 ? ` ${String(skipped.length)} already in Light Code and left alone.` : '') +
+          ' Your OpenCode skills themselves are not changed.',
+        'Copy',
+        'info',
+      )
+      if (!confirmed) return
+      const result = await runMigration({ copy, skip: skipped })
+      // The team: uploaded where a new skill written there would be; the team repository's next sync commits it.
+      if (audience === 'team') {
+        const publishTo = cachedSkillMirrors.find((mirror) => mirror.enabled === true && mirror.publish === true)
+        const target = publishTo === undefined ? undefined : targetById(cachedS3, publishTo.connectionId)
+        if (target !== undefined && target.readOnly !== true) {
+          for (const item of copy.filter((each) => result.copied.includes(each.name))) {
+            const files = item.directory ? await filesUnder(item.destination) : [item.destination]
+            for (const file of files) {
+              try {
+                await uploadToS3({
+                  target,
+                  ...(publishTo?.prefix !== undefined ? { prefix: publishTo.prefix } : {}),
+                  relative: path.relative(to, file).split(path.sep).join('/'),
+                  contents: await fs.readFile(file),
+                })
+              } catch (error) {
+                result.failed.push({ name: item.name, problem: `copied, but not uploaded: ${error instanceof Error ? error.message : String(error)}` })
+              }
+            }
+          }
+        }
+        void handleTeamRepoSync('OpenCode skills copied in').catch(() => undefined)
+      }
+      await postSkills()
+      const line = describeMigration(result, 'skills')
+      if (result.failed.length > 0) ui.showWarning(line)
+      else ui.showInfo(line)
+    } catch (error) {
+      post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** Every file under a folder: a skill kept as a folder, with its reference files. */
+  async function filesUnder(dir: string): Promise<string[]> {
+    const out: string[] = []
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...(await filesUnder(full)))
+      else if (entry.isFile()) out.push(full)
+    }
+    return out
   }
 
   /**
@@ -3752,7 +3845,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     cachedReadOnlyIndexes = config.skills?.readOnlyIndexes ?? []
     readOnlyIndexDirs = cachedReadOnlyIndexes.map((source) => readOnlyIndexFolder(mirrorRoot, source))
     extraSkillDirs.push(...readOnlyIndexDirs)
-    readOnlySkillDirs = [...(config.skills?.paths ?? []).map(resolveSkillDir).filter((dir): dir is string => dir !== undefined), ...readOnlyIndexDirs]
+    /*
+     * Fire Open Code: the user's own OpenCode skill folders, read-only and last, so search_docs finds them with Light
+     * Code's skills (OpenCode no longer lists every skill in its prompt). Never written, published or uploaded - and
+     * only under Fire Open Code: Light Code and Fire Code never read them.
+     */
+    openCodeSkillDirs = services.openCode === true ? openCodeSkillFolders(workspaceRoot, os.homedir(), process.env['XDG_CONFIG_HOME']) : []
+    extraSkillDirs.push(...openCodeSkillDirs.filter((dir) => !extraSkillDirs.some((have) => samePath(have, dir)) && !samePath(dir, skillsDir)))
+    readOnlySkillDirs = [...(config.skills?.paths ?? []).map(resolveSkillDir).filter((dir): dir is string => dir !== undefined), ...readOnlyIndexDirs, ...openCodeSkillDirs]
     const indexSignature = JSON.stringify(cachedReadOnlyIndexes)
     if (indexSignature !== readOnlyIndexSignature) {
       readOnlyIndexSignature = indexSignature
@@ -4709,7 +4809,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       combined.register(createDevopsSetupTool({ status: atlassianStatus, save: saveAtlassianSettings, test: testAtlassian }))
     }
     if (officeAvailable() && (cachedOffice.excel === true || cachedOffice.outlook === true)) {
-      const officeOptions = { bridge: office() }
+      const officeOptions = { bridge: office(), budgetMs: outlookHarvestBudgetMs }
       if (cachedOffice.excel === true) {
         combined.register(createExcelSessionsTool(officeOptions))
         // Registered alongside sessions rather than behind a flag: the moment it is wanted is
@@ -11388,15 +11488,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        */
       let all: string[] | undefined
       try {
-        const cached = JSON.parse(await fs.readFile(outlookFoldersCache, 'utf8')) as { scannedAt: number; depth?: number; folders: { path: string }[] }
-        if (Date.now() - cached.scannedAt < 24 * 60 * 60 * 1000 && (cached.depth ?? 6) >= 8) all = cached.folders.map((entry) => entry.path)
+        const cached = JSON.parse(await fs.readFile(outlookFoldersCache, 'utf8')) as { scannedAt: number; depth?: number; incomplete?: boolean; folders: { path: string }[] }
+        // A partial tree (the walk ran out of time) is used for this sync but never trusted as the whole of it later.
+        if (Date.now() - cached.scannedAt < 24 * 60 * 60 * 1000 && (cached.depth ?? 6) >= 8 && cached.incomplete !== true) all = cached.folders.map((entry) => entry.path)
       } catch {
         // No shared tree yet.
       }
       if (all === undefined) {
-        const result = await office().request<{ folders: { name: string; path: string; depth: number }[] }>({ op: 'outlook.folders', depth: 8 })
+        const result = await office().request<{ folders: { name: string; path: string; depth: number }[]; incomplete?: boolean }>({ op: 'outlook.folders', depth: 8, budgetMs: outlookHarvestBudgetMs() })
         all = result.folders.map((entry) => entry.path)
-        await writeFileAtomically(outlookFoldersCache, JSON.stringify({ scannedAt: Date.now(), depth: 8, folders: result.folders })).catch(() => undefined)
+        await writeFileAtomically(outlookFoldersCache, JSON.stringify({ scannedAt: Date.now(), depth: 8, incomplete: result.incomplete === true, folders: folderTreeOrder(result.folders) })).catch(() => undefined)
       }
       const wanted = new Set<string>(chosen)
       for (const path of all) {
@@ -11447,11 +11548,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     try {
       const result = await office().request<{
         folders: { name: string; path: string; depth: number; unread?: number | null }[]
-      }>({ op: 'outlook.folders', depth: depth ?? 6 })
+        incomplete?: boolean
+      }>({ op: 'outlook.folders', depth: depth ?? 6, budgetMs: outlookHarvestBudgetMs() })
       const scannedAt = Date.now()
-      post({ type: 'outlookFolders', folders: result.folders, scannedAt })
+      const folders = folderTreeOrder(result.folders)
+      post({ type: 'outlookFolders', folders, scannedAt, ...(result.incomplete === true ? { incomplete: true } : {}) })
       try {
-        await writeFileAtomically(cachePath, JSON.stringify({ scannedAt, depth: depth ?? 6, folders: result.folders }))
+        await writeFileAtomically(cachePath, JSON.stringify({ scannedAt, depth: depth ?? 6, incomplete: result.incomplete === true, folders }))
       } catch {
         // A cache that will not write costs a rescan next time, never the answer.
       }
@@ -12117,6 +12220,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reachAnywhere: services.fileReach === 'anywhere',
       ...(config.tools?.timeoutSeconds !== undefined ? { mcpTimeoutSeconds: config.tools.timeoutSeconds } : {}),
       ...(chosen !== undefined && chosenProfile !== undefined ? { model: `${openCodeProviderId(chosenProfile)}/${chosen.model}` } : {}),
+      // Every folder skills and Python tools load from (OpenCode's own skill folders included): written only through
+      // write_skill and the Python tool tools, never by OpenCode's edit/write.
+      protectedFolders: [
+        ...skillSearchPath(),
+        ...python.toolDirectories(),
+        ...[localToolsDir(config), pythonFolders(config).toolsDir].filter((dir): dir is string => typeof dir === 'string' && dir.length > 0),
+      ],
+      skillFolders: skillSearchPath(),
+      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
     })
     const environment: Record<string, string> = {}
     const missingSecrets: string[] = []
@@ -20132,6 +20244,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         })
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
+    } else if (message.type === 'adoptOpenCodeSkills') {
+      reportFailure('handleAdoptOpenCodeSkills', handleAdoptOpenCodeSkills(message.audience === 'team' ? 'team' : 'me'))
     } else if (message.type === 'migrateFolder') {
       reportFailure('handleMigrateFolder', handleMigrateFolder(message.kind, message.from))
     } else if (message.type === 'publishAllToBucket') {

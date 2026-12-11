@@ -907,6 +907,10 @@ it refuse as busy and left the folder list empty. The mailbox's folder tree is w
 (Refresh in the Outlook tab walks it again), and the mail index is synced by one chat of a codebase at a time. A
 request that waits too long for its turn says another chat is using Outlook; try again in a moment.
 
+**The folder list is partial ("Outlook answered slowly").** Listing a mailbox's folders stops at the request's time
+limit and shows what it found - every mailbox's top levels first - instead of failing. Public Folders are not walked
+(thousands of folders on Exchange). Refresh lists more; a folder not shown can still be typed by its full path.
+
 **"Outlook did not answer within 60s" while scanning a mailbox, with no prompt on screen.** A mailbox that is not cached
 on this computer (Exchange online mode) is read from the server message by message, and a large one cannot be read in
 one request. Indexing now reads to a time limit (the tool timeout less 15 seconds), keeps what it read, and carries on
@@ -2197,7 +2201,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2271,8 +2275,25 @@ schedules are left to Fire Code, which shares the codebases; a codebase that is 
 chat on screen (approvals, the model, OpenCode's plan, MCP servers, settings). It stays open or closed as you switch
 tabs, and opens by itself when a chat waits for an approval.
 
-**Dark mode matches OpenCode**: in dark, the window and the panel use OpenCode's own default theme, read from OpenCode
-itself: background #0a0a0a, panels #141414 and #1e1e1e, text #eeeeee, accent #fab283.
+**Dark mode matches OpenCode**: in dark, the window and the panel use the colours OpenCode itself draws - OpenCode 2:
+background #080808, panels #202020 and #262626, borders #464646, text #ffffff, accent blue #7699fe (OpenCode 1's
+theme, #0a0a0a and peach #fab283, when that is the one installed). The terminal cursor no longer flickers while
+OpenCode redraws.
+
+**Skills and tools under Fire Open Code**: skills are not listed in OpenCode's prompt (it would list every one); the
+agent finds them with firecode_search_docs, as in Light Code, and reads the file it names. Your own OpenCode skills
+(.opencode/skills, ~/.config/opencode/skills, .claude/skills, .agents/skills) are found the same way, read-only:
+nothing changes them, and OpenCode run on its own is exactly as before. To create or change a skill the agent uses
+write_skill, and for a Python tool create_python_tool - approved, labelled and shared like any other; skill and tool
+folders refuse OpenCode's own writes. Settings → Skills → **Your OpenCode skills** copies them into Light Code - for
+you only, or for the team - without changing the originals.
+
+**"UnknownError: An error occurred in effect.tryPromise" from fire-opencode --cli**: OpenCode's screen talks to its own
+server on 127.0.0.1, and with HTTP_PROXY set in the terminal (common in an office) that went to the proxy. Loopback is
+now always in NO_PROXY for OpenCode.
+
+**Codebases waking or sleeping together**: every start and stop of a codebase's agent is written, with what asked for
+it, to lifecycle.log in Fire Open Code's data folder (%LOCALAPPDATA%\\fire-open-code). Send it with a report.
 
 **The panel is the companion**: OpenCode's session is followed live - its plan (todos), its context use, the model -
 and a message sent to "the agent" (from monitoring, another codebase's agent, a scheduled job, an agentic issue) is

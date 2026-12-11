@@ -324,3 +324,33 @@ them all again; a panel per chat; a grey that was not OpenCode's.
 - **OpenCode's colours in dark**: `:root.open-code.dark` in shell.css and `[data-palette='opencode']` in the host's
   client.css (sent as `palette` in the appearance message), from OpenCode's default theme read out of its binary.
   The accent is OpenCode's `#fab283` in dark; light mode keeps Fire Code's look.
+
+## Skills and tools the Light Code way, OpenCode 2's colours, a steady cursor, --cli behind a proxy (Fire Open Code 0.3.5, 2026-12-11)
+
+- **Skills are found, not listed.** The layer no longer gives OpenCode `skills.paths` and sets `permission.skill: deny`:
+  OpenCode's `skill` tool lists every skill it can see in its own description, which is the prompt cost Light Code's
+  dispatcher avoids. The agent finds skills with `firecode_search_docs` and reads the file it names (instructions in
+  `openCodeInstructions`). Reading is allowed for every skill folder, after the reach refusals
+  (`readableFolderRules`) - bucket and team copies live in Fire Code's data folder, which the reach floor refuses.
+- **The user's own OpenCode skills** (`opencode/skillFolders.ts`: `.opencode/skill(s)`, `.claude/skills`,
+  `.agents/skills` in the project and home, `XDG_CONFIG_HOME/opencode/skill(s)`) join Light Code's skill search path
+  as read-only extras **only under Fire Open Code** (`services.openCode`), so they are indexed and found like any
+  skill. In `readOnlySkillDirs`: never published to the team pool, never saved over; the team-repository push and
+  bucket uploads use their own folder lists and never include them.
+- **Creating**: skills through `write_skill`, Python tools through `create_python_tool`, both via `firecode_call_tool`;
+  every skill and tool folder refuses OpenCode's own `edit`/`write` (`protectedFolderRules`, full path and, inside
+  the project, relative). Settings → Skills → **Your OpenCode skills** copies them in (`adoptOpenCodeSkills`, 'me' to
+  the personal folder or 'team' to the save folder + Publish bucket + team repository sync) with the folder
+  migration's copier: originals untouched, nothing replaced, every name shown first. Node, not Rust: it is a handful
+  of files, and the copier already exists and is tested.
+- **Colours** measured from OpenCode 2.5's own screen output (`fire-opencode --cli` run in isolation): background
+  #080808, panels #202020/#262626, borders #464646, text #ffffff, muted #808080, accent #7699fe - not its 1.x theme.
+  `.oc-v1` (from `opencodeProgram`'s version) keeps the 1.x palette; the panel gets `palette: opencode | opencode1`.
+- **Cursor flicker**: OpenCode hides and shows the cursor around every redraw; `steadyCursor` holds a hide until the
+  output burst has been drawn (60 ms) and drops it when a show follows. `cursorBlink: false`.
+- **--cli `UnknownError ... effect.tryPromise`**: reproduced as working here; the office difference is HTTP_PROXY in
+  the terminal. `loopbackNoProxy` puts 127.0.0.1, localhost and ::1 into NO_PROXY/no_proxy for OpenCode (window and
+  --cli), keeping the user's entries.
+- **Codebases waking or sleeping together** (reported, not reproduced: this machine's Fire Open Code has one
+  codebase): every `start` and `stop` writes `lifecycle.log` with the caller's file and line (`#[track_caller]`) and
+  the tab on screen. Read it before changing anything here.

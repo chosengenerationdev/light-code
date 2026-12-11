@@ -1031,6 +1031,8 @@ export type UiToHostMessage =
    * invisible. Nothing is moved, nothing is overwritten; see `migrate/folders.ts`.
    */
   | { type: 'migrateFolder'; kind: 'skills' | 'tools'; from: string }
+  /** Fire Open Code: copies the user's OpenCode skills into Light Code - theirs alone, or the team's. Originals untouched. */
+  | { type: 'adoptOpenCodeSkills'; audience: 'me' | 'team' }
   /** Upload every skill or tool already here to the bucket folder marked for publishing. */
   | { type: 'publishAllToBucket'; kind: 'skills' | 'tools' }
   /** Cosmetic; persisted in config so it survives a reload and follows the user. */
@@ -2504,7 +2506,11 @@ export type HostToUiMessage =
         placeholders?: string[]
         /** Kept in the user's personal folder: "only me", never shared. */
         personal?: boolean
+        /** Fire Open Code: one of the user's own OpenCode skills, read where it is and never changed. */
+        openCode?: boolean
       }[]
+      /** Fire Open Code: the user's OpenCode skill folders found, read-only, for "Copy into Light Code". */
+      openCodeSkillDirs?: string[]
       /** Files that could not be offered, and why. Shown, not just logged. */
       issues: { filePath: string; detail: string }[]
       /** Skills this user keeps out of the team pool, by name (`teamSkills.keepPrivate`). */
@@ -2683,6 +2689,8 @@ export type HostToUiMessage =
       scannedAt?: number
       /** True when served from disk rather than freshly scanned. */
       cached?: boolean
+      /** True when Outlook answered too slowly to list every folder: the top levels are here, Refresh tries again. */
+      incomplete?: boolean
       error?: string
     }
   /**

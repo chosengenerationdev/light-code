@@ -275,6 +275,8 @@ describe('finding the right topic', () => {
       ['import my existing mcp servers into opencode', 'fire-open-code'],
       ['mcp servers failing in opencode but fine in light code', 'fire-open-code'],
       ['why is opencode dark mode a different grey', 'fire-open-code'],
+      ['how do skills work in fire open code, will it create opencode skills', 'fire-open-code'],
+      ['fire-opencode --cli UnknownError effect.tryPromise', 'fire-open-code'],
       ['why not an opencode plugin', 'fire-open-code'],
       ['fire open code says opencode was not found', 'fire-open-code'],
       ['does it work with opencode 2', 'fire-open-code'],

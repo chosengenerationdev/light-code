@@ -43,6 +43,21 @@ export function exeNamedInLauncher(launcher: string): string | undefined {
   return undefined
 }
 
+/**
+ * NO_PROXY for OpenCode with loopback always in it. OpenCode's screen talks to its own server on 127.0.0.1 (OpenCode 2,
+ * `--server`), and our relay and host listen there too. With HTTP_PROXY set - typical in an office terminal, where a
+ * profile script sets it, while a window started from the Start menu has none - those requests went to the proxy,
+ * which cannot reach this PC's loopback, and OpenCode stopped with "UnknownError: An error occurred in
+ * effect.tryPromise". The user's own entries are kept; both spellings are set, as tools read either.
+ */
+export function loopbackNoProxy(env: NodeJS.ProcessEnv): Record<string, string> {
+  const existing = (env.NO_PROXY ?? env.no_proxy ?? '').split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0)
+  const wanted = ['127.0.0.1', 'localhost', '::1']
+  const merged = [...existing, ...wanted.filter((entry) => !existing.some((have) => have.toLowerCase() === entry))]
+  const value = merged.join(',')
+  return { NO_PROXY: value, no_proxy: value }
+}
+
 /** What someone gave as "OpenCode" - the program, npm's launcher, or a folder holding either - as a program to start. */
 export function resolveOpenCode(given: string): string | undefined {
   if (given.length === 0 || !existsSync(given)) return undefined
@@ -162,7 +177,7 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
   return {
     opencode: findOpenCode(),
     configPath,
-    environment: { ...layer.environment, OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl, [TOOLS_TOKEN_ENV]: options.token },
+    environment: { ...layer.environment, ...loopbackNoProxy(process.env), OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl, [TOOLS_TOKEN_ENV]: options.token },
     missingSecrets: layer.missingSecrets,
     missingText: layer.missingText ?? '',
     skippedProviders: layer.skippedProviders ?? [],

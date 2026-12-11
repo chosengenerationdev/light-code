@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+import { folderTreeOrder } from '../tools/office.js'
 
 import { MailStore } from './mailStore.js'
 import { syncMail, type HarvestedMessage } from './mailSync.js'
@@ -62,4 +63,35 @@ test('the worker reads to a time budget, a share per folder, without copying its
   expect(body).toContain('$folderDeadline')
   expect(body).toContain('incomplete = ')
   expect(body).not.toMatch(/\$harvested \+=/)
+})
+
+describe("listing Outlook's folders on a slow mailbox", () => {
+  const folders = OFFICE_WORKER_SOURCE.slice(OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookFolders'), OFFICE_WORKER_SOURCE.indexOf('Resolving a folder path the way a person would write it.'))
+
+  test('stops at the time it is given and says the list is partial, rather than answering with nothing', () => {
+    expect(folders).toContain('$Request.budgetMs')
+    expect(folders).toContain('incomplete = $incomplete')
+  })
+
+  test("walks breadth-first, so a partial list holds every mailbox's top levels", () => {
+    expect(folders).toContain('Queue[object]')
+    expect(folders).not.toMatch(/function Walk-Folder/)
+  })
+
+  test('leaves out Public Folders unless asked, and builds its list without +=', () => {
+    expect(folders).toContain('ExchangeStoreType -eq 2')
+    expect(folders).toContain('publicFolders')
+    expect(folders).not.toMatch(/\$\w+\s*\+=/)
+  })
+
+  test('puts a breadth-first walk back into tree order: each folder followed by its own sub-folders', () => {
+    const walked = [
+      { path: 'me' },
+      { path: 'me\\Inbox' },
+      { path: 'me\\Inbox2' },
+      { path: 'me\\Inbox\\Alerts' },
+      { path: 'me\\Archive' },
+    ]
+    expect(folderTreeOrder(walked).map((folder) => folder.path)).toEqual(['me', 'me\\Archive', 'me\\Inbox', 'me\\Inbox\\Alerts', 'me\\Inbox2'])
+  })
 })

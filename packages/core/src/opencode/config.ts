@@ -10,6 +10,7 @@
  * `{env:VAR}` reference, and the value is put only into the environment of the OpenCode process we start
  * (`secretEnvironment`), the way Fire Code hands secrets to its hosts.
  */
+import { protectedFolderRules, readableFolderRules } from './skillFolders.js'
 import { createHash } from 'node:crypto'
 import { SECRET_EXTENSIONS, SECRET_FILE_NAMES, SECRET_FOLDERS, SYSTEM_FOLDERS } from '../fs/reach.js'
 import { isStdioServer, stdioCommandLine, type McpServersConfig } from '../mcp/types.js'
@@ -46,6 +47,12 @@ export interface OpenCodeLayerInput {
   reachAnywhere?: boolean
   /** Light Code's MCP allowance in seconds (`tools.timeoutSeconds`), for servers that name none. */
   mcpTimeoutSeconds?: number
+  /** Folders skills load from: OpenCode may read them (`readableFolderRules`), as Light Code may. */
+  skillFolders?: readonly string[]
+  /** Skill and Python tool folders OpenCode may not write into (`protectedFolderRules`). */
+  protectedFolders?: readonly string[]
+  /** The project, for naming a protected folder inside it as OpenCode names files there. */
+  workspaceRoot?: string
 }
 
 export interface OpenCodeLayer {
@@ -297,12 +304,32 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels)
   const permission: Record<string, unknown> = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
   if (input.reachAnywhere === true) Object.assign(permission, fileReachPermissions())
+  /*
+   * Skills the Light Code way: found with firecode_search_docs and read with `read` when needed, never all listed in
+   * OpenCode's prompt - its `skill` tool lists every skill it can see in its own description, so it is switched off
+   * under Fire Open Code. The user's OpenCode skills are still there: indexed as read-only skills, found the same way.
+   * Skill and Python tool folders refuse OpenCode's own writes, so new ones go through write_skill and
+   * create_python_tool (approval, labels, sharing). Only this layer changes; OpenCode run on its own is as it was.
+   */
+  permission['skill'] = 'deny'
+  if (input.protectedFolders !== undefined && input.protectedFolders.length > 0) {
+    const existing = permission['edit']
+    const edit: Record<string, string> = typeof existing === 'object' && existing !== null ? { ...(existing as Record<string, string>) } : typeof existing === 'string' ? { '*': existing } : {}
+    permission['edit'] = { ...edit, ...protectedFolderRules(input.protectedFolders, input.workspaceRoot) }
+  }
+  if (input.skillFolders !== undefined && input.skillFolders.length > 0) {
+    const readable = readableFolderRules(input.skillFolders, input.workspaceRoot)
+    const read = permission['read']
+    permission['read'] = { ...(typeof read === 'object' && read !== null ? (read as Record<string, string>) : typeof read === 'string' ? { '*': read } : {}), ...readable }
+    const outside = permission['external_directory']
+    // 'allow' already reaches everything; otherwise OpenCode's default (ask) stays for the rest.
+    if (outside !== 'allow') permission['external_directory'] = { ...(typeof outside === 'object' && outside !== null ? (outside as Record<string, string>) : { '*': 'ask' }), ...readable }
+  }
   const config: Record<string, unknown> = {
     // No `$schema` link: it only helps an editor validate the file, and the bundle carries no outside address (invariant 4).
     instructions: [input.instructionsPath],
     mcp,
     permission,
-    ...(input.skillPaths.length > 0 ? { skills: { paths: input.skillPaths } } : {}),
     ...(input.autoHandoff === true ? { compaction: { auto: false } } : {}),
     ...(Object.keys(providers).length > 0 ? { provider: providers } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),

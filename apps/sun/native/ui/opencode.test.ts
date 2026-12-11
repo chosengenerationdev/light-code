@@ -13,6 +13,8 @@ const ui = path.dirname(fileURLToPath(import.meta.url))
 const sent: { cmd: string; [key: string]: unknown }[] = []
 
 interface FakeTerminal {
+  written: string[]
+  sequence(final: string, n: number): boolean
   keyHandler?: (event: Partial<KeyboardEvent>) => boolean
   pasted: string[]
   selection: string
@@ -50,7 +52,21 @@ class Terminal implements FakeTerminal {
   }
   focus(): void {}
   reset(): void {}
-  write(): void {}
+  written: string[] = []
+  csi: { id: { prefix?: string; final: string }; handler: (params: number[]) => boolean }[] = []
+  parser = {
+    registerCsiHandler: (id: { prefix?: string; final: string }, handler: (params: number[]) => boolean): void => {
+      this.csi.push({ id, handler })
+    },
+  }
+  write(data: string | Uint8Array, done?: () => void): void {
+    if (typeof data === 'string') this.written.push(data)
+    done?.()
+  }
+  /** What xterm's parser would do with CSI ?<n><final>: true when one of our handlers took it. */
+  sequence(final: string, n: number): boolean {
+    return this.csi.some((entry) => entry.id.prefix === '?' && entry.id.final === final && entry.handler([n]))
+  }
 }
 
 interface ShellWindow {
@@ -85,6 +101,21 @@ beforeEach(() => {
 })
 
 describe("OpenCode's terminal", () => {
+  it("keeps the cursor steady through OpenCode's redraws: a hide followed by a show is never painted", async () => {
+    const term = terminals[0]!
+    // A redraw: hide, draw, show - the hide is held back and the show cancels it.
+    expect(term.sequence('l', 25)).toBe(true)
+    expect(term.sequence('h', 25)).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(term.written).toEqual([])
+    // A hide that stays: applied once the burst is over.
+    expect(term.sequence('l', 25)).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(term.written).toEqual(['\x1b[?25l'])
+    // Other private modes are left to xterm.
+    expect(term.sequence('l', 1049)).toBe(false)
+  })
+
   it('lets the browser paste on Ctrl+V, Shift+Insert and Ctrl+Shift+V instead of sending ^V to OpenCode', () => {
     const term = terminals[0]!
     expect(term.keyHandler?.({ type: 'keydown', key: 'v', ctrlKey: true })).toBe(false)

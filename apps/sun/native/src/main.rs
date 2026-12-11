@@ -2162,7 +2162,9 @@ impl App {
         }
     }
 
+    #[track_caller]
     fn start(&mut self, id: &str, webview: &WebView) {
+        lifecycle_log(&self.paths, "start", id, std::panic::Location::caller(), self.active.as_deref());
         let Some(project) = self.state.project(id).cloned() else { return };
         let eager_session = self.agentic_chat(id);
         let rt = self.runtime.entry(id.to_string()).or_insert_with(Runtime::new);
@@ -2417,7 +2419,9 @@ impl App {
         });
     }
 
+    #[track_caller]
     fn stop(&mut self, id: &str, phase: Phase) {
+        lifecycle_log(&self.paths, phase.word(), id, std::panic::Location::caller(), self.active.as_deref());
         if let Some(rt) = self.runtime.get_mut(id) {
             rt.generation += 1;
             // OpenCode's terminal first: it is in the host's job, but its pseudoconsole is ours to close.
@@ -2977,5 +2981,18 @@ mod schedule_wake_tests {
         if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(31 * 60)) {
             assert!(schedule_wake_due(Some((long_ago, None)), None));
         }
+    }
+}
+
+/// One line per agent start or stop in `<data>/lifecycle.log`, naming the line of code that asked for it, so a report of
+/// codebases waking or sleeping together says why. Kept under 1 MB by starting over.
+fn lifecycle_log(paths: &state::Paths, what: &str, id: &str, at: &std::panic::Location<'_>, active: Option<&str>) {
+    use std::io::Write;
+    let file = paths.root.join("lifecycle.log");
+    if std::fs::metadata(&file).map(|m| m.len() > 1_000_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&file);
+    }
+    if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
+        let _ = writeln!(out, "{} {what} {id} ({}:{}; on screen: {})", state::now_millis(), at.file(), at.line(), active.unwrap_or("-"));
     }
 }
