@@ -214,9 +214,9 @@ describe("the script in OpenCode's web page", () => {
     const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
     const ground = (): string => document.documentElement.style.getPropertyValue('--v2-background-bg-base')
     const shell = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'shell.css'), 'utf8')
-    expect(ground()).toBe('#080808')
+    expect(ground()).toBe('#161616')
     // The same colour the window's stylesheet uses there.
-    expect(shell).toContain('--surface: #080808')
+    expect(shell).toContain('--surface: #161616')
     page.say({ fireOpenCodeTheme: { scheme: 'light', accent: '#f26b1d' } })
     expect(ground()).toBe('#ffffff')
   })

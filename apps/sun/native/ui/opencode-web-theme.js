@@ -637,8 +637,9 @@
     var text = scheme === 'dark' ? mix(accent, true, 0.35) : accent
     var hover = scheme === 'dark' ? mix(accent, true, 0.5) : mix(accent, false, 0.15)
     var vars = {
-      // The window's own ground: OpenCode draws its page a step lighter in dark, which beside the window looked like a mistake.
-      '--v2-background-bg-base': scheme === 'dark' ? '#080808' : '#ffffff',
+      // One ground for the page and the window (shell.css): OpenCode's own dark grey, its near-black edges included.
+      '--v2-background-bg-base': scheme === 'dark' ? '#161616' : '#ffffff',
+      '--v2-background-bg-deep': scheme === 'dark' ? '#161616' : '#fafafa',
       // A list over it, as OpenCode raises its own.
       '--fire-raised': scheme === 'dark' ? '#242424' : '#ffffff',
       '--v2-background-bg-accent': accent,

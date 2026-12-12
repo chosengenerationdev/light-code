@@ -4991,6 +4991,8 @@ read it before changing anything here. The load-bearing rules:
   OpenCode's web page (a picker in the frame script fed by the chat page's own messages), Copy image / PNG / SVG over each
   drawn diagram, and **`save_picture`** in every product (`tools/savePicture.ts`, `charts/svg.ts`: a chart or diagram spec to
   a .png or .svg; the PNG is drawn by the open chat page through `rasterizeSvg`). See docs/fire-open-code.md.
+- **Dark is #161616 everywhere in Fire Open Code** (0.3.12): OpenCode's page grey, in `shell.css`, `client.css` and the frame
+  script. Matching the page to the window's near-black instead (0.3.11) was rejected as too black.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

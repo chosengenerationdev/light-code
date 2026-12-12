@@ -279,53 +279,53 @@ body {
 
 @media (prefers-color-scheme: dark) {
   :root[data-palette='opencode']:not([data-theme='light']) {
-    --vscode-editor-background: #080808;
-    --vscode-sideBar-background: #080808;
+    --vscode-editor-background: #161616;
+    --vscode-sideBar-background: #161616;
     --vscode-foreground: #ffffff;
     --vscode-descriptionForeground: #808080;
     --vscode-widget-border: #464646;
-    --vscode-panel-border: #262626;
-    --vscode-input-background: #202020;
+    --vscode-panel-border: #2e2e2e;
+    --vscode-input-background: #242424;
     --vscode-input-foreground: #ffffff;
     --vscode-input-border: #464646;
-    --lc-code-block-background: #080808;
+    --lc-code-block-background: #161616;
     --vscode-button-background: var(--lc-accent);
     --vscode-button-foreground: var(--lc-accent-contrast);
     --vscode-button-hoverBackground: var(--lc-accent-bright);
-    --vscode-button-secondaryBackground: #202020;
+    --vscode-button-secondaryBackground: #242424;
     --vscode-button-secondaryForeground: #ffffff;
-    --vscode-button-secondaryHoverBackground: #262626;
-    --vscode-toolbar-hoverBackground: #202020;
+    --vscode-button-secondaryHoverBackground: #2e2e2e;
+    --vscode-toolbar-hoverBackground: #242424;
     --vscode-errorForeground: #e06c75;
     --vscode-editorWarning-foreground: #f5a742;
     --vscode-focusBorder: var(--lc-accent);
-    --vscode-editor-inactiveSelectionBackground: #262626;
+    --vscode-editor-inactiveSelectionBackground: #2e2e2e;
     --vscode-testing-iconPassed: #7fd88f;
   }
 }
 
 :root[data-palette='opencode'][data-theme='dark'] {
-  --vscode-editor-background: #080808;
-  --vscode-sideBar-background: #080808;
+  --vscode-editor-background: #161616;
+  --vscode-sideBar-background: #161616;
   --vscode-foreground: #ffffff;
   --vscode-descriptionForeground: #808080;
   --vscode-widget-border: #464646;
-  --vscode-panel-border: #262626;
-  --vscode-input-background: #202020;
+  --vscode-panel-border: #2e2e2e;
+  --vscode-input-background: #242424;
   --vscode-input-foreground: #ffffff;
   --vscode-input-border: #464646;
-  --lc-code-block-background: #080808;
+  --lc-code-block-background: #161616;
   --vscode-button-background: var(--lc-accent);
   --vscode-button-foreground: var(--lc-accent-contrast);
   --vscode-button-hoverBackground: var(--lc-accent-bright);
-  --vscode-button-secondaryBackground: #202020;
+  --vscode-button-secondaryBackground: #242424;
   --vscode-button-secondaryForeground: #ffffff;
-  --vscode-button-secondaryHoverBackground: #262626;
-  --vscode-toolbar-hoverBackground: #202020;
+  --vscode-button-secondaryHoverBackground: #2e2e2e;
+  --vscode-toolbar-hoverBackground: #242424;
   --vscode-errorForeground: #e06c75;
   --vscode-editorWarning-foreground: #f5a742;
   --vscode-focusBorder: var(--lc-accent);
-  --vscode-editor-inactiveSelectionBackground: #262626;
+  --vscode-editor-inactiveSelectionBackground: #2e2e2e;
   --vscode-testing-iconPassed: #7fd88f;
 }
 

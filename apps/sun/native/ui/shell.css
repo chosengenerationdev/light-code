@@ -85,20 +85,20 @@
 }
 
 /*
- * Fire Open Code in dark: the colours OpenCode itself draws, so the window and the terminal read as one. Measured
- * from OpenCode 2.5's own screen output (background #080808, panels #202020/#262626, borders #464646, text #ffffff,
- * muted #808080); OpenCode 1's default theme, read from its program, for `.oc-v1`. Opaque: no Mica.
+ * Fire Open Code in dark: the greys of OpenCode's own web page (#161616, raised #242424/#2e2e2e), so the window, the
+ * panel and the page read as one; borders #464646, text #ffffff, muted #808080. Its terminal draws itself on #080808.
+ * OpenCode 1's default theme, read from its program, for `.oc-v1`. Opaque: no Mica.
  */
 :root.open-code.dark {
-  --side-bg: #080808;
-  --surface: #080808;
-  --surface-2: #202020;
+  --side-bg: #161616;
+  --surface: #161616;
+  --surface-2: #242424;
   --text: #ffffff;
   --text-2: #c0c0c0;
   --text-3: #808080;
-  --hover: #202020;
-  --press: #262626;
-  --line: #262626;
+  --hover: #242424;
+  --press: #2e2e2e;
+  --line: #2e2e2e;
   --line-strong: #464646;
   --ok: #7fd88f;
   --warn: #f5a742;

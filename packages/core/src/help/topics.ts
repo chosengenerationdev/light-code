@@ -2278,7 +2278,7 @@ chat on screen (approvals, the model, OpenCode's plan, MCP servers, settings). I
 tabs, and opens by itself when a chat waits for an approval.
 
 **Dark mode matches OpenCode**: in dark, the window and the panel use the colours OpenCode itself draws - OpenCode 2:
-background #080808, panels #202020 and #262626, borders #464646, text #ffffff, accent blue #7699fe (OpenCode 1's
+background #161616, panels #242424 and #2e2e2e, borders #464646, text #ffffff, accent blue #7699fe (OpenCode 1's
 theme, #0a0a0a and peach #fab283, when that is the one installed). The terminal cursor no longer flickers while
 OpenCode redraws.
 

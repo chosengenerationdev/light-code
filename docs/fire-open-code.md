@@ -414,7 +414,8 @@ them all again; a panel per chat; a grey that was not OpenCode's.
 
 OpenCode's web page draws itself in `--v2-background-bg-base` (#161616 in dark) on a ground of `bg-deep` (#080808), which is
 the window's colour: beside the sidebar it was a grey card with a black strip. The frame script sets bg-base to the window's
-colour (message box, bubbles and lists keep their own raised greys), and removes the padding of the element whose class
+colour (message box, bubbles and lists keep their own raised greys) - **reversed in 0.3.12**: near-black everywhere was too dark, so the window
+and the panel take the page's #161616 instead (`shell.css`, `client.css`) and bg-deep with it - and removes the padding of the element whose class
 names `--shell-inline-inset` - it sets that variable itself, so setting it on `:root` in 0.3.9 left 8 px.
 
 ## Lists for `#` and `@`, and pictures to take away (Fire Open Code 0.3.10, 2026-12-12)
