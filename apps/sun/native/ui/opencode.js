@@ -34,8 +34,8 @@ function terminalFor(pane, key) {
   const side = el('div', { class: 'oc-side' })
   const toggle = el('button', {
     class: 'oc-side-toggle',
-    title: 'Light Code beside OpenCode - one panel for the whole window, showing the chat on screen: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
-    text: 'Light Code',
+    title: 'Fire Code beside OpenCode - one panel for the whole window, showing the chat on screen: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
+    text: 'Fire Code',
     onclick: () => setSideOpen(!sideOpen),
   })
   const notice = el('div', { class: 'oc-notice', hidden: true })
@@ -47,9 +47,13 @@ function terminalFor(pane, key) {
     text: 'Web',
     onclick: () => setView(key, terminals[key]?.view === 'web' ? 'terminal' : 'web'),
   })
+  const sound = el('button', { class: 'oc-sound', 'aria-haspopup': 'menu', onclick: (e) => showSoundMenu(key, e.currentTarget) })
+  // Over OpenCode, at its top right: a strip of their own above it was a gap. The page moves its own icons left of them
+  // (opencode-web-theme.js, `--session-header-inset-end`).
+  const buttons = el('div', { class: 'oc-buttons' }, sound, viewToggle, toggle)
   pane.classList.add('oc')
   // After the side panel: the shell finds the chat's own page as the pane's first frame.
-  pane.append(host, side, web, el('div', { class: 'oc-buttons' }, viewToggle, toggle), notice)
+  pane.append(host, side, web, buttons, notice)
   const term = new Terminal({
     allowProposedApi: false,
     // OpenCode draws its own caret state; a blinking terminal cursor on top of its redraws reads as flicker.
@@ -116,8 +120,13 @@ function terminalFor(pane, key) {
     send('ptyResize', { id: key, cols: term.cols, rows: term.rows })
   }
   new ResizeObserver(() => resize()).observe(host)
-  const entry = { term, fit, host, side, toggle, notice, resize, running: false, web, viewToggle, view: 'terminal', webUrl: undefined, pane }
+  /*
+   * `running`: OpenCode's screen runs in the terminal. `up`: OpenCode 2's server answers - all the web page needs; the
+   * screen is started on it only when the terminal is looked at.
+   */
+  const entry = { term, fit, host, side, toggle, notice, resize, running: false, up: false, web, viewToggle, view: 'terminal', webUrl: undefined, pane, sound }
   terminals[key] = entry
+  drawSound(entry)
   requestAnimationFrame(resize)
   return entry
 }
@@ -137,13 +146,138 @@ function preferredView() {
 /** The mode and accent a tab's OpenCode web page is drawn in: the window's mode, the codebase's accent (opencode-web-theme.js). */
 function openCodeWebTheme(key) {
   const project = model.projects.find((p) => p.id === projectOf(key))
-  return { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project) }
+  return { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project), muted: soundsMuted() }
 }
+
+// ---- OpenCode's sounds and its own preferences ----
+
+/** Mutes every sound OpenCode's web pages make (a reply finished, a question, an error), in every chat. Remembered. */
+function soundsMuted() {
+  try {
+    return localStorage.getItem('fire-open-code:muted') === '1'
+  } catch {
+    return false
+  }
+}
+
+function setSoundsMuted(muted) {
+  try {
+    localStorage.setItem('fire-open-code:muted', muted ? '1' : '0')
+  } catch {
+    /* private mode: not remembered */
+  }
+  for (const entry of Object.values(terminals)) {
+    drawSound(entry)
+    const frame = entry.web.querySelector('iframe')
+    if (frame !== null) sendOpenCodeWebTheme(frame)
+  }
+}
+
+function drawSound(entry) {
+  const muted = soundsMuted()
+  entry.sound.innerHTML = svg(muted ? ICONS.soundOff : ICONS.soundOn)
+  entry.sound.title = muted ? 'OpenCode' + String.fromCharCode(8217) + 's sounds are muted' : 'OpenCode' + String.fromCharCode(8217) + 's sounds: mute them, or choose which play'
+  entry.sound.setAttribute('aria-label', entry.sound.title)
+}
+
+function showSoundMenu(key, anchor) {
+  closeMenu()
+  const muted = soundsMuted()
+  const item = (icon, label, title, action) =>
+    el(
+      'button',
+      {
+        title,
+        onclick: () => {
+          closeMenu()
+          action()
+        },
+      },
+      el('span', { html: svg(icon) }),
+      label,
+    )
+  const web = terminals[key]?.webUrl !== undefined
+  const menu = el(
+    'div',
+    { class: 'menu', role: 'menu' },
+    muted
+      ? item(ICONS.soundOn, 'Unmute OpenCode' + String.fromCharCode(8217) + 's sounds', 'In every chat', () => setSoundsMuted(false))
+      : item(ICONS.soundOff, 'Mute OpenCode' + String.fromCharCode(8217) + 's sounds', 'In every chat', () => setSoundsMuted(true)),
+    web
+      ? item(ICONS.settings, 'Choose sounds and notifications' + String.fromCharCode(8230), 'OpenCode' + String.fromCharCode(8217) + 's own settings: which events make a sound, and which one. Kept for every chat.', () => openWebSettings(key))
+      : null,
+  )
+  document.body.append(menu)
+  const at = anchor.getBoundingClientRect()
+  const box = menu.getBoundingClientRect()
+  menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.width - 8))}px`
+  menu.style.top = `${at.bottom + 4}px`
+  dismissOnOutside(menu)
+}
+
+function openWebSettings(key) {
+  setView(key, 'web', false)
+  const frame = terminals[key]?.web.querySelector('iframe')
+  if (!frame?.contentWindow) return
+  frame.focus()
+  frame.contentWindow.postMessage({ fireOpenCodeSettings: true }, new URL(frame.src).origin)
+}
+
+/** OpenCode's own preferences, by its storage key: every tab's page starts with them (opencode-web-theme.js `KEPT`). */
+const KEPT_PREFERENCES = ['settings.v3', 'opencode.global.dat:language']
+
+function keptPreferences() {
+  const kept = {}
+  for (const key of KEPT_PREFERENCES) {
+    try {
+      const value = localStorage.getItem('fire-open-code:web:' + key)
+      if (value !== null) kept[key] = value
+    } catch {
+      /* private mode: OpenCode's defaults */
+    }
+  }
+  return kept
+}
+
+/**
+ * A picture given to a tab's OpenCode web page: the chat's page asks its host whether the model shown there can see it
+ * (`opencodePasteImage`, handleOpenCodePasteImage in core), and `__oc.webPicture` gives the page the answer.
+ */
+window.addEventListener('message', (event) => {
+  const asked = event.data?.fireOpenCodePicture
+  if (asked === undefined || asked === null || typeof asked !== 'object') return
+  const frame = [...document.querySelectorAll('.oc-web iframe')].find((f) => f.contentWindow === event.source)
+  if (frame === undefined || !sameOrigin(frame.src, event.origin)) return
+  const key = frame.closest('.pane')?.dataset.id
+  if (key === undefined || typeof asked.id !== 'string' || typeof asked.image !== 'string' || typeof asked.mediaType !== 'string') return
+  const ask = { source: 'sun', ask: 'opencodePasteImage', image: asked.image, mediaType: asked.mediaType, web: { id: asked.id, model: String(asked.model ?? '') } }
+  const page = document.querySelector(`.pane[data-id="${key}"] .oc-side iframe`)
+  if (page?.contentWindow && page.dataset.ready === 'true') page.contentWindow.postMessage(ask, new URL(model.urls[key]).origin)
+  else {
+    // The chat's page was put away while idle: it is loaded again and asked. OpenCode's page waits for the answer.
+    pendingAsks[key] = ask
+    deliverPendingAsk(key)
+  }
+})
+
+window.addEventListener('message', (event) => {
+  const kept = event.data?.fireOpenCodeKept
+  if (kept === undefined || kept === null || typeof kept !== 'object') return
+  const frame = [...document.querySelectorAll('.oc-web iframe')].find((f) => f.contentWindow === event.source)
+  if (frame === undefined || !sameOrigin(frame.src, event.origin)) return
+  if (!KEPT_PREFERENCES.includes(kept.key) || typeof kept.value !== 'string' || kept.value.length > 200_000) return
+  try {
+    localStorage.setItem('fire-open-code:web:' + kept.key, kept.value)
+  } catch {
+    /* full or private: this tab only */
+  }
+})
 
 /** A frame for a tab's OpenCode web page, named with the theme opencode-web-theme.js reads inside it before it draws. */
 function webFrame(key, url) {
   const frame = el('iframe', { title: 'OpenCode', allow: 'clipboard-read; clipboard-write', referrerpolicy: 'no-referrer' })
-  frame.name = 'fire-open-code-theme:' + JSON.stringify(openCodeWebTheme(key))
+  frame.name = 'fire-open-code-theme:' + JSON.stringify({ ...openCodeWebTheme(key), kept: keptPreferences() })
+  frame.dataset.theme = JSON.stringify(openCodeWebTheme(key))
   frame.dataset.ocWeb = ''
   frame.src = url
   return frame
@@ -154,17 +288,11 @@ function sendOpenCodeWebTheme(frame) {
   const key = frame.closest('.pane')?.dataset.id
   if (key === undefined || frame.contentWindow === null) return
   const theme = openCodeWebTheme(key)
-  const name = 'fire-open-code-theme:' + JSON.stringify(theme)
-  if (frame.name === name) return
-  const scheme = JSON.parse(frame.name.slice('fire-open-code-theme:'.length) || '{}').scheme
-  const webUrl = terminals[key]?.webUrl
-  if (scheme !== theme.scheme && webUrl !== undefined) {
-    // The page reads its mode once, at start, and keeps its sign-in only from the address it was opened with: a new
-    // frame (a page keeps the name it started with) from that address. Its conversation is on its server.
-    frame.replaceWith(webFrame(key, webUrl))
-    return
-  }
-  frame.name = name
+  const text = JSON.stringify(theme)
+  if (frame.dataset.theme === text) return
+  frame.dataset.theme = text
+  // For a page not started yet; one already running follows the message below, its mode included.
+  frame.name = 'fire-open-code-theme:' + JSON.stringify({ ...theme, kept: keptPreferences() })
   try {
     frame.contentWindow.postMessage({ fireOpenCodeTheme: theme }, new URL(frame.src).origin)
   } catch {
@@ -172,7 +300,7 @@ function sendOpenCodeWebTheme(frame) {
   }
 }
 
-/** Terminal or web page in one tab. The terminal keeps running underneath, so switching back loses nothing. */
+/** Terminal or web page in one tab. A terminal once opened keeps running underneath, so switching back loses nothing. */
 function setView(key, view, remember = true) {
   const entry = terminals[key]
   if (entry === undefined) return
@@ -187,19 +315,25 @@ function setView(key, view, remember = true) {
   entry.pane.classList.toggle('oc-web-on', view === 'web')
   entry.viewToggle.textContent = view === 'web' ? 'Terminal' : 'Web'
   if (view === 'terminal') {
+    if (entry.up && !entry.running) {
+      // OpenCode 2: its screen is started the first time the terminal is looked at.
+      showNotice(key, 'Opening OpenCode' + String.fromCharCode(8217) + 's terminal' + String.fromCharCode(8230))
+      send('ptyOpen', { id: key })
+    }
     requestAnimationFrame(() => {
       entry.resize(true)
       if (key === model.active) entry.term.focus()
     })
     return
   }
+  showNotice(key, '')
   if (entry.webUrl !== undefined) {
     entry.web.querySelector('iframe')?.focus()
     return
   }
   // Fire Code asks the tab's host which conversation to open; the answer comes back as opencodeWeb.
   entry.web.replaceChildren(el('div', { class: 'oc-web-wait', text: 'Opening OpenCode' + String.fromCharCode(8217) + 's web page' + String.fromCharCode(8230) }))
-  if (entry.running) send('openCodeWeb', { id: key })
+  if (entry.up || entry.running) send('openCodeWeb', { id: key })
 }
 
 /**
@@ -331,12 +465,28 @@ window.__oc = {
     if (text.length > 0) entry.term.paste(text)
     entry.term.focus()
   },
+  /** The host's answer about a picture given to OpenCode's web page: attach it there, or the line to put in the box. */
+  webPicture(key, data) {
+    const frame = terminals[key]?.web.querySelector('iframe')
+    if (typeof data.opencodePasteError === 'string') {
+      showNotice(key, data.opencodePasteError)
+      setTimeout(() => showNotice(key, ''), 8000)
+    }
+    if (!frame?.contentWindow) return
+    const text = typeof data.opencodePaste === 'string' ? data.opencodePaste.slice(0, 2000) : ''
+    frame.contentWindow.postMessage({ fireOpenCodePicture: { id: data.opencodePasteFor, text, native: data.native === true } }, new URL(frame.src).origin)
+  },
   /** Called for every pane on each render: keep its terminal, and say when the agent is not running. */
   pane(pane, key, status) {
     const entry = terminalFor(pane, key)
     if (pane.classList.contains('oc-side-open') !== sideOpen) {
       pane.classList.toggle('oc-side-open', sideOpen)
       requestAnimationFrame(() => entry.resize())
+    }
+    if (status.phase === 'sleeping' || status.phase === 'stopped' || status.phase === 'failed') {
+      // Its OpenCode ended with it: the next start says when it is up again.
+      entry.up = false
+      entry.running = false
     }
     if (key === model.active && key !== shownKey) {
       /*
@@ -348,10 +498,10 @@ window.__oc = {
       shownKey = key
       requestAnimationFrame(() => {
         entry.resize(true)
-        if (!pane.classList.contains('oc-side-open') && document.activeElement?.tagName !== 'INPUT') entry.term.focus()
+        if (!pane.classList.contains('oc-side-open') && document.activeElement?.tagName !== 'INPUT') (entry.view === 'web' ? entry.web.querySelector('iframe') : entry.term)?.focus()
       })
     }
-    if (status.phase === 'starting' && !entry.running) showNotice(key, 'Starting OpenCode…')
+    if (status.phase === 'starting' && !entry.running && !entry.up) showNotice(key, 'Starting OpenCode…')
     else if (status.phase !== 'running' && !entry.running && status.phase !== 'starting') showNotice(key, '')
   },
 }
@@ -368,6 +518,12 @@ Object.assign(HANDLERS, {
     entry.running = true
     showNotice(m.id, '')
     entry.term.reset()
+    if (entry.up) {
+      // OpenCode 2's screen, started because the terminal is looked at: the web page is unchanged.
+      entry.resize(true)
+      if (m.id === model.active && entry.view === 'terminal') entry.term.focus()
+      return
+    }
     // A new OpenCode has a new server and port: the old web page points at nothing now.
     entry.webUrl = undefined
     entry.web.replaceChildren()
@@ -376,10 +532,23 @@ Object.assign(HANDLERS, {
     entry.resize(true)
     if (m.id === model.active) entry.term.focus()
   },
+  /** OpenCode 2's server for this tab answers: show its web page, or start its screen when the terminal is preferred. */
+  opencodeUp(m) {
+    const entry = terminals[m.id]
+    if (entry === undefined) return
+    entry.up = true
+    entry.running = false
+    showNotice(m.id, '')
+    // A new server has a new address: the old web page points at nothing now.
+    entry.webUrl = undefined
+    entry.web.replaceChildren()
+    setView(m.id, preferredView(), false)
+  },
   ptyExited(m) {
     const entry = terminals[m.id]
     if (entry === undefined) return
     entry.running = false
+    if (entry.up && entry.view === 'web') return
     showNotice(m.id, `OpenCode ended (exit code ${m.code}).`, el('button', { text: 'Start OpenCode again', onclick: () => send('ptyRestart', { id: m.id }) }))
   },
   opencodeWeb(m) {
@@ -404,7 +573,7 @@ Object.assign(HANDLERS, {
     if (m.id === model.active && entry.view === 'web') requestAnimationFrame(() => frame.focus())
   },
   opencodeApproval(m) {
-    // One of Light Code's tools waits for a yes: open the panel holding the card, on this chat.
+    // One of Fire Code's tools waits for a yes: open the panel holding the card, on this chat.
     if (m.id !== model.active) select(m.id)
     setSideOpen(true)
   },

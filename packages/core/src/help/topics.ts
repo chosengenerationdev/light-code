@@ -2201,7 +2201,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2230,7 +2230,8 @@ folder prompt; writing outside the project asks each time, and folders holding k
 refused, as in Fire Code. OpenCode is told the other codebases open in Fire Code by name and folder, reads them by
 full path, and asks a codebase's own agent with \`ask_codebase_agent\` (through \`firecode_call_tool\`) to do work
 there; a codebase on JupyterHub is looked around with \`hub_browse\`. Codebases added later reach a chat when it
-starts again. Typing \`@name:\` in OpenCode's message box is OpenCode's own picker and does not know them - name the
+starts again. Typing \`@name:\` and then a request (\`@payments: is the new field live?\`) asks that codebase's own agent, in a new tab
+there, and its answer comes back (since 0.3.9; OpenCode's own @ list still shows only files). Without a request, name the
 codebase in words instead.
 
 **Approvals**: a Fire Code tool that changes something waits for a yes in the **Fire Code** panel beside the
@@ -2264,14 +2265,15 @@ named so you can enter it.
 
 **Pasting and pictures**: Ctrl+V (and Shift+Insert, Ctrl+Shift+V) pastes text into OpenCode; right-click pastes when
 nothing is selected and copies a selection; Ctrl+C copies when text is selected. A **picture** pasted into a tab is saved
-beside the chat and its path goes into OpenCode's message box, which OpenCode attaches. If the chosen model cannot see
+beside the chat and its path goes into OpenCode's message box, which OpenCode attaches. In the web page (since 0.3.9) the
+same holds for a picture pasted, dropped or attached: one the model shown on the button can see is attached as usual. If the chosen model cannot see
 pictures and a vision model is set (Settings → Agents → Vision model), the note says so and OpenCode reads the picture
 with \`look_at_image\` through \`firecode_call_tool\`. A tab redraws to fill the window whenever it is shown.
 
 **Starting only what you open**: a codebase starts when you open it, not when Fire Open Code starts. Light Code's
 schedules are left to Fire Code, which shares the codebases; a codebase that is open still runs its own.
 
-**One Light Code panel**: the **Light Code** button beside OpenCode opens one panel for the whole window, showing the
+**One Fire Code panel**: the **Fire Code** button at OpenCode's top right (called Light Code before 0.3.9) opens one panel for the whole window, showing the
 chat on screen (approvals, the model, OpenCode's plan, MCP servers, settings). It stays open or closed as you switch
 tabs, and opens by itself when a chat waits for an approval.
 
@@ -2302,16 +2304,44 @@ but not its own, so the model picked the first one listed. Since 0.3.6 its instr
 codebase and folder.
 
 **OpenCode's web page, the default view** (OpenCode 2): a tab shows OpenCode's own web interface, served by that tab's
-private OpenCode server on this computer - nothing is loaded from opencode.ai - opened on the tab's conversation.
-**Terminal** (top right of the tab) switches to the terminal, which keeps running underneath; the choice is remembered
+private OpenCode server on this computer - nothing is loaded from opencode.ai - opened on the tab's conversation, at
+the full width of the tab (OpenCode's own "Focused" width setting narrows it). **Terminal** (top right) switches to the
+terminal, which is started the first time you look at it and keeps running underneath; the choice is remembered
 for new tabs. OpenCode 1.x has no such page, so its tabs show the terminal. The page's own tab row (Home, Search
 sessions, its conversation tabs, New session) is hidden: each Fire Open Code chat tab is one OpenCode conversation, and
 **+** starts a new chat with a new conversation. A codebase's first chat carries on with the folder's latest one.
 
 **One look everywhere**: Fire Open Code's light/dark setting and accent (Settings, or a codebase's own accent) apply to
-the window, the Light Code panel and OpenCode's web page alike; switching light/dark reopens the web page on the same
-conversation. New installs start in OpenCode's blue. OpenCode's terminal keeps its own colours. Do not change the theme
+the window, the Fire Code panel and OpenCode's web page alike; switching light/dark changes the open page in
+place. New installs start in OpenCode's blue. OpenCode's terminal keeps its own colours. Do not change the theme
 inside OpenCode's web page - Fire Open Code sets it each time the page opens.
+
+**Talking to a specialist**: \`#tester check this\` (any role set under Settings → Agents, custom ones too) sends it to
+that specialist and brings back its answer, as in Light Code. OpenCode shows no list while you type #.
+
+**Tables, charts and diagrams**: OpenCode's web page draws Markdown tables, and Mermaid blocks as pictures: bar and line
+charts, pie, flowcharts, sequence, Gantt and more. Fire Code's own chart tool is not offered there, because it draws in Light
+Code's chat. The terminal shows tables and the Mermaid text.
+
+**Which Fire Code tools OpenCode gets**: all of them except those OpenCode has its own of - read, write and edit a file, list
+and search files, run a command, ask a question, sub-agents - and the chart and diagram tools above. So big files, SQLite,
+tables and dataframes, many folders or shares at once, Excel and Outlook (Windows, switched on under Settings → Tools),
+DevOps, S3, JupyterHub, Python tools, skills and search are all there; the agent finds them with firecode_search_docs.
+
+**Sending and new lines**: Enter sends, Shift+Enter starts a new line. OpenCode turns this round on a computer Windows
+calls touch-first; since 0.3.9 Fire Open Code tells it there is a keyboard.
+
+**Sounds**: the speaker button at the top right mutes OpenCode's sounds (a reply finished, a question, an error) in
+every chat, or opens OpenCode's own settings to choose which events make a sound and which one. Both are remembered.
+
+**New chats open quickly**: one chat is kept ready in the background for the codebase on screen, so **+** opens it at
+once. It takes memory (about 600 MB, only when 3 GB is free); Settings → **Keep a new chat ready** turns it off. The
+codebase you used last is started with the app itself. Each
+chat still has its own OpenCode server, because the tools and approvals belong to the chat that started it.
+
+**Opening one codebase opened several, or a codebase worked in another's folder**: codebases added together (Use my
+Fire Code codebases, or a setup import) could be given one shared id, so every one of them opened the first. Fixed in
+0.3.9 (Fire Code 0.137.0), which also separates the ones already in the list when it starts; nothing has to be re-added.
 
 **"firecode" failing to connect until you retry**: OpenCode gave our server only a few seconds, and on a machine with a
 virus scanner starting it took longer. Since 0.3.6 it gets two minutes and waits for a chat that is still starting.
@@ -2327,7 +2357,7 @@ automatic handoff is on, OpenCode's own automatic compaction is switched off in 
 works).
 
 **Agentic workspace**: works as in Fire Code - right-click a codebase, Enable agentic workspace. The master tab's OpenCode
-assesses each issue, the start form appears in the Light Code panel, and each issue gets its own tab with OpenCode on
+assesses each issue, the start form appears in the Fire Code panel, and each issue gets its own tab with OpenCode on
 the issue's branch. Tokens are counted per issue from OpenCode's own counts.
 
 **http_request**: the hosts named in your messages to OpenCode count as named in the chat, as in Light Code.
@@ -2336,6 +2366,32 @@ the issue's branch. Tokens are counted per issue from OpenCode's own counts.
 two minutes with nothing on screen (measured on 1.19.6), and Light Code's tools need its secret store, approvals and
 Python and Rust helpers, which live in Light Code's own process.`,
   },  {
+    id: 'import-opencode',
+    title: 'Import providers, MCP servers, skills and tools from OpenCode',
+    keywords: [
+      'import from opencode', 'import opencode', 'import opencode config', 'import opencode settings', 'copy opencode config', 'copy from opencode',
+      'opencode to light code', 'opencode to fire code', 'move from opencode', 'switch from opencode', 'migrate from opencode', 'coming from opencode',
+      'existing opencode config', 'existing opencode', 'bring opencode', 'skills and providers from opencode', 'providers from opencode', 'skills from opencode', 'tools from opencode', 'moving from opencode', 'move to light code', 'move to fire code', 'import opencode skills', 'import opencode tools', 'import opencode providers', 'opencode custom tools', 'reuse opencode',
+    ],
+    body: `**Settings → Providers → Import from OpenCode** brings in what the OpenCode on this computer already has. It is in
+Light Code, Fire Code and Fire Open Code, and is shown only when there is an OpenCode setup to read (never on a shared
+server). Tick what you want and press **Import**:
+
+- **Providers**: address, format, models, request headers and the key - from opencode.json, OpenCode's sign-in file or
+  the environment variable it names. The key is stored with your other keys, never in a settings file or on screen.
+- **MCP servers**: added under Settings → MCP. A token in a header or variable is stored as a secret.
+- **Skills**: copied for you only, or for the team like any new skill.
+- **Custom tools**: OpenCode's are TypeScript and tools here are Python, so they cannot be copied. **Ask the assistant to
+  write them in Python** puts that request in the message box; you see each tool's code before it is saved.
+
+**It only adds.** A provider at an address already set up, a server or skill already here: left exactly as it is, and the
+row says so. OpenCode's own files are read and never changed. What came with the project folder
+(opencode.json or .opencode in the repository) is listed but not ticked, and never gets a key of yours.
+
+**"No key in OpenCode's files"**: OpenCode 2 can keep sign-ins in its own database, and a browser sign-in cannot be
+copied. Add the provider, then enter the key once under Providers → Edit.`,
+  },
+  {
     id: 'fire-code',
     title: 'Fire Code: several codebases in one Windows window',
     keywords: [
@@ -2415,6 +2471,11 @@ credential". A username and password for the same connection arrive as one login
 machine, so every other codebase holding the identical file approves it too, within a few seconds and
 with a note saying so - whether the copies come from a bucket, a shared folder or each project's own
 .lightcode/tools. A changed byte is a different tool and asks again; a declined tool stays declined.
+
+**Opens quickly**: the codebase you used last starts with Fire Code, two more recent ones just after it (Settings →
+Start recent codebases at launch), and one new chat is kept ready for the codebase on screen, page and all, so **+** opens
+it at once. That chat takes memory (about 300 MB, plus its MCP servers) and is skipped below 3 GB free; Settings → **Keep a
+new chat ready** turns it off.
 
 **Several chats per codebase**: the tabs above the chat. + (or Ctrl+T, or right-click → New chat) opens
 another chat on the same codebase — its own agent, working at the same time, with the same settings and

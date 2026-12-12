@@ -193,14 +193,15 @@ describe("OpenCode's terminal", () => {
     expect(theme.accent).toMatch(/^#[0-9a-f]{6}$/)
     // The shell talks to the chat's page as the pane's first frame: that must still be the chat's page.
     expect(frameOf('p1')).toBe(chatPage)
-    // The window turns dark: a new frame in the new mode (a page keeps the name it started with), from the signed-in address.
+    // The window turns dark: the same page is told, so nothing typed in it is lost, and its name says so for a reload.
+    const told: Record<string, unknown>[] = []
+    Object.defineProperty(web, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => told.push(message) } })
     receive({ type: 'settings', settings: { sleepMinutes: 30, unloadMinutes: 5, theme: theme.scheme === 'dark' ? 'light' : 'dark', accent: '#9333ea', sidebarWidth: 264 } })
-    const reopened = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
-    expect(reopened).not.toBe(web)
-    expect(JSON.parse(reopened.name.slice('fire-open-code-theme:'.length)).scheme).toBe(theme.scheme === 'dark' ? 'light' : 'dark')
-    expect(reopened.src).toBe('http://127.0.0.1:47831/server/k/session/s?auth_token=t')
+    expect(pane.querySelector('.oc-web iframe')).toBe(web)
     // One accent: the window's, for the page as for the panel.
-    expect(JSON.parse(reopened.name.slice('fire-open-code-theme:'.length)).accent).toBe('#9333ea')
+    const after = { scheme: theme.scheme === 'dark' ? 'light' : 'dark', accent: '#9333ea', muted: false }
+    expect(told.at(-1)).toEqual({ fireOpenCodeTheme: after })
+    expect(JSON.parse(web.name.slice('fire-open-code-theme:'.length))).toMatchObject(after)
     expect(frameOf('p1')).toBe(chatPage)
     // Terminal chosen: remembered, and the next OpenCode started opens on the terminal.
     ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
@@ -221,5 +222,96 @@ describe("OpenCode's terminal", () => {
     expect(pane.classList.contains('oc-web-on')).toBe(false)
     expect((pane.querySelector('.oc-view-toggle') as HTMLButtonElement).hidden).toBe(true)
     expect(localStorage.getItem('fire-open-code:view')).toBeNull()
+  })
+
+  it('shows OpenCode 2 as soon as its server answers, and starts its terminal only when that is looked at', async () => {
+    localStorage.clear()
+    await flush()
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const mark = sent.length
+    receive({ type: 'opencodeUp', id: 'p1' })
+    expect(sent.slice(mark)).toContainEqual({ cmd: 'openCodeWeb', id: 'p1' })
+    expect(sent.slice(mark).some((m) => m.cmd === 'ptyOpen')).toBe(false)
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s' })
+    const web = pane.querySelector('.oc-web iframe')
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    expect(sent.at(-1)).toEqual({ cmd: 'ptyOpen', id: 'p1' })
+    receive({ type: 'ptyStarted', id: 'p1' })
+    // The page stays as it was: its server is the same one.
+    expect(pane.querySelector('.oc-web iframe')).toBe(web)
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    ;(pane.querySelector('.oc-view-toggle') as HTMLButtonElement).click()
+    expect(sent.filter((m) => m.cmd === 'ptyOpen')).toHaveLength(1)
+    localStorage.clear()
+  })
+
+  it('lays its buttons over OpenCode rather than in a strip, and names the panel Fire Code', () => {
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const buttons = [...pane.querySelectorAll('.oc-buttons button')]
+    expect(buttons.map((b) => b.className)).toEqual(['oc-sound', 'oc-view-toggle', 'oc-side-toggle'])
+    expect(buttons.at(-1)?.textContent).toBe('Fire Code')
+    const css = fs.readFileSync(path.join(ui, 'shell.css'), 'utf8')
+    expect(/\.oc-buttons\s*\{[^}]*position:\s*absolute/.test(css)).toBe(true)
+  })
+
+  it("asks the chat's host about a picture given to OpenCode's web page, and gives the page the answer", async () => {
+    localStorage.clear()
+    await flush()
+    const chatPage = frameOf('p1')!
+    const asked: Record<string, unknown>[] = []
+    Object.defineProperty(chatPage, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => asked.push(message) } })
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', ready: true }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    receive({ type: 'opencodeUp', id: 'p1' })
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s' })
+    const web = document.querySelector('.pane[data-id="p1"] .oc-web iframe') as HTMLIFrameElement
+    const told: Record<string, unknown>[] = []
+    Object.defineProperty(web, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => told.push(message), focus() {} } })
+    const give = (origin: string): boolean => window.dispatchEvent(new MessageEvent('message', { data: { fireOpenCodePicture: { id: 'a1', image: 'iVBO', mediaType: 'image/png', model: 'glm-5.3' } }, origin, source: web.contentWindow }))
+    give('http://127.0.0.1:1')
+    expect(asked.some((m) => m['ask'] === 'opencodePasteImage')).toBe(false)
+    give('http://127.0.0.1:47831')
+    expect(asked.at(-1)).toEqual({ source: 'sun', ask: 'opencodePasteImage', image: 'iVBO', mediaType: 'image/png', web: { id: 'a1', model: 'glm-5.3' } })
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', opencodePaste: '[pasted picture: C:/d/p.png]', opencodePasteFor: 'a1', native: false }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    expect(told.at(-1)).toEqual({ fireOpenCodePicture: { id: 'a1', text: '[pasted picture: C:/d/p.png]', native: false } })
+    // The terminal underneath got nothing.
+    expect(terminals[0]!.pasted).toEqual([])
+  })
+
+  it('mutes OpenCode in every chat and remembers it, and keeps the preferences chosen in its page', async () => {
+    localStorage.clear()
+    await flush()
+    receive({ type: 'opencodeUp', id: 'p1' })
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s' })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const web = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    const told: Record<string, unknown>[] = []
+    const page = { postMessage: (message: Record<string, unknown>) => told.push(message), focus() {} }
+    Object.defineProperty(web, 'contentWindow', { configurable: true, value: page })
+    ;(pane.querySelector('.oc-sound') as HTMLButtonElement).click()
+    const menu = (): HTMLButtonElement[] => [...document.querySelectorAll<HTMLButtonElement>('.menu button')]
+    menu().find((b) => b.textContent?.startsWith('Mute'))!.click()
+    expect((told.at(-1)?.['fireOpenCodeTheme'] as { muted: boolean }).muted).toBe(true)
+    expect(localStorage.getItem('fire-open-code:muted')).toBe('1')
+    ;(pane.querySelector('.oc-sound') as HTMLButtonElement).click()
+    expect(menu()[0]?.textContent).toContain('Unmute')
+    menu().find((b) => b.textContent?.startsWith('Choose'))!.click()
+    expect(told.at(-1)).toEqual({ fireOpenCodeSettings: true })
+
+    const keep = (key: string, value: string, origin: string, source: unknown): boolean =>
+      window.dispatchEvent(new MessageEvent('message', { data: { fireOpenCodeKept: { key, value } }, origin, source: source as Window }))
+    keep('settings.v3', '{"sounds":{"agentEnabled":false}}', 'http://127.0.0.1:47831', page)
+    expect(localStorage.getItem('fire-open-code:web:settings.v3')).toBe('{"sounds":{"agentEnabled":false}}')
+    // Not from another page, and not any key it likes.
+    keep('settings.v3', 'x', 'http://127.0.0.1:1', page)
+    keep('settings.v3', 'x', 'http://127.0.0.1:47831', {})
+    keep('fire-open-code:view', 'terminal', 'http://127.0.0.1:47831', page)
+    expect(localStorage.getItem('fire-open-code:web:settings.v3')).toBe('{"sounds":{"agentEnabled":false}}')
+    expect(localStorage.getItem('fire-open-code:web:fire-open-code:view')).toBeNull()
+    // The next start's page begins with them.
+    receive({ type: 'opencodeUp', id: 'p1' })
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47999/server/k/session/s' })
+    const next = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    expect(JSON.parse(next.name.slice('fire-open-code-theme:'.length))).toMatchObject({ muted: true, kept: { 'settings.v3': '{"sounds":{"agentEnabled":false}}' } })
+    localStorage.clear()
   })
 })

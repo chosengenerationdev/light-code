@@ -235,6 +235,30 @@ export class OpenCodeServer {
     await this.call('POST', '/tui/show-toast', { title: 'Light Code', message, variant, duration: 8000 })
   }
 
+  /**
+   * Every model OpenCode offers here, with whether it takes pictures. `listed`: OpenCode's published catalogue says so;
+   * for a model written in a settings file OpenCode assumes pictures unless told otherwise (measured on 2.5.1), so that
+   * "yes" means nothing.
+   */
+  async models(): Promise<{ providerID: string; modelID: string; name: string; images?: boolean; listed: boolean }[]> {
+    if (this.api === 2) {
+      const models = (await this.data<{ id?: string; modelID?: string; providerID?: string; name?: string; capabilities?: { input?: string[] }; time?: { released?: number } }[]>('GET', '/api/model')) ?? []
+      return models.flatMap((m) => {
+        const modelID = m.modelID ?? m.id
+        if (m.providerID === undefined || modelID === undefined) return []
+        const input = m.capabilities?.input
+        return [{ providerID: m.providerID, modelID, name: m.name ?? modelID, listed: (m.time?.released ?? 0) > 0, ...(Array.isArray(input) ? { images: input.includes('image') } : {}) }]
+      })
+    }
+    const answer = await this.call<{ providers?: { id: string; models?: Record<string, { name?: string; release_date?: string; capabilities?: { input?: { image?: boolean } } }> }[] }>('GET', '/config/providers')
+    return (answer?.providers ?? []).flatMap((p) =>
+      Object.entries(p.models ?? {}).map(([modelID, m]) => {
+        const images = m.capabilities?.input?.image
+        return { providerID: p.id, modelID, name: m.name ?? modelID, listed: (m.release_date ?? '').length > 0, ...(typeof images === 'boolean' ? { images } : {}) }
+      }),
+    )
+  }
+
   /** A model's context window as OpenCode knows it (its catalogue, or our layer's `limit`), when it knows one. */
   async contextWindow(providerID: string, modelID: string): Promise<number | undefined> {
     if (this.api === 2) {

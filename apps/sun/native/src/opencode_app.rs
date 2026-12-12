@@ -97,10 +97,12 @@ struct Ready {
     api: u8,
 }
 
-/// OpenCode 2: the screen to start once the tab's own server answers.
+/// OpenCode 2: how to start the terminal screen on the tab's own server. Kept while that server runs: the screen is
+/// started only when the terminal is looked at - the web page needs only the server, and a screen nobody sees cost
+/// some 200 MB a chat and slowed its start.
+#[derive(Clone)]
 pub(crate) struct PendingTui {
     program: PathBuf,
-    args: Vec<String>,
     env: Vec<(String, String)>,
     workspace: PathBuf,
 }
@@ -108,6 +110,7 @@ pub(crate) struct PendingTui {
 /// Ends the tab's private OpenCode 2 server, if one runs (its screen is ended by dropping the terminal).
 pub(crate) fn stop_server(rt: &mut crate::Runtime) {
     rt.opencode_pending = None;
+    rt.opencode_screen = None;
     if let Some(mut child) = rt.opencode_server.take() {
         let _ = child.kill();
         let _ = child.wait();
@@ -180,7 +183,7 @@ impl App {
                 let (proxy, key) = (self.proxy.clone(), id.to_string());
                 system::notify(
                     &name,
-                    "A Light Code tool is waiting for your approval.",
+                    "A Fire Code tool is waiting for your approval.",
                     Some(tool),
                     &self.icon_file,
                     &[],
@@ -189,6 +192,12 @@ impl App {
                     },
                 );
             }
+            return;
+        }
+        if let Some(terminal) = payload.get("terminal") {
+            // The terminal was asked for: the screen starts on the conversation the host names.
+            let args = safe_args(terminal.get("args"));
+            self.open_screen(id, args, webview);
             return;
         }
         if let Some(web) = payload.get("web") {
@@ -205,7 +214,7 @@ impl App {
             return;
         }
         if let Some(reason) = payload.get("failed").and_then(Value::as_str) {
-            let text = format!("Light Code's tools could not be prepared for OpenCode: {reason}");
+            let text = format!("Fire Code's tools could not be prepared for OpenCode: {reason}");
             send(webview, terminal_message(id, format!("\r\n\x1b[31m{text}\x1b[0m\r\n").as_bytes()));
             return;
         }
@@ -220,7 +229,7 @@ impl App {
             }
         }
         if let Some(rt) = self.runtime.get_mut(id) {
-            if rt.pty.is_some() {
+            if rt.pty.is_some() || rt.opencode_screen.is_some() {
                 if !ready.restart {
                     return;
                 }
@@ -276,9 +285,7 @@ impl App {
                 return;
             }
         }
-        let mut args = vec!["--server".to_string(), format!("http://127.0.0.1:{port}")];
-        args.extend(ready.args);
-        rt.opencode_pending = Some(PendingTui { program, args, env: ready.env, workspace });
+        rt.opencode_pending = Some(PendingTui { program, env: ready.env, workspace });
         send(webview, terminal_message(id, b"\r\n\x1b[90mStarting OpenCode's server...\x1b[0m\r\n"));
         let (proxy, key) = (self.proxy.clone(), id.to_string());
         std::thread::spawn(move || {
@@ -289,13 +296,14 @@ impl App {
                     up = true;
                     break;
                 }
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                std::thread::sleep(std::time::Duration::from_millis(60));
             }
             let _ = proxy.send_event(UserEvent::OpenCodeServerUp { id: key, generation, up });
         });
     }
 
-    /// OpenCode 2: the tab's server answers (or never did) - start the screen on it, and tell the host where it is.
+    /// OpenCode 2: the tab's server answers (or never did) - tell the host where it is, and the page that it can show
+    /// its web page or ask for the terminal.
     pub(crate) fn opencode_server_up(&mut self, id: &str, generation: u64, up: bool, webview: &WebView) {
         let Some(rt) = self.runtime.get_mut(id) else { return };
         if rt.pty_serial != generation {
@@ -311,7 +319,36 @@ impl App {
             }
             return;
         }
-        self.spawn_tui(id, generation, &pending.program, pending.args, &pending.env, &pending.workspace, webview);
+        rt.opencode_screen = Some(pending);
+        if let (Some(port), Some(process)) = (rt.opencode_port, rt.process.as_ref()) {
+            process.send_line(&json!({ "type": "opencode", "op": "attach", "port": port }));
+        }
+        send(webview, json!({ "type": "opencodeUp", "id": id }));
+    }
+
+    /// The tab shows the terminal: start OpenCode 2's screen on the server already running, unless it runs. The host is
+    /// asked first which conversation it should open.
+    pub(crate) fn pty_open(&mut self, id: &str) {
+        let Some(rt) = self.runtime.get(id) else { return };
+        if rt.pty.is_some() || rt.opencode_screen.is_none() {
+            return;
+        }
+        if let Some(process) = &rt.process {
+            process.send_line(&json!({ "type": "opencode", "op": "terminal" }));
+        }
+    }
+
+    fn open_screen(&mut self, id: &str, session: Vec<String>, webview: &WebView) {
+        let Some(rt) = self.runtime.get_mut(id) else { return };
+        if rt.pty.is_some() {
+            return;
+        }
+        let (Some(screen), Some(port)) = (rt.opencode_screen.clone(), rt.opencode_port) else { return };
+        rt.pty_serial += 1;
+        let generation = rt.pty_serial;
+        let mut args = vec!["--server".to_string(), format!("http://127.0.0.1:{port}")];
+        args.extend(session);
+        self.spawn_tui(id, generation, &screen.program, args, &screen.env, &screen.workspace, webview);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -338,14 +375,14 @@ impl App {
         match started {
             Ok(terminal) => {
                 rt.pty = Some(terminal);
-                // The host talks to OpenCode's own server from here on: config reloads, the plan panel, handoff.
-                if let (Some(port), Some(process)) = (rt.opencode_port, rt.process.as_ref()) {
+                // OpenCode 1.x: the host talks to OpenCode's own server from here on - config reloads, the plan panel,
+                // handoff. 2.x was attached when its server answered.
+                if let (None, Some(port), Some(process)) = (&rt.opencode_screen, rt.opencode_port, rt.process.as_ref()) {
                     process.send_line(&json!({ "type": "opencode", "op": "attach", "port": port }));
                 }
                 send(webview, json!({ "type": "ptyStarted", "id": id }));
             }
             Err(error) => {
-                stop_server(rt);
                 send(webview, terminal_message(id, format!("\r\n\x1b[31mOpenCode could not be started: {error}\x1b[0m\r\n").as_bytes()));
             }
         }
@@ -366,9 +403,10 @@ impl App {
             return;
         }
         rt.pty = None;
-        rt.opencode_port = None;
-        // OpenCode 2: its screen was quit, so its server goes too; Restart starts both again.
-        stop_server(rt);
+        // OpenCode 2: only its screen was quit. Its server stays - the tab's web page is on it.
+        if rt.opencode_screen.is_none() {
+            rt.opencode_port = None;
+        }
         send(webview, json!({ "type": "ptyExited", "id": id, "code": code }));
     }
 
@@ -498,7 +536,7 @@ impl App {
     /// The tab asks for OpenCode's web page: the host says which conversation to open (opencode_line, `web`).
     pub(crate) fn opencode_web(&mut self, id: &str, webview: &WebView) {
         let Some(rt) = self.runtime.get(id) else { return };
-        let ready = rt.pty.is_some() && rt.opencode_password.is_some() && rt.opencode_port.is_some();
+        let ready = rt.opencode_screen.is_some() && rt.opencode_password.is_some() && rt.opencode_port.is_some();
         match rt.process.as_ref() {
             Some(process) if ready => {
                 process.send_line(&json!({ "type": "opencode", "op": "web" }));
@@ -516,6 +554,10 @@ impl App {
         let Some(rt) = self.runtime.get(id) else { return };
         if rt.pty.is_some() || rt.opencode_pending.is_some() || rt.process.is_none() {
             return;
+        }
+        if rt.opencode_screen.is_some() {
+            // OpenCode 2 with its server still up: only the screen is needed again.
+            return self.pty_open(id);
         }
         // The host has the layer and the token; asking it to say so again is the one source of truth for both.
         if let Some(process) = &rt.process {

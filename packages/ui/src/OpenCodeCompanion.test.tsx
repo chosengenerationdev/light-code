@@ -83,7 +83,7 @@ describe('Fire Open Code’s companion', () => {
   it('asks for OpenCode’s state, shows its plan with progress and the model in use', () => {
     const { transport, sent } = fakeTransport()
     const view = mount(transport)
-    expect(sent[0]).toEqual({ type: 'requestOpenCode' })
+    expect(sent).toContainEqual({ type: 'requestOpenCode' })
     expect(view.textContent).toContain('1 of 3 done')
     expect(view.textContent).toContain('Fix the check')
     expect(view.textContent).toContain('In use now: Gateway · qwen3')

@@ -53,6 +53,8 @@ const svg = (paths, extra = '') =>
   paths === 'cog' ? `<svg viewBox="0 0 24 24" class="cog" ${extra}>${COG}</svg>` :
   paths === 'key24' ? `<svg viewBox="0 0 24 24" class="cog" ${extra}><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>` : `<svg viewBox="0 0 16 16" ${extra}>${paths}</svg>`
 const ICONS = {
+  soundOn: '<path d="M2.25 6.25v3.5h2.25L7.75 12.5v-9L4.5 6.25z"/><path d="M10.25 6a2.75 2.75 0 0 1 0 4M12 4.25a5.25 5.25 0 0 1 0 7.5"/>',
+  soundOff: '<path d="M2.25 6.25v3.5h2.25L7.75 12.5v-9L4.5 6.25z"/><path d="m10.5 6.25 3.5 3.5M14 6.25l-3.5 3.5"/>',
   clock: '<circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/>',
   folder: '<path d="M1.75 4.25c0-.83.67-1.5 1.5-1.5h3l1.5 1.75h5c.83 0 1.5.67 1.5 1.5v5.75c0 .83-.67 1.5-1.5 1.5h-9.5c-.83 0-1.5-.67-1.5-1.5z"/>',
   moon: '<path d="M13.25 9.6A5.5 5.5 0 0 1 6.4 2.75a5.5 5.5 0 1 0 6.85 6.85z"/>',
@@ -194,6 +196,11 @@ const HANDLERS = {
   },
   url(m) {
     model.urls[m.id] = m.url
+    renderPanes()
+  },
+  /** The chat Fire Code keeps ready (spare.rs): its page is loaded out of sight, so + only has to show it. */
+  spare(m) {
+    model.spare = typeof m.id === 'string' ? m.id : undefined
     renderPanes()
   },
   unload(m) {
@@ -414,7 +421,7 @@ function applyAppearance() {
 function sendAppearance(frame) {
   // Fire Open Code: OpenCode's own web page in a tab takes the mode and accent its own way (opencode.js).
   if (frame?.dataset.ocWeb !== undefined) {
-    if (typeof sendOpenCodeWebTheme === 'function') sendOpenCodeWebTheme(frame)
+    if (typeof sendOpenCodeWebTheme === 'function') sendOpenCodeWebTheme(frame) // eslint-disable-line no-undef -- opencode.js, when loaded
     return
   }
   const url = frame?.dataset.url
@@ -1529,7 +1536,8 @@ setInterval(parkIdlePages, 30_000)
 
 function renderPanes() {
   const keys = []
-  for (const project of model.projects) for (const key of chatKeys(project)) {
+  const ready = model.spare
+  for (const project of model.projects) for (const key of ready !== undefined && projectOf(ready) === project.id ? new Set([...chatKeys(project), ready]) : chatKeys(project)) {
     keys.push(key)
     let pane = $(`.pane[data-id="${key}"]`, panes)
     if (pane === null) {
@@ -1542,8 +1550,9 @@ function renderPanes() {
       delete hiddenSince[key]
     } else if (hiddenSince[key] === undefined) hiddenSince[key] = Date.now()
 
-    const s = statusOf(key)
     const url = model.urls[key]
+    // Nobody's chat yet, so it has no status: up once its link is known.
+    const s = key === ready && model.statuses[key] === undefined ? { ...statusOf(key), phase: url === undefined ? 'starting' : 'running' } : statusOf(key)
     let frame = $('iframe', pane)
     if (url !== undefined && s.phase === 'running' && !parked.has(key)) {
       if (frame === null) {
@@ -1740,7 +1749,9 @@ window.addEventListener('message', (event) => {
     deliverCarry()
   }
   // Fire Open Code: what to paste into this chat's OpenCode for a pasted picture (opencode.js, `pasteImage`).
-  if ('opencodePaste' in data && window.__oc !== undefined) {
+  if (typeof data.opencodePasteFor === 'string' && window.__oc !== undefined) {
+    window.__oc.webPicture(key, data)
+  } else if ('opencodePaste' in data && window.__oc !== undefined) {
     window.__oc.paste(key, typeof data.opencodePaste === 'string' ? data.opencodePaste.slice(0, 2000) : '', typeof data.opencodePasteError === 'string' ? data.opencodePasteError.slice(0, 300) : undefined)
   }
   // A commit message the codebase's agent wrote, for the commit dialog to fill in.
@@ -2895,6 +2906,12 @@ function openSettings() {
             { class: 'row' },
             el('span', { class: 'meta' }, el('b', { text: 'Start recent codebases at launch' }), el('span', { text: 'They are ready before you click them.' })),
             toggle(s.startRecent, (on) => patch({ startRecent: on })),
+          ),
+          el(
+            'div',
+            { class: 'row' },
+            el('span', { class: 'meta' }, el('b', { text: 'Keep a new chat ready' }), el('span', { text: `The next chat of the codebase on screen is started ahead of time, so + opens it at once. Uses some memory (about ${model.openCode ? '500' : '300'} MB, and the MCP servers again); skipped when memory is short.` })),
+            toggle(s.warmChat !== false, (on) => patch({ warmChat: on })),
           ),
           el(
             'div',

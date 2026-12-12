@@ -716,6 +716,13 @@ async function main(): Promise<void> {
         if (op === 'attach' && typeof message['port'] === 'number') {
           openCode.link?.attach(message['port'], api === 2 ? { api: 2, password: serverPassword, directory: workspaceRoot } : {})
         }
+        // The tab shows the terminal: which conversation OpenCode 2's screen should open (it starts only when looked at).
+        if (op === 'terminal') {
+          void (async () => {
+            const args = (await openCode.link?.terminalArgs().catch(() => [])) ?? []
+            process.stdout.write(`light-code-opencode: ${JSON.stringify({ terminal: { args } })}\n`)
+          })()
+        }
         // The tab switched to OpenCode's web page: where on the tab's own server it should open.
         if (op === 'web') {
           void (async () => {

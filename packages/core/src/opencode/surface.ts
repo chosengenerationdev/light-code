@@ -47,6 +47,9 @@ export const LEFT_OUT_FOR_OPENCODE: ReadonlyMap<string, string> = new Map([
   ['ask_user_form', 'question'],
   ['attempt_completion', "OpenCode's own end of turn"],
   ['run_subagents', 'task'],
+  // They draw in Light Code's own chat, which is not on screen here: the model was told a chart was shown and nobody saw it.
+  ['show_chart', "Mermaid charts in OpenCode's web page"],
+  ['show_diagram', "Mermaid diagrams in OpenCode's web page"],
 ])
 
 /** The only tools OpenCode is told about. Everything else is behind `search_docs` + `call_tool`. */
@@ -110,6 +113,10 @@ export interface OpenCodeInstructionsInput {
   codebases?: readonly { name: string; path: string }[]
   /** Other codebases kept on a JupyterHub server, looked around with `hub_browse` (`HostServices.siblingHubs`). */
   hubCodebases?: readonly string[]
+  /** `ask_codebase_agent` is here, so `@name:` can be answered. */
+  canAskCodebases?: boolean
+  /** The agent team's specialists that can answer, for `#role`. */
+  specialists?: readonly { role: string; name: string }[]
   /** Fire Code's "reach anywhere": every drive and share is readable (`fileReachPermissions`). */
   reachAnywhere?: boolean
 }
@@ -142,6 +149,14 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
       'its own agent knows, use `ask_codebase_agent` through `firecode_call_tool` (search for it first); its answer',
       'comes back to you, and the user approves what it does in its own tab.',
       '',
+      ...(input.canAskCodebases === true && codebases.length > 0
+        ? [
+            `**\`@name:\` addresses one of them.** When the user's message has \`@${codebases[0]?.name ?? 'name'}:\` followed by a request or a question, they are talking to`,
+            'that codebase\'s agent: call `ask_codebase_agent` through `firecode_call_tool` with that codebase and what they wrote,',
+            'and give them its answer. Do not answer it yourself from reading files. `@name:some/path` with no request is a file in it.',
+            '',
+          ]
+        : []),
     )
   }
   return [
@@ -175,6 +190,20 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
     '(`name` and `arguments`). Do not guess a tool name; search for it. Use `firecode_help` for questions about',
     'Fire Open Code itself.',
     '',
+    '**Tables, charts and diagrams.** The user reads this in OpenCode\'s web page or terminal. Show tabular results as a Markdown',
+    'table. For a chart or a diagram write a ```mermaid block - the web page draws it: `xychart-beta` (bar, line), `pie`,',
+    '`flowchart`, `sequenceDiagram`, `gantt`, `erDiagram`, `timeline`. Use real numbers only, and keep the table beside a chart',
+    'when the exact values matter. Put names the user will look for - files, jobs, tables, fields, commands, values - in',
+    'backticks, and the finding that answers them in **bold**: the page highlights both. For a file to keep or send, write an Excel workbook or an HTML report.',
+    '',
+    ...((input.specialists ?? []).length > 0
+      ? [
+          `**\`#role\` addresses a specialist.** The agent team here: ${(input.specialists ?? []).map((s) => `\`#${s.role}\`${s.name.toLowerCase() === s.role ? '' : ` (${s.name})`}`).join(', ')}. When the user's message`,
+          'has one of these, they chose that specialist: consult it with `ask_agent` through `firecode_call_tool` (`role`, and their',
+          'request with the files it concerns), then give them its answer, saying who it is from. Any other `#word` is ordinary text.',
+          '',
+        ]
+      : []),
     'Some of these tools ask the user before they run; that is expected. If one is refused, say so and continue another way.',
     '',
     'A line `[pasted picture: <path> - ...]` in the user\'s message is a picture they pasted that this model cannot see:',

@@ -22,6 +22,7 @@ mod host;
 mod edition;
 mod editors;
 mod opencode_app;
+mod spare;
 mod pty;
 mod agents;
 mod agentic;
@@ -210,6 +211,8 @@ struct Runtime {
     opencode_server: Option<std::process::Child>,
     /// OpenCode 2: how to start the screen once that server answers.
     opencode_pending: Option<opencode_app::PendingTui>,
+    /// OpenCode 2: its server answers, and this is how its terminal screen is started when one is wanted.
+    opencode_screen: Option<opencode_app::PendingTui>,
     /// OpenCode 2: the password of that server (Basic `opencode:<password>`), for its web page in the tab.
     opencode_password: Option<String>,
 }
@@ -237,6 +240,7 @@ impl Runtime {
             pty_serial: 0,
             opencode_server: None,
             opencode_pending: None,
+            opencode_screen: None,
             opencode_password: None,
         }
     }
@@ -266,6 +270,8 @@ struct App {
     env_warned: bool,
     /// Fire Open Code: notices already shown, by codebase - a missing key is said once, not once per chat that starts.
     opencode_notices: std::collections::HashSet<String>,
+    /// The next chat, already started and not shown (spare.rs).
+    spare: spare::Spare,
     script: ScriptState,
     /// Chats waiting for the startup script before they start.
     waiting: Vec<String>,
@@ -310,6 +316,8 @@ enum Command {
     PtyInput { id: String, data: String },
     PtyResize { id: String, cols: i16, rows: i16 },
     PtyRestart { id: String },
+    /// Fire Open Code, OpenCode 2: the tab shows the terminal, so its screen is wanted now.
+    PtyOpen { id: String },
     /// Show OpenCode 2's own web page in the tab (served by the tab's private server), in place of the terminal.
     OpenCodeWeb { id: String },
     /// Fire Open Code: add these of Fire Code's codebases (by Fire Code's ids), sharing their settings and folders.
@@ -475,7 +483,8 @@ fn main() {
     system::merge_approvals(&paths.root.join("approved-tools.json"), &system::shared_approvals_file());
     let mut state = State::load(&paths);
     edition::set_opencode_program(state.settings.opencode_program.as_ref().map(std::path::PathBuf::from));
-    let mut moved = false;
+    // Codebases an earlier version added together could share one id; each gets its own back, saved below.
+    let mut moved = state::separate_shared_ids(&mut state.projects);
     for old in paths.previous_roots() {
         moved |= state.rebase(&old, &paths.root);
     }
@@ -611,6 +620,7 @@ fn main() {
         setup_import: None,
         env_warned: false,
         opencode_notices: std::collections::HashSet::new(),
+        spare: spare::Spare::default(),
         script: ScriptState::None,
         waiting: Vec::new(),
         git: HashMap::new(),
@@ -1067,6 +1077,10 @@ impl App {
         let mut total = 0u64;
         for (id, rt) in &self.runtime {
             total += rt.memory;
+            // The chat kept ready is nobody's yet: its memory counts, it does not.
+            if self.spare.is(id) {
+                continue;
+            }
             map.insert(
                 id.clone(),
                 json!({
@@ -1139,6 +1153,7 @@ impl App {
                         "dataFolder": self.paths.root.to_string_lossy(),
                     }),
                 );
+                self.announce_spare(webview);
                 // Every live host's link again: a reloaded page has lost its frames.
                 for (id, rt) in &self.runtime {
                     if let Some(url) = &rt.url {
@@ -1254,6 +1269,7 @@ impl App {
             Command::PtyInput { id, data } => self.pty_input(&id, &data),
             Command::PtyResize { id, cols, rows } => self.pty_resize(&id, cols, rows),
             Command::PtyRestart { id } => self.pty_restart(&id, webview),
+            Command::PtyOpen { id } => self.pty_open(&id),
             Command::OpenCodeWeb { id } => self.opencode_web(&id, webview),
             Command::ImportFireCode { ids } => self.import_fire_code(&ids, webview),
             Command::PickPath { id, purpose, kind, extensions } => {
@@ -1328,7 +1344,8 @@ impl App {
             }
             Command::SaveOpenCodeProgram { path } => self.save_opencode_program(path, webview),
             Command::RestartAll => {
-                let running: Vec<String> = self.runtime.iter().filter(|(_, r)| r.process.is_some()).map(|(k, _)| k.clone()).collect();
+                let running: Vec<String> = self.runtime.iter().filter(|(k, r)| r.process.is_some() && !self.spare.is(k)).map(|(k, _)| k.clone()).collect();
+                self.drop_spare(false, webview);
                 for key in &running {
                     self.stop(key, Phase::Stopped);
                     self.start(key, webview);
@@ -2381,6 +2398,8 @@ impl App {
 
     /// `focus`: show it. False for a chat opened on another agent's request, which must not take over the screen.
     pub fn new_chat_with(&mut self, id: &str, archived: Option<u32>, name: Option<String>, focus: bool, webview: &WebView) -> Option<String> {
+        // The chat kept ready for this codebase, if one is: it opens at once (spare.rs).
+        let ready = if archived.is_none() { self.claim_spare(id) } else { None };
         let on_disk = state::chat_numbers_on_disk(&self.paths.project_dir(state::project_of(id)));
         let p = self.state.project_mut(id)?;
         let next = match archived.and_then(|n| p.archived.iter().position(|c| c.id == n)) {
@@ -2392,7 +2411,7 @@ impl App {
             }
             // Blank: a number no chat has ever had, so no old folder is opened.
             None => {
-                let next = p.next_chat_id(&on_disk);
+                let next = ready.unwrap_or_else(|| p.next_chat_id(&on_disk));
                 p.last_chat = next;
                 p.chats.push(state::Chat { id: next, name: name.unwrap_or_else(|| format!("Chat {next}")), folder: None, branch: None });
                 next
@@ -2400,12 +2419,23 @@ impl App {
         };
         let key = format!("{}~{}", p.id, next);
         self.state.save(&self.paths);
+        if ready.is_some() {
+            // Running already: said before its tab is drawn, so the page loaded for it is simply shown.
+            send(webview, self.statuses());
+        }
         self.push_projects(webview);
+        if ready.is_some() {
+            self.announce_spare(webview);
+        }
         if focus {
             self.select(&key, webview);
             send(webview, json!({ "type": "select", "id": key }));
         } else {
             self.start(&key, webview);
+        }
+        if ready.is_some() && self.runtime.get(&key).is_some_and(|rt| rt.opencode_screen.is_some()) {
+            // Said when its server came up, before this tab existed.
+            send(webview, json!({ "type": "opencodeUp", "id": key }));
         }
         Some(key)
     }
@@ -2458,6 +2488,12 @@ impl App {
             HostEvent::Url { id, .. } if id == monitoring::EXECUTOR_ID => {}
             HostEvent::Notify { id, .. } if id == monitoring::EXECUTOR_ID => {}
             HostEvent::Exited { id, generation, tail, .. } if id == monitoring::EXECUTOR_ID => self.executor_exited(generation, &tail, webview),
+            // The chat kept ready stopped: it was never shown, so nothing is said - another is tried later.
+            HostEvent::Exited { id, generation, .. } if self.spare.is(&id) => {
+                if self.runtime.get(&id).is_some_and(|rt| rt.generation == generation) {
+                    self.drop_spare(true, webview);
+                }
+            }
             HostEvent::Url { id, generation, url } => {
                 let Some(rt) = self.runtime.get_mut(&id) else { return };
                 if rt.generation != generation {
@@ -2613,6 +2649,7 @@ impl App {
         self.acceptance_tick();
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;
+        self.keep_spare(webview);
         for rt in self.runtime.values_mut() {
             rt.memory = rt.process.as_ref().map(|p| p.memory()).unwrap_or(0);
         }
@@ -2643,6 +2680,7 @@ impl App {
                         && rt.agent == "idle"
                         && rt.last_activity.elapsed() >= idle_for
                         && self.active.as_deref() != Some(id.as_str())
+                        && !self.spare.is(id)
                 })
                 .filter(|(id, _)| {
                     let Some(p) = self.state.project(id) else { return false };

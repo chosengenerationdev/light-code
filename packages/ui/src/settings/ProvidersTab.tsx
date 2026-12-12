@@ -1,5 +1,5 @@
 import type { BrowseRequest } from './PathField.js'
-import type { ProfileInput, ProfileSummary, TestConnectionStep } from '@light-code/core/browser'
+import type { ProfileInput, ProfileSummary, TestConnectionStep, Transport } from '@light-code/core/browser'
 import { useState, type ReactElement } from 'react'
 import { CheckIcon, CopyIcon, EditIcon, TrashIcon } from '../icons.js'
 import { badgeStyle, colors, fontFamily, iconButtonStyle, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
@@ -7,8 +7,11 @@ import { ProviderForm, type ProviderFormValues } from './ProviderForm.js'
 import { ConfigShare, type ShareSectionView } from './ConfigShare.js'
 import { ScopeBadge } from './ScopeBadge.js'
 import { Panel } from './Panel.js'
+import { OpenCodeImport } from './OpenCodeImport.js'
 
 export interface ProvidersTabProps {
+  /** For the OpenCode import, which asks and answers for itself. */
+  transport?: Transport | undefined
   /** The shared browse dialog, for the token-script field. Absent where there is no picker. */
   onBrowse?: ((request: BrowseRequest) => void) | undefined
   pickedPath?: { purpose: string; path: string } | undefined
@@ -239,6 +242,8 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
         Add Provider
       </button>
       </Panel>
+
+      {props.transport !== undefined && <OpenCodeImport transport={props.transport} />}
 
       {/*
         Open whenever an import or export is in progress, whatever it was left as: the chooser

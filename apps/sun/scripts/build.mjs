@@ -44,7 +44,10 @@ const host = path.join(repo, 'apps', 'host', 'dist', 'cli.cjs')
 if (!fs.existsSync(host)) throw new Error(`${host} is missing. Build the host first, or drop --skip-host.`)
 
 console.log('▸ building fire-code.exe (release)')
-run('cargo', ['build', '--release'], native)
+// One package at a time, as build-open.mjs does: built together they share features differently, and each script then
+// compiled the helper (Polars, about ten minutes) again after the other had.
+run('cargo', ['build', '--release', '-p', 'fire-fs'], native)
+run('cargo', ['build', '--release', '-p', 'fire-code'], native)
 const exe = path.join(native, 'target', 'release', 'fire-code.exe')
 
 const ripgrep = [

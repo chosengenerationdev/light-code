@@ -4981,6 +4981,12 @@ read it before changing anything here. The load-bearing rules:
 - **0.3.7-0.3.8**: OpenCode's own tab row is hidden and each chat owns one conversation; the web page is the default view; one accent and mode for the window, the panel and the web page (a frame
   script, `ui/opencode-web-theme.js`, sets the page's own theme storage and accent variables; a mode change opens a new
   frame from the signed-in address - a reload loses the sign-in). See docs/fire-open-code.md.
+- **0.3.9 (2026-12-12; VS Code 0.258.0, host 0.238.0, Fire Code 0.137.0)**: `new_id()` in `state.rs` needs its counter - codebases added in one loop shared
+  an id and all opened the first (`separate_shared_ids` repairs lists at start). The web page fills the tab, our buttons
+  lie over it; 2.x terminals start only when looked at, and one warm chat is kept ready (`spare.rs`; in Fire Code too, its page loaded hidden - the `spare` message). One OpenCode server
+  shared by chats was rejected: its tools belong to the chat that started it. **Import from OpenCode** (Settings →
+  Providers, `opencode/importSetup.ts`, every product) only adds, marks what a repository brought and never gives that a
+  key, and never sends a key to the page. See docs/fire-open-code.md.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

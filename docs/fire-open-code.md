@@ -125,6 +125,7 @@ websearch, skill, apply_patch`.
 | bash | execute_command |
 | question | ask_followup_question, ask_user_form |
 | task | run_subagents (OpenCode's own sub-agents) |
+| Mermaid in the web page | show_chart, show_diagram (they draw in Light Code's own chat) |
 | (loop end) | attempt_completion |
 | skill | (none - our skills are native OpenCode skills) |
 
@@ -408,3 +409,33 @@ them all again; a panel per chat; a grey that was not OpenCode's.
   else the one worked in through its own OpenCode (`OpenCodeLink.workedHere`), else - first chat only - the folder's
   latest, else a new one. Chats on one folder share OpenCode's history, so "the latest" alone gave a new chat another
   chat's conversation.
+
+## The whole tab, faster new chats, importing an OpenCode setup (Fire Open Code 0.3.9, 2026-12-12)
+
+- **Codebases that opened together.** `state::new_id` was the millisecond and the process id, so codebases added in one
+  loop (Use my Fire Code codebases, a setup import) shared an id and every lookup found the first. It has a counter now,
+  and `separate_shared_ids` gives each of them its own id at start. Chats made under the shared id stay with the first.
+- **No gap, no strip, full width.** The frame script removes the page's margins, card corners and the folder and
+  conversation name, and sets `--container-session: none` (unless OpenCode's width is "focused"). Our three buttons lie
+  over the page's top right (`.oc-buttons`); the page's own icons stop short of them (`--session-header-inset-end`).
+- **New chats.** Measured: 3.6-5.8 s to a page, most of it the host starting, OpenCode's server starting and a terminal
+  nobody was looking at. The terminal (2.x) starts when first looked at (`ptyOpen`; host op `terminal`), and one chat is
+  kept ready for the codebase on screen (`spare.rs`, `Settings.warm_chat`, needs 3 GB free, dropped two minutes after
+  moving to another codebase). Fire Code has it too since 0.137.0, with the chat's page loaded in a hidden pane
+  (`spare` message), so + only shows it. Not the page here: it would open a conversation in the person's OpenCode that
+  nobody asked for. **One server for every chat was looked at and not taken**: the server's tool connections
+  belong to the chat that started it, so closing that chat would end the tools, approvals and settings of the others.
+- **Enter sends.** OpenCode swaps Enter and Shift+Enter when `(hover: none) and (pointer: coarse)` matches; the frame
+  script answers no to exactly that query, and resends an `insertParagraph` as Enter.
+- **Sounds.** Muting stops `Audio` elements that are not in the document. OpenCode's preferences (`settings.v3`, its
+  language) are handed to the window and given back to the next page: each server has a new port, so a page's storage was
+  lost at every start. A mode change is now told to the running page (a `storage` event) instead of opening a new one.
+- **Pictures in the web page.** The page attached a pasted picture itself, so a model that cannot see them failed on it and
+  the vision model was never used. The frame script holds paste, drop and attach, sends each picture with the model name on
+  the composer's button to the window, the chat's page and its host; `openCodeModelSees` decides (`opencode/vision.ts`).
+  Seen: the same event is given to the page again. Not seen: saved, and the box gets the `look_at_image` line.
+- **Highlighted words.** Inline code, quotes and table headings take Fire Code's accent styling (the frame script's sheet),
+  and the instructions ask for names in backticks and the finding in bold.
+- **`#role` and `@codebase:`** are told to OpenCode in its instructions, with the specialists that can answer.
+- **Import from OpenCode** (`opencode/importSetup.ts`, `settings/OpenCodeImport.tsx`; in every product): adds only. The
+  panel is told where a key is, never the key; OpenCode 2's credential database is not read.

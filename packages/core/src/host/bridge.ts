@@ -1,7 +1,7 @@
 import { createHash, createPrivateKey, randomBytes, randomUUID } from 'node:crypto'
 import { ApigeeMtlsAuthStrategy } from '../providers/auth/apigeeMtls.js'
 import { AUTOSYS_BASIC_VALUE_REF, AUTOSYS_CLIENT_SECRET_REF, AUTOSYS_PASSPHRASE_REF, gatewayFromSettings, gatewayView, withBasicCredentials, withHeader } from '../atlassian/autosysGateway.js'
-import type { WebChatTestResult, AddonView, AutosysGatewaySecret, AutosysGatewaySettings, DeleteEverywherePlan, TeamRepoRetire, TeamRepoSettings, TeamRepoStatus, TeamSkillState, TeamSkillSendReason } from '../agent/protocol.js'
+import type { OpenCodeSetupItem, WebChatTestResult, AddonView, AutosysGatewaySecret, AutosysGatewaySettings, DeleteEverywherePlan, TeamRepoRetire, TeamRepoSettings, TeamRepoStatus, TeamSkillState, TeamSkillSendReason } from '../agent/protocol.js'
 import type { HttpClient, TlsOptions } from '../platform/http.js'
 import { constants as fsConstants, watch as watchPath, type FSWatcher } from 'node:fs'
 import { spawn } from 'node:child_process'
@@ -482,6 +482,7 @@ import {
 import { runToolCallOutsideTurn } from '../agent/loop.js'
 import { truncateToolResult } from '../agent/truncate.js'
 import { CODE_MODE } from '../modes/builtin.js'
+import { openCodeModelSees } from '../opencode/vision.js'
 import { OPENCODE_DISCOVERY_TOOLS, openCodeInstructions, shapeForOpenCode } from '../opencode/surface.js'
 import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
 import { openCodeSkillFolders } from '../opencode/skillFolders.js'
@@ -490,6 +491,7 @@ import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../o
 import { toChatMessages, userTextOf, type OpenCodeServerOptions } from '../opencode/server.js'
 import type { OpenCodeApi } from '../opencode/v2.js'
 import { findMcpSources, readMcpSource } from '../opencode/mcpSources.js'
+import { openCodeProviderSecrets, providerMerge, readOpenCodeSetup, serverMerge, toProfile, withStoredSecrets, type FoundKey, type OpenCodeImportPlace } from '../opencode/importSetup.js'
 import type { ApprovalGate } from '../approval/types.js'
 import { fileMcpToolCache, mcpToolCacheFile } from '../mcp/toolCache.js'
 import { clearPendingSteering, pendingSteeringFile, readPendingSteering, writePendingSteering, type ChatSteering } from '../agent/chatSteering.js'
@@ -712,6 +714,8 @@ export interface ChatBridge {
     reload: () => Promise<void>
     /** OpenCode 2 has no `-m`: its model is the layer's and the session's own. */
     startArgs: (api?: OpenCodeApi) => Promise<string[]>
+    /** OpenCode 2: the arguments its terminal screen opens with - this chat's own conversation, once it has one. */
+    terminalArgs: () => Promise<string[]>
     /**
      * OpenCode 2's own web page for this tab's conversation, as a path on the tab's private server (its web UI is
      * served by that server, from this machine). A new conversation in this folder when there is none yet, so the
@@ -811,9 +815,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           },
           log: (text) => logger.warn(text),
           // OpenCode 2: the screen cannot switch sessions over HTTP; start it again on the one just opened.
-          onSessionOpened: () => {
-            openCodeRestartWanted = true
-            scheduleOpenCodeCheck()
+          onSessionOpened: (sessionId) => {
+            // This chat's conversation from now on (a handoff opened it): its web page must not reopen the old one.
+            void keepOpenCodeConversation(sessionId).finally(() => {
+              openCodeRestartWanted = true
+              scheduleOpenCodeCheck()
+            })
           },
         })
       : undefined
@@ -1809,7 +1816,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * shared); "team" to the save folder, uploaded to the bucket folder marked Publish and committed by the team
    * repository's next sync, exactly as a skill written there would be.
    */
-  async function handleAdoptOpenCodeSkills(audience: 'me' | 'team'): Promise<void> {
+  async function handleAdoptOpenCodeSkills(audience: 'me' | 'team', only?: ReadonlySet<string>): Promise<string | undefined> {
+    const openCodeSkillDirs = openCodeSkillFolders(workspaceRoot, os.homedir(), process.env['XDG_CONFIG_HOME'])
     try {
       if (openCodeSkillDirs.length === 0) {
         ui.showInfo('No OpenCode skills were found for this project or this Windows user.')
@@ -1822,21 +1830,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       for (const dir of openCodeSkillDirs) {
         const plan = await planMigration({ from: dir, to, kind: 'skills' })
         for (const item of plan.copy) {
+          if (only !== undefined && !only.has(item.name)) continue
           // Two OpenCode folders with one name: the first (project, then home) is the one OpenCode itself uses.
           if (copy.some((have) => have.name === item.name)) skip.push(item.name)
           else copy.push(item)
         }
-        skip.push(...plan.skip)
+        skip.push(...plan.skip.filter((name) => only === undefined || only.has(name)))
       }
       const skipped = [...new Set(skip)]
       if (copy.length === 0) {
+        if (only !== undefined) return undefined
         ui.showInfo(`Nothing to copy - every OpenCode skill is already in Light Code (${skipped.join(', ')}).`)
         return
       }
       const shown = copy.slice(0, 12).map((item) => item.name).join(', ')
       const more = copy.length > 12 ? `, and ${String(copy.length - 12)} more` : ''
       const where = audience === 'me' ? 'your personal skills (only you)' : `${to} (${sharedWith('skills')})`
-      const confirmed = await ui.showActionMessage(
+      // Ticked by name in the import panel: that was the choice, and asking again would be the same question twice.
+      const confirmed = only !== undefined || await ui.showActionMessage(
         `Copy your OpenCode skills into ${where}: ${shown}${more}.` +
           (skipped.length > 0 ? ` ${String(skipped.length)} already in Light Code and left alone.` : '') +
           ' Your OpenCode skills themselves are not changed.',
@@ -1870,9 +1881,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
       await postSkills()
       const line = describeMigration(result, 'skills')
+      if (only !== undefined) return line
       if (result.failed.length > 0) ui.showWarning(line)
       else ui.showInfo(line)
     } catch (error) {
+      if (only !== undefined) throw error
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     }
   }
@@ -12249,6 +12262,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ...(workspaceRoot !== undefined ? { current: { ...(services.mentionName !== undefined ? { name: services.mentionName } : {}), path: workspaceRoot } } : {}),
       codebases: services.siblings ?? [],
       hubCodebases: (services.siblingHubs ?? []).map((hub) => hub.name),
+      canAskCodebases: services.codebaseAgents !== undefined,
+      specialists: cachedTeam.filter((agent) => agent.available).map((agent) => ({ role: agent.role, name: agent.name })),
       reachAnywhere: services.fileReach === 'anywhere',
     })
     return { config: layer.config, environment, missingSecrets, missingText: describeMissingSecrets(config, missingSecrets), skippedProviders: layer.skippedProviders, instructions }
@@ -12332,6 +12347,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let openCodeLastLayer: string | undefined
   let openCodeCheckTimer: ReturnType<typeof setTimeout> | undefined
   let openCodeRestartWanted = false
+  /** Which of OpenCode's conversations is this chat's: `{ id }`. */
+  const openCodeConversationFile = path.join(storageDir, 'opencode-conversation.json')
   function scheduleOpenCodeCheck(): void {
     if (openCodeLink === undefined || openCodeCheckTimer !== undefined) return
     openCodeCheckTimer = setTimeout(() => {
@@ -12394,24 +12411,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /**
-   * Whether OpenCode's current model can see pictures: the session's model, else the one chosen in the panel. Known for
-   * our own provider profiles (their capabilities and per-model corrections); `undefined` for OpenCode's own providers,
-   * whose model list OpenCode keeps itself.
+   * Whether the model a picture is about to go to can see it. `shown` is the name on the web page's model button, which
+   * may not be the session's model yet; without it, the session's model, else the one chosen in the panel. The rule is
+   * `openCodeModelSees` (opencode/vision.ts); `undefined` when nobody knows.
    */
-  async function openCodeModelSeesImages(): Promise<boolean | undefined> {
+  async function openCodeModelSeesImages(shown?: string): Promise<boolean | undefined> {
     const config = await loadSettings()
     const profiles = config.profiles ?? []
-    const session = openCodeLink?.session?.model
     const chosen = config.openCode
-    const target =
-      session !== undefined
-        ? { profile: profiles.find((p) => openCodeProviderId(p) === session.providerID), model: session.modelID }
-        : chosen !== undefined
-          ? { profile: profiles.find((p) => p.id === chosen.profileId), model: chosen.model }
-          : undefined
-    if (target?.profile === undefined) return undefined
-    const own = withSeatModel(target.profile, target.model)
-    return resolveModelCapabilities(own.model, own.modelCapabilities).supportsVision
+    const chosenProfile = profiles.find((p) => p.id === chosen?.profileId)
+    const current =
+      openCodeLink?.session?.model ?? (chosen !== undefined && chosenProfile !== undefined ? { providerID: openCodeProviderId(chosenProfile), modelID: chosen.model } : undefined)
+    return openCodeModelSees({
+      ...(shown !== undefined ? { shown } : {}),
+      ...(current !== undefined ? { current } : {}),
+      models: (await openCodeLink?.current?.models().catch(() => undefined)) ?? [],
+      ours: (providerID, modelID) => {
+        const profile = profiles.find((p) => openCodeProviderId(p) === providerID)
+        if (profile === undefined) return undefined
+        const own = withSeatModel(profile, modelID)
+        return resolveModelCapabilities(own.model, own.modelCapabilities).supportsVision
+      },
+      table: (modelID) => {
+        const known = resolveModelCapabilities(modelID, undefined)
+        return known.contextWindowKnown === true ? known.supportsVision : undefined
+      },
+    })
   }
 
   /**
@@ -12419,9 +12444,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * answered with what to paste into OpenCode: its path, which OpenCode attaches as a picture - or, when OpenCode's
    * model cannot see pictures and a vision model is set, a line naming the file for `look_at_image`, so the vision
    * model reads it. Never a bare path then: OpenCode would attach it and the model would fail on it.
+   *
+   * `web`: pasted, dropped or attached in OpenCode's web page, which attaches pictures itself - so one its model can
+   * see is handed back (`native`) and nothing is saved.
    */
-  async function handleOpenCodePasteImage(requestId: string, data: string, mediaType: string): Promise<void> {
-    const answer = (fields: { text?: string; error?: string }): void => post({ type: 'opencodePastedImage', requestId, ...fields })
+  async function handleOpenCodePasteImage(requestId: string, data: string, mediaType: string, web?: { model?: string }): Promise<void> {
+    const answer = (fields: { text?: string; error?: string; native?: boolean }): void => post({ type: 'opencodePastedImage', requestId, ...fields })
+    if (web !== undefined) {
+      const blind = (await openCodeModelSeesImages(web.model)) === false
+      if (!blind) return answer({ native: true })
+      if (visionModelFrom(await loadSettings()) === undefined) {
+        return answer({ native: true, error: 'This model cannot see pictures. Choose a vision model in Settings \u2192 Agents \u2192 Vision model and it will read them for it.' })
+      }
+    }
     if (!/^image\/(png|jpe?g|gif|webp|bmp)$/i.test(mediaType) || data.length === 0) {
       answer({ error: `A ${mediaType || 'file'} cannot be pasted as a picture.` })
       return
@@ -12435,7 +12470,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       answer({ error: 'The picture could not be saved.' })
       return
     }
-    const sees = await openCodeModelSeesImages()
+    const sees = web !== undefined ? false : await openCodeModelSeesImages()
     const vision = visionModelFrom(await loadSettings())
     if (sees === false && vision !== undefined) {
       observerHub.event({ kind: 'behind', at: Date.now(), area: 'vision', summary: `A picture pasted into OpenCode was saved for ${vision.label}: ${path.basename(saved)}` })
@@ -12466,9 +12501,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * chat (+) opens on a new conversation.
    */
   async function ownOpenCodeConversation(server: NonNullable<OpenCodeLink['current']>): Promise<string> {
-    const file = path.join(storageDir, 'opencode-conversation.json')
     const kept = await fs
-      .readFile(file, 'utf8')
+      .readFile(openCodeConversationFile, 'utf8')
       .then((text) => (JSON.parse(text) as { id?: unknown }).id)
       .catch(() => undefined)
     const sessions = await server.sessions().catch(() => [])
@@ -12478,8 +12512,27 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // before chats kept their own; a chat opened beside it starts a new one.
     const latest = services.runsSchedules !== false ? openCodeLink?.session?.id : undefined
     const id = exists(kept) ? kept : exists(worked) ? worked : exists(latest) ? latest : (await server.createSession()).id
-    if (id !== kept) await writeFileAtomically(file, JSON.stringify({ id })).catch(() => undefined)
+    if (id !== kept) await keepOpenCodeConversation(id)
     return id
+  }
+
+  async function keepOpenCodeConversation(id: string): Promise<void> {
+    await writeFileAtomically(openCodeConversationFile, JSON.stringify({ id })).catch(() => undefined)
+  }
+
+  /**
+   * What OpenCode 2's terminal screen opens: the conversation this chat has, never one it has not - the folder's latest
+   * may be another chat's. None yet: OpenCode's own start screen.
+   */
+  async function openCodeTerminalArgs(): Promise<string[]> {
+    const kept = await fs
+      .readFile(openCodeConversationFile, 'utf8')
+      .then((text) => (JSON.parse(text) as { id?: unknown }).id)
+      .catch(() => undefined)
+    const sessions = (await openCodeLink?.current?.sessions().catch(() => [])) ?? []
+    const latest = services.runsSchedules !== false ? openCodeLink?.session?.id : undefined
+    const id = [kept, openCodeLink?.workedHere, latest].find((each) => typeof each === 'string' && sessions.some((session) => session.id === each))
+    return typeof id === 'string' ? ['-s', id] : []
   }
 
   async function openCodeStartArgs(api: OpenCodeApi = 1): Promise<string[]> {
@@ -12729,6 +12782,154 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     scheduleOpenCodeCheck()
     post({ type: 'mcpOnboardingResult', ok: true, message: `Added ${added.join(', ')}. OpenCode starts ${added.length === 1 ? 'it' : 'them'} in a moment.` })
     await postMcpOnboarding()
+  }
+
+  // ---- The user's own OpenCode setup, brought in (opencode/importSetup.ts) ----
+
+  const openCodePlace: OpenCodeImportPlace = { workspaceRoot, home: os.homedir(), env: process.env }
+
+  function keyWords(key: FoundKey): string {
+    switch (key.kind) {
+      case 'signIn':
+        return 'key: the one you signed in to OpenCode with'
+      case 'config':
+        return 'key: in OpenCode\u2019s settings file'
+      case 'env':
+        return process.env[key.name] === undefined ? `key: the environment variable ${key.name}, which is not set here` : `key: the environment variable ${key.name}`
+      case 'file':
+        return `key: in ${key.path}`
+      case 'missing':
+        return `key: ${key.reason}`
+    }
+  }
+
+  async function postOpenCodeSetup(result?: { ok: boolean; lines: string[] }): Promise<void> {
+    const inOpenCode = services.openCode === true
+    const nothing = { inOpenCode, files: [], problems: [], providers: [], servers: [], skills: [], tools: [] }
+    // A shared server's OpenCode settings are the service account's, not this user's.
+    if (services.sharedServer === true) {
+      post({ type: 'openCodeSetup', available: false, ...nothing })
+      return
+    }
+    const found = readOpenCodeSetup(openCodePlace)
+    const config = (await configManager.load()).config
+    const item = (id: string, name: string, detail: string, origin: 'user' | 'project', merge: ReturnType<typeof providerMerge>): OpenCodeSetupItem => ({
+      id,
+      name,
+      detail,
+      fromProject: origin === 'project',
+      state: merge.state,
+      ...('note' in merge ? { note: merge.note } : {}),
+    })
+    const skillItems: OpenCodeSetupItem[] = []
+    for (const dir of openCodeSkillFolders(workspaceRoot, os.homedir(), process.env['XDG_CONFIG_HOME'])) {
+      const loaded = await loadSkills([dir]).catch(() => ({ skills: [] as Skill[] }))
+      for (const skill of loaded.skills) {
+        // The folder's or file's own name: what it is copied under.
+        const base = path.basename(skill.filePath).toLowerCase() === 'skill.md' ? path.basename(path.dirname(skill.filePath)) : path.basename(skill.filePath)
+        if (skillItems.some((have) => have.id === base)) continue
+        const here = skills.find((have) => have.name === skill.name && !isWithin(have.filePath, dir) && !openCodeSkillDirs.some((other) => isWithin(have.filePath, other)))
+        skillItems.push(
+          item(base, skill.name, skill.description, workspaceRoot !== undefined && isWithin(dir, workspaceRoot) ? 'project' : 'user', here === undefined ? { state: 'new' } : { state: 'present', note: 'A skill of this name is already here; it is left as it is.' }),
+        )
+      }
+    }
+    const providers = found.providers.map((p) =>
+      item(p.id, p.label, [p.baseUrl, p.model === undefined ? undefined : `${p.model}${p.models.length > 1 ? ` and ${String(p.models.length - 1)} more` : ''}`, p.problem === undefined ? keyWords(p.key) : undefined].filter((x) => x !== undefined).join(' \u00b7 '), p.origin, providerMerge(p, config.profiles ?? [])),
+    )
+    const servers = found.servers.map((s) =>
+      item(s.name, s.name, `${s.summary}${s.secretNames.length > 0 ? ` \u00b7 stored as secrets: ${s.secretNames.join(', ')}` : ''}`, s.origin, serverMerge(s, config.mcpServers ?? {})),
+    )
+    const tools = found.tools.map(({ name, file }) => ({ name, file }))
+    post({
+      type: 'openCodeSetup',
+      available: found.files.length + providers.length + skillItems.length + tools.length > 0,
+      inOpenCode,
+      files: found.files,
+      problems: found.problems,
+      providers,
+      servers,
+      skills: skillItems,
+      tools,
+      ...(result !== undefined ? { result } : {}),
+    })
+  }
+
+  /**
+   * Adds the ticked ones. Read again now rather than trusting what was shown, and each judged again against the settings
+   * as they are: anything already here is left alone. Everything is added in one save, so a failure adds nothing.
+   */
+  async function handleImportOpenCodeSetup(wanted: { providers: readonly string[]; servers: readonly string[]; skills: readonly string[]; audience: 'me' | 'team' }): Promise<void> {
+    const lines: string[] = []
+    let ok = true
+    try {
+      if (services.sharedServer === true) return
+      const found = readOpenCodeSetup(openCodePlace)
+      const config = (await configManager.load()).config
+      const profiles = [...(config.profiles ?? [])]
+      const addedProfiles: string[] = []
+      const keyless: string[] = []
+      for (const provider of found.providers.filter((p) => wanted.providers.includes(p.id))) {
+        if (providerMerge(provider, profiles).state !== 'new') continue
+        const profile = toProfile(provider, profiles)
+        const { key, headers } = openCodeProviderSecrets(openCodePlace, provider.id)
+        if (key !== undefined) {
+          await secrets.set(apiKeyRefFor(profile.id), key)
+          profile.auth = { type: 'apiKey', apiKeyRef: apiKeyRefFor(profile.id) }
+        } else keyless.push(profile.label)
+        if (Object.keys(headers).length > 0) {
+          const stored: Record<string, string> = {}
+          for (const [name, value] of Object.entries(headers)) {
+            const ref = `profile:${profile.id}:header:${name}`
+            await secrets.set(ref, value)
+            stored[name] = `\${secret:${ref}}`
+          }
+          profile.headers = stored
+        }
+        profiles.push(profile)
+        addedProfiles.push(profile.label)
+      }
+      const servers = { ...(config.mcpServers ?? {}) }
+      const addedServers: string[] = []
+      for (const server of found.servers.filter((s) => wanted.servers.includes(s.name))) {
+        if (serverMerge(server, servers).state !== 'new') continue
+        const { config: entry, secrets: values } = withStoredSecrets(server)
+        for (const [ref, value] of Object.entries(values)) await secrets.set(ref, value)
+        servers[server.name] = entry
+        addedServers.push(server.name)
+      }
+      if (addedProfiles.length + addedServers.length > 0) {
+        const first = config.activeProfileId ?? profiles[0]?.id
+        await configManager.save('user', {
+          ...(addedProfiles.length > 0 ? { profiles, ...(first !== undefined ? { activeProfileId: first } : {}) } : {}),
+          ...(addedServers.length > 0 ? { mcpServers: servers } : {}),
+        })
+      }
+      if (addedProfiles.length > 0) {
+        cachedAuth = undefined
+        lines.push(`Added ${addedProfiles.length === 1 ? 'the provider' : 'the providers'} ${addedProfiles.join(', ')}.`)
+        if (keyless.length > 0) lines.push(`${keyless.join(', ')}: no key was found, so it is saved without one. If it needs a key, edit it under Providers and enter it.`)
+        await postProfiles()
+        await postAgents()
+        await postSettings()
+        await postCapabilities()
+      }
+      if (addedServers.length > 0) {
+        lines.push(`Added ${addedServers.length === 1 ? 'the MCP server' : 'the MCP servers'} ${addedServers.join(', ')}.`)
+        await syncMcpFromConfig((await configManager.load()).config)
+        postMcp()
+      }
+      if (wanted.skills.length > 0) {
+        const line = await handleAdoptOpenCodeSkills(wanted.audience, new Set(wanted.skills))
+        if (line !== undefined) lines.push(line)
+      }
+      if (services.openCode === true) scheduleOpenCodeCheck()
+      if (lines.length === 0) lines.push('Nothing was added: everything chosen is already here.')
+    } catch (error) {
+      ok = false
+      lines.push(`It stopped: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    await postOpenCodeSetup({ ok, lines })
   }
 
   /** The model chosen in the companion: saved for this codebase, and OpenCode restarted on it when the reply ends. */
@@ -20276,7 +20477,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         .then(() => postSettings())
         .catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'adoptOpenCodeSkills') {
-      reportFailure('handleAdoptOpenCodeSkills', handleAdoptOpenCodeSkills(message.audience === 'team' ? 'team' : 'me'))
+      reportFailure('handleAdoptOpenCodeSkills', handleAdoptOpenCodeSkills(message.audience === 'team' ? 'team' : 'me').then(() => undefined))
+    } else if (message.type === 'requestOpenCodeSetup') {
+      reportFailure('postOpenCodeSetup', postOpenCodeSetup())
+    } else if (message.type === 'importOpenCodeSetup') {
+      reportFailure('handleImportOpenCodeSetup', handleImportOpenCodeSetup({ providers: message.providers, servers: message.servers, skills: message.skills, audience: message.audience === 'team' ? 'team' : 'me' }))
+    } else if (message.type === 'convertOpenCodeTools') {
+      const known = readOpenCodeSetup(openCodePlace).tools.filter((tool) => message.files.includes(tool.file))
+      if (known.length > 0) {
+        post({
+          type: 'prefillComposer',
+          text: `These are my custom OpenCode tools, written in TypeScript or JavaScript. Read each one and write the same tool in Python with create_python_tool: same purpose, same parameters. Ask me before guessing at anything it depends on.\n${known.map((tool) => `- ${tool.file}`).join('\n')}`,
+        })
+      }
     } else if (message.type === 'migrateFolder') {
       reportFailure('handleMigrateFolder', handleMigrateFolder(message.kind, message.from))
     } else if (message.type === 'publishAllToBucket') {
@@ -20425,7 +20638,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'openCodeHandoff') {
       void handleHandoff()
     } else if (message.type === 'opencodePasteImage') {
-      reportFailure('opencodePasteImage', handleOpenCodePasteImage(message.requestId, message.data, message.mediaType))
+      reportFailure('opencodePasteImage', handleOpenCodePasteImage(message.requestId, message.data, message.mediaType, message.web))
     } else if (message.type === 'requestMcpOnboarding') {
       reportFailure('postMcpOnboarding', postMcpOnboarding())
     } else if (message.type === 'importMcpServers') {
@@ -22105,6 +22318,7 @@ ${contents}
               await openCodeLink.current?.reloadConfig()
             },
             startArgs: openCodeStartArgs,
+            terminalArgs: openCodeTerminalArgs,
             webPath: async () => {
               const server = openCodeLink.current
               if (server === undefined || server.api !== 2) return undefined

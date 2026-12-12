@@ -226,6 +226,8 @@ pub struct Settings {
     pub last_project: Option<String>,
     /// Start the most recently used codebases at launch, so they are ready before they are clicked.
     pub start_recent: bool,
+    /// Keep the next chat of the codebase on screen started, so + opens at once (spare.rs).
+    pub warm_chat: bool,
     /// Windows notifications when a background agent finishes or needs you.
     pub notifications: bool,
     /// system, light or dark. Every codebase's chat pane follows it.
@@ -258,6 +260,7 @@ impl Default for Settings {
             sidebar_width: 264,
             last_project: None,
             start_recent: true,
+            warm_chat: true,
             notifications: true,
             theme: "system".into(),
             // Fire Open Code starts in OpenCode's own blue, so the window, the panel and OpenCode's web page match.
@@ -519,8 +522,32 @@ pub fn now_millis() -> u64 {
 }
 
 /// A short id that sorts by creation and never repeats on one machine.
+/// A codebase's id. The count is what makes it unique: several are added in one go ("Use my Fire Code codebases", a
+/// setup import), and by the clock alone those added in one millisecond had one id between them - selecting any of them
+/// selected all, and each worked in the first one's folder (reported).
 pub fn new_id() -> String {
-    format!("p{:x}{:04x}", now_millis(), std::process::id() as u16 ^ (now_millis() as u16).rotate_left(7))
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("p{:x}{:04x}{count:x}", now_millis(), std::process::id() as u16 ^ (now_millis() as u16).rotate_left(7))
+}
+
+/// Gives codebases that share an id one each. The first keeps it, with the chats and folder made under it - every
+/// lookup found the first. True when something was changed.
+pub fn separate_shared_ids(projects: &mut [Project]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut changed = false;
+    for p in projects {
+        if !seen.insert(p.id.clone()) {
+            p.id = new_id();
+            // Chats made for it were filed under the shared id, so they are the first one's.
+            p.chats.clear();
+            p.archived.clear();
+            p.last_chat = 0;
+            seen.insert(p.id.clone());
+            changed = true;
+        }
+    }
+    changed
 }
 
 #[cfg(test)]
@@ -583,6 +610,31 @@ mod tests {
         assert_eq!(found, vec![4]);
         assert!(chat_numbers_on_disk(&dir.join("missing")).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codebases_added_together_have_an_id_each() {
+        let ids: std::collections::HashSet<String> = (0..500).map(|_| new_id()).collect();
+        assert_eq!(ids.len(), 500);
+    }
+
+    /// The office's state: seven codebases taken from Fire Code at once, six of them with one id.
+    #[test]
+    fn codebases_left_with_one_id_are_separated_and_keep_their_own_folders() {
+        let mut list: Vec<Project> = (1..=7)
+            .map(|n| Project { path: format!("D:/work/code{n}"), ..project(if n == 1 { "p1" } else { "p2" }, if n == 2 { &[2, 3] } else { &[] }) })
+            .collect();
+        assert!(separate_shared_ids(&mut list));
+        let state = State { projects: list, ..State::default() };
+        let ids: std::collections::HashSet<&str> = state.projects.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids.len(), 7);
+        for p in &state.projects {
+            assert_eq!(state.chat_folder(&p.id).as_deref(), Some(p.path.as_str()));
+        }
+        assert_eq!(state.projects[1].id, "p2");
+        assert_eq!(state.projects[1].chats.len(), 2);
+        let mut again = state.projects.clone();
+        assert!(!separate_shared_ids(&mut again));
     }
 
     #[test]

@@ -426,6 +426,37 @@ describe('a new chat from +', () => {
   })
 })
 
+describe('the chat kept ready', () => {
+  it('loads its page out of sight, and + shows that same page instead of loading one', () => {
+    const projects = (extra: { id: number; name: string }[]): unknown[] => [{ id: 'p1', name: 'One', path: 'D:/one', chats: [{ id: 2, name: 'Chat 2' }, ...extra], configMode: 'new', configFile: 'c' }]
+    const running = { phase: 'running', agent: 'idle', memory: 0 }
+    const tabs = document.querySelectorAll('#tabs [data-id], .tab').length
+    receive({ type: 'spare', id: 'p1~3' })
+    expect(frameOf('p1~3')).toBeNull()
+    receive({ type: 'url', id: 'p1~3', url: 'http://127.0.0.1:5003/#t=ready' })
+    const page = frameOf('p1~3')!
+    expect(page.src).toBe('http://127.0.0.1:5003/#t=ready')
+    expect(page.closest('.pane')!.classList.contains('active')).toBe(false)
+    // Nobody's chat yet: no tab.
+    expect(document.querySelectorAll('#tabs [data-id], .tab').length).toBe(tabs)
+
+    // + : Fire Code says it runs, then that it is a chat, then shows it.
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: running, 'p1~2': running, 'p1~3': running } })
+    receive({ type: 'projects', projects: projects([{ id: 3, name: 'Chat 3' }]) })
+    receive({ type: 'spare', id: null })
+    receive({ type: 'select', id: 'p1~3' })
+    expect(frameOf('p1~3')).toBe(page)
+    expect(page.closest('.pane')!.classList.contains('active')).toBe(true)
+
+    // One that is dropped leaves nothing behind.
+    receive({ type: 'spare', id: 'p1~4' })
+    receive({ type: 'url', id: 'p1~4', url: 'http://127.0.0.1:5004/#t=ready' })
+    receive({ type: 'unload', id: 'p1~4' })
+    receive({ type: 'spare', id: null })
+    expect(document.querySelector('.pane[data-id="p1~4"]')).toBeNull()
+  })
+})
+
 describe('opening a codebase in its editor', () => {
   // Asked for: detect VS Code, IntelliJ or PyCharm for the codebase and offer that, on the codebase and on a chat tab;
   // when none is detected, offer both. Rust decides the list (editors.rs); the window shows it.

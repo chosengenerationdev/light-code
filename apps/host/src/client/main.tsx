@@ -255,6 +255,7 @@ if (embedder !== undefined) {
       picks?: unknown
       image?: unknown
       mediaType?: unknown
+      web?: { id?: unknown; model?: unknown } | null
       appearance?: { theme?: unknown; accent?: unknown; own?: unknown; font?: unknown; palette?: unknown }
       picked?: { purpose?: unknown; path?: unknown }
       saved?: { requestId?: unknown; path?: unknown; error?: unknown }
@@ -305,17 +306,19 @@ if (embedder !== undefined) {
      * `look_at_image` when it cannot (the vision model reads it). The answer goes back to the window to paste.
      */
     if (data.ask === 'opencodePasteImage' && typeof data.image === 'string' && typeof data.mediaType === 'string') {
+      // Given to OpenCode's web page rather than its terminal: with the model that page shows.
+      const web = typeof data.web?.id === 'string' ? { id: data.web.id, ...(typeof data.web.model === 'string' ? { model: data.web.model.slice(0, 200) } : {}) } : undefined
       const requestId = `paste-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
       const off = transport.onMessage((message) => {
-        const incoming = message as { type?: string; requestId?: unknown; text?: unknown; error?: unknown }
+        const incoming = message as { type?: string; requestId?: unknown; text?: unknown; error?: unknown; native?: unknown }
         if (incoming.type !== 'opencodePastedImage' || incoming.requestId !== requestId) return
         off()
         window.parent.postMessage(
-          { source: 'light-code', opencodePaste: typeof incoming.text === 'string' ? incoming.text : '', opencodePasteError: typeof incoming.error === 'string' ? incoming.error : undefined },
+          { source: 'light-code', opencodePaste: typeof incoming.text === 'string' ? incoming.text : '', opencodePasteError: typeof incoming.error === 'string' ? incoming.error : undefined, ...(web === undefined ? {} : { opencodePasteFor: web.id, native: incoming.native === true }) },
           embedder,
         )
       })
-      transport.post({ type: 'opencodePasteImage', requestId, data: data.image, mediaType: data.mediaType })
+      transport.post({ type: 'opencodePasteImage', requestId, data: data.image, mediaType: data.mediaType, ...(web === undefined ? {} : { web: { ...(web.model === undefined ? {} : { model: web.model }) } }) })
       return
     }
     // Fire Code's commit dialog asks this codebase's agent for a message; the answer goes back below.

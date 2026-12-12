@@ -13,6 +13,7 @@ import { FormPrompt, type FormFieldValue, type PendingForm } from './FormPrompt.
 import { HandoffProgress, type HandoffPhase } from './HandoffProgress.js'
 import { PendingToolApprovals, type PendingToolApprovalsProps } from './PendingToolApprovals.js'
 import { Select } from './Select.js'
+import { useOpenCodeSetup } from './settings/OpenCodeImport.js'
 import { colors, fs, primaryButtonStyle, secondaryButtonStyle, sectionHeadingStyle, textFieldStyle } from './theme.js'
 
 export type OpenCodeState = Omit<Extract<HostToUiMessage, { type: 'openCode' }>, 'type'>
@@ -81,6 +82,23 @@ function TodoList(props: { todos: { content: string; status: string; priority: s
         {String(done)} of {String(counted)} done - OpenCode&apos;s own todo list for this session.
       </div>
     </div>
+  )
+}
+
+/** Shown while the person's own OpenCode has providers or MCP servers Fire Code does not: what they need not type again. */
+function OpenCodeSetupCard(props: { transport: Transport; onOpenSettings: (tab?: string) => void }): ReactElement | null {
+  const setup = useOpenCodeSetup(props.transport)
+  const fresh = [...(setup?.providers ?? []), ...(setup?.servers ?? [])].filter((item) => item.state === 'new' && !item.fromProject)
+  if (fresh.length === 0) return null
+  return (
+    <Section title="From your OpenCode">
+      <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 6 }}>
+        {fresh.map((item) => item.name).join(', ')} {fresh.length === 1 ? 'is' : 'are'} set up in your OpenCode and not in Fire Code.
+      </div>
+      <button type="button" style={secondaryButtonStyle()} onClick={() => props.onOpenSettings('providers')}>
+        See what to import
+      </button>
+    </Section>
   )
 }
 
@@ -304,6 +322,7 @@ export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
           <HandoffProgress phase={props.handoff.phase} written={props.handoff.written} message={props.handoff.message} onCancel={() => props.transport.post({ type: 'cancelHandoff' } satisfies UiToHostMessage)} onDismiss={props.onDismissHandoff} />
         )}
       </Section>
+      <OpenCodeSetupCard transport={props.transport} onOpenSettings={props.onOpenSettings} />
       <Section title="MCP servers">
         <McpOnboarding transport={props.transport} />
       </Section>

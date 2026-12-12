@@ -815,9 +815,9 @@ export type UiToHostMessage =
   | { type: 'openCodeHandoff' }
   /**
    * Fire Open Code: a picture pasted into OpenCode's terminal, base64. Saved by the host, which answers with what to
-   * paste into OpenCode (`opencodePastedImage`).
+   * paste into OpenCode (`opencodePastedImage`). `web`: it was given to OpenCode's web page, showing that model.
    */
-  | { type: 'opencodePasteImage'; requestId: string; data: string; mediaType: string }
+  | { type: 'opencodePasteImage'; requestId: string; data: string; mediaType: string; web?: { model?: string } }
   /** MCP servers set up elsewhere on this machine, and copying chosen ones into this codebase's settings. */
   | { type: 'requestMcpOnboarding' }
   | { type: 'importMcpServers'; items: { file: string; name: string; as?: string }[] }  /** An installed add-on's own settings tab. */
@@ -1033,6 +1033,12 @@ export type UiToHostMessage =
   | { type: 'migrateFolder'; kind: 'skills' | 'tools'; from: string }
   /** Fire Open Code: copies the user's OpenCode skills into Light Code - theirs alone, or the team's. Originals untouched. */
   | { type: 'adoptOpenCodeSkills'; audience: 'me' | 'team' }
+  /** Settings -> Providers -> Import from OpenCode: what the user's own OpenCode has, against what is here. */
+  | { type: 'requestOpenCodeSetup' }
+  /** Brings in the ticked ones: added, never replacing anything here, and never changing OpenCode's own files. */
+  | { type: 'importOpenCodeSetup'; providers: string[]; servers: string[]; skills: string[]; audience: 'me' | 'team' }
+  /** Puts a request in the message box: write these OpenCode tools (TypeScript) as Python tools. */
+  | { type: 'convertOpenCodeTools'; files: string[] }
   /** Upload every skill or tool already here to the bucket folder marked for publishing. */
   | { type: 'publishAllToBucket'; kind: 'skills' | 'tools' }
   /** Cosmetic; persisted in config so it survives a reload and follows the user. */
@@ -1702,12 +1708,25 @@ export interface WebChatTestResult {
  */
 export type TeamSkillSendReason = 'new' | 'changed' | 'asked' | 'model' | 'unread'
 
+/** One thing found in the user's OpenCode setup (opencode/importSetup.ts). A key's value is never in it. */
+export interface OpenCodeSetupItem {
+  id: string
+  name: string
+  /** The address or command, the model, where the key is. */
+  detail: string
+  /** It came with the project folder rather than from the user's own OpenCode settings: not ticked at first. */
+  fromProject: boolean
+  state: 'new' | 'present' | 'clash' | 'cannot'
+  note?: string
+}
+
 export type HostToUiMessage =
   /**
    * Fire Open Code: what to paste into OpenCode for a pasted picture - its saved path (OpenCode attaches it) or a line
    * naming it for `look_at_image` when OpenCode's model cannot see pictures. `error` when it could not be saved.
+   * `native`: the web page should attach it itself.
    */
-  | { type: 'opencodePastedImage'; requestId: string; text?: string; error?: string }
+  | { type: 'opencodePastedImage'; requestId: string; text?: string; error?: string; native?: boolean }
   /** Fire Open Code's companion: OpenCode's current session (todo list, size, model) and the providers for the picker. */
   | {
       type: 'openCode'
@@ -1733,7 +1752,23 @@ export type HostToUiMessage =
         servers: { name: string; summary: string; present: boolean; nameTaken: boolean; unresolvable: string[]; secrets: string[]; missingSecrets?: string[] }[]
       }[]
     }
-  | { type: 'mcpOnboardingResult'; ok: boolean; message: string }  | { type: 'artifacts'; list?: ArtifactList; error?: string; opens: { open: boolean; reveal: boolean } }
+  | { type: 'mcpOnboardingResult'; ok: boolean; message: string }
+  | {
+      type: 'openCodeSetup'
+      /** False where there is no OpenCode setup to read (or the host is shared: it is not the user's computer). */
+      available: boolean
+      /** Fire Open Code: OpenCode itself already uses all of this; bringing it in is for Fire Code's own features. */
+      inOpenCode: boolean
+      files: string[]
+      problems: string[]
+      providers: OpenCodeSetupItem[]
+      servers: OpenCodeSetupItem[]
+      skills: OpenCodeSetupItem[]
+      tools: { name: string; file: string }[]
+      /** What the last import did, in sentences. */
+      result?: { ok: boolean; lines: string[] }
+    }
+  | { type: 'artifacts'; list?: ArtifactList; error?: string; opens: { open: boolean; reveal: boolean } }
   | { type: 'artifactInfo'; path: string; info?: ArtifactInfo; error?: string }
   | { type: 'addonPage'; view?: AddonPageView; package: string; error?: string; saved?: boolean }
   | { type: 'addonActionResult'; package: string; id: string; tool: string; ok: boolean; text: string }

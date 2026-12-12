@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.258.0
+
+- **Import from OpenCode.** Settings → Providers: if you use OpenCode on this computer, bring in its providers (with their keys), MCP servers and skills. It only adds - nothing already set up here is replaced - and OpenCode's own files are never changed. Its TypeScript tools can be rewritten in Python by the assistant on request.
+
 ## 0.253.0
 
 - **Read a program paused in IntelliJ or PyCharm.** With the Light Code plugin (0.4.79) installed in the IDE, Fire Code, Fire Open Code and the Light Code host read its paused debug session - call stack, variables, a variable opened up - and evaluate an expression you approve, as they already did for VS Code.

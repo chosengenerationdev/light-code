@@ -443,6 +443,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           </div>
         ) : shown === 'providers' ? (
           <ProvidersTab
+            transport={props.transport}
             onBrowse={props.onBrowse}
             {...(props.pickedPath === undefined ? {} : { pickedPath: props.pickedPath })}
             {...(props.sharedProfileIds !== undefined

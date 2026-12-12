@@ -2915,21 +2915,23 @@ input[type='password']:focus {
 .pane.oc.oc-side-open .oc-side { display: block; }
 .pane.oc.oc-side-open .oc-term { right: calc(min(460px, 45%) + 6px); }
 .pane.oc .oc-side iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-.pane.oc .oc-buttons { position: absolute; top: 8px; right: 14px; z-index: 2; display: flex; gap: 6px; }
-.pane.oc .oc-buttons button {
-  font: 12px/1 var(--font, system-ui); padding: 5px 9px; border-radius: 6px;
-  border: 1px solid var(--accent-ring); background: rgba(20, 20, 22, 0.8); color: #eee; cursor: pointer; opacity: 0.75;
+/* Over OpenCode, in line with its own icons; they take no room of their own. */
+.pane.oc .oc-buttons { position: absolute; top: 9px; right: 12px; z-index: 2; display: flex; gap: 6px; }
+.pane.oc.oc-side-open .oc-buttons { right: calc(min(460px, 45%) + 12px); }
+.oc-buttons button {
+  display: grid; place-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font: 12px/1 var(--font, system-ui);
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); cursor: pointer;
 }
-.pane.oc .oc-buttons button:hover { opacity: 1; }
-.pane.oc.oc-side-open .oc-buttons { right: calc(min(460px, 45%) + 14px); }
+.oc-buttons button[hidden] { display: none; }
+/* The terminal is dark whatever the window's mode. */
+.pane.oc:not(.oc-web-on) .oc-buttons button { background: rgba(20, 20, 22, 0.8); color: #eee; border-color: rgba(255, 255, 255, 0.2); }
+.pane.oc .oc-buttons button:hover { border-color: var(--accent); color: var(--accent); }
+.oc-buttons .oc-sound { width: 26px; padding: 0; }
+.oc-buttons .oc-sound svg { width: 14px; height: 14px; }
 /* OpenCode 2's own web page in the tab, in place of the terminal (which keeps running underneath). */
 .pane.oc .oc-web { position: absolute; inset: 0; display: none; background: var(--side-bg); }
 .pane.oc.oc-web-on .oc-web { display: block; }
-/* Over the web page the buttons take the window's theme; over the (always dark) terminal they stay dark. */
-.pane.oc.oc-web-on .oc-buttons button { background: var(--surface-2); color: var(--text); border-color: var(--line-strong); opacity: 1; }
-.pane.oc.oc-web-on .oc-buttons button:hover { border-color: var(--accent); color: var(--accent); }
-/* The page's own title bar is hidden (opencode-web-theme.js): this strip holds the Terminal and Light Code buttons. */
-.pane.oc .oc-web iframe { position: absolute; top: 44px; left: 0; right: 0; bottom: 0; width: 100%; height: calc(100% - 44px); border: 0; background: var(--surface); }
+.pane.oc .oc-web iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--surface); }
 .pane.oc.oc-web-on .oc-term { visibility: hidden; }
 .pane.oc.oc-side-open .oc-web { right: min(460px, 45%); }
 .pane.oc .oc-web-wait {
