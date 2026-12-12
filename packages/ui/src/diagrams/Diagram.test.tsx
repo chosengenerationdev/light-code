@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { Diagram, fileNameFor, isDark, resolveColour } from './Diagram.js'
+import { Diagram, isDark, resolveColour } from './Diagram.js'
+import { fileNameFor } from './fileName.js'
 import { SaveFileContext, type SaveFile, type SaveOutcome } from './saveFile.js'
 
 let container: HTMLDivElement

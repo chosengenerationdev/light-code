@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.259.0
+
+- **Charts can be copied and saved.** Every chart now has Copy image, Copy SVG, Save SVG and Save PNG, as diagrams did; diagrams gain Copy image. The saved chart is on white with its title, legend and numbers, ready for a document or slide.
+- **Ask for a picture file.** "Save that chart as reports/sales.png" works: the assistant saves a chart or technical diagram as PNG or SVG (`save_picture`), and can then attach it to an email, a Jira issue or a Confluence page.
+
 ## 0.258.0
 
 - **Import from OpenCode.** Settings → Providers: if you use OpenCode on this computer, bring in its providers (with their keys), MCP servers and skills. It only adds - nothing already set up here is replaced - and OpenCode's own files are never changed. Its TypeScript tools can be rewritten in Python by the assistant on request.

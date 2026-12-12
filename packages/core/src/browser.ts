@@ -194,6 +194,7 @@ export {
   type ChartSeries,
   type ChartType,
 } from './charts/types.js'
+export { chartSvg, type ChartPicture } from './charts/svg.js'
 export type { DatasetConfig, DatasetRecord } from './dataset/types.js'
 
 /*

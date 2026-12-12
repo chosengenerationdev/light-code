@@ -122,4 +122,91 @@ describe("the script in OpenCode's web page", () => {
     localStorage.setItem('draft', 'text')
     expect(page.posted).toEqual([{ message: { fireOpenCodeKept: { key: 'settings.v3', value: '{"a":2}' } }, origin: 'http://sun.localhost' }])
   })
+
+  /** Types `text` into the box with the caret at its end, as the page would see it. */
+  const typed = (page: Page, text: string): void => {
+    page.box.textContent = text
+    document.getSelection()!.collapse(page.box.firstChild, text.length)
+    page.box.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  }
+  const press = (page: Page, key: string): KeyboardEvent => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    page.box.dispatchEvent(event)
+    return event
+  }
+  const asksOf = (page: Page): { id: string; kind: string; query: string }[] => page.posted.flatMap((p) => (p.message['fireOpenCodeSuggest'] !== undefined ? [p.message['fireOpenCodeSuggest'] as { id: string; kind: string; query: string }] : []))
+  const rows = (): string[] => [...document.querySelectorAll('#fire-picker [role="option"]')].map((r) => `${r.getAttribute('aria-selected') === 'true' ? '>' : ''}${r.querySelector('b')?.textContent ?? ''}`)
+  const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 90))
+
+  it('lists the specialists for # and puts the chosen one in the box, without sending', async () => {
+    const page = open(named({ scheme: 'light', accent: '#f26b1d' }))
+    const inserted: string[] = []
+    document.execCommand = (command: string, _ui?: boolean, value?: string) => (inserted.push(`${command}:${String(value)}:${String(document.getSelection())}`), true)
+    typed(page, 'please ask #')
+    await pause()
+    expect(asksOf(page)).toMatchObject([{ kind: '#', query: '' }])
+    page.say({ fireOpenCodeSuggestions: { id: asksOf(page)[0]!.id, items: [{ value: '#tester', note: 'Tester' }, { value: '#reviewer', note: 'Reviewer' }] } })
+    expect(rows()).toEqual(['>#tester', '#reviewer'])
+    press(page, 'ArrowDown')
+    expect(rows()).toEqual(['#tester', '>#reviewer'])
+    page.keys.length = 0
+    expect(press(page, 'Enter').defaultPrevented).toBe(true)
+    // OpenCode never saw that Enter, so nothing was sent.
+    expect(page.keys).toEqual([])
+    expect(inserted).toEqual(['insertText:#reviewer :#'])
+    expect(rows()).toEqual([])
+  })
+
+  it('keeps the list open inside a codebase, and Escape puts it away until the text changes', async () => {
+    const page = open(named({ scheme: 'light', accent: '#f26b1d' }))
+    const inserted: string[] = []
+    document.execCommand = (_command: string, _ui?: boolean, value?: string) => (inserted.push(String(value)), true)
+    typed(page, '@cod')
+    await pause()
+    page.say({ fireOpenCodeSuggestions: { id: asksOf(page)[0]!.id, items: [{ value: '@codebase-2:', note: 'Another codebase' }] } })
+    press(page, 'Tab')
+    expect(inserted).toEqual(['@codebase-2:'])
+    typed(page, '@codebase-2:')
+    await pause()
+    page.say({ fireOpenCodeSuggestions: { id: asksOf(page).at(-1)!.id, items: [{ value: '@codebase-2:src/a.ts', note: '' }] } })
+    expect(document.documentElement.getAttribute('data-fire-picker')).toBe('alone')
+    press(page, 'Escape')
+    expect(rows()).toEqual([])
+    expect(asksOf(page)).toHaveLength(2)
+  })
+
+  it('leaves ordinary text alone, and an answer that came too late', async () => {
+    const page = open(named({ scheme: 'light', accent: '#f26b1d' }))
+    typed(page, 'mail me@example.com and issue C#')
+    await pause()
+    expect(asksOf(page)).toEqual([])
+    typed(page, '#t')
+    await pause()
+    typed(page, 'done ')
+    page.say({ fireOpenCodeSuggestions: { id: asksOf(page)[0]!.id, items: [{ value: '#tester', note: '' }] } })
+    expect(rows()).toEqual([])
+    expect(press(page, 'Enter').defaultPrevented).toBe(false)
+  })
+
+  it('saves a drawn diagram as an SVG other programs can read: its colours written out, on white', async () => {
+    const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
+    const block = document.createElement('div')
+    block.setAttribute('data-component', 'markdown-code')
+    block.innerHTML =
+      '<div data-component="markdown-mermaid"><svg viewBox="0 0 100 50" style="max-width:100%;--_fg:var(--pele-fg,#1f1f1f);--_s:var(--pele-surface,#f3f3f3);color:var(--_fg)"><text class="pele-title" fill="var(--_fg)">Q1 Sales</text><rect fill="var(--_s)" style="rx:var(--_r,4px)"></rect></svg></div>'
+    document.body.append(block)
+    block.querySelector('rect')!.dispatchEvent(new Event('pointerover', { bubbles: true }))
+    // The last: earlier runs of the script in this shared document put up bars of their own.
+    ;[...document.querySelectorAll<HTMLButtonElement>('#fire-picture button')].filter((b) => b.textContent === 'SVG').at(-1)!.click()
+    await expect.poll(() => page.posted.some((p) => 'fireOpenCodeSave' in p.message)).toBe(true)
+    const saved = page.posted.find((p) => 'fireOpenCodeSave' in p.message)!
+    expect(saved.origin).toBe('http://sun.localhost')
+    const { name, base64 } = saved.message['fireOpenCodeSave'] as { name: string; base64: string }
+    const svg = atob(base64)
+    expect(name).toBe('q1-sales.svg')
+    expect(svg).not.toContain('var(')
+    expect(svg).toContain('fill="#1f1f1f"')
+    expect(svg).toContain('fill="#ffffff"')
+    expect(svg).toContain('viewBox="-16 -16 132 82"')
+  })
 })

@@ -864,6 +864,8 @@ export type UiToHostMessage =
    * buttons did nothing there. `base64` is the bytes; answered with `fileSaved`.
    */
   | { type: 'saveFile'; requestId: string; name: string; base64: string }
+  /** The PNG a `rasterizeSvg` asked for, or why the page could not draw it. */
+  | { type: 'rasterizedSvg'; requestId: string; base64?: string; error?: string }
   /**
    * A dropped or attached file the panel cannot read itself (too big, or not text: PDF, Office,
    * an Outlook message). `data` is base64. Answered with `attachmentStaged` carrying the same id.
@@ -2193,6 +2195,8 @@ export type HostToUiMessage =
   | { type: 'teamRepo'; settings: TeamRepoSettings; available: boolean; reason?: string; status?: TeamRepoStatus; syncing?: boolean; saveError?: string; bucketFolders?: string[]; retire?: TeamRepoRetire; savedIn?: { skills?: string | undefined; tools?: string | undefined } }
   /** How a `saveFile` went: `path` when written, `error` when not, neither when the dialog was cancelled. */
   | { type: 'fileSaved'; requestId: string; path?: string; error?: string }
+  /** `save_picture` needs a PNG: the page draws this SVG (made by core, every label escaped) and answers `rasterizedSvg`. */
+  | { type: 'rasterizeSvg'; requestId: string; svg: string; width: number; height: number }
   | { type: 'mcpSaveError'; message: string }
   /** `awaitingAnswer`: the turn ended with a question to the user (Fire Code marks the codebase as waiting). */
   | { type: 'done'; awaitingAnswer?: boolean }

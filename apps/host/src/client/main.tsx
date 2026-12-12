@@ -1,5 +1,6 @@
 import { App } from '@light-code/ui'
 import { AppInbox } from './appInbox.js'
+import { openCodeSuggestions } from './openCodeSuggestions.js'
 import { createRoot } from 'react-dom/client'
 import { HttpTransport, type StatusLevel } from './transport.js'
 
@@ -251,6 +252,9 @@ if (embedder !== undefined) {
       op?: unknown
       message?: unknown
       text?: unknown
+      id?: unknown
+      kind?: unknown
+      query?: unknown
       strategy?: unknown
       picks?: unknown
       image?: unknown
@@ -319,6 +323,24 @@ if (embedder !== undefined) {
         )
       })
       transport.post({ type: 'opencodePasteImage', requestId, data: data.image, mediaType: data.mediaType, ...(web === undefined ? {} : { web: { ...(web.model === undefined ? {} : { model: web.model }) } }) })
+      return
+    }
+    /*
+     * Fire Open Code: `#` or `@` typed in OpenCode's web page. The same lists this page's own message box uses: the
+     * specialists set up, or the other codebases and the files in one. This codebase's own files are left out -
+     * OpenCode lists those itself.
+     */
+    if (data.ask === 'opencodeSuggest' && typeof data.id === 'string' && typeof data.query === 'string' && (data.kind === '#' || data.kind === '@')) {
+      const { id, kind, query } = data as unknown as { id: string; kind: '#' | '@'; query: string }
+      const off = transport.onMessage((message) => {
+        const items = openCodeSuggestions(message as Parameters<typeof openCodeSuggestions>[0], kind, query)
+        if (items === undefined) return
+        off()
+        clearTimeout(giveUp)
+        window.parent.postMessage({ source: 'light-code', opencodeSuggestions: { id, items } }, embedder)
+      })
+      const giveUp = setTimeout(off, 20_000)
+      transport.post(kind === '#' ? { type: 'requestAgents' } : { type: 'requestMentionCandidates', query })
       return
     }
     // Fire Code's commit dialog asks this codebase's agent for a message; the answer goes back below.

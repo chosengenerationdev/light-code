@@ -278,6 +278,10 @@ const HANDLERS = {
     if (openModal?.kind === 'reportList') openModal.list(m.reports)
   },
   fileSaved(m) {
+    if (m.requestId === 'opencode-web') {
+      window.__oc?.pictureSaved(m.id, m.path, m.error)
+      return
+    }
     const frame = $(`.pane[data-id="${m.id}"] iframe`)
     const url = model.urls[m.id]
     if (frame?.contentWindow == null || url === undefined) return
@@ -1748,6 +1752,7 @@ window.addEventListener('message', (event) => {
     carry.picks = data.carryPicks === 'skills' || data.carryPicks === 'tools' || data.carryPicks === 'both' ? data.carryPicks : null
     deliverCarry()
   }
+  if ('opencodeSuggestions' in data && window.__oc !== undefined) window.__oc.suggestions(key, data.opencodeSuggestions)
   // Fire Open Code: what to paste into this chat's OpenCode for a pasted picture (opencode.js, `pasteImage`).
   if (typeof data.opencodePasteFor === 'string' && window.__oc !== undefined) {
     window.__oc.webPicture(key, data)

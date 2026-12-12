@@ -1,4 +1,4 @@
-import { useContext, useMemo, useState, type ReactElement } from 'react'
+import { useMemo, type ReactElement } from 'react'
 import { displayMaxWidth,
   diagramDataUri,
   diagramSvg,
@@ -6,8 +6,9 @@ import { displayMaxWidth,
   type DiagramPalette,
   type DiagramSpec,
 } from '@light-code/core/browser'
-import { colors, secondaryButtonStyle, fs } from '../theme.js'
-import { SaveFileContext, type SaveOutcome } from './saveFile.js'
+import { colors, fs } from '../theme.js'
+import { fileNameFor } from './fileName.js'
+import { PictureButtons } from './PictureButtons.js'
 
 /**
  * A diagram in the transcript.
@@ -29,30 +30,6 @@ import { SaveFileContext, type SaveOutcome } from './saveFile.js'
  * accent is the user's own, so a diagram looks like it belongs to the panel around it.
  */
 export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
-  const [copied, setCopied] = useState(false)
-  const [saveError, setSaveError] = useState<string | undefined>(undefined)
-  const [saved, setSaved] = useState<string | undefined>(undefined)
-  const [saving, setSaving] = useState<'svg' | 'png' | undefined>(undefined)
-  const saveFile = useContext(SaveFileContext)
-  /** One path for both buttons: says it is working, then where the file went, or why not. */
-  const save = (kind: 'svg' | 'png', make: () => Promise<Blob>): void => {
-    setSaving(kind)
-    setSaveError(undefined)
-    setSaved(undefined)
-    const name = `${fileNameFor(props.diagram.title)}.${kind}`
-    void make()
-      .then((blob) => saveFile(name, blob))
-      .then(
-        (outcome: SaveOutcome) => {
-          if (outcome.error !== undefined) setSaveError(outcome.error)
-          else if (outcome.path !== undefined) setSaved(`Saved to ${outcome.path}`)
-          else if (outcome.downloaded === true) setSaved(`Downloaded ${name}`)
-        },
-        () => setSaveError(kind === 'png' ? 'Could not make a PNG here — use Save SVG, or copy it.' : 'Could not save it here — use Copy SVG.'),
-      )
-      .finally(() => setSaving(undefined))
-  }
-
   // One vocabulary with charts: see `display/size.ts`.
   const requested = displayMaxWidth(props.diagram.size)
   const { svg, uri, width, height } = useMemo(() => {
@@ -111,95 +88,9 @@ export function Diagram(props: { diagram: DiagramSpec }): ReactElement {
           {props.diagram.note}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
-          title="Copy the SVG markup, to paste into a document or an editor"
-          onClick={() => {
-            void navigator.clipboard?.writeText(svg).then(
-              () => {
-                setCopied(true)
-                setTimeout(() => setCopied(false), 1500)
-              },
-              () => setCopied(false),
-            )
-          }}
-        >
-          {copied ? 'Copied' : 'Copy SVG'}
-        </button>
-        <button
-          type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
-          title="Save as SVG — vector, so it stays sharp at any size"
-          disabled={saving !== undefined}
-          onClick={() => save('svg', async () => new Blob([svg], { type: 'image/svg+xml' }))}
-        >
-          {saving === 'svg' ? 'Saving…' : 'Save SVG'}
-        </button>
-        <button
-          type="button"
-          style={{ ...secondaryButtonStyle(), fontSize: fs(10), padding: '1px 6px' }}
-          title="Save as PNG, at twice the drawn size, for somewhere that cannot take an SVG"
-          disabled={saving !== undefined}
-          onClick={() => save('png', () => toPng(uri, width, height))}
-        >
-          {saving === 'png' ? 'Saving…' : 'Save PNG'}
-        </button>
-      </div>
-      {saveError !== undefined && (
-        <div role="alert" style={{ color: colors.error, fontSize: fs(11), marginTop: 4 }}>{saveError}</div>
-      )}
-      {saved !== undefined && (
-        <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 4, overflowWrap: 'anywhere' }}>{saved}</div>
-      )}
+      <PictureButtons picture={{ svg, width, height }} name={fileNameFor(props.diagram.title)} />
     </div>
   )
-}
-
-/** A filename from the title, or a plain one. Nothing a title contains may steer a path. */
-export function fileNameFor(title: string | undefined): string {
-  const cleaned = (title ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-  return cleaned.length > 0 ? cleaned : 'diagram'
-}
-
-/**
- * Rasterises the SVG through a canvas.
- *
- * At twice the drawn size, because a PNG is fixed and somebody will put it in a slide and enlarge
- * it. The SVG stays the better artifact and is offered first; this is for the places that cannot
- * take one.
- *
- * Drawn from a `data:` URI, which does not taint the canvas — a remote image would, and `toBlob`
- * would then throw rather than return anything.
- */
-async function toPng(uri: string, width: number, height: number): Promise<Blob> {
-  const scale = 2
-  const image = new Image()
-  await new Promise<void>((resolve, reject) => {
-    image.onload = () => resolve()
-    image.onerror = () => reject(new Error('the diagram could not be loaded for rasterising'))
-    image.src = uri
-  })
-
-  const canvas = document.createElement('canvas')
-  canvas.width = width * scale
-  canvas.height = height * scale
-  const context = canvas.getContext('2d')
-  if (context === null) throw new Error('no 2d canvas in this host')
-  context.scale(scale, scale)
-  context.drawImage(image, 0, 0, width, height)
-
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((blob) => {
-      if (blob === null) reject(new Error('the canvas produced nothing'))
-      else resolve(blob)
-    }, 'image/png')
-  })
 }
 
 /**

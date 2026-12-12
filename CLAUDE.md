@@ -4987,6 +4987,10 @@ read it before changing anything here. The load-bearing rules:
   shared by chats was rejected: its tools belong to the chat that started it. **Import from OpenCode** (Settings →
   Providers, `opencode/importSetup.ts`, every product) only adds, marks what a repository brought and never gives that a
   key, and never sends a key to the page. See docs/fire-open-code.md.
+- **0.3.10 (2026-12-12; VS Code 0.259.0, host 0.239.0, Fire Code 0.138.0)**: `#` and `@` list specialists and other codebases in
+  OpenCode's web page (a picker in the frame script fed by the chat page's own messages), Copy image / PNG / SVG over each
+  drawn diagram, and **`save_picture`** in every product (`tools/savePicture.ts`, `charts/svg.ts`: a chart or diagram spec to
+  a .png or .svg; the PNG is drawn by the open chat page through `rasterizeSvg`). See docs/fire-open-code.md.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

@@ -92,6 +92,7 @@ import {
 import { colors, fontFamily, iconButtonStyle, primaryButtonStyle, fs } from './theme.js'
 import { FileEditor, type EditorFile, type FileEditorProps } from './FileEditor.js'
 import { installButtonFeedback } from './buttonFeedback.js'
+import { svgToPng } from './diagrams/rasterize.js'
 import { blobToBase64, downloadFile, SaveFileContext, type SaveFile, type SaveOutcome } from './diagrams/saveFile.js'
 
 export interface AppProps {
@@ -852,6 +853,14 @@ export function App(props: AppProps): ReactElement {
         setSubAgents(message.runs)
       } else if (message.type === 'docsIndexHealth') {
         setDocsHealth(message.health)
+      } else if (message.type === 'rasterizeSvg') {
+        const { requestId } = message
+        void svgToPng(message.svg, message.width, message.height)
+          .then(blobToBase64)
+          .then(
+            (base64) => props.transport.post({ type: 'rasterizedSvg', requestId, base64 } satisfies UiToHostMessage),
+            (error: unknown) => props.transport.post({ type: 'rasterizedSvg', requestId, error: error instanceof Error ? error.message : String(error) } satisfies UiToHostMessage),
+          )
       } else if (message.type === 'mentionCandidates') {
         if (latestMentionQuery.current === undefined || message.query === latestMentionQuery.current) {
           setMentionCandidates(message.paths)

@@ -73,6 +73,7 @@ const WRITERS: Record<string, readonly string[]> = {
   excel_create_workbook: ['path'],
   excel_save_workbook: ['path'],
   light_code_export_config: ['path'],
+  save_picture: ['path'],
 }
 
 function argumentsOf(json: string): Record<string, unknown> {

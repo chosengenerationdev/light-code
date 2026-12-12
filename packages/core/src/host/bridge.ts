@@ -173,6 +173,7 @@ import { readOnlyIndexFolder, syncReadOnlyIndex, type ReadOnlySkillIndex, type R
 import { createRunSubAgentsTool, describeSubAgents, subAgentChoices, subAgentsEnabled, type SubAgentChoice, type SubAgentSettings } from '../agents/subAgents.js'
 import { createEvaluateInDebugSessionTool, createReadDebugSessionTool } from '../tools/debugSession.js'
 import { createExportConfigTool } from '../tools/exportConfig.js'
+import { createSavePictureTool } from '../tools/savePicture.js'
 import { ConfluenceClient } from '../confluence/client.js'
 import {
   BitbucketClient,
@@ -3127,6 +3128,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     pendingFormFields.clear()
   }
 
+  /** PNGs being drawn by the page for `save_picture`. The first page to answer settles one. */
+  const pendingRasters = new Map<string, (answer: { bytes: Uint8Array } | { error: string }) => void>()
+
+  async function rasterize(picture: { svg: string; width: number; height: number }): Promise<{ bytes: Uint8Array } | { error: string }> {
+    const requestId = `raster-${randomUUID()}`
+    return await new Promise((resolve) => {
+      const settle = (answer: { bytes: Uint8Array } | { error: string }): void => {
+        clearTimeout(timer)
+        pendingRasters.delete(requestId)
+        resolve(answer)
+      }
+      const timer = setTimeout(() => settle({ error: 'a PNG is drawn by the chat window, which did not answer.' }), 20_000)
+      pendingRasters.set(requestId, settle)
+      post({ type: 'rasterizeSvg', requestId, ...picture })
+    })
+  }
+
   async function requestForm(request: AskUserFormParams): Promise<FormAnswer> {
     const id = `form-${String(Date.now())}-${String(Math.random()).slice(2, 8)}`
     const answer = new Promise<FormAnswer>((resolve) => {
@@ -5007,6 +5025,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       createExportConfigTool({ loadConfig: async () => (await configManager.load()).config }),
       { dispatchOnly: dispatcher },
     )
+    combined.register(createSavePictureTool(), { dispatchOnly: dispatcher })
 
     /*
      * With a documentation index, the integration tools leave the prompt too (tools/offload.ts): their
@@ -8504,6 +8523,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         // Also withheld from a scheduled run: nobody is there to fill a form in, and a job
         // that stops to wait for one would never finish.
         ...(schedule === undefined ? { requestForm } : {}),
+        rasterize,
         // A skill read with the user's defaults for its placeholders carries them (`skills/defaults.ts`).
         annotateRead: (realPath: string) => {
           const fold = (value: string): string => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value))
@@ -12995,6 +13015,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       workspaceRoot,
       denylist,
       readFiles: new Set<string>(),
+      rasterize,
       userText: () => typed.join('\n'),
       lastUserText: () => typed.at(-1) ?? '',
       readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
@@ -20575,6 +20596,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('handleDeleteMcpServer', handleDeleteMcpServer(message.name))
     } else if (message.type === 'saveFile') {
       reportFailure('handleSaveFile', handleSaveFile(message.requestId, message.name, message.base64))
+    } else if (message.type === 'rasterizedSvg') {
+      const bytes = Buffer.from(message.base64 ?? '', 'base64')
+      pendingRasters.get(message.requestId)?.(bytes.length > 0 ? { bytes } : { error: message.error ?? 'the window could not draw it.' })
     } else if (message.type === 'browseForPath') {
       reportFailure('handleBrowseForPath', handleBrowseForPath(message.purpose, message.kind, message.extensions))
     } else if (message.type === 'probePythonEnv') {

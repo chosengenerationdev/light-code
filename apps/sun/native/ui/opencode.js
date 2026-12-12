@@ -260,6 +260,38 @@ window.addEventListener('message', (event) => {
   }
 })
 
+/** A chart or diagram to save from a tab's OpenCode web page: Windows' Save dialog, as for a picture in the panel. */
+window.addEventListener('message', (event) => {
+  const asked = event.data?.fireOpenCodeSave
+  if (asked === undefined || asked === null || typeof asked !== 'object') return
+  const frame = [...document.querySelectorAll('.oc-web iframe')].find((f) => f.contentWindow === event.source)
+  if (frame === undefined || !sameOrigin(frame.src, event.origin)) return
+  const key = frame.closest('.pane')?.dataset.id
+  if (key === undefined || typeof asked.name !== 'string' || typeof asked.base64 !== 'string' || !/\.(png|svg)$/.test(asked.name)) return
+  send('saveFile', { id: key, requestId: 'opencode-web', name: asked.name.slice(0, 120), data: asked.base64 })
+})
+
+/**
+ * `#` or `@` typed in a tab's OpenCode web page: the chat's page answers with its specialists, or the other codebases and
+ * their files (`opencodeSuggest`), and `__oc.suggestions` gives the page the list.
+ */
+window.addEventListener('message', (event) => {
+  const asked = event.data?.fireOpenCodeSuggest
+  if (asked === undefined || asked === null || typeof asked !== 'object') return
+  const frame = [...document.querySelectorAll('.oc-web iframe')].find((f) => f.contentWindow === event.source)
+  if (frame === undefined || !sameOrigin(frame.src, event.origin)) return
+  const key = frame.closest('.pane')?.dataset.id
+  if (key === undefined || typeof asked.id !== 'string' || typeof asked.query !== 'string' || (asked.kind !== '#' && asked.kind !== '@')) return
+  const ask = { source: 'sun', ask: 'opencodeSuggest', id: asked.id, kind: asked.kind, query: asked.query.slice(0, 300) }
+  const page = document.querySelector(`.pane[data-id="${key}"] .oc-side iframe`)
+  if (page?.contentWindow && page.dataset.ready === 'true') page.contentWindow.postMessage(ask, new URL(model.urls[key]).origin)
+  else if (pendingAsks[key] === undefined || pendingAsks[key].ask === 'opencodeSuggest') {
+    // Put away while idle: loaded again, and asked the latest. Anything else already waiting for it comes first.
+    pendingAsks[key] = ask
+    deliverPendingAsk(key)
+  }
+})
+
 window.addEventListener('message', (event) => {
   const kept = event.data?.fireOpenCodeKept
   if (kept === undefined || kept === null || typeof kept !== 'object') return
@@ -475,6 +507,22 @@ window.__oc = {
     if (!frame?.contentWindow) return
     const text = typeof data.opencodePaste === 'string' ? data.opencodePaste.slice(0, 2000) : ''
     frame.contentWindow.postMessage({ fireOpenCodePicture: { id: data.opencodePasteFor, text, native: data.native === true } }, new URL(frame.src).origin)
+  },
+  /** How a save from OpenCode's web page went; nothing to say when the dialog was closed. */
+  pictureSaved(key, path, error) {
+    if (typeof path !== 'string' && typeof error !== 'string') return
+    showNotice(key, typeof error === 'string' ? error : 'Saved to ' + path)
+    setTimeout(() => showNotice(key, ''), 6000)
+  },
+  /** Specialists or codebases for the list in OpenCode's web page. */
+  suggestions(key, answer) {
+    const frame = terminals[key]?.web.querySelector('iframe')
+    if (!frame?.contentWindow || answer === null || typeof answer !== 'object' || typeof answer.id !== 'string' || !Array.isArray(answer.items)) return
+    const items = answer.items
+      .filter((item) => typeof item?.value === 'string')
+      .slice(0, 50)
+      .map((item) => ({ value: item.value.slice(0, 500), note: typeof item.note === 'string' ? item.note.slice(0, 200) : '' }))
+    frame.contentWindow.postMessage({ fireOpenCodeSuggestions: { id: answer.id, items } }, new URL(frame.src).origin)
   },
   /** Called for every pane on each render: keep its terminal, and say when the agent is not running. */
   pane(pane, key, status) {

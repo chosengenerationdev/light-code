@@ -66,6 +66,7 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
     about: 'query an OpenSearch index directly, collected data, colleagues’ skills; data collectors',
     matches: named('search_opensearch', 'search_data', 'search_team_skills', 'create_collector_tool', 'check_collector'),
   },
+  { label: 'Pictures', about: 'save a chart or a technical diagram as a PNG or SVG file', matches: named('save_picture') },
   {
     label: 'Usage statistics',
     about: 'the team usage dashboard as data - who uses which skill or tool, authors, unused and duplicates; record who the user is',

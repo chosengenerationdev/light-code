@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactElement } from 'react'
-import { chartTotals, displayMaxWidth, type ChartSpec, type ChartSeries } from '@light-code/core/browser'
+import { chartSvg, chartTotals, displayMaxWidth, type ChartSpec, type ChartSeries } from '@light-code/core/browser'
 
+import { fileNameFor } from '../diagrams/fileName.js'
+import { PictureButtons } from '../diagrams/PictureButtons.js'
 import { colors, fs } from '../theme.js'
 
 /**
@@ -111,6 +113,8 @@ export function Chart(props: ChartProps): ReactElement {
   const [picked, setPicked] = useState<Picked | undefined>(undefined)
   const [showNumbers, setShowNumbers] = useState(false)
 
+  // The picture to copy or save: its own drawing, with the title, legend and numbers this card keeps in the page.
+  const picture = useMemo(() => chartSvg(chart), [chart])
   const totals = useMemo(() => chartTotals(chart), [chart])
   const stacked = chart.type === 'stackedBar'
   const allValues = useMemo(() => chart.series.flatMap((series) => series.values), [chart])
@@ -355,6 +359,7 @@ export function Chart(props: ChartProps): ReactElement {
       {chart.note !== undefined && (
         <div style={{ color: colors.muted, fontSize: fs(11), marginTop: 6 }}>{chart.note}</div>
       )}
+      <PictureButtons picture={picture} name={fileNameFor(chart.title, 'chart')} />
     </div>
   )
 }

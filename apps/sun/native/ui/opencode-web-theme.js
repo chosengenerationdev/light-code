@@ -70,14 +70,32 @@
         '[data-session-title] .session-header-location,[data-session-title] h1,[data-session-title] .session-header-title-measure{display:none !important}' +
         '[data-session-title]>div{background:transparent !important;pointer-events:none !important}' +
         '[data-session-title] button{pointer-events:auto}' +
+        // The strip that faded messages out under that bar: with the bar clear it was a white line across the messages.
+        '.session-header-fade{display:none !important}' +
+        // What is left of the bar lies over the messages, so its buttons get a ground of their own, as the window's have.
+        '[data-session-title] .session-header-actions,[data-session-title] .session-header-title>button{background:var(--v2-background-bg-base) !important;border-radius:8px;box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 14%,transparent)}' +
         // Its icons stop short of the window's buttons, which lie over the top right corner.
         ':root,[style*="--session-header-inset-end"]{--session-header-inset-end:214px !important}' +
+        // In a narrow tab (the side panel open) the page has a row of tabs there instead: they stop short too.
+        '[data-slot="session-mobile-view-navigation"]{padding-inline-end:192px !important}' +
         // The whole width of the tab, not a column in the middle; "Focused" in OpenCode's settings still narrows it.
         ':root:not([data-timeline-width="focused"]){--container-session:none !important}' +
         // Names, paths and values stand out as in Fire Code: tinted in the accent. With them, its lines on quotes and tables.
         '[data-component="markdown"] :not(pre)>code{background:color-mix(in srgb,var(--v2-background-bg-accent) 14%,transparent) !important;border-radius:4px;padding:1px 4px !important;-webkit-box-decoration-break:clone;box-decoration-break:clone}' +
         '[data-component="markdown"] blockquote{border-inline-start:2px solid var(--v2-background-bg-accent) !important}' +
-        '[data-component="markdown"] thead th{border-bottom:1px solid var(--v2-background-bg-accent) !important}',
+        '[data-component="markdown"] thead th{border-bottom:1px solid var(--v2-background-bg-accent) !important}' +
+        // The list of specialists and codebases (below), drawn as OpenCode's own list is.
+        '#fire-picker{position:fixed;z-index:60;max-height:260px;overflow:auto;box-sizing:border-box;padding:6px;border-radius:12px;background:var(--v2-background-bg-base);box-shadow:var(--v2-elevation-raised);font-size:13px;line-height:20px;color:var(--v2-text-text-base)}' +
+        '#fire-picker>div{display:flex;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}' +
+        '#fire-picker>div>b{font-weight:530;color:var(--v2-text-text-accent);flex-shrink:0}' +
+        '#fire-picker>div>span{color:var(--v2-text-text-muted);overflow:hidden;text-overflow:ellipsis}' +
+        '#fire-picker>div[aria-selected="true"],#fire-picker>div:hover{background:var(--v2-overlay-simple-overlay-hover)}' +
+        '#fire-picture{position:fixed;z-index:55;display:flex;gap:4px;font-size:12px}' +
+        '#fire-picture button{border:0;border-radius:6px;padding:3px 8px;cursor:pointer;background:var(--v2-background-bg-base);color:var(--v2-text-text-base);box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 18%,transparent)}' +
+        '#fire-picture button:hover{color:var(--v2-text-text-accent)}' +
+        ':root[data-fire-picker="alone"] [data-component="composer-suggestions"]{display:none !important}' +
+        ':root[data-fire-picker="over"] [data-component="composer-suggestions"] [data-active]{background:transparent !important}' +
+        '::highlight(fire-mention){color:var(--v2-text-text-accent);background-color:color-mix(in srgb,var(--v2-background-bg-accent) 14%,transparent)}',
     )
     document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet])
   } catch {
@@ -268,6 +286,336 @@
     })
   }, true)
 
+  /*
+   * `#` lists the specialists and `@` the other codebases (then `@codebase-2:` the files in one), as Fire Code's own box
+   * does: OpenCode knows neither, so typing them worked and offered nothing. The window asks the chat's host. With `@`
+   * OpenCode shows a list of its own too - this codebase's files and skills - and ours stands above it: the arrow keys
+   * move between the two. Nothing here changes what is sent; a chosen name is typed into the box.
+   */
+  var picker = null
+  var token = null
+  var items = []
+  var active = -1
+  var askedFor = ''
+  var dismissed = ''
+  var asks = {}
+  var askTimer
+  var placeTimer
+  var known = { '#': [], '@': [] }
+  function composer() {
+    return document.querySelector('[data-component="composer-editor"]')
+  }
+  /** The `#word` or `@word` the caret stands at the end of, in the composer. */
+  function tokenAtCaret() {
+    var box = composer()
+    var selection = document.getSelection()
+    if (!box || !selection || !selection.isCollapsed || selection.rangeCount === 0) return null
+    var node = selection.anchorNode
+    if (!node || node.nodeType !== 3 || !box.contains(node)) return null
+    var before = node.data.slice(0, selection.anchorOffset)
+    var found = /(?:^|[\s(\u200b])(#[\w-]*|@[^\s@#]*)$/.exec(before)
+    return found === null ? null : { node: node, start: before.length - found[1].length, end: before.length, kind: found[1][0], query: found[1].slice(1) }
+  }
+  function theirs() {
+    var list = document.querySelector('[data-component="composer-suggestions"]')
+    return list && list.querySelector('[role="option"]') && getComputedStyle(list).display !== 'none' ? list : null
+  }
+  function inCodebase() {
+    return token !== null && token.kind === '@' && /^[\w.-]+:/.test(token.query)
+  }
+  function closePicker() {
+    clearTimeout(askTimer)
+    clearInterval(placeTimer)
+    if (picker !== null) picker.remove()
+    picker = null
+    items = []
+    active = -1
+    askedFor = ''
+    document.documentElement.removeAttribute('data-fire-picker')
+  }
+  function place() {
+    var box = composer()
+    if (picker === null || !box) return closePicker()
+    var around = theirs() || box.closest('form') || box
+    var card = (box.closest('form') || box).getBoundingClientRect()
+    picker.style.left = card.left + 'px'
+    picker.style.width = card.width + 'px'
+    picker.style.bottom = window.innerHeight - around.getBoundingClientRect().top + 8 + 'px'
+  }
+  function drawPicker() {
+    if (items.length === 0) {
+      var still = askedFor
+      closePicker()
+      askedFor = still
+      return
+    }
+    if (picker === null) {
+      picker = document.createElement('div')
+      picker.id = 'fire-picker'
+      picker.setAttribute('role', 'listbox')
+      picker.setAttribute('aria-label', 'Fire Code')
+      document.body.append(picker)
+      clearInterval(placeTimer)
+      placeTimer = setInterval(place, 100)
+    }
+    picker.replaceChildren.apply(
+      picker,
+      items.map(function (item, i) {
+        var row = document.createElement('div')
+        row.setAttribute('role', 'option')
+        row.setAttribute('aria-selected', String(i === active))
+        var name = document.createElement('b')
+        name.textContent = item.value
+        var note = document.createElement('span')
+        note.textContent = item.note || ''
+        row.append(name, note)
+        // Not a click: the box must keep its caret.
+        row.addEventListener('mousedown', function (event) {
+          event.preventDefault()
+          choose(item)
+        })
+        return row
+      }),
+    )
+    document.documentElement.setAttribute('data-fire-picker', inCodebase() ? 'alone' : active >= 0 ? 'over' : 'beside')
+    var chosen = picker.children[active]
+    if (chosen && chosen.scrollIntoView) chosen.scrollIntoView({ block: 'nearest' })
+    place()
+  }
+  function choose(item) {
+    var at = tokenAtCaret()
+    if (at === null) return closePicker()
+    var range = document.createRange()
+    range.setStart(at.node, at.start)
+    range.setEnd(at.node, at.end)
+    var selection = document.getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    closePicker()
+    // `@codebase-2:` stays open, for a file in it.
+    document.execCommand('insertText', false, item.value + (/:$/.test(item.value) ? '' : ' '))
+  }
+  function look() {
+    var at = tokenAtCaret()
+    markNames()
+    if (at === null) {
+      token = null
+      dismissed = ''
+      if (picker !== null || askedFor !== '') closePicker()
+      return
+    }
+    token = at
+    var key = at.kind + at.query
+    if (key === askedFor || key === dismissed) return
+    dismissed = ''
+    askedFor = key
+    clearTimeout(askTimer)
+    askTimer = setTimeout(function () {
+      var id = 's' + (count += 1)
+      asks = {}
+      asks[id] = key
+      window.parent.postMessage({ fireOpenCodeSuggest: { id: id, kind: at.kind, query: at.query } }, WINDOW_ORIGIN)
+    }, 60)
+  }
+  function suggested(answer) {
+    var key = asks[answer.id]
+    if (key === undefined || !Array.isArray(answer.items)) return
+    delete asks[answer.id]
+    var kind = key[0]
+    answer.items.forEach(function (item) {
+      if ((kind === '#' || /^@[^:]+:$/.test(item.value)) && known[kind].indexOf(item.value) === -1) known[kind].push(item.value)
+    })
+    markNames()
+    if (key !== askedFor || token === null) return
+    items = answer.items
+    // A bare @ leaves Enter with OpenCode's own list; a name being typed is ours first.
+    active = kind === '#' || key.length > 1 ? 0 : -1
+    drawPicker()
+  }
+  /** Names in the box stand out, without touching the box: a painted range, not an element in it. */
+  function markNames() {
+    if (typeof Highlight === 'undefined' || !window.CSS || !CSS.highlights) return
+    var box = composer()
+    var ranges = []
+    var walker = box && document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+    while (walker && walker.nextNode()) {
+      var node = walker.currentNode
+      var words = /[#@][^\s#@]+/g
+      var found
+      while ((found = words.exec(node.data)) !== null) {
+        var word = found[0]
+        var isOurs = word[0] === '#' ? known['#'].indexOf(word.replace(/[.,;:!?)]+$/, '')) !== -1 : known['@'].some(function (n) { return word.indexOf(n) === 0 })
+        if (!isOurs) continue
+        var range = document.createRange()
+        range.setStart(node, found.index)
+        range.setEnd(node, found.index + word.length)
+        ranges.push(range)
+      }
+    }
+    CSS.highlights.set('fire-mention', new (Function.prototype.bind.apply(Highlight, [null].concat(ranges)))())
+  }
+  window.addEventListener('input', function (event) {
+    if (event.target instanceof Element && event.target.closest('[data-component="composer-editor"]')) look()
+  }, true)
+  document.addEventListener('selectionchange', look)
+  window.addEventListener('keydown', function (event) {
+    if (picker === null || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return
+    var list = theirs()
+    var taken = true
+    if (event.key === 'ArrowDown') {
+      if (active === -1 && list) taken = false
+      else if (active === items.length - 1) active = list ? -1 : 0
+      else active += 1
+    } else if (event.key === 'ArrowUp') {
+      if (active === -1) {
+        var first = list && list.querySelector('[role="option"]')
+        if (first && !first.hasAttribute('data-active')) taken = false
+        else active = items.length - 1
+      } else if (active > 0) active -= 1
+      else if (!list) active = items.length - 1
+    } else if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && active >= 0) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      choose(items[active])
+      return
+    } else if (event.key === 'Escape') {
+      dismissed = askedFor
+      closePicker()
+      taken = list === null
+    } else return
+    if (!taken) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (picker !== null) drawPicker()
+  }, true)
+  window.addEventListener('blur', closePicker)
+
+  /*
+   * A chart or diagram the page drew, as a picture to take away: Copy image, PNG, SVG, over its corner while the mouse is
+   * on it. The page's drawing is coloured by variables other programs do not read, so each is written out as its colour -
+   * the drawing's own light ones, on white, whatever the window's mode: it is going into a document.
+   */
+  var shown = null
+  function standalone(svg) {
+    var copy = svg.cloneNode(true)
+    var defs = {}
+    var style = copy.getAttribute('style') || ''
+    style.replace(/(--[\w-]+)\s*:\s*((?:[^;()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*)/g, function (all, name, value) {
+      defs[name] = value
+      return all
+    })
+    function resolve(text) {
+      for (var i = 0; i < 12 && text.indexOf('var(') !== -1; i++) {
+        text = text.replace(/var\(\s*(--[\w-]+)\s*(?:,((?:[^()]|\((?:[^()]|\([^()]*\))*\))*))?\)/g, function (all, name, fallback) {
+          return defs[name] !== undefined ? defs[name] : fallback !== undefined ? fallback.trim() : 'currentColor'
+        })
+      }
+      return text
+    }
+    var all = [copy].concat(Array.prototype.slice.call(copy.querySelectorAll('*')))
+    all.forEach(function (node) {
+      Array.prototype.slice.call(node.attributes).forEach(function (a) {
+        var value = a.name === 'style' ? a.value.replace(/--[\w-]+\s*:(?:[^;()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*;?/g, '') : a.value
+        value = resolve(value)
+        if (value !== a.value) node.setAttribute(a.name, value)
+      })
+      if (node.localName === 'style') node.textContent = resolve(node.textContent)
+    })
+    var view = (copy.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number)
+    var width = view[2] || svg.getBoundingClientRect().width
+    var height = view[3] || svg.getBoundingClientRect().height
+    var pad = 16
+    copy.setAttribute('viewBox', [(view[0] || 0) - pad, (view[1] || 0) - pad, width + pad * 2, height + pad * 2].join(' '))
+    copy.setAttribute('width', String(width + pad * 2))
+    copy.setAttribute('height', String(height + pad * 2))
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    var ground = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    ground.setAttribute('x', String((view[0] || 0) - pad))
+    ground.setAttribute('y', String((view[1] || 0) - pad))
+    ground.setAttribute('width', String(width + pad * 2))
+    ground.setAttribute('height', String(height + pad * 2))
+    ground.setAttribute('fill', '#ffffff')
+    ground.setAttribute('stroke', 'none')
+    copy.insertBefore(ground, copy.firstChild)
+    var title = svg.querySelector('[class*="-title"]')
+    var name = (title ? title.textContent : svg.getAttribute('aria-roledescription') || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
+    return { svg: new XMLSerializer().serializeToString(copy), width: width + pad * 2, height: height + pad * 2, name: name || 'diagram' }
+  }
+  function drawn(picture) {
+    return new Promise(function (resolve, reject) {
+      var scale = Math.min(2, 16000 / Math.max(picture.width, picture.height))
+      var image = new Image()
+      image.onerror = function () { reject(new Error('It could not be drawn as a picture.')) }
+      image.onload = function () {
+        var canvas = document.createElement('canvas')
+        canvas.width = Math.round(picture.width * scale)
+        canvas.height = Math.round(picture.height * scale)
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+        canvas.toBlob(function (blob) {
+          if (blob) resolve(blob)
+          else reject(new Error('It could not be drawn as a picture.'))
+        }, 'image/png')
+      }
+      image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(picture.svg)
+    })
+  }
+  function takeAway(name, blob) {
+    var reader = new FileReader()
+    reader.onload = function () {
+      var url = String(reader.result)
+      window.parent.postMessage({ fireOpenCodeSave: { name: name, base64: url.slice(url.indexOf(',') + 1) } }, WINDOW_ORIGIN)
+    }
+    reader.readAsDataURL(blob)
+  }
+  function pictureBar(svg) {
+    var bar = document.createElement('div')
+    bar.id = 'fire-picture'
+    function add(label, title, work) {
+      var button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = label
+      button.title = title
+      button.addEventListener('click', function () {
+        button.textContent = '\u2026'
+        Promise.resolve()
+          .then(function () { return work(standalone(svg)) })
+          .then(function (said) { button.textContent = said || label }, function () { button.textContent = 'Failed' })
+          .then(function () { setTimeout(function () { button.textContent = label }, 1500) })
+      })
+      bar.append(button)
+    }
+    add('Copy image', 'Copy as a picture, to paste into Word, Outlook, Teams or a slide', function (picture) {
+      return navigator.clipboard.write([new ClipboardItem({ 'image/png': drawn(picture) })]).then(function () { return 'Copied' })
+    })
+    add('PNG', 'Save as a PNG picture', function (picture) {
+      return drawn(picture).then(function (blob) { takeAway(picture.name + '.png', blob) })
+    })
+    add('SVG', 'Save as SVG, which stays sharp at any size', function (picture) {
+      takeAway(picture.name + '.svg', new Blob([picture.svg], { type: 'image/svg+xml' }))
+    })
+    return bar
+  }
+  function hidePicture() {
+    if (shown !== null) shown.bar.remove()
+    shown = null
+  }
+  window.addEventListener('pointerover', function (event) {
+    var over = event.target instanceof Element ? event.target : null
+    if (over === null || (shown !== null && shown.bar.contains(over))) return
+    var block = over.closest('[data-component="markdown-code"]')
+    var svg = block && block.querySelector(':scope > [data-component="markdown-mermaid"] > svg')
+    if (shown !== null && svg === shown.svg) return
+    hidePicture()
+    if (!svg) return
+    var rect = block.getBoundingClientRect()
+    shown = { svg: svg, bar: pictureBar(svg) }
+    shown.bar.style.left = rect.left + 8 + 'px'
+    // Under the window's own buttons when the top of a tall chart is scrolled away.
+    shown.bar.style.top = Math.max(rect.top + 8, 60) + 'px'
+    document.body.append(shown.bar)
+  })
+  window.addEventListener('scroll', hidePicture, true)
+
   document.addEventListener('DOMContentLoaded', paint)
   window.addEventListener('load', paint)
 
@@ -313,6 +661,7 @@
     var data = event.data
     if (data && data.fireOpenCodeSettings === true) openSettings()
     if (data && data.fireOpenCodePicture && asking[data.fireOpenCodePicture.id]) asking[data.fireOpenCodePicture.id](data.fireOpenCodePicture)
+    if (data && data.fireOpenCodeSuggestions) suggested(data.fireOpenCodeSuggestions)
     if (data && data.fireOpenCodeTheme) {
       try {
         window.name = TAG + JSON.stringify(data.fireOpenCodeTheme)

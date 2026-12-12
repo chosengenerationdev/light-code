@@ -194,7 +194,10 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
     'table. For a chart or a diagram write a ```mermaid block - the web page draws it: `xychart-beta` (bar, line), `pie`,',
     '`flowchart`, `sequenceDiagram`, `gantt`, `erDiagram`, `timeline`. Use real numbers only, and keep the table beside a chart',
     'when the exact values matter. Put names the user will look for - files, jobs, tables, fields, commands, values - in',
-    'backticks, and the finding that answers them in **bold**: the page highlights both. For a file to keep or send, write an Excel workbook or an HTML report.',
+    'backticks, and the finding that answers them in **bold**: the page highlights both.',
+    'To give the user a chart or diagram as an image file (PNG or SVG) - to keep, send or put in a document - use',
+    '`save_picture` through `firecode_call_tool`; each one the page draws also has its own Copy and Save buttons. For tables',
+    'to keep or send, write an Excel workbook or an HTML report.',
     '',
     ...((input.specialists ?? []).length > 0
       ? [

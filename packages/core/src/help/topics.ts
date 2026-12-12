@@ -2201,7 +2201,7 @@ always asks you).
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
       'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
-      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
+      'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode export chart', 'opencode save chart', 'opencode save diagram', 'opencode role list', 'opencode hash', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
     ],
@@ -2317,11 +2317,16 @@ place. New installs start in OpenCode's blue. OpenCode's terminal keeps its own 
 inside OpenCode's web page - Fire Open Code sets it each time the page opens.
 
 **Talking to a specialist**: \`#tester check this\` (any role set under Settings → Agents, custom ones too) sends it to
-that specialist and brings back its answer, as in Light Code. OpenCode shows no list while you type #.
+that specialist and brings back its answer, as in Light Code. In OpenCode's web page, typing \`#\` lists them and \`@\` lists
+your other codebases; choose \`@codebase-2:\` and it lists the files there. Arrow keys, Enter or Tab, or a click. With \`@\`,
+OpenCode's own list (this codebase's files) is just below: press up from its first row to reach the codebases. In the terminal,
+type the name in full.
 
 **Tables, charts and diagrams**: OpenCode's web page draws Markdown tables, and Mermaid blocks as pictures: bar and line
 charts, pie, flowcharts, sequence, Gantt and more. Fire Code's own chart tool is not offered there, because it draws in Light
-Code's chat. The terminal shows tables and the Mermaid text.
+Code's chat. The terminal shows tables and the Mermaid text. **To keep one as an image**, put the mouse over it: **Copy image**
+(paste into Word, Outlook, Teams or a slide), **PNG** and **SVG** (a Windows Save dialog). Or ask the agent to save a chart or
+diagram as a file: it uses \`save_picture\`.
 
 **Which Fire Code tools OpenCode gets**: all of them except those OpenCode has its own of - read, write and edit a file, list
 and search files, run a command, ask a question, sub-agents - and the chart and diagram tools above. So big files, SQLite,
@@ -2744,20 +2749,27 @@ codebases and a whole team. Fire Code's dialog has a button that opens them too.
   },
   {
     id: 'diagrams',
-    title: 'Diagrams in the chat: SVG and PNG',
+    title: 'Diagrams and charts as pictures: SVG and PNG',
     keywords: [
       'diagram', 'flowchart', 'flow chart', 'architecture diagram', 'draw', 'save svg', 'save png',
-      'save diagram', 'export diagram', 'download diagram', 'diagram as image', 'show_diagram',
+      'save diagram', 'export diagram', 'download diagram', 'diagram as image', 'show_diagram', 'save_picture', 'save chart', 'save a chart', 'chart as an image', 'export chart', 'chart as image', 'chart as png', 'copy chart', 'copy a chart', 'chart into word', 'copy image', 'export image', 'export picture',
       'table too wide', 'wide table', 'chart too wide', 'compact table', 'chart size', 'full width',
     ],
     body: `
 Ask for a diagram ("draw the request flow", "show the architecture") and the assistant draws one in the
 chat with \`show_diagram\`. It follows your theme and accent.
 
-Under each diagram: **Copy SVG** copies the markup to paste into a document or editor; **Save SVG** and
+Under each diagram and chart: **Copy image** copies it as a picture, to paste into Word, Outlook, Teams or a slide; **Copy
+SVG** copies the markup to paste into a document or editor; **Save SVG** and
 **Save PNG** open a Save dialog - VS Code's own, or a Windows one in Fire Code starting in Downloads - and
 say where the file went. A PNG is drawn at twice the size so it stays sharp in a slide. In a plain browser
-the file downloads instead. If a save fails, the reason is shown under the buttons.
+the file downloads instead. If a save fails, the reason is shown under the buttons. A saved chart is on white with its
+title, legend and numbers, whatever your theme.
+
+**As a file, by asking**: "save that chart as reports/sales.png" - the assistant uses \`save_picture\`, for a chart or a
+diagram, as PNG or SVG. You approve it with the numbers or boxes it draws; a file already there is replaced only if you
+asked. It can then attach the file to an email, a Jira issue or a Confluence page. A PNG is drawn by the chat window, so a
+scheduled run with no window open should save an SVG.
 
 **How wide pictures and tables are**: diagrams and charts are drawn at most "large" (680 pixels) unless the
 assistant is asked otherwise - say "make it smaller" or "show it full width" - and tables are as wide as their

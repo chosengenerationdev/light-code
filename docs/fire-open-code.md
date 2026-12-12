@@ -410,6 +410,22 @@ them all again; a panel per chat; a grey that was not OpenCode's.
   latest, else a new one. Chats on one folder share OpenCode's history, so "the latest" alone gave a new chat another
   chat's conversation.
 
+## Lists for `#` and `@`, and pictures to take away (Fire Open Code 0.3.10, 2026-12-12)
+
+- **The white line** across messages was OpenCode's `.session-header-fade`, which faded them out under the header 0.3.9
+  made clear. Hidden; the header's own buttons get a background, since messages now pass under them.
+- **`#role` and `@codebase:` are listed as they are typed** (reported: typed they worked, but nothing was offered). The frame
+  script reads the word at the caret, asks the window (`fireOpenCodeSuggest`), which asks the chat's page
+  (`opencodeSuggest`), which uses the same two messages as Light Code's own box (`openCodeSuggestions.ts`). OpenCode's
+  own `@` list stays: ours stands above it and the arrow keys cross between them; inside `@name:` OpenCode's is hidden, as
+  it can only offer this codebase. Keys are taken in the capture phase, so an Enter that chooses never sends. Known names
+  are painted with the CSS Highlight API - the box's content is never touched.
+- **Copy image / PNG / SVG over a drawn diagram.** OpenCode's SVG takes its colours from variables; each is written out as
+  its value (the drawing's light ones, on white) because Word and Inkscape do not read `var()`. Saved through the window's
+  `saveFile`. A floating bar, not buttons inside the block, which OpenCode's renderer owns.
+- **`save_picture`** (core, every product): a chart or diagram spec to a file. SVG in core (`charts/svg.ts`,
+  `diagrams/svg.ts`); a PNG is drawn by the open chat page (`rasterizeSvg` / `rasterizedSvg`).
+
 ## The whole tab, faster new chats, importing an OpenCode setup (Fire Open Code 0.3.9, 2026-12-12)
 
 - **Codebases that opened together.** `state::new_id` was the millisecond and the process id, so codebases added in one
