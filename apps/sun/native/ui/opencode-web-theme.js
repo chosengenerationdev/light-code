@@ -65,7 +65,7 @@
       'header[data-slot="titlebar-v2"]{display:none !important}' +
         ':root{--shell-top-inset:0px;--shell-inline-inset:0px;--shell-bottom-inset:0px}' +
         '[style*="--shell-top-inset"]{--shell-top-inset:0px !important}' +
-        '#root{padding:0 !important}' +
+        '#root,[class*="--shell-inline-inset"]{padding:0 !important}' +
         '[data-slot="session-chat-panel"]>div{border-radius:0 !important;box-shadow:none !important}' +
         '[data-session-title] .session-header-location,[data-session-title] h1,[data-session-title] .session-header-title-measure{display:none !important}' +
         '[data-session-title]>div{background:transparent !important;pointer-events:none !important}' +
@@ -85,7 +85,7 @@
         '[data-component="markdown"] blockquote{border-inline-start:2px solid var(--v2-background-bg-accent) !important}' +
         '[data-component="markdown"] thead th{border-bottom:1px solid var(--v2-background-bg-accent) !important}' +
         // The list of specialists and codebases (below), drawn as OpenCode's own list is.
-        '#fire-picker{position:fixed;z-index:60;max-height:260px;overflow:auto;box-sizing:border-box;padding:6px;border-radius:12px;background:var(--v2-background-bg-base);box-shadow:var(--v2-elevation-raised);font-size:13px;line-height:20px;color:var(--v2-text-text-base)}' +
+        '#fire-picker{position:fixed;z-index:60;max-height:260px;overflow:auto;box-sizing:border-box;padding:6px;border-radius:12px;background:var(--fire-raised);box-shadow:var(--v2-elevation-raised);font-size:13px;line-height:20px;color:var(--v2-text-text-base)}' +
         '#fire-picker>div{display:flex;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}' +
         '#fire-picker>div>b{font-weight:530;color:var(--v2-text-text-accent);flex-shrink:0}' +
         '#fire-picker>div>span{color:var(--v2-text-text-muted);overflow:hidden;text-overflow:ellipsis}' +
@@ -637,6 +637,10 @@
     var text = scheme === 'dark' ? mix(accent, true, 0.35) : accent
     var hover = scheme === 'dark' ? mix(accent, true, 0.5) : mix(accent, false, 0.15)
     var vars = {
+      // The window's own ground: OpenCode draws its page a step lighter in dark, which beside the window looked like a mistake.
+      '--v2-background-bg-base': scheme === 'dark' ? '#080808' : '#ffffff',
+      // A list over it, as OpenCode raises its own.
+      '--fire-raised': scheme === 'dark' ? '#242424' : '#ffffff',
       '--v2-background-bg-accent': accent,
       '--v2-text-text-accent': text,
       '--v2-text-text-accent-hover': hover,

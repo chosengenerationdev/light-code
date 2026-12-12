@@ -209,4 +209,15 @@ describe("the script in OpenCode's web page", () => {
     expect(svg).toContain('fill="#ffffff"')
     expect(svg).toContain('viewBox="-16 -16 132 82"')
   })
+
+  it("draws the page in the window's own ground, dark and light, and follows a change", () => {
+    const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
+    const ground = (): string => document.documentElement.style.getPropertyValue('--v2-background-bg-base')
+    const shell = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'shell.css'), 'utf8')
+    expect(ground()).toBe('#080808')
+    // The same colour the window's stylesheet uses there.
+    expect(shell).toContain('--surface: #080808')
+    page.say({ fireOpenCodeTheme: { scheme: 'light', accent: '#f26b1d' } })
+    expect(ground()).toBe('#ffffff')
+  })
 })

@@ -410,6 +410,13 @@ them all again; a panel per chat; a grey that was not OpenCode's.
   latest, else a new one. Chats on one folder share OpenCode's history, so "the latest" alone gave a new chat another
   chat's conversation.
 
+## Dark matches the window (Fire Open Code 0.3.11, 2026-12-12)
+
+OpenCode's web page draws itself in `--v2-background-bg-base` (#161616 in dark) on a ground of `bg-deep` (#080808), which is
+the window's colour: beside the sidebar it was a grey card with a black strip. The frame script sets bg-base to the window's
+colour (message box, bubbles and lists keep their own raised greys), and removes the padding of the element whose class
+names `--shell-inline-inset` - it sets that variable itself, so setting it on `:root` in 0.3.9 left 8 px.
+
 ## Lists for `#` and `@`, and pictures to take away (Fire Open Code 0.3.10, 2026-12-12)
 
 - **The white line** across messages was OpenCode's `.session-header-fade`, which faded them out under the header 0.3.9
