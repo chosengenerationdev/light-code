@@ -67,7 +67,7 @@ import { ModeSelector } from './ModeSelector.js'
 import { Select } from './Select.js'
 import type { DecisionRoute } from './DecisionRouteNote.js'
 import { StrategyButton } from './StrategyEditor.js'
-import { ArtifactsButton } from './ArtifactsButton.js'
+import { ArtifactsButton, ArtifactsPanel } from './ArtifactsButton.js'
 import { Guide } from './guide/Guide.js'
 import type { ReviewItem } from './settings/ReviewsTab.js'
 import { SettingsPanel } from './settings/SettingsPanel.js'
@@ -160,6 +160,16 @@ export function App(props: AppProps): ReactElement {
   const [openCodeState, setOpenCodeState] = useState<OpenCodeState | undefined>(undefined)
   const openCodeModeRef = useRef(false)
   openCodeModeRef.current = openCodeMode
+  /**
+   * Fire Open Code's Files button over OpenCode (the page hears it as `lc-show-files`): the same Files list as the chat
+   * header's, shown in the panel. Mentioning a file puts `@path` into OpenCode's box, not this page's.
+   */
+  const [openCodeFiles, setOpenCodeFiles] = useState(false)
+  useEffect(() => {
+    const show = (): void => setOpenCodeFiles(true)
+    window.addEventListener('lc-show-files', show)
+    return () => window.removeEventListener('lc-show-files', show)
+  }, [])
   /** A skill or tool open in the panel's own editor (hosts with no editor - Fire Code, the browser). */
   const [editorFile, setEditorFile] = useState<EditorFile | undefined>(undefined)
   const [editorSaved, setEditorSaved] = useState<FileEditorProps['saved']>(undefined)
@@ -2927,6 +2937,14 @@ export function App(props: AppProps): ReactElement {
             onNew={newTask}
           />
         ) : openCodeMode ? (
+          <>
+          {openCodeFiles ? (
+            <ArtifactsPanel
+              transport={props.transport}
+              onClose={() => setOpenCodeFiles(false)}
+              onMention={(path) => window.dispatchEvent(new CustomEvent('lc-opencode-mention', { detail: path }))}
+            />
+          ) : null}
           <OpenCodeCompanion
             transport={props.transport}
             state={openCodeState}
@@ -2964,6 +2982,7 @@ export function App(props: AppProps): ReactElement {
               .flatMap((message) => (message.kind === 'observerNote' && message.from === undefined ? [message.content] : []))
               .reverse()}
           />
+          </>
         ) : hasNoProviders ? (
           <div style={{ padding: 20, textAlign: 'center' }}>
             <p style={{ color: colors.muted }}>No provider configured yet.</p>

@@ -347,6 +347,11 @@ if (embedder !== undefined) {
      * Fire Open Code's buttons over OpenCode: a new conversation for this chat, a handoff into one, and the Strategy
      * window (a window of its own, which the host asks Fire Code to open).
      */
+    // Fire Open Code's Files button: the Files list, in this page (App.tsx `lc-show-files`).
+    if (data.ask === 'showFiles') {
+      window.dispatchEvent(new CustomEvent('lc-show-files'))
+      return
+    }
     if (data.ask === 'openCodeNewSession' || data.ask === 'openCodeHandoff' || data.ask === 'cancelHandoff' || data.ask === 'openStrategyWindow') {
       transport.post({ type: data.ask })
       return
@@ -397,6 +402,13 @@ if (embedder !== undefined) {
   })
   // Asks for the appearance at once, so it is in hand before the first settings reply arrives.
   // A flow chart needs room: while the Strategy window is open, Fire Code gives this page the whole window.
+  // Fire Open Code: a file mentioned from the Files list goes into OpenCode's own box, not this page's.
+  window.addEventListener('lc-opencode-mention', (event) => {
+    const path = (event as CustomEvent<unknown>).detail
+    if (typeof path === 'string' && path.length > 0 && path.length < 4000 && embedder !== undefined) {
+      window.parent.postMessage({ source: 'light-code', opencodeMention: path }, embedder)
+    }
+  })
   window.addEventListener('lc-strategy-window', (event) => {
     window.parent.postMessage({ source: 'light-code', strategyWindow: (event as CustomEvent<boolean>).detail === true }, embedder)
   })

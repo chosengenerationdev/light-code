@@ -39,6 +39,8 @@ const OC_ICONS = {
   terminal: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="m4.5 6.25 2 1.75-2 1.75M8.25 10h3.25"/>',
   // OpenCode's web page: a browser window.
   web: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M1.75 5.75h12.5M4 4.25h.01M5.75 4.25h.01"/>',
+  // The Files list: a folder.
+  files: '<path d="M1.75 4.5v8a1 1 0 0 0 1 1h10.5a1 1 0 0 0 1-1V6.25a1 1 0 0 0-1-1H7.5L6 3.5H2.75a1 1 0 0 0-1 1Z"/><path d="M5.5 8.5h5M5.5 10.75H9"/>',
   // A new conversation: a speech bubble with a plus.
   newSession: '<path d="M2.25 3.75c0-.83.67-1.5 1.5-1.5h8.5c.83 0 1.5.67 1.5 1.5v5.5c0 .83-.67 1.5-1.5 1.5H6.5l-3 2.5v-2.5h0c-.69 0-1.25-.56-1.25-1.25z"/><path d="M8 4.5v3.5M6.25 6.25h3.5"/>',
   // A handoff: a page passed on to a new conversation.
@@ -77,10 +79,15 @@ function terminalFor(pane, key) {
   const newSession = iconButton('oc-new-session', OC_ICONS.newSession, 'New session - a new, empty OpenCode conversation in this chat. The current one stays in OpenCode' + String.fromCharCode(8217) + 's list, and the chat' + String.fromCharCode(8217) + 's plan goes with it.', () => askChat(key, 'openCodeNewSession'))
   // Its progress shows on the tab (`__oc.handoff`), and the new conversation opens by itself when it is ready.
   const handoff = iconButton('oc-handoff', OC_ICONS.handoff, 'New session with a handoff - this conversation is written up (goal, decisions, what is done, next steps) and a new one carries on from it. A clean start instead of compacting.', () => askChat(key, 'openCodeHandoff'))
+  const files = iconButton('oc-files', OC_ICONS.files, 'Files - what is in the folder the agent works in, newest first, and what this chat made or changed. Mention one to put it in OpenCode' + String.fromCharCode(8217) + 's message box.', () => {
+    // Shown in the Fire Code panel, which holds the list.
+    setSideOpen(true)
+    askChat(key, 'showFiles')
+  })
   const strategy = iconButton('oc-strategy', OC_ICONS.strategy, 'Strategy - draw how the agent uses its specialists, in a window of its own. The one this chat uses is given to OpenCode.', () => askChat(key, 'openStrategyWindow'))
   // Over OpenCode, at its top right: a strip of their own above it was a gap. The page moves its own icons left of them
   // (opencode-web-theme.js, `--session-header-inset-end`).
-  const buttons = el('div', { class: 'oc-buttons' }, newSession, handoff, strategy, el('span', { class: 'oc-sep' }), sound, viewToggle, toggle)
+  const buttons = el('div', { class: 'oc-buttons' }, newSession, handoff, strategy, files, el('span', { class: 'oc-sep' }), sound, viewToggle, toggle)
   pane.classList.add('oc')
   // After the side panel: the shell finds the chat's own page as the pane's first frame.
   pane.append(host, side, web, buttons, notice)
@@ -541,10 +548,16 @@ function setSideOpen(open) {
   }
 }
 
-function showNotice(key, text, action) {
+/**
+ * A line over the tab, as a card. `busy` adds a spinner; `top` puts it under the buttons (progress about the
+ * conversation, which stays readable) rather than in the middle (OpenCode starting, with nothing else on screen).
+ */
+function showNotice(key, text, action, options = {}) {
   const entry = terminals[key]
   if (entry === undefined) return
-  entry.notice.replaceChildren(el('span', { text }), action ?? null)
+  entry.notice.replaceChildren(...(options.busy === true ? [el('span', { class: 'oc-spinner', 'aria-hidden': 'true' })] : []), el('span', { text }), action ?? null)
+  entry.notice.classList.toggle('oc-notice-top', options.top === true)
+  entry.notice.setAttribute('role', 'status')
   entry.notice.hidden = text.length === 0
 }
 
@@ -607,17 +620,19 @@ window.__oc = {
     const dots = String.fromCharCode(8230)
     const cancel = () => el('button', { text: 'Cancel', onclick: () => askChat(key, 'cancelHandoff') })
     clearTimeout(entry.handoffClear)
-    if (progress.phase === 'gathering') showNotice(key, 'Reading this conversation for the handoff' + dots, cancel())
-    else if (progress.phase === 'writing') showNotice(key, `Writing the handoff${dots}${progress.written > 0 ? ` ${String(progress.written)} characters` : ''}`, cancel())
-    else if (progress.phase === 'starting') showNotice(key, 'Opening the new conversation' + dots)
+    const working = { busy: true, top: true }
+    const said = { top: true }
+    if (progress.phase === 'gathering') showNotice(key, 'Reading this conversation for the handoff' + dots, cancel(), working)
+    else if (progress.phase === 'writing') showNotice(key, `Writing the handoff${dots}${progress.written > 0 ? ` ${progress.written.toLocaleString()} characters` : ''}`, cancel(), working)
+    else if (progress.phase === 'starting') showNotice(key, 'Opening the new conversation' + dots, undefined, working)
     else if (progress.phase === 'done') {
-      showNotice(key, 'Handed off: the new conversation carries on from here.')
+      showNotice(key, 'Handed off: the new conversation carries on from here.', undefined, said)
       entry.handoffClear = setTimeout(() => showNotice(key, ''), 4000)
     } else if (progress.phase === 'cancelled') {
-      showNotice(key, 'Handoff cancelled. This conversation is unchanged.')
+      showNotice(key, 'Handoff cancelled. This conversation is unchanged.', undefined, said)
       entry.handoffClear = setTimeout(() => showNotice(key, ''), 4000)
     } else if (progress.phase === 'failed') {
-      showNotice(key, typeof progress.message === 'string' && progress.message.length > 0 ? progress.message : 'The handoff could not be written.')
+      showNotice(key, typeof progress.message === 'string' && progress.message.length > 0 ? progress.message : 'The handoff could not be written.', undefined, said)
       entry.handoffClear = setTimeout(() => showNotice(key, ''), 10_000)
     }
   },

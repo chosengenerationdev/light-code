@@ -512,3 +512,10 @@ first message had just started. Now the host names the new conversation to the w
 the terminal screen) still follows when it is idle. The button no longer opens the panel: the page forwards
 `handoffProgress` and the tab shows it over OpenCode (`__oc.handoff`), with Cancel (`cancelHandoff`). The panel button
 draws Fire Open Code's mark (brackets and a flame) instead of a window outline.
+
+The tab notices are cards in the window's colours since 0.3.16 (reported: the handoff line was drawn with no background over
+OpenCode's page): progress about the conversation sits under the buttons with a spinner (`showNotice` `{ busy, top }`),
+and OpenCode starting stays centred.
+A **Files** button (folder icon) joined the row in 0.3.16: it opens the panel with the same Files list as the chat
+header's (`ArtifactsPanel`, asked for as `showFiles` -> `lc-show-files`), and Mention there sends `opencodeMention` to the
+window, which types `@path` into that chat's OpenCode box.

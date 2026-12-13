@@ -309,7 +309,7 @@ describe("OpenCode's terminal", () => {
   it('lays its buttons over OpenCode rather than in a strip, and names the panel Fire Code', () => {
     const pane = document.querySelector('.pane[data-id="p1"]')!
     const buttons = [...pane.querySelectorAll('.oc-buttons button')]
-    expect(buttons.map((b) => b.className.split(' ')[0])).toEqual(['oc-new-session', 'oc-handoff', 'oc-strategy', 'oc-sound', 'oc-view-toggle', 'oc-side-toggle'])
+    expect(buttons.map((b) => b.className.split(' ')[0])).toEqual(['oc-new-session', 'oc-handoff', 'oc-strategy', 'oc-files', 'oc-sound', 'oc-view-toggle', 'oc-side-toggle'])
     // Icons, each saying what it does when hovered (asked for: "convert those firecode, terminal buttons as icon buttons").
     for (const button of buttons) {
       expect(button.querySelector('svg')).not.toBeNull()
@@ -358,7 +358,9 @@ describe("OpenCode's terminal", () => {
     fromPage({ handoff: { phase: 'writing', written: 1200, message: '' } })
     expect(notice.hidden).toBe(false)
     expect(notice.textContent).toContain('Writing the handoff')
-    expect(notice.textContent).toContain('1200 characters')
+    expect(notice.textContent).toContain(`${(1200).toLocaleString()} characters`)
+    expect(notice.classList.contains('oc-notice-top')).toBe(true)
+    expect(notice.querySelector('.oc-spinner')).not.toBeNull()
     notice.querySelector<HTMLButtonElement>('button')!.click()
     expect(asked.filter((m) => m.ask !== undefined).map((m) => m.ask)).toEqual(['openCodeHandoff', 'cancelHandoff'])
     fromPage({ handoff: { phase: 'failed', written: 0, message: 'OpenCode is still replying. Wait for it to finish, then try again.' } })
@@ -366,6 +368,33 @@ describe("OpenCode's terminal", () => {
     // The host names the new conversation at once: the page goes there without waiting for OpenCode to restart.
     receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/new?auth_token=t' })
     expect(pane.querySelector<HTMLIFrameElement>('.oc-web iframe')?.src).toBe('http://127.0.0.1:47831/server/k/session/new?auth_token=t')
+  })
+
+  it("opens the Files list in the panel, and puts a mentioned file into OpenCode's box", async () => {
+    localStorage.clear()
+    await flush()
+    const chatPage = frameOf('p1')!
+    const asked: Record<string, unknown>[] = []
+    Object.defineProperty(chatPage, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => asked.push(message) } })
+    const fromPage = (data: Record<string, unknown>): void => {
+      window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', ...data }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    }
+    fromPage({ ready: true })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    pane.querySelector<HTMLButtonElement>('.oc-buttons .oc-files')!.click()
+    expect(pane.classList.contains('oc-side-open')).toBe(true)
+    expect(asked.filter((m) => m.ask !== undefined).map((m) => m.ask)).toEqual(['showFiles'])
+    // OpenCode's web page is up: the mention is typed into its box.
+    receive({ type: 'ptyStarted', id: 'p1' })
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/s?auth_token=t' })
+    const web = pane.querySelector('.oc-web iframe') as HTMLIFrameElement
+    const told: Record<string, unknown>[] = []
+    Object.defineProperty(web, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => told.push(message) } })
+    fromPage({ opencodeMention: 'src/My Report.md' })
+    expect(told).toContainEqual({ fireOpenCodePrefill: '@"src/My Report.md" ' })
+    fromPage({ opencodeMention: 'src/app.ts' })
+    expect(told).toContainEqual({ fireOpenCodePrefill: '@src/app.ts ' })
+    localStorage.clear()
   })
 
   it('draws Fire Open Code\'s mark on the panel button', () => {

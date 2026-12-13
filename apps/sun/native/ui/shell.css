@@ -2949,11 +2949,28 @@ input[type='password']:focus {
 }
 .pane.oc .oc-web-wait button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: #eee; cursor: pointer; }
 .pane.oc .oc-notice {
-  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%);
-  color: #ddd; font: 13px/1.5 var(--font, system-ui); display: flex; gap: 12px; align-items: center;
+  /* A card in the window's colours: it may sit over OpenCode's page, whose text must not show through. */
+  position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); z-index: 5;
+  max-width: min(560px, calc(100% - 48px)); padding: 10px 12px 10px 14px; border-radius: 10px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); box-shadow: var(--shadow);
+  font: 13px/1.45 var(--font, system-ui); display: flex; gap: 12px; align-items: center;
+  animation: oc-notice-in 0.16s ease-out;
 }
+/* Progress about the conversation (a handoff) sits at the top, under the buttons, leaving the conversation readable. */
+.pane.oc .oc-notice.oc-notice-top { top: 56px; transform: translateX(-50%); }
 .pane.oc .oc-notice[hidden] { display: none; }
-.pane.oc .oc-notice button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--accent); background: transparent; color: #eee; cursor: pointer; }
+.pane.oc .oc-notice > span { flex: 1 1 auto; min-width: 0; }
+.pane.oc .oc-notice button {
+  flex: none; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line-strong); background: transparent;
+  color: var(--text); font: inherit; cursor: pointer;
+}
+.pane.oc .oc-notice button:hover { border-color: var(--accent); }
+.pane.oc .oc-notice .oc-spinner {
+  flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong);
+  border-top-color: var(--accent); animation: oc-spin 0.8s linear infinite;
+}
+@keyframes oc-spin { to { transform: rotate(360deg); } }
+@keyframes oc-notice-in { from { opacity: 0; } to { opacity: 1; } }
 /* Fire Open Code: Fire Code's codebases offered on the welcome screen and under Add codebase (opencode.js). */
 .fc-offer { max-width: 460px; margin: 0 auto 18px; padding: 14px 16px; border: 1px solid var(--line-strong); border-radius: 12px; text-align: left; background: var(--surface); }
 .fc-offer p { margin: 6px 0 10px; font-size: 13px; opacity: 0.85; }
