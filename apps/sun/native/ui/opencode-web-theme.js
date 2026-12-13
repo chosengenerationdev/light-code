@@ -90,9 +90,11 @@
         '#fire-picker>div>b{font-weight:530;color:var(--v2-text-text-accent);flex-shrink:0}' +
         '#fire-picker>div>span{color:var(--v2-text-text-muted);overflow:hidden;text-overflow:ellipsis}' +
         '#fire-picker>div[aria-selected="true"],#fire-picker>div:hover{background:var(--v2-overlay-simple-overlay-hover)}' +
-        '#fire-picture{position:fixed;z-index:55;display:flex;gap:4px;font-size:12px}' +
-        '#fire-picture button{border:0;border-radius:6px;padding:3px 8px;cursor:pointer;background:var(--v2-background-bg-base);color:var(--v2-text-text-base);box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 18%,transparent)}' +
-        '#fire-picture button:hover{color:var(--v2-text-text-accent)}' +
+        // OpenCode styles every button (size, padding, rounding); `all:unset` keeps the bar small whatever it says.
+        '#fire-picture{position:fixed;z-index:55;display:flex;gap:2px;padding:2px;border-radius:6px;background:var(--v2-background-bg-base);box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 14%,transparent);opacity:.92}' +
+        '#fire-picture button{all:unset;box-sizing:border-box;font:500 11px/16px system-ui,sans-serif;padding:1px 7px;border-radius:4px;cursor:pointer;white-space:nowrap;color:var(--v2-text-text-muted,var(--v2-text-text-base))}' +
+        '#fire-picture button:hover{color:var(--v2-text-text-accent);background:color-mix(in srgb,var(--v2-text-text-base) 10%,transparent)}' +
+        '#fire-picture button:focus-visible{outline:1px solid var(--v2-text-text-accent)}' +
         ':root[data-fire-picker="alone"] [data-component="composer-suggestions"]{display:none !important}' +
         ':root[data-fire-picker="over"] [data-component="composer-suggestions"] [data-active]{background:transparent !important}' +
         '::highlight(fire-mention){color:var(--v2-text-text-accent);background-color:color-mix(in srgb,var(--v2-background-bg-accent) 14%,transparent)}',

@@ -430,7 +430,8 @@ names `--shell-inline-inset` - it sets that variable itself, so setting it on `:
   are painted with the CSS Highlight API - the box's content is never touched.
 - **Copy image / PNG / SVG over a drawn diagram.** OpenCode's SVG takes its colours from variables; each is written out as
   its value (the drawing's light ones, on white) because Word and Inkscape do not read `var()`. Saved through the window's
-  `saveFile`. A floating bar, not buttons inside the block, which OpenCode's renderer owns.
+  `saveFile`. A floating bar, not buttons inside the block, which OpenCode's renderer owns. Its buttons are
+  `all:unset` first (0.3.13): OpenCode styles every `button` on the page, which drew them large.
 - **`save_picture`** (core, every product): a chart or diagram spec to a file. SVG in core (`charts/svg.ts`,
   `diagrams/svg.ts`); a PNG is drawn by the open chat page (`rasterizeSvg` / `rasterizedSvg`).
 
