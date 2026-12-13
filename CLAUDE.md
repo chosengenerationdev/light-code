@@ -4993,6 +4993,13 @@ read it before changing anything here. The load-bearing rules:
   a .png or .svg; the PNG is drawn by the open chat page through `rasterizeSvg`). See docs/fire-open-code.md.
 - **Dark is #161616 everywhere in Fire Open Code** (0.3.12): OpenCode's page grey, in `shell.css`, `client.css` and the frame
   script. Matching the page to the window's near-black instead (0.3.11) was rejected as too black.
+- **0.3.14 (2026-12-13)**: icon buttons over OpenCode (new session, handoff, Strategy in its own window - an extra viewer
+  of the chat's host, `server.ts` `Connection` extras); the plan and strategy reach OpenCode as silent notes
+  (`openCodePlanNote`, `isOpenCodePlanNote` keeps them out of user text); Anti Hallucinator notes shown in the panel; **a
+  chat never opens another chat's conversation** (`opencode-conversations.json` claims, no "latest" fallback); the MCP
+  relay is its own small bundle (`dist/relay.cjs`, `@light-code/core/relay` - keep the bridge out of it); hidden idle
+  chats let go of OpenCode's page; **the shell's lookups of a chat's page skip `[data-oc-web]`** (a parked chat page made
+  OpenCode's frame "the first frame", which was then replaced). Pasted pictures get thumbnails. See docs/fire-open-code.md.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

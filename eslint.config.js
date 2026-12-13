@@ -119,6 +119,8 @@ export default tseslint.config(
       'apps/host/src/personalDir.test.ts',
       'apps/host/src/branchVscode.test.ts',
       'packages/core/src/webchat/chromeReal.test.ts',
+      // A stand-in tool host on loopback for the built relay.cjs. Ingress only; the relay reaches it through HttpClient.
+      'apps/host/src/relayBundle.test.ts',
       // The same, for two codebases' agents asking each other through a stand-in relay.
       'apps/host/src/codebaseAgents.test.ts',
       // The agentic workspace on a running host: stand-in Jira, Bitbucket and model on loopback. Ingress only.
@@ -184,6 +186,8 @@ export default tseslint.config(
       'apps/host/src/personalDir.test.ts',
       'apps/host/src/branchVscode.test.ts',
       'packages/core/src/webchat/chromeReal.test.ts',
+      // The Strategy window and the chat page reading one running host's events. Ingress only.
+      'apps/host/src/strategyWindow.test.ts',
       // The same, for two codebases' agents asking each other through a stand-in relay.
       'apps/host/src/codebaseAgents.test.ts',
       // The agentic workspace on a running host: stand-in Jira, Bitbucket and model on loopback. Ingress only.
@@ -205,7 +209,7 @@ export default tseslint.config(
   {
     // Fire Open Code's terminal tabs: loaded after shell.js (whose top-level names it uses) and the vendored xterm.js.
     files: ['apps/sun/native/ui/opencode.js'],
-    languageOptions: { globals: { el: 'readonly', send: 'readonly', $: 'readonly', HANDLERS: 'readonly', select: 'readonly', model: 'readonly', projectOf: 'readonly', accentOf: 'readonly', svg: 'readonly', ICONS: 'readonly', closeMenu: 'readonly', dismissOnOutside: 'readonly', sameOrigin: 'readonly', pendingAsks: 'readonly', deliverPendingAsk: 'readonly', Terminal: 'readonly', FitAddon: 'readonly' } },
+    languageOptions: { globals: { el: 'readonly', send: 'readonly', $: 'readonly', HANDLERS: 'readonly', select: 'readonly', model: 'readonly', projectOf: 'readonly', accentOf: 'readonly', svg: 'readonly', ICONS: 'readonly', closeMenu: 'readonly', dismissOnOutside: 'readonly', sameOrigin: 'readonly', pendingAsks: 'readonly', deliverPendingAsk: 'readonly', why: 'readonly', Terminal: 'readonly', FitAddon: 'readonly' } },
   },
   {
     // The npm launcher is CommonJS on purpose: it runs under any Node from 18 with no build step.

@@ -9,7 +9,7 @@
  * Reached through core's HttpClient (invariant 2), on loopback, with the token Fire Open Code gave both sides in the
  * environment (never on a command line, where any process could read it).
  */
-import { FetchHttpClient, OPENCODE_SERVER_NAME, openCodeToolName, toolNameFromOpenCode, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type HttpClient } from '@light-code/core'
+import { FetchHttpClient, OPENCODE_SERVER_NAME, openCodeToolName, toolNameFromOpenCode, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type HttpClient } from '@light-code/core/relay'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'

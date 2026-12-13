@@ -2926,8 +2926,17 @@ input[type='password']:focus {
 /* The terminal is dark whatever the window's mode. */
 .pane.oc:not(.oc-web-on) .oc-buttons button { background: rgba(20, 20, 22, 0.8); color: #eee; border-color: rgba(255, 255, 255, 0.2); }
 .pane.oc .oc-buttons button:hover { border-color: var(--accent); color: var(--accent); }
-.oc-buttons .oc-sound { width: 26px; padding: 0; }
-.oc-buttons .oc-sound svg { width: 14px; height: 14px; }
+/* Icons, all the same size: what each does is in its tooltip. */
+.oc-buttons button { width: 26px; padding: 0; position: relative; }
+.oc-buttons button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.oc-buttons button:disabled { opacity: 0.45; cursor: default; }
+.oc-buttons button:disabled:hover { border-color: var(--line-strong); color: var(--text); }
+.oc-buttons .oc-sep { width: 1px; margin: 4px 2px; background: var(--line-strong); }
+/* The Anti Hallucinator said something the panel shows. */
+.oc-buttons .oc-has-notes::after {
+  content: ''; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--warn, #f5a742); box-shadow: 0 0 0 2px var(--surface);
+}
 /* OpenCode 2's own web page in the tab, in place of the terminal (which keeps running underneath). */
 .pane.oc .oc-web { position: absolute; inset: 0; display: none; background: var(--side-bg); }
 .pane.oc.oc-web-on .oc-web { display: block; }

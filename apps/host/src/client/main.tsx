@@ -1,4 +1,4 @@
-import { App } from '@light-code/ui'
+import { App, applyAccent, StrategyEditor } from '@light-code/ui'
 import { AppInbox } from './appInbox.js'
 import { openCodeSuggestions } from './openCodeSuggestions.js'
 import { createRoot } from 'react-dom/client'
@@ -343,6 +343,14 @@ if (embedder !== undefined) {
       transport.post(kind === '#' ? { type: 'requestAgents' } : { type: 'requestMentionCandidates', query })
       return
     }
+    /*
+     * Fire Open Code's buttons over OpenCode: a new conversation for this chat, a handoff into one, and the Strategy
+     * window (a window of its own, which the host asks Fire Code to open).
+     */
+    if (data.ask === 'openCodeNewSession' || data.ask === 'openCodeHandoff' || data.ask === 'openStrategyWindow') {
+      transport.post({ type: data.ask })
+      return
+    }
     // Fire Code's commit dialog asks this codebase's agent for a message; the answer goes back below.
     if (data.ask === 'commitMessage') {
       transport.post({ type: 'suggestCommitMessage' })
@@ -395,6 +403,25 @@ if (embedder !== undefined) {
   window.parent.postMessage({ source: 'light-code', ready: true }, embedder)
 }
 
+/**
+ * Fire Open Code's Strategy window: this page opened on its own, in a window Fire Code made for it (`?view=strategy`),
+ * drawn in the window's mode and accent, which Fire Code puts in the address. Its Close and "Ask the agent why" go to
+ * Fire Code through the window's own channel (wry's `ipc`), which closes it or puts the question in OpenCode's box.
+ */
+const strategyView = window.parent === window && new URLSearchParams(window.location.search).get('view') === 'strategy'
+function windowIpc(text: string): void {
+  ;(window as unknown as { ipc?: { postMessage(message: string): void } }).ipc?.postMessage(text)
+}
+if (strategyView) {
+  const asked = new URLSearchParams(window.location.search)
+  const scheme = asked.get('scheme')
+  if (scheme === 'light' || scheme === 'dark') applyTheme(scheme)
+  if (asked.get('palette') === 'opencode') document.documentElement.dataset.palette = 'opencode'
+  const accent = asked.get('accent')
+  if (accent !== null && /^#[0-9a-f]{6}$/i.test(accent)) applyAccent(accent)
+  document.title = 'Strategy'
+}
+
 /** Messages for the chat app that arrive before it is listening - see `appInbox.ts`. */
 const appInbox = new AppInbox(transport)
 function deliverToApp(message: unknown): void {
@@ -416,6 +443,8 @@ transport.onMessage((message) => {
     const result = message as { op: string; ok: boolean; text: string; counts?: unknown }
     window.parent.postMessage({ source: 'light-code', hubGit: { op: result.op, ok: result.ok, text: result.text, counts: result.counts ?? null } }, embedder)
   }
+  // Fire Open Code: the Anti Hallucinator said something. Only that it did - the text stays in this page's panel.
+  if (incoming.type === 'observerNote' && embedder !== undefined) window.parent.postMessage({ source: 'light-code', observerNote: true }, embedder)
   if (incoming.type !== undefined) {
     if (BUSY_MESSAGES.has(incoming.type)) reportState('busy')
     else if (incoming.type === 'approvalRequest') reportState('attention', false, 'approval')
@@ -432,7 +461,8 @@ transport.onMessage((message) => {
       else if (status === 'idle' && agentState === 'busy') reportState('idle', true)
     }
   }
-  if (incoming.type === 'settings') applyTheme(incoming.theme)
+  // The Strategy window keeps the mode Fire Code gave it, not this codebase's saved one.
+  if (incoming.type === 'settings' && !strategyView) applyTheme(incoming.theme)
   if (incoming.type === undefined || !awaiting.delete(incoming.type)) return
 
   if (bootingDetail !== null && awaiting.size > 0) {
@@ -460,6 +490,20 @@ transport
     // Fire Code: this page has its session, so a fresh link need not reload it.
     if (embedder !== undefined) window.parent.postMessage({ source: 'light-code', connected: true }, embedder)
     appInbox.openWhenListening()
+    if (strategyView) {
+      // Fire Open Code's Strategy window: the chart alone, on this chat's session, beside the chat page.
+      clearTimeout(bootingTimer)
+      finishBooting()
+      createRoot(rootElement).render(
+        <StrategyEditor
+          transport={transport}
+          standalone
+          onClose={() => windowIpc('close')}
+          onAsk={(text) => windowIpc(JSON.stringify({ ask: text.slice(0, 20_000) }))}
+        />,
+      )
+      return
+    }
     createRoot(rootElement).render(<App transport={transport} />)
   })
   .catch((error: unknown) => {

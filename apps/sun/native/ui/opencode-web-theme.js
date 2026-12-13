@@ -84,6 +84,13 @@
         '[data-component="markdown"] :not(pre)>code{background:color-mix(in srgb,var(--v2-background-bg-accent) 14%,transparent) !important;border-radius:4px;padding:1px 4px !important;-webkit-box-decoration-break:clone;box-decoration-break:clone}' +
         '[data-component="markdown"] blockquote{border-inline-start:2px solid var(--v2-background-bg-accent) !important}' +
         '[data-component="markdown"] thead th{border-bottom:1px solid var(--v2-background-bg-accent) !important}' +
+        // Pasted pictures a model cannot see go as a line naming the saved file; their thumbnail is shown with it.
+        '.fire-thumbs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}' +
+        '.fire-thumbs figure{all:unset;display:flex;flex-direction:column;gap:2px;max-width:120px}' +
+        '.fire-thumbs img{max-width:120px;max-height:90px;border-radius:6px;object-fit:cover;box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 18%,transparent)}' +
+        '.fire-thumbs figcaption{font-size:11px;color:var(--v2-text-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+        '#fire-composer-thumbs{position:fixed;z-index:54;margin:0;padding:4px;border-radius:8px;background:var(--fire-raised,var(--v2-background-bg-base));box-shadow:var(--v2-elevation-raised)}' +
+        '::highlight(fire-picture-line){color:var(--v2-text-text-muted)}' +
         // The list of specialists and codebases (below), drawn as OpenCode's own list is.
         '#fire-picker{position:fixed;z-index:60;max-height:260px;overflow:auto;box-sizing:border-box;padding:6px;border-radius:12px;background:var(--fire-raised);box-shadow:var(--v2-elevation-raised);font-size:13px;line-height:20px;color:var(--v2-text-text-base)}' +
         '#fire-picker>div{display:flex;gap:8px;padding:4px 8px;border-radius:6px;cursor:pointer;white-space:nowrap}' +
@@ -142,7 +149,7 @@
   }
 
   // The page's own preferences, kept by the window for every tab and the next start.
-  var KEPT = ['settings.v3', 'opencode.global.dat:language']
+  var KEPT = ['settings.v3', 'opencode.global.dat:language', 'fire-open-code:thumbs']
   var setItem = Storage.prototype.setItem
   Storage.prototype.setItem = function (key, value) {
     setItem.apply(this, arguments)
@@ -192,6 +199,7 @@
   var WAIT = 12000
   var LIMIT = 20 * 1024 * 1024
   var asking = {}
+  var pendingThumbs = {}
   var count = 0
   var again = false
   function pictures(files) {
@@ -214,6 +222,17 @@
       asking[id] = function (answer) {
         clearTimeout(timer)
         delete asking[id]
+        var small = pendingThumbs[id]
+        delete pendingThumbs[id]
+        if (!answer.native && typeof answer.text === 'string' && small) {
+          // Kept before the line is typed, so the box shows the picture as soon as the line is in it.
+          Promise.resolve(small).then(function (src) {
+            if (src !== undefined) pathsIn(answer.text).forEach(function (p) { keepThumb(p, src) })
+            resolve(answer)
+            soon()
+          })
+          return
+        }
         resolve(answer)
       }
       var reader = new FileReader()
@@ -222,11 +241,167 @@
       }
       reader.onload = function () {
         var url = String(reader.result)
+        // Its thumbnail, kept once the host names the saved file (below).
+        pendingThumbs[id] = thumbnail(url)
         window.parent.postMessage({ fireOpenCodePicture: { id: id, image: url.slice(url.indexOf(',') + 1), mediaType: file.type, model: shownModel() } }, WINDOW_ORIGIN)
       }
       reader.readAsDataURL(file)
     })
   }
+  /*
+   * Thumbnails of pictures a model cannot see (asked for: "can we do it with small thumbnail of image? like how it used
+   * to be"). The box still gets the line naming the saved file - that is what the vision model reads - and the page
+   * shows the picture beside it, in the box and in the conversation. Kept with the page's other preferences
+   * (`KEPT`), so they survive OpenCode starting again on another port; the newest 40 and at most ~180,000 characters.
+   */
+  var THUMBS_KEY = 'fire-open-code:thumbs'
+  var LINE = /\[pasted picture: ([^\]\n]+?)(?: - [^\]\n]*)?\]/g
+  function thumbs() {
+    try {
+      var stored = JSON.parse(window.localStorage.getItem(THUMBS_KEY) || '[]')
+      return Array.isArray(stored) ? stored.filter(function (t) { return t && typeof t.path === 'string' && typeof t.src === 'string' && t.src.indexOf('data:image/jpeg;base64,') === 0 }) : []
+    } catch {
+      return []
+    }
+  }
+  function thumbFor(path) {
+    var all = thumbs()
+    for (var i = all.length - 1; i >= 0; i--) if (all[i].path === path) return all[i].src
+    return undefined
+  }
+  function keepThumb(path, src) {
+    var all = thumbs().filter(function (t) { return t.path !== path })
+    all.push({ path: path, src: src })
+    while (all.length > 40 || (all.length > 1 && JSON.stringify(all).length > 180000)) all.shift()
+    try {
+      window.localStorage.setItem(THUMBS_KEY, JSON.stringify(all))
+    } catch {
+      /* full: shown this time only */
+    }
+  }
+  function thumbnail(url) {
+    return new Promise(function (resolve) {
+      var image = new Image()
+      image.onerror = function () { resolve(undefined) }
+      image.onload = function () {
+        var scale = Math.min(1, 160 / Math.max(image.naturalWidth || 1, image.naturalHeight || 1))
+        var canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+        var context = canvas.getContext('2d')
+        context.fillStyle = '#ffffff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        context.drawImage(image, 0, 0, canvas.width, canvas.height)
+        resolve(canvas.toDataURL('image/jpeg', 0.72))
+      }
+      image.src = url
+    })
+  }
+  function figure(path) {
+    var src = thumbFor(path)
+    if (src === undefined) return null
+    var box = document.createElement('figure')
+    var image = document.createElement('img')
+    image.src = src
+    image.alt = 'Pasted picture'
+    image.title = path
+    var caption = document.createElement('figcaption')
+    caption.textContent = path.split(/[\\/]/).pop()
+    box.append(image, caption)
+    return box
+  }
+  function pathsIn(text) {
+    var found = []
+    LINE.lastIndex = 0
+    for (var match = LINE.exec(text); match !== null; match = LINE.exec(text)) found.push(match[1].trim())
+    return found
+  }
+  /** The conversation: after each block holding a line, its thumbnails (added once, again if the page redraws it). */
+  var lineRanges = []
+  function decorate() {
+    var editor = composer()
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        return node.nodeValue && node.nodeValue.indexOf('[pasted picture: ') !== -1 && !(editor && editor.contains(node)) && !(node.parentElement && node.parentElement.closest('.fire-thumbs,#fire-composer-thumbs')) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+      },
+    })
+    lineRanges = []
+    for (var node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      var block = node.parentElement && (node.parentElement.closest('p,li,pre,div') || node.parentElement)
+      if (!block) continue
+      LINE.lastIndex = 0
+      for (var match = LINE.exec(node.nodeValue); match !== null; match = LINE.exec(node.nodeValue)) {
+        var range = new Range()
+        range.setStart(node, match.index)
+        range.setEnd(node, match.index + match[0].length)
+        lineRanges.push(range)
+      }
+      var paths = pathsIn(node.nodeValue).filter(function (p) { return thumbFor(p) !== undefined })
+      if (paths.length === 0) continue
+      var key = paths.join('|')
+      var next = block.nextElementSibling
+      if (next && next.classList.contains('fire-thumbs') && next.dataset.paths === key) continue
+      var strip = document.createElement('div')
+      strip.className = 'fire-thumbs'
+      strip.dataset.paths = key
+      paths.forEach(function (p) {
+        var f = figure(p)
+        if (f) strip.append(f)
+      })
+      block.after(strip)
+    }
+    // The line itself is muted where it is shown, so the picture reads as the content.
+    try {
+      if (window.CSS && CSS.highlights && typeof Highlight === 'function') CSS.highlights.set('fire-picture-line', new Highlight(...lineRanges))
+    } catch {
+      /* no highlights here: the line shows as it is */
+    }
+    composerThumbs()
+  }
+  /** The box: the pictures its text names, above it while it is being written. */
+  function composerThumbs() {
+    var editor = composer()
+    var strip = document.getElementById('fire-composer-thumbs')
+    var paths = editor ? pathsIn(editor.textContent || '').filter(function (p) { return thumbFor(p) !== undefined }) : []
+    if (paths.length === 0) {
+      if (strip) strip.remove()
+      return
+    }
+    var key = paths.join('|')
+    if (!strip || strip.dataset.paths !== key) {
+      if (strip) strip.remove()
+      strip = document.createElement('div')
+      strip.id = 'fire-composer-thumbs'
+      strip.className = 'fire-thumbs'
+      strip.dataset.paths = key
+      paths.forEach(function (p) {
+        var f = figure(p)
+        if (f) strip.append(f)
+      })
+      document.body.append(strip)
+    }
+    var at = editor.getBoundingClientRect()
+    strip.style.left = Math.max(8, at.left) + 'px'
+    strip.style.top = Math.max(8, at.top - strip.offsetHeight - 8) + 'px'
+  }
+  var decorating = 0
+  function soon() {
+    if (decorating) return
+    decorating = setTimeout(function () {
+      decorating = 0
+      if (thumbs().length > 0 || document.getElementById('fire-composer-thumbs')) decorate()
+    }, 300)
+  }
+  function watchPictures() {
+    if (!document.body) return
+    new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, characterData: true })
+    window.addEventListener('input', soon, true)
+    window.addEventListener('resize', soon)
+    soon()
+  }
+  if (document.body) watchPictures()
+  else document.addEventListener('DOMContentLoaded', watchPictures)
+
   function type(lines) {
     var box = document.querySelector('[data-component="composer-editor"]')
     if (!box) return
@@ -669,6 +844,14 @@
     if (data && data.fireOpenCodeSettings === true) openSettings()
     if (data && data.fireOpenCodePicture && asking[data.fireOpenCodePicture.id]) asking[data.fireOpenCodePicture.id](data.fireOpenCodePicture)
     if (data && data.fireOpenCodeSuggestions) suggested(data.fireOpenCodeSuggestions)
+    // The Strategy window's "Ask the agent why": the question goes into the box, for the person to send.
+    if (data && typeof data.fireOpenCodePrefill === 'string') {
+      var box = composer()
+      if (box) {
+        box.focus()
+        document.execCommand('insertText', false, data.fireOpenCodePrefill.slice(0, 20000))
+      }
+    }
     if (data && data.fireOpenCodeTheme) {
       try {
         window.name = TAG + JSON.stringify(data.fireOpenCodeTheme)

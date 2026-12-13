@@ -123,6 +123,25 @@ describe('the OpenCode link', () => {
     expect(posted).toContainEqual(['/session/ses_new/prompt_async', JSON.stringify({ parts: [{ type: 'text', text: 'Work order: KEY-1' }] })])
   })
 
+  it('opens a new, empty session for the window\'s New session button and shows it in the TUI, sending nothing into it', async () => {
+    const { http, calls } = fakeOpenCode([], { '/session': [] })
+    const link = new OpenCodeLink(http, {})
+    await expect(link.newSession()).rejects.toThrow(/not running/)
+    link.attach(5556)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    ;(http as { request: HttpClient['request'] }).request = (url, options) => {
+      calls.push({ url, ...(options !== undefined ? { options } : {}) })
+      const route = new URL(url).pathname
+      const body = route === '/session' && options?.method === 'POST' ? JSON.stringify({ id: 'ses_fresh' }) : ''
+      return Promise.resolve({ status: body.length > 0 ? 200 : 204, headers: {}, text: () => Promise.resolve(body), json: () => Promise.resolve(JSON.parse(body)), body: null })
+    }
+    expect(await link.newSession()).toBe('ses_fresh')
+    link.detach()
+    const posted = calls.filter((c) => c.options?.method === 'POST').map((c) => new URL(c.url).pathname)
+    expect(posted).toContain('/tui/select-session')
+    expect(posted.some((p) => p.includes('prompt'))).toBe(false)
+  })
+
   /*
    * Reported: choosing a model in the panel restarted OpenCode with `-m … -s <session>` and it came back on the old
    * model - its TUI takes the model of the session's last user message when it opens a session. The model is put on

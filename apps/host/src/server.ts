@@ -279,7 +279,7 @@ interface Connection {
   transport: Transport
   deliver: (message: unknown) => void
   /** Points the outbound half at a newly opened stream, flushing whatever it missed. */
-  attach: (response: ServerResponse) => void
+  attach: (response: ServerResponse, extra?: boolean) => void
   /** The stream went away. The session stays. */
   detach: (response: ServerResponse) => void
   /**
@@ -396,6 +396,11 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     /** The stream currently carrying this session, if one is open. */
     let sink: ServerResponse | undefined
     /**
+     * Further windows on the same chat (Fire Open Code's Strategy window): sent everything the chat page is sent, and
+     * never given what was missed - that belongs to the page. Their own requests reach the bridge as the page's do.
+     */
+    const extras = new Set<ServerResponse>()
+    /**
      * Frames written while no stream was attached.
      *
      * Not an optimisation. Every host→UI reply travels this way, so one produced in the second
@@ -415,6 +420,16 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
        * asynchronously, and an error event with no listener takes the whole process down. A
        * server that dies when a browser tab closes is not a stable one.
        */
+      for (const extra of extras) {
+        if (extra.writableEnded || extra.destroyed) extras.delete(extra)
+        else {
+          try {
+            extra.write(frame)
+          } catch {
+            extras.delete(extra)
+          }
+        }
+      }
       if (target === undefined || target.writableEnded || target.destroyed) {
         if (missed.length >= MAX_MISSED) missed.shift()
         missed.push(frame)
@@ -451,7 +466,13 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       deliver: (message) => {
         for (const listener of listeners) listener(message)
       },
-      attach: (response: ServerResponse) => {
+      attach: (response: ServerResponse, extra?: boolean) => {
+        if (extra === true) {
+          extras.add(response)
+          response.on('error', () => extras.delete(response))
+          response.on('close', () => extras.delete(response))
+          return
+        }
         sink = response
         // Without this an aborted request surfaces as an unhandled 'error' on the response.
         response.on('error', () => {
@@ -463,6 +484,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         }
       },
       detach: (response: ServerResponse) => {
+        extras.delete(response)
         if (sink === response) sink = undefined
       },
       drain: () => {
@@ -523,6 +545,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
               ((toolName: string) => {
                 process.stdout.write(`light-code-opencode: ${JSON.stringify({ approval: toolName })}\n`)
               }),
+          }
+        : {}),
+      /*
+       * Fire Open Code: the Strategy window is a window of its own. Fire Code opens it on a fresh one-time link to this
+       * session (the line is never logged, like the ready line); the page joins as an extra viewer.
+       */
+      ...(options.openCodeToken !== undefined && identity instanceof SingleUserIdentity
+        ? {
+            openStrategyWindow: () => {
+              const link = `http://${authority}/?view=strategy#t=${identity.remintHandoff()}`
+              process.stdout.write(`light-code-opencode: ${JSON.stringify({ strategyWindow: link })}\n`)
+            },
           }
         : {}),
       ...(options.monitoring !== undefined ? { monitoring: options.monitoring } : {}),
@@ -815,7 +849,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
        * the MCP connections, the Python worker and the schedule timer — every one of them torn
        * down and started again, a second after any blip, in a loop.
        */
-      connection.attach(response)
+      // Single-user only: on a shared server a second stream is another tab of the same person, which replaces as before.
+      const extraViewer = url.searchParams.get('viewer') === 'extra' && !roles.shared
+      connection.attach(response, extraViewer)
 
       /*
        * Push the state this view needs, rather than waiting to be asked for it.

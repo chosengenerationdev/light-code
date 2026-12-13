@@ -194,6 +194,14 @@ impl App {
             }
             return;
         }
+        if let Some(link) = payload.get("strategyWindow").and_then(Value::as_str) {
+            // The Strategy window, on a one-time link to this chat's own host - never another address.
+            let own = rt.url.as_deref().and_then(crate::loopback_origin);
+            if own.is_some() && crate::loopback_origin(link) == own {
+                self.strategy_open.push((id.to_string(), link.to_string()));
+            }
+            return;
+        }
         if let Some(terminal) = payload.get("terminal") {
             // The terminal was asked for: the screen starts on the conversation the host names.
             let args = safe_args(terminal.get("args"));

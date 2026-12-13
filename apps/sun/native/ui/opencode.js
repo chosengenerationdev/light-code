@@ -27,30 +27,59 @@ function decodeBase64(text) {
   return bytes
 }
 
+/** The buttons over OpenCode, as icons (16 px, stroked like the rest of Fire Code's). */
+const OC_ICONS = {
+  // The Fire Code panel: a window with its right-hand column.
+  panel: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M9.75 2.75v10.5"/>',
+  // OpenCode's terminal: a prompt.
+  terminal: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="m4.5 6.25 2 1.75-2 1.75M8.25 10h3.25"/>',
+  // OpenCode's web page: a browser window.
+  web: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M1.75 5.75h12.5M4 4.25h.01M5.75 4.25h.01"/>',
+  // A new conversation: a speech bubble with a plus.
+  newSession: '<path d="M2.25 3.75c0-.83.67-1.5 1.5-1.5h8.5c.83 0 1.5.67 1.5 1.5v5.5c0 .83-.67 1.5-1.5 1.5H6.5l-3 2.5v-2.5h0c-.69 0-1.25-.56-1.25-1.25z"/><path d="M8 4.5v3.5M6.25 6.25h3.5"/>',
+  // A handoff: a page passed on to a new conversation.
+  handoff: '<path d="M3.25 1.75h5l2.5 2.5v4"/><path d="M3.25 1.75v12.5h4.5"/><path d="M5.25 6.5h3.5M5.25 9h2"/><path d="M9.75 12.25h4.5M12.25 10.25l2 2-2 2"/>',
+  // A strategy: steps joined in a flow.
+  strategy: '<rect x="1.75" y="2.25" width="4" height="3.5" rx=".75"/><rect x="10.25" y="2.25" width="4" height="3.5" rx=".75"/><rect x="6" y="10.25" width="4" height="3.5" rx=".75"/><path d="M5.75 4h4.5M12.25 5.75v2.5H8v2M3.75 5.75v2.5H8"/>',
+}
+
+/** Asks the chat's own page (its host) to do something: the page passes it on (apps/host client `data.ask`). */
+function askChat(key, ask) {
+  pendingAsks[key] = ask
+  deliverPendingAsk(key)
+}
+
+function iconButton(className, icon, title, onclick) {
+  const button = el('button', { class: className, html: svg(icon), title, 'aria-label': title, onclick })
+  return button
+}
+
 function terminalFor(pane, key) {
   const existing = terminals[key]
   if (existing !== undefined) return existing
   const host = el('div', { class: 'oc-term' })
   const side = el('div', { class: 'oc-side' })
-  const toggle = el('button', {
-    class: 'oc-side-toggle',
-    title: 'Fire Code beside OpenCode - one panel for the whole window, showing the chat on screen: approvals for its tools, the model, OpenCode' + String.fromCharCode(8217) + 's plan, MCP servers and settings',
-    text: 'Fire Code',
-    onclick: () => setSideOpen(!sideOpen),
-  })
+  const toggle = iconButton(
+    'oc-side-toggle',
+    OC_ICONS.panel,
+    'Fire Code beside OpenCode: the plan, approvals for its tools, the Anti Hallucinator' + String.fromCharCode(8217) + 's notes, the model, context and settings - one panel for the whole window, showing the chat on screen',
+    () => setSideOpen(!sideOpen),
+  )
   const notice = el('div', { class: 'oc-notice', hidden: true })
   // OpenCode 2's own web page for this tab, from the tab's private server on this machine (never opencode.ai).
   const web = el('div', { class: 'oc-web' })
-  const viewToggle = el('button', {
-    class: 'oc-view-toggle',
-    title: 'Switch between OpenCode' + String.fromCharCode(8217) + 's terminal and its web page. The web page is served by this tab' + String.fromCharCode(8217) + 's own OpenCode on this computer (OpenCode 2 only).',
-    text: 'Web',
-    onclick: () => setView(key, terminals[key]?.view === 'web' ? 'terminal' : 'web'),
-  })
+  const viewToggle = iconButton('oc-view-toggle', OC_ICONS.web, '', () => setView(key, terminals[key]?.view === 'web' ? 'terminal' : 'web'))
   const sound = el('button', { class: 'oc-sound', 'aria-haspopup': 'menu', onclick: (e) => showSoundMenu(key, e.currentTarget) })
+  const newSession = iconButton('oc-new-session', OC_ICONS.newSession, 'New session - a new, empty OpenCode conversation in this chat. The current one stays in OpenCode' + String.fromCharCode(8217) + 's list, and the chat' + String.fromCharCode(8217) + 's plan goes with it.', () => askChat(key, 'openCodeNewSession'))
+  const handoff = iconButton('oc-handoff', OC_ICONS.handoff, 'New session with a handoff - this conversation is written up (goal, decisions, what is done, next steps) and a new one carries on from it. A clean start instead of compacting.', () => {
+    // The panel shows the handoff being written, with Cancel.
+    setSideOpen(true)
+    askChat(key, 'openCodeHandoff')
+  })
+  const strategy = iconButton('oc-strategy', OC_ICONS.strategy, 'Strategy - draw how the agent uses its specialists, in a window of its own. The one this chat uses is given to OpenCode.', () => askChat(key, 'openStrategyWindow'))
   // Over OpenCode, at its top right: a strip of their own above it was a gap. The page moves its own icons left of them
   // (opencode-web-theme.js, `--session-header-inset-end`).
-  const buttons = el('div', { class: 'oc-buttons' }, sound, viewToggle, toggle)
+  const buttons = el('div', { class: 'oc-buttons' }, newSession, handoff, strategy, el('span', { class: 'oc-sep' }), sound, viewToggle, toggle)
   pane.classList.add('oc')
   // After the side panel: the shell finds the chat's own page as the pane's first frame.
   pane.append(host, side, web, buttons, notice)
@@ -124,9 +153,10 @@ function terminalFor(pane, key) {
    * `running`: OpenCode's screen runs in the terminal. `up`: OpenCode 2's server answers - all the web page needs; the
    * screen is started on it only when the terminal is looked at.
    */
-  const entry = { term, fit, host, side, toggle, notice, resize, running: false, up: false, web, viewToggle, view: 'terminal', webUrl: undefined, pane, sound }
+  const entry = { term, fit, host, side, toggle, notice, resize, running: false, up: false, web, viewToggle, view: 'terminal', webUrl: undefined, pane, sound, newSession, handoff }
   terminals[key] = entry
   drawSound(entry)
+  drawViewToggle(entry)
   requestAnimationFrame(resize)
   return entry
 }
@@ -224,7 +254,8 @@ function openWebSettings(key) {
 }
 
 /** OpenCode's own preferences, by its storage key: every tab's page starts with them (opencode-web-theme.js `KEPT`). */
-const KEPT_PREFERENCES = ['settings.v3', 'opencode.global.dat:language']
+// With the thumbnails of pictures pasted for a model that cannot see them (opencode-web-theme.js).
+const KEPT_PREFERENCES = ['settings.v3', 'opencode.global.dat:language', 'fire-open-code:thumbs']
 
 function keptPreferences() {
   const kept = {}
@@ -315,6 +346,26 @@ function webFrame(key, url) {
   return frame
 }
 
+/**
+ * Lets go of OpenCode's web page in a chat that has been out of sight and idle for `unloadMinutes` (Settings, default 5),
+ * as the shell does with the chat's own page. Each page is a browser renderer of its own, hundreds of megabytes once a
+ * long conversation is drawn; OpenCode keeps the conversation, so showing the tab again loads the same address and
+ * nothing is lost. Never the tab on screen, the warm spare chat, or a chat that is replying.
+ */
+function parkIdleWebPages(now = Date.now()) {
+  const minutes = model.settings?.unloadMinutes ?? 5
+  if (!(minutes > 0)) return
+  for (const [key, entry] of Object.entries(terminals)) {
+    if (key === model.active || key === model.spare || entry.webParked === true || entry.webUrl === undefined) continue
+    if (entry.hiddenSince === undefined || now - entry.hiddenSince < minutes * 60_000) continue
+    if (entry.status?.phase !== 'running' || entry.status?.agent !== 'idle') continue
+    if (entry.web.querySelector('iframe') === null) continue
+    entry.webParked = true
+    entry.web.replaceChildren()
+  }
+}
+setInterval(parkIdleWebPages, 30_000)
+
 /** Tells an open OpenCode web page the window's mode or accent changed (shell.js applyAppearance). */
 function sendOpenCodeWebTheme(frame) {
   const key = frame.closest('.pane')?.dataset.id
@@ -345,7 +396,7 @@ function setView(key, view, remember = true) {
     }
   }
   entry.pane.classList.toggle('oc-web-on', view === 'web')
-  entry.viewToggle.textContent = view === 'web' ? 'Terminal' : 'Web'
+  drawViewToggle(entry)
   if (view === 'terminal') {
     if (entry.up && !entry.running) {
       // OpenCode 2: its screen is started the first time the terminal is looked at.
@@ -366,6 +417,16 @@ function setView(key, view, remember = true) {
   // Fire Code asks the tab's host which conversation to open; the answer comes back as opencodeWeb.
   entry.web.replaceChildren(el('div', { class: 'oc-web-wait', text: 'Opening OpenCode' + String.fromCharCode(8217) + 's web page' + String.fromCharCode(8230) }))
   if (entry.up || entry.running) send('openCodeWeb', { id: key })
+}
+
+/** The view button shows where it goes: the terminal from the web page, the web page from the terminal. */
+function drawViewToggle(entry) {
+  const toWeb = entry.view !== 'web'
+  entry.viewToggle.innerHTML = svg(toWeb ? OC_ICONS.web : OC_ICONS.terminal)
+  entry.viewToggle.title = toWeb
+    ? 'OpenCode' + String.fromCharCode(8217) + 's web page - served by this tab' + String.fromCharCode(8217) + 's own OpenCode on this computer (OpenCode 2)'
+    : 'OpenCode' + String.fromCharCode(8217) + 's terminal - the same conversation, as in a console'
+  entry.viewToggle.setAttribute('aria-label', entry.viewToggle.title)
 }
 
 /**
@@ -459,6 +520,13 @@ let sideOpen = (() => {
 
 function setSideOpen(open) {
   sideOpen = open
+  /*
+   * The Strategy editor drawn over the panel used to take the whole window (shell.js `strategy-focus`, which hides the
+   * codebases and the tabs); closing the panel left it so - reported as "the codebases are gone after clicking Fire
+   * Code". The editor opens in a window of its own now; this keeps any left over from hiding them.
+   */
+  document.body.classList.remove('strategy-focus')
+  if (open) for (const entry of Object.values(terminals)) entry.toggle.classList.remove('oc-has-notes')
   try {
     localStorage.setItem('fire-open-code:side-open', open ? '1' : '0')
   } catch {
@@ -480,6 +548,8 @@ function showNotice(key, text, action) {
 }
 
 window.__oc = {
+  /** For tests: the idle-page check run now, at a given time. */
+  parkIdleWebPages,
   /** Where the chat's Fire Code page goes: the side panel. */
   frameParent(pane, key) {
     return terminalFor(pane, key).side
@@ -524,6 +594,25 @@ window.__oc = {
       .map((item) => ({ value: item.value.slice(0, 500), note: typeof item.note === 'string' ? item.note.slice(0, 200) : '' }))
     frame.contentWindow.postMessage({ fireOpenCodeSuggestions: { id: answer.id, items } }, new URL(frame.src).origin)
   },
+  /** The Anti Hallucinator said something in this chat: a dot on the panel button until the panel is opened. */
+  note(key) {
+    const entry = terminals[key]
+    if (entry !== undefined && !sideOpen) entry.toggle.classList.add('oc-has-notes')
+  },
+  /** Text for OpenCode's box from the Strategy window's "Ask the agent why": typed into the page, or pasted in the terminal. */
+  prefill(key, text) {
+    const entry = terminals[key]
+    if (entry === undefined || typeof text !== 'string' || text.length === 0) return
+    if (key !== model.active) select(key)
+    const frame = entry.web.querySelector('iframe')
+    if (entry.view === 'web' && frame?.contentWindow) {
+      frame.focus()
+      frame.contentWindow.postMessage({ fireOpenCodePrefill: text.slice(0, 20000) }, new URL(frame.src).origin)
+    } else {
+      entry.term.paste(text.slice(0, 20000))
+      entry.term.focus()
+    }
+  },
   /** Called for every pane on each render: keep its terminal, and say when the agent is not running. */
   pane(pane, key, status) {
     const entry = terminalFor(pane, key)
@@ -531,11 +620,24 @@ window.__oc = {
       pane.classList.toggle('oc-side-open', sideOpen)
       requestAnimationFrame(() => entry.resize())
     }
+    // Never in the middle of a reply: the host refuses too, this says so before the click.
+    const busy = status.agent === 'busy' ? 'OpenCode is replying. Wait for it to finish, or stop it, first.' : status.phase !== 'running' ? 'The chat is not running.' : undefined
+    why(entry.newSession, busy)
+    why(entry.handoff, busy)
     if (status.phase === 'sleeping' || status.phase === 'stopped' || status.phase === 'failed') {
       // Its OpenCode ended with it: the next start says when it is up again.
       entry.up = false
       entry.running = false
     }
+    if (key === model.active) {
+      entry.hiddenSince = undefined
+      // Its web page was let go while out of sight: the same address again, so the same conversation comes back.
+      if (entry.webParked === true && entry.webUrl !== undefined) {
+        entry.webParked = false
+        entry.web.replaceChildren(webFrame(key, entry.webUrl))
+      }
+    } else if (entry.hiddenSince === undefined) entry.hiddenSince = Date.now()
+    entry.status = status
     if (key === model.active && key !== shownKey) {
       /*
        * A tab just came on screen: typing goes to its OpenCode, and the terminal is fitted to the window again and
@@ -574,6 +676,7 @@ Object.assign(HANDLERS, {
     }
     // A new OpenCode has a new server and port: the old web page points at nothing now.
     entry.webUrl = undefined
+    entry.webParked = false
     entry.web.replaceChildren()
     if (entry.view === 'web' || preferredView() === 'web') setView(m.id, 'web', false)
     // A new OpenCode starts at the console's default size: tell it this window's, even if the terminal has not changed.
@@ -589,6 +692,7 @@ Object.assign(HANDLERS, {
     showNotice(m.id, '')
     // A new server has a new address: the old web page points at nothing now.
     entry.webUrl = undefined
+    entry.webParked = false
     entry.web.replaceChildren()
     setView(m.id, preferredView(), false)
   },
@@ -616,9 +720,14 @@ Object.assign(HANDLERS, {
       return
     }
     entry.webUrl = m.url
+    entry.webParked = false
     const frame = webFrame(m.id, m.url)
     entry.web.replaceChildren(frame)
     if (m.id === model.active && entry.view === 'web') requestAnimationFrame(() => frame.focus())
+  },
+  /** The Strategy window's "Ask the agent why", for this chat's OpenCode box (main.rs `StrategyIpc`). */
+  opencodePrefill(m) {
+    window.__oc.prefill(m.id, m.text)
   },
   opencodeApproval(m) {
     // One of Fire Code's tools waits for a yes: open the panel holding the card, on this chat.

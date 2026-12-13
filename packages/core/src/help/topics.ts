@@ -2204,6 +2204,7 @@ always asks you).
       'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode export chart', 'opencode save chart', 'opencode save diagram', 'opencode role list', 'opencode hash', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
+      'opencode new session', 'opencode strategy', 'opencode plan', 'plan in opencode', 'anti hallucinator opencode', 'opencode thumbnail', 'opencode memory', 'opencode ram', 'opencode uses a lot of memory', 'opencode same conversation',
     ],
     body: `
 **What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-opencode\` opens a window like Fire Code's where
@@ -2366,6 +2367,29 @@ assesses each issue, the start form appears in the Fire Code panel, and each iss
 the issue's branch. Tokens are counted per issue from OpenCode's own counts.
 
 **http_request**: the hosts named in your messages to OpenCode count as named in the chat, as in Light Code.
+
+**The buttons over OpenCode** (top right, icons; hover for what each does): **New session** - a new, empty OpenCode
+conversation in this chat; **New session with a handoff** - this conversation written up and a new one carrying on from
+it; **Strategy** - draw how the agent uses its specialists, in a window of its own (the one this chat uses is given to
+OpenCode); then sound, web page or terminal, and the Fire Code panel. New session and handoff wait while OpenCode replies.
+
+**Plans**: OpenCode proposes a plan with \`update_plan\` (through \`firecode_call_tool\`), you approve it, and reports
+progress with \`plan_progress\`. You can also write or change the plan yourself in the panel's **Plan** section. The plan,
+and the strategy in use, are given to OpenCode as a quiet note it does not answer - again whenever either changes and
+with every new session or handoff. OpenCode's own todo list is shown under it, separately.
+
+**The Anti Hallucinator's notes** are listed in the panel, newest first; a dot on the panel button says a new one came.
+
+**Pictures you paste** show as a small thumbnail in OpenCode's conversation and above its message box; what OpenCode
+gets is the saved picture's path, so a model that cannot see pictures is told how to read it.
+
+**Each chat keeps its own conversation.** A new chat opens a new conversation, and a chat never opens one another chat
+of the same codebase holds.
+
+**Memory**: each chat runs its own OpenCode, its own Fire Code host and one small relay per MCP server. Pages of chats out
+of sight and idle for **Settings → Unload hidden chat pages after** (default 5 minutes) are let go and loaded again when shown -
+OpenCode keeps the conversation. Fewer chats open, or fewer MCP servers, use less. If memory still grows, Task Manager's
+Details tab (memory per process) shows which part.
 
 **Why the tools come through MCP and not an OpenCode plugin**: a configured plugin made every OpenCode start wait about
 two minutes with nothing on screen (measured on 1.19.6), and Light Code's tools need its secret store, approvals and

@@ -267,7 +267,7 @@ export { buildJql as buildAgenticJql, classifyWork, branchNameFor, isAgenticMess
 export { MAX_DEPTH as CODEBASE_AGENT_MAX_DEPTH, type CodebaseAgentChannel, type CodebaseAgentReply, type CodebaseAgentTask } from './agents/codebaseAgents.js'
 export { buildAgentBriefing, type AgentBriefingInput } from './agents/briefing.js'
 export { CONSULT_MAX_STEPS, runConsultation, toolsForConsultation } from './agents/consult.js'
-export { buildPlanGuidance, PLAN_LIMIT } from './agent/plan.js'
+export { buildPlanGuidance, isOpenCodePlanNote, OPENCODE_PLAN_PREFIX, OPENCODE_STRATEGY_PREFIX, openCodePlanNote, openCodeStrategyNote, PLAN_LIMIT } from './agent/plan.js'
 export { createRecallExpertTool, type ExpertConsultationRecord } from './tools/recallExpert.js'
 export { buildExpertBriefing, type BriefingInput } from './expert/briefing.js'
 export { extractEstimate, ESTIMATE_INSTRUCTION, type ExpertEstimate } from './expert/estimate.js'

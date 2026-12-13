@@ -206,7 +206,7 @@ const HANDLERS = {
   unload(m) {
     delete model.urls[m.id]
     parked.delete(m.id)
-    const frame = $(`.pane[data-id="${m.id}"] iframe`)
+    const frame = $(`.pane[data-id="${m.id}"] iframe:not([data-oc-web])`)
     if (frame !== null) frame.remove()
     renderPanes()
   },
@@ -282,13 +282,13 @@ const HANDLERS = {
       window.__oc?.pictureSaved(m.id, m.path, m.error)
       return
     }
-    const frame = $(`.pane[data-id="${m.id}"] iframe`)
+    const frame = $(`.pane[data-id="${m.id}"] iframe:not([data-oc-web])`)
     const url = model.urls[m.id]
     if (frame?.contentWindow == null || url === undefined) return
     frame.contentWindow.postMessage({ source: 'sun', saved: { requestId: m.requestId, path: m.path, error: m.error } }, new URL(url).origin)
   },
   pathPicked(m) {
-    const frame = $(`.pane[data-id="${m.id}"] iframe`)
+    const frame = $(`.pane[data-id="${m.id}"] iframe:not([data-oc-web])`)
     const url = model.urls[m.id]
     if (frame?.contentWindow == null || url === undefined) return
     frame.contentWindow.postMessage({ source: 'sun', picked: { purpose: m.purpose, path: m.path } }, new URL(url).origin)
@@ -1145,7 +1145,7 @@ const gitOf = (project) => (project.hub ? model.hubGit[project.id] : model.git?.
 function askCodebase(project, ask, wake = true) {
   // An idle chat first: a host refuses hub git while its own turn runs (the kernel is that turn's too).
   const keys = chatKeys(project).sort((a, b) => (statusOf(a).agent === 'idle' ? 0 : 1) - (statusOf(b).agent === 'idle' ? 0 : 1))
-  const frameOf = (key) => $(`.pane[data-id="${key}"] iframe`)
+  const frameOf = (key) => $(`.pane[data-id="${key}"] iframe:not([data-oc-web])`)
   const loaded = keys.find((key) => {
     const frame = frameOf(key)
     return model.urls[key] !== undefined && statusOf(key).phase === 'running' && frame?.contentWindow != null && frame.dataset.ready === 'true'
@@ -1185,7 +1185,7 @@ function askCodebase(project, ask, wake = true) {
 let carry
 function newBlankChat(projectId) {
   const from = model.active
-  const frame = from === undefined ? null : $(`.pane[data-id="${from}"] iframe`)
+  const frame = from === undefined ? null : $(`.pane[data-id="${from}"] iframe:not([data-oc-web])`)
   const url = from === undefined ? undefined : model.urls[from]
   if (from !== undefined && projectOf(from) === projectId && frame?.contentWindow != null && url !== undefined && frame.dataset.ready === 'true') {
     const project = model.projects.find((p) => p.id === projectId)
@@ -1497,7 +1497,7 @@ const pendingAsks = {}
 
 function deliverPendingAsk(key) {
   const ask = pendingAsks[key]
-  const frame = $(`.pane[data-id="${key}"] iframe`)
+  const frame = $(`.pane[data-id="${key}"] iframe:not([data-oc-web])`)
   const url = model.urls[key]
   if (ask === undefined || frame?.contentWindow == null || url === undefined || frame.dataset.ready !== 'true') return
   delete pendingAsks[key]
@@ -1523,7 +1523,7 @@ function parkIdlePages() {
   const now = Date.now()
   for (const pane of panes.querySelectorAll('.pane')) {
     const key = pane.dataset.id
-    const frame = $('iframe', pane)
+    const frame = $('iframe:not([data-oc-web])', pane)
     if (frame === null || key === model.active || parked.has(key)) continue
     const s = statusOf(key)
     if (s.phase !== 'running' || s.agent !== 'idle') continue
@@ -1557,7 +1557,7 @@ function renderPanes() {
     const url = model.urls[key]
     // Nobody's chat yet, so it has no status: up once its link is known.
     const s = key === ready && model.statuses[key] === undefined ? { ...statusOf(key), phase: url === undefined ? 'starting' : 'running' } : statusOf(key)
-    let frame = $('iframe', pane)
+    let frame = $('iframe:not([data-oc-web])', pane)
     if (url !== undefined && s.phase === 'running' && !parked.has(key)) {
       if (frame === null) {
         frame = el('iframe', {
@@ -1707,7 +1707,10 @@ window.addEventListener('message', (event) => {
   }
   if (data.connected === true) frame.dataset.connected = 'true'
   // The Strategy window is a flow chart: while it is open, the chat gets the whole Fire Code window.
-  if (typeof data.strategyWindow === 'boolean' && key === model.active) {
+  // Fire Open Code: the Anti Hallucinator spoke in this chat; the panel button gets a dot (opencode.js).
+  if (data.observerNote === true) window.__oc?.note?.(key)
+  // Fire Open Code opens the Strategy window as a window of its own, so the chat never takes the whole window here.
+  if (typeof data.strategyWindow === 'boolean' && key === model.active && window.__oc === undefined) {
     document.body.classList.toggle('strategy-focus', data.strategyWindow)
     // Closed after "New strategy…" in the agentic settings: they come back, with the new strategy to choose.
     if (!data.strategyWindow && agenticReturn === project.id) {

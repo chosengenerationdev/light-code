@@ -332,6 +332,21 @@ export class OpenCodeLink {
   }
 
   /**
+   * A new, empty conversation for this tab (the window's New session button), shown in the TUI - OpenCode 2's screen is
+   * started again on it by the host (`onSessionOpened`), and the web page with it. The old one stays in OpenCode's list.
+   */
+  async newSession(title?: string): Promise<string> {
+    const server = this.server
+    if (server === undefined) throw new Error('OpenCode is not running in this tab yet.')
+    const created = await server.createSession(title)
+    this.roots.set(created.id, true)
+    this.sessionId = created.id
+    await server.selectSession(created.id).catch(() => undefined)
+    if (!server.controlsTui) this.listeners.onSessionOpened?.(created.id)
+    return created.id
+  }
+
+  /**
    * Makes `providerID/modelID` the model the current session continues with. Measured on 1.19.6: when its TUI opens
    * a session it takes the model of that session's last user message, which overrides `-m` - so restarting with
    * `-m … -s <session>` came back on the old model. A silent (`noReply`, synthetic) user message carrying the new

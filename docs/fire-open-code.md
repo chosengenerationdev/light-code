@@ -464,3 +464,41 @@ names `--shell-inline-inset` - it sets that variable itself, so setting it on `:
 - **`#role` and `@codebase:`** are told to OpenCode in its instructions, with the specialists that can answer.
 - **Import from OpenCode** (`opencode/importSetup.ts`, `settings/OpenCodeImport.tsx`; in every product): adds only. The
   panel is told where a key is, never the key; OpenCode 2's credential database is not read.
+
+## Buttons, plans, notes, one conversation per chat, less memory (Fire Open Code 0.3.14, 2026-12-13)
+
+Reported together: the codebase sidebar vanished after the panel button; wanted icon buttons for new session, handoff and
+strategy; whether the agent plans here; the Anti Hallucinator's comments were nowhere; chat 1 showed chat 2's
+conversation; 27 GB with three chats; pasted pictures had become a line of text.
+
+- **The sidebar.** The panel's strategy editor set the shell's full-window `strategy-focus` and closing the panel left
+  it set. In this edition the shell ignores that message, opening the panel clears the class, and Strategy opens in its own
+  window: a second WebView2 window (`main.rs` `open_strategy_window`) on the chat's host page with `?view=strategy`, which
+  joins the session as an **extra viewer** (`server.ts` `Connection` extras: every frame goes to it too, nothing is
+  replayed to it, the chat page keeps its stream). Its "Ask the agent why" comes back through wry's ipc to the tab and is
+  typed into OpenCode's box (`fireOpenCodePrefill`). Only an address on the chat's own loopback origin is opened.
+- **Buttons** are icons (`OC_ICONS`): new session (`OpenCodeLink.newSession`, host `openCodeNewSession`), handoff, strategy,
+  then sound, web/terminal and the panel. New session and handoff are disabled, with the reason, while OpenCode replies.
+- **Plans.** OpenCode never sees our system prompt, so the plan and the strategy in use are delivered as silent notes
+  (`openCodePlanNote`, `openCodeStrategyNote`, `noReply`) whenever either changes, and with a new session or handoff (in
+  the handoff's own message, not a second one mid-reply). The instructions name `update_plan` and `plan_progress`, and say
+  notes starting `[Fire Code plan` / `[Fire Code strategy` are not requests. `isOpenCodePlanNote` keeps them out of the
+  user's words (http_request hosts). The panel's **Plan** section writes or changes the plan; OpenCode's todos are listed
+  separately.
+- **Anti Hallucinator notes** were delivered to OpenCode and never shown. `flushOpenCodeNotes` posts each as
+  `observerNote`; the panel lists them, the page tells the window, and the panel button gets a dot until opened.
+- **One conversation per chat.** The first chat fell back to "the codebase's latest conversation", which was another
+  chat's. `opencode-conversations.json` in the codebase folder records which chat owns which conversation; a chat keeps
+  its own only while no other chat owns it (an extra chat may take the first chat's, which then starts a new one), and
+  otherwise starts a new conversation. Never "the latest".
+- **Memory.** Measured on this machine with two chats: about 3.3 GB (each host ~380 MB, each OpenCode server 200-550 MB,
+  WebView2 ~450 MB, MCP servers, and one relay per MCP server at ~97 MB each). The 27 GB was not reproduced. Two savings:
+  the relay is its own bundle (`apps/host` `dist/relay.cjs`, 650 KB, `@light-code/core/relay`), measured 156 MB → 47 MB a
+  process; and OpenCode's web page in a chat out of sight and idle for `unloadMinutes` is let go
+  (`parkIdleWebPages`) and loaded at the same address when shown. Found doing it: once the shell had let go of a chat's own
+  page, "the pane's first frame" was OpenCode's, and showing the tab again replaced OpenCode's page with the chat's.
+  Every shell lookup of the chat's page now skips `[data-oc-web]`.
+- **Thumbnails.** The pasted-picture line is `[pasted picture: <path>]`; the frame script keeps a small thumbnail of each
+  picture it sent (`fire-open-code:thumbs`, newest 40) and shows it under the message and above the box, muting the line.
+- **Skills in OpenCode's list** are OpenCode's own (`.opencode`, `.claude`, `.agents`); Light Code's are found with
+  `firecode_search_docs` and are deliberately not listed there (the prompt cost the dispatcher avoids).

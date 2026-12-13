@@ -7,11 +7,12 @@
  * automatic handoff, MCP servers brought in from elsewhere on this machine, and the way to Settings.
  */
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import type { HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
+import type { CheckpointView, HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 import { ApprovalPrompt, type ApprovalPromptProps, type PendingApproval } from './approval/ApprovalPrompt.js'
 import { FormPrompt, type FormFieldValue, type PendingForm } from './FormPrompt.js'
 import { HandoffProgress, type HandoffPhase } from './HandoffProgress.js'
 import { PendingToolApprovals, type PendingToolApprovalsProps } from './PendingToolApprovals.js'
+import { PlanProgress } from './PlanProgress.js'
 import { Select } from './Select.js'
 import { useOpenCodeSetup } from './settings/OpenCodeImport.js'
 import { colors, fs, primaryButtonStyle, secondaryButtonStyle, sectionHeadingStyle, textFieldStyle } from './theme.js'
@@ -33,6 +34,12 @@ export interface OpenCodeCompanionProps {
   onDismissHandoff: () => void
   onSetAutoHandoff: (value: boolean) => void
   onOpenSettings: (tab?: string) => void
+  /** This chat's plan (Light Code's, given to OpenCode as a message) and its steps with progress. */
+  plan?: string
+  planCheckpoints?: CheckpointView[]
+  onSetPlan?: (plan: string) => void
+  /** What the Anti Hallucinator said: OpenCode's page hides these, so they are shown here, newest first. */
+  notes?: string[]
 }
 
 const STATUS_WORDS: Record<string, string> = { idle: 'Ready', busy: 'Working', retry: 'Retrying' }
@@ -256,6 +263,101 @@ function McpOnboarding(props: { transport: Transport }): ReactElement {
   )
 }
 
+/**
+ * The chat's plan: set or changed here, or proposed by the agent with `update_plan` and approved in this panel. OpenCode
+ * is given it as a message whenever it changes, and reports its steps with `plan_progress`.
+ */
+function ChatPlan(props: { plan: string; checkpoints: CheckpointView[]; onSetPlan: (plan: string) => void }): ReactElement {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(props.plan)
+  useEffect(() => {
+    if (!editing) setDraft(props.plan)
+  }, [props.plan, editing])
+  if (editing) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <textarea
+          value={draft}
+          rows={7}
+          maxLength={4000}
+          placeholder={'1. Read how the export works\n2. Add the CSV option\n3. Test it'}
+          style={{ ...textFieldStyle(), resize: 'vertical', fontFamily: 'inherit' }}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            style={primaryButtonStyle(false)}
+            title="OpenCode is given the plan at once, and works to it."
+            onClick={() => {
+              props.onSetPlan(draft)
+              setEditing(false)
+            }}
+          >
+            Save plan
+          </button>
+          <button type="button" style={secondaryButtonStyle()} onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    )
+  }
+  if (props.plan.trim().length === 0) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+        <div style={{ color: colors.muted, fontSize: fs(12) }}>
+          No plan yet. Write one, or ask OpenCode to propose one - you approve it here, and its steps show their progress.
+        </div>
+        <button type="button" style={secondaryButtonStyle()} onClick={() => setEditing(true)}>
+          Write a plan
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {props.checkpoints.length > 0 ? (
+        <PlanProgress checkpoints={props.checkpoints} onEdit={() => setEditing(true)} onClose={() => undefined} />
+      ) : (
+        <div style={{ whiteSpace: 'pre-wrap', fontSize: fs(12) }}>{props.plan}</div>
+      )}
+      <div style={{ display: 'flex', gap: 6 }}>
+        <button type="button" style={secondaryButtonStyle()} onClick={() => setEditing(true)}>
+          Change
+        </button>
+        <button type="button" style={secondaryButtonStyle()} title="Clear the plan. OpenCode is told there is none." onClick={() => props.onSetPlan('')}>
+          Clear
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The Anti Hallucinator's notes on this chat, newest first: OpenCode reads them, its page does not show them. */
+function ReviewerNotes(props: { notes: string[] }): ReactElement {
+  const [all, setAll] = useState(false)
+  const shown = all ? props.notes : props.notes.slice(0, 5)
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      {shown.map((note, index) => (
+        <div
+          key={`${String(props.notes.length - index)}`}
+          style={{ fontSize: fs(12), padding: '6px 8px', borderRadius: 6, background: colors.inputBackground, borderLeft: `3px solid ${note.startsWith('(important)') ? colors.warning : colors.border}`, whiteSpace: 'pre-wrap' }}
+        >
+          {note}
+        </div>
+      ))}
+      {props.notes.length > 5 && (
+        <button type="button" style={{ ...secondaryButtonStyle(), alignSelf: 'flex-start' }} onClick={() => setAll(!all)}>
+          {all ? 'Show the latest only' : `Show all ${String(props.notes.length)}`}
+        </button>
+      )}
+      <div style={{ fontSize: fs(11), color: colors.muted }}>Given to OpenCode as it works; it checks each against the evidence and corrects course or carries on.</div>
+    </div>
+  )
+}
+
 export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
   useEffect(() => {
     props.transport.post({ type: 'requestOpenCode' } satisfies UiToHostMessage)
@@ -286,9 +388,19 @@ export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
           Type in OpenCode on the left. Fire Code&apos;s tools, skills and settings are behind it; this panel shows what they need from you.
         </div>
       </Section>
-      {session !== undefined && session.todos.length > 0 && (
+      {props.onSetPlan !== undefined && (
         <Section title="Plan">
+          <ChatPlan plan={props.plan ?? ''} checkpoints={props.planCheckpoints ?? []} onSetPlan={props.onSetPlan} />
+        </Section>
+      )}
+      {session !== undefined && session.todos.length > 0 && (
+        <Section title="OpenCode's todo list">
           <TodoList todos={session.todos} />
+        </Section>
+      )}
+      {(props.notes ?? []).length > 0 && (
+        <Section title="Anti Hallucinator">
+          <ReviewerNotes notes={props.notes ?? []} />
         </Section>
       )}
       <Section title="Model">{state !== undefined ? <ModelPicker state={state} transport={props.transport} onOpenSettings={props.onOpenSettings} /> : <span style={{ color: colors.muted }}>Loading…</span>}</Section>

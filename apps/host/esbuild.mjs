@@ -190,6 +190,22 @@ await esbuild.build({
 })
 
 /*
+ * OpenCode's MCP relay on its own (`dist/relay.cjs`). OpenCode starts one per MCP server per chat, and each loaded the
+ * whole host bundle (about 97 MB a process, measured). It imports only `@light-code/core/relay` and the MCP SDK.
+ */
+await esbuild.build({
+  entryPoints: { relay: 'src/relayMain.ts' },
+  outdir: outDir,
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node17',
+  minify: true,
+  logLevel: 'info',
+  outExtension: { '.js': '.cjs' },
+})
+
+/*
  * The slim Rust helper, as the Windows VS Code extension carries it (asked for: "at least let the Windows
  * Light Code have Rust tools"). Without it the Node host had Rust tools only where Fire Code is installed.
  * Fire Code's full helper (which also has `dataframe`) still wins when it is there. Built with

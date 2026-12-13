@@ -17,11 +17,9 @@ import { isStdioServer, stdioCommandLine, type McpServersConfig } from '../mcp/t
 import type { ProviderProfile } from '../providers/types.js'
 import { ADVERTISED_TO_OPENCODE, openCodeToolName } from './surface.js'
 
-/** The name our tool server has in OpenCode. Its tools appear as `firecode_<tool>`. */
-export const OPENCODE_SERVER_NAME = 'firecode'
-/** Environment the relay reads to reach the codebase's host (`apps/host` `--opencode-mcp`). */
-export const TOOLS_URL_ENV = 'LIGHTCODE_TOOLS_URL'
-export const TOOLS_TOKEN_ENV = 'LIGHTCODE_TOOLS_TOKEN'
+import { OPENCODE_SERVER_NAME, TOOLS_TOKEN_ENV, TOOLS_URL_ENV } from './relayNames.js'
+
+export { OPENCODE_SERVER_NAME, TOOLS_TOKEN_ENV, TOOLS_URL_ENV }
 
 const SECRET_PATTERN = /\$\{secret:([^}]+)\}/g
 const ENV_PATTERN = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g

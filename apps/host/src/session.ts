@@ -160,8 +160,11 @@ function createBrowserUi(
   fastFs?: string,
   /** A shared server: opening a file would happen on the server's desktop, so the Files panel offers no Open. */
   shared?: boolean,
+  /** Fire Open Code: the Strategy window opens as a window of its own, beside OpenCode. */
+  openStrategyWindow?: () => void,
 ): HostUi {
   return {
+    ...(openStrategyWindow !== undefined ? { openStrategyWindow: async () => openStrategyWindow() } : {}),
     ...(shared !== true ? { openWithDefaultApp, revealInFolder } : {}),
     showInfo: (message) => post(`[info] ${message}`),
     showWarning: (message) => post(`[warn] ${message}`),
@@ -364,6 +367,8 @@ export interface SessionOptions {
   desktopNotify?: boolean
   /** Fire Open Code: print a line when one of our tools waits for approval (`HostServices.approvalWaiting`). */
   openCodeApprovals?: (toolName: string) => void
+  /** Fire Open Code: open the Strategy window as a window of its own (`HostUi.openStrategyWindow`). */
+  openStrategyWindow?: () => void
   /** Fire Code's monitoring: the engine an agent asks, and - for the background executor - its fetches. */
   monitoring?: MonitoringChannel
   /** Fire Code's relay between codebases' agents: asking theirs, and answering their requests. */
@@ -637,7 +642,7 @@ export async function createSession(
       options,
     ),
     workspaceState,
-    ui: createBrowserUi(options.workspaceRoot, options.logSink, options.fastFs, options.shared === true),
+    ui: createBrowserUi(options.workspaceRoot, options.logSink, options.fastFs, options.shared === true, options.openStrategyWindow),
     workspaceRoot: options.workspaceRoot,
     storageDir: userDir,
     ripgrepPath: options.ripgrepPath,

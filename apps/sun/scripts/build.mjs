@@ -73,6 +73,8 @@ fs.copyFileSync(exe, path.join(stage, 'dist', 'fire-code.exe'))
 // The parallel file helper behind find_files, read_many_files, big_file and query_table.
 fs.copyFileSync(path.join(native, 'target', 'release', 'fire-fs.exe'), path.join(stage, 'dist', 'fire-fs.exe'))
 fs.copyFileSync(host, path.join(stage, 'dist', 'host', 'light-code.cjs'))
+// OpenCode's MCP relay on its own, small, so each relay process does not load the whole host (docs/fire-open-code.md).
+fs.copyFileSync(path.join(path.dirname(host), 'relay.cjs'), path.join(stage, 'dist', 'host', 'relay.cjs'))
 fs.copyFileSync(ripgrep, path.join(stage, 'dist', 'rg.exe'))
 // Qdrant for local vector search (mail indexing and the rest), shared with Light Code on this machine. Fetched once
 // into .qdrant-cache at build time - nothing downloads at install or run time.

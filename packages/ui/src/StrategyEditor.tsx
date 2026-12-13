@@ -1079,12 +1079,16 @@ export function StrategyButton(props: { transport: Transport; onAsk?: (text: str
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState<string | undefined>(undefined)
   const [now, setNow] = useState<string | undefined>(undefined)
+  const inEditorRef = useRef(props.inEditor === true)
+  inEditorRef.current = props.inEditor === true
   useEffect(() => {
     const unsubscribe = props.transport.onMessage((raw) => {
       const message = raw as HostToUiMessage
       // The agentic workspace asked for a new strategy: open the window (in VS Code it is an editor tab instead).
       if (message.type === 'showStrategyEditor') {
-        setOpen(true)
+        // Where the host opens it in a window of its own (a VS Code tab, Fire Open Code's Strategy window), there.
+        if (inEditorRef.current) props.transport.post({ type: 'openStrategyWindow' } satisfies UiToHostMessage)
+        else setOpen(true)
         return
       }
       if (message.type !== 'strategies') return

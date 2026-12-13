@@ -161,6 +161,18 @@ export interface PreparedOpenCode {
   skippedProviders: { label: string; reason: string }[]
 }
 
+/**
+ * How OpenCode starts our relay: the small `relay.cjs` beside this bundle when it is there (each relay is one process per
+ * MCP server per chat, and the whole host bundle cost about 97 MB in each), else this bundle with `--opencode-mcp`.
+ */
+export function defaultRelayCommand(bundle: string | undefined): string[] {
+  if (bundle !== undefined) {
+    const slim = path.join(path.dirname(bundle), 'relay.cjs')
+    if (path.resolve(slim) !== path.resolve(bundle) && existsSync(slim)) return [process.execPath, slim, '--opencode-mcp']
+  }
+  return [process.execPath, ...(bundle !== undefined ? [bundle] : []), '--opencode-mcp']
+}
+
 /** Writes the layer into our data folder (never the user's OpenCode folders) and says how to start OpenCode on it. */
 export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThrough'>): Promise<PreparedOpenCode> {
   const dir = layerDirFor(options.dataDir, options.workspaceRoot)
@@ -168,7 +180,7 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
   if (!path.resolve(dir).startsWith(path.resolve(options.dataDir) + path.sep)) throw new Error(`Refusing to write OpenCode's layer outside ${options.dataDir}.`)
   await fs.mkdir(dir, { recursive: true })
   const instructionsPath = path.join(dir, 'fire-open-code.md')
-  const relayCommand = options.relayCommand ?? [process.execPath, ...(process.argv[1] !== undefined ? [process.argv[1]] : []), '--opencode-mcp']
+  const relayCommand = options.relayCommand ?? defaultRelayCommand(process.argv[1])
   const layer = await options.layer({ relayCommand, instructionsPath })
   // The session's own text names the other codebases and what may be read outside; the fixed text is the fallback.
   await writeWhole(instructionsPath, layer.instructions ?? openCodeInstructions())

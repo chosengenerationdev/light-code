@@ -138,6 +138,30 @@ describe("the script in OpenCode's web page", () => {
   const rows = (): string[] => [...document.querySelectorAll('#fire-picker [role="option"]')].map((r) => `${r.getAttribute('aria-selected') === 'true' ? '>' : ''}${r.querySelector('b')?.textContent ?? ''}`)
   const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 90))
 
+  it("shows a pasted picture's thumbnail beside its line, in the conversation and above the box, kept across page loads", async () => {
+    const src = 'data:image/jpeg;base64,AAAA'
+    const page = open(named({ scheme: 'dark', accent: '#f26b1d', kept: { 'fire-open-code:thumbs': JSON.stringify([{ path: 'C:\\drops\\shot.png', src }]) } }))
+    const said = document.createElement('p')
+    said.textContent = 'What is wrong here? [pasted picture: C:\\drops\\shot.png]'
+    document.body.append(said)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    const strip = said.nextElementSibling as HTMLElement
+    expect(strip.classList.contains('fire-thumbs')).toBe(true)
+    expect(strip.querySelector('img')?.getAttribute('src')).toBe(src)
+    expect(strip.querySelector('figcaption')?.textContent).toBe('shot.png')
+    // The box: the picture its text names stands above it while it is written.
+    page.box.textContent = 'and this [pasted picture: C:\\drops\\shot.png]'
+    page.box.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(document.querySelector('#fire-composer-thumbs img')?.getAttribute('src')).toBe(src)
+    // A picture with no thumbnail kept is left as its line.
+    const other = document.createElement('p')
+    other.textContent = '[pasted picture: C:\\drops\\unknown.png]'
+    document.body.append(other)
+    await new Promise((resolve) => setTimeout(resolve, 450))
+    expect(other.nextElementSibling?.classList.contains('fire-thumbs') ?? false).toBe(false)
+  })
+
   it('lists the specialists for # and puts the chosen one in the box, without sending', async () => {
     const page = open(named({ scheme: 'light', accent: '#f26b1d' }))
     const inserted: string[] = []

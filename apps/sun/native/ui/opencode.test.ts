@@ -92,7 +92,7 @@ beforeEach(() => {
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 800 })
   Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 600 })
   // Two script tags share one global scope; two separate evals would not, so the window's two scripts run as one here.
-  ;(0, eval)(`${fs.readFileSync(path.join(ui, 'shell.js'), 'utf8')}\n${fs.readFileSync(path.join(ui, 'opencode.js'), 'utf8')}`)
+  ;(0, eval)(`${fs.readFileSync(path.join(ui, 'shell.js'), 'utf8')}\n${fs.readFileSync(path.join(ui, 'opencode.js'), 'utf8')}\nwindow.__parkIdlePages = parkIdlePages`)
   const projects = [{ id: 'p1', name: 'One', path: 'D:/one', chats: [], configMode: 'new', configFile: 'c' }]
   receive({ type: 'init', version: 'x', projects, settings: { sleepMinutes: 30, unloadMinutes: 5, theme: 'system', accent: '#f26b1d', sidebarWidth: 264 }, accent: '#f26b1d', hasSource: false, dataFolder: 'X', openCode: true, appName: 'Fire Open Code' })
   receive({ type: 'select', id: 'p1' })
@@ -213,6 +213,67 @@ describe("OpenCode's terminal", () => {
     localStorage.clear()
   })
 
+  it("lets go of a hidden, idle chat's pages and brings both back as they were, never mixing up the two frames", async () => {
+    localStorage.clear()
+    const projects = [
+      { id: 'p1', name: 'One', path: 'D:/one', chats: [], configMode: 'new', configFile: 'c' },
+      { id: 'p2', name: 'Two', path: 'D:/two', chats: [], configMode: 'new', configFile: 'c' },
+    ]
+    receive({ type: 'projects', projects })
+    receive({ type: 'url', id: 'p2', url: 'http://127.0.0.1:5001/#t=two' })
+    const idle = { phase: 'running', agent: 'idle', memory: 0 }
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: idle, p2: idle } })
+    await flush()
+    receive({ type: 'ptyStarted', id: 'p1' })
+    const address = 'http://127.0.0.1:47831/server/k/session/s?auth_token=t'
+    receive({ type: 'opencodeWeb', id: 'p1', url: address })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const chatPage = (): HTMLIFrameElement | null => pane.querySelector('.oc-side iframe')
+    const openCodePage = (): HTMLIFrameElement | null => pane.querySelector('.oc-web iframe')
+    expect(openCodePage()?.src).toBe(address)
+    const later = Date.now() + 6 * 60_000
+    const shellCheck = (): void => {
+      const now = Date.now
+      Date.now = () => later
+      try {
+        ;(window as unknown as { __parkIdlePages(): void }).__parkIdlePages()
+      } finally {
+        Date.now = now
+      }
+    }
+    // The shell lets go of the chat's own page alone (its own check, its own clock): shown again, the chat's page comes
+    // back in the side panel and OpenCode's frame - now the pane's first - is not taken for it.
+    receive({ type: 'select', id: 'p2' })
+    await flush()
+    shellCheck()
+    expect(chatPage()).toBeNull()
+    expect(openCodePage()?.src).toBe(address)
+    receive({ type: 'select', id: 'p1' })
+    await flush()
+    expect(openCodePage()?.src).toBe(address)
+    expect(chatPage()?.src).toBe('http://127.0.0.1:5000/#t=first')
+    expect(pane.querySelectorAll('iframe').length).toBe(2)
+    // OpenCode's page: never while replying; let go once idle and out of sight long enough; the chat on screen keeps it.
+    receive({ type: 'select', id: 'p2' })
+    await flush()
+    const oc = (window as unknown as { __oc: { parkIdleWebPages(now: number): void } }).__oc
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: { ...idle, agent: 'busy' }, p2: idle } })
+    oc.parkIdleWebPages(later)
+    expect(openCodePage()).not.toBeNull()
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: idle, p2: idle } })
+    oc.parkIdleWebPages(later)
+    expect(openCodePage()).toBeNull()
+    shellCheck()
+    expect(chatPage()).toBeNull()
+    // Shown again: the same OpenCode address and the chat's page.
+    receive({ type: 'select', id: 'p1' })
+    await flush()
+    expect(openCodePage()?.src).toBe(address)
+    expect(chatPage()?.src).toBe('http://127.0.0.1:5000/#t=first')
+    expect(pane.querySelectorAll('iframe').length).toBe(2)
+    localStorage.clear()
+  })
+
   it('shows the terminal for OpenCode 1.x, which has no web page, without changing what other tabs open in', async () => {
     localStorage.clear()
     await flush()
@@ -248,10 +309,51 @@ describe("OpenCode's terminal", () => {
   it('lays its buttons over OpenCode rather than in a strip, and names the panel Fire Code', () => {
     const pane = document.querySelector('.pane[data-id="p1"]')!
     const buttons = [...pane.querySelectorAll('.oc-buttons button')]
-    expect(buttons.map((b) => b.className)).toEqual(['oc-sound', 'oc-view-toggle', 'oc-side-toggle'])
-    expect(buttons.at(-1)?.textContent).toBe('Fire Code')
+    expect(buttons.map((b) => b.className.split(' ')[0])).toEqual(['oc-new-session', 'oc-handoff', 'oc-strategy', 'oc-sound', 'oc-view-toggle', 'oc-side-toggle'])
+    // Icons, each saying what it does when hovered (asked for: "convert those firecode, terminal buttons as icon buttons").
+    for (const button of buttons) {
+      expect(button.querySelector('svg')).not.toBeNull()
+      expect(button.textContent).toBe('')
+      expect(button.getAttribute('title')?.length ?? 0).toBeGreaterThan(10)
+    }
+    expect(buttons.at(-1)?.getAttribute('title')).toMatch(/^Fire Code beside OpenCode/)
     const css = fs.readFileSync(path.join(ui, 'shell.css'), 'utf8')
     expect(/\.oc-buttons\s*\{[^}]*position:\s*absolute/.test(css)).toBe(true)
+  })
+
+  it('asks the chat\'s host for a new session, a handoff and the Strategy window', async () => {
+    await flush()
+    const chatPage = frameOf('p1')!
+    const asked: Record<string, unknown>[] = []
+    Object.defineProperty(chatPage, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => asked.push(message) } })
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', ready: true }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    for (const name of ['oc-new-session', 'oc-handoff', 'oc-strategy']) {
+      const button = pane.querySelector<HTMLButtonElement>(`.oc-buttons .${name}`)!
+      button.disabled = false
+      button.click()
+    }
+    // The page is also sent its appearance when it says it is ready; only the asks matter here.
+    const asks = asked.filter((m) => m.ask !== undefined)
+    expect(asks.map((m) => m.ask)).toEqual(['openCodeNewSession', 'openCodeHandoff', 'openStrategyWindow'])
+    expect(asks.every((m) => m.source === 'sun')).toBe(true)
+  })
+
+  it('marks the panel button when the Anti Hallucinator speaks, and opening the panel clears it and any full-window strategy', async () => {
+    await flush()
+    const toggle = document.querySelector<HTMLButtonElement>('.pane[data-id="p1"] .oc-side-toggle')!
+    if (toggle.closest('.pane')?.classList.contains('oc-side-open')) toggle.click()
+    const chatPage = frameOf('p1')!
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', observerNote: true }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    expect(toggle.classList.contains('oc-has-notes')).toBe(true)
+    // Reported: the codebases and tabs were gone after the panel was closed over a full-window strategy.
+    document.body.classList.add('strategy-focus')
+    toggle.click()
+    expect(toggle.classList.contains('oc-has-notes')).toBe(false)
+    expect(document.body.classList.contains('strategy-focus')).toBe(false)
+    window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', strategyWindow: true }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    expect(document.body.classList.contains('strategy-focus')).toBe(false)
+    toggle.click()
   })
 
   it("asks the chat's host about a picture given to OpenCode's web page, and gives the page the answer", async () => {

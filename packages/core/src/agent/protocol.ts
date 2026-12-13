@@ -813,6 +813,8 @@ export type UiToHostMessage =
   | { type: 'openCodePrefill'; text: string }
   /** Fire Open Code: a handoff of OpenCode's current session into a new one. */
   | { type: 'openCodeHandoff' }
+  /** Fire Open Code: a new, empty OpenCode conversation for this chat (the window's New session button). */
+  | { type: 'openCodeNewSession' }
   /**
    * Fire Open Code: a picture pasted into OpenCode's terminal, base64. Saved by the host, which answers with what to
    * paste into OpenCode (`opencodePastedImage`). `web`: it was given to OpenCode's web page, showing that model.

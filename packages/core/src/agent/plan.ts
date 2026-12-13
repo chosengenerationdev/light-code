@@ -126,3 +126,47 @@ export function buildPlanGuidance(plan: string | undefined): string {
  * lives there and ends by naming `attempt_completion` instead. Slightly weaker, and the right
  * trade: the alternative spends real money on every turn of every planned conversation.
  */
+
+/**
+ * Fire Open Code: OpenCode never sees our system prompt, so a plan reaches its session as a silent message (no reply
+ * asked) starting with this, sent when the plan changes. Not the person's words: the `http_request` host rule and the
+ * observers skip it, as they skip the Anti Hallucinator's notes.
+ */
+export const OPENCODE_PLAN_PREFIX = '[Fire Code plan - the plan for this chat, as it stands now; not a new request]'
+
+/** The same for the chat's strategy (its flow of specialists), sent when one is put to use or its contracts change. */
+export const OPENCODE_STRATEGY_PREFIX = '[Fire Code strategy - how this chat uses its specialists, as it stands now; not a new request]'
+
+/** A plan or strategy note of ours in OpenCode's session: never the person's words. */
+export function isOpenCodePlanNote(content: string): boolean {
+  return content.startsWith(OPENCODE_PLAN_PREFIX) || content.startsWith(OPENCODE_STRATEGY_PREFIX)
+}
+
+/** The strategy as OpenCode is given it, from `describeStrategy`'s text (undefined: none in use any more). */
+export function openCodeStrategyNote(described: string | undefined): string {
+  if (described === undefined || described.trim().length === 0) {
+    return `${OPENCODE_STRATEGY_PREFIX}\n\nThe user stopped using a strategy in this chat. Consult specialists only when it helps or they ask.`
+  }
+  return [
+    OPENCODE_STRATEGY_PREFIX,
+    '',
+    'The tools named below (`ask_agent`, `ask_agents`, `update_plan`, `plan_progress`, `strategy_history`, `set_strategy_contracts`) are',
+    'reached through `firecode_call_tool` - search for them with `firecode_search_docs` if you need their parameters.',
+    '',
+    described.trim(),
+  ].join('\n')
+}
+
+/** The plan as OpenCode is given it: the same guidance a Light Code chat gets, with its tools named as OpenCode sees them. */
+export function openCodePlanNote(plan: string | undefined): string {
+  const guidance = buildPlanGuidance(plan)
+  if (guidance.length === 0) return `${OPENCODE_PLAN_PREFIX}\n\nThe user cleared the plan. There is no plan for this chat now; carry on with what they ask.`
+  return [
+    OPENCODE_PLAN_PREFIX,
+    '',
+    guidance
+      .replace(/`plan_progress`/g, '`plan_progress` (through `firecode_call_tool`)')
+      .replace(/`update_plan`/g, '`update_plan` (through `firecode_call_tool`)')
+      .replace(/`attempt_completion` must account for the plan/g, 'your final answer must account for the plan'),
+  ].join('\n')
+}

@@ -127,8 +127,18 @@ enum UserEvent {
     /// The acceptance tests engine: a view worked out, a run's progress (`acceptance_app.rs`).
     Acceptance(Box<acceptance_app::Event>),
     AcceptanceIpc { window: tao::window::WindowId, body: String },
+    /// Fire Open Code: a message from a chat's Strategy window (close, or a question for OpenCode's box).
+    StrategyIpc { window: tao::window::WindowId, body: String },
     /// Something worked out off the window's thread for the page (the repository's branches for the agentic settings).
     Page(Value),
+}
+
+/// Fire Open Code: one chat's Strategy window - its host's page, showing the chart alone.
+struct StrategyWindow {
+    key: String,
+    window: Window,
+    #[allow(dead_code)]
+    webview: WebView,
 }
 
 /// One chat's acceptance tests, in a window of its own.
@@ -288,6 +298,8 @@ struct App {
     agentic: agentic::Agentic,
     /// Acceptance tests per chat: windows, runs and cached results (`acceptance_app.rs`).
     acceptance: acceptance_app::Engine,
+    /// Fire Open Code: Strategy windows a chat's host asked for - the chat and the one-time link to open.
+    strategy_open: Vec<(String, String)>,
 }
 
 /// One codebase from a setup file being imported, as the import dialog chose it.
@@ -630,6 +642,7 @@ fn main() {
         agents: agents::Agents::default(),
         agentic: agentic::Agentic::default(),
         acceptance: acceptance_app::Engine::default(),
+        strategy_open: Vec::new(),
     };
     // Before anything can start, so the first agent already has what the script sets.
     app.update_report_roots();
@@ -654,6 +667,7 @@ fn main() {
     let mut shown = false;
     let mut grids: Vec<GridWindow> = Vec::new();
     let mut accs: Vec<AcceptanceWindow> = Vec::new();
+    let mut strategies: Vec<StrategyWindow> = Vec::new();
     let main_id = window.id();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -697,6 +711,19 @@ fn main() {
                     }
                 }
             }
+            Event::UserEvent(UserEvent::StrategyIpc { window: from, body }) => {
+                if let Some(at) = strategies.iter().position(|w| w.window.id() == from) {
+                    if body == "close" {
+                        strategies.remove(at);
+                    } else if let Some(text) = serde_json::from_str::<Value>(&body).ok().and_then(|v| v.get("ask").and_then(Value::as_str).map(str::to_string)) {
+                        // "Ask the agent why": into this chat's OpenCode box, for the person to send.
+                        let key = strategies[at].key.clone();
+                        window.set_minimized(false);
+                        window.set_focus();
+                        send(&webview, json!({ "type": "opencodePrefill", "id": key, "text": text.chars().take(20_000).collect::<String>() }));
+                    }
+                }
+            }
             Event::UserEvent(UserEvent::Acceptance(event)) => app.acceptance_event(*event, &webview),
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if accs.iter().any(|a| a.window.id() == window_id) => {
                 if let Some(at) = accs.iter().position(|a| a.window.id() == window_id) {
@@ -715,6 +742,7 @@ fn main() {
             Event::WindowEvent { window_id, event, .. } if window_id != main_id => {
                 if let WindowEvent::CloseRequested = event {
                     grids.retain(|g| g.window.id() != window_id);
+                    strategies.retain(|w| w.window.id() != window_id);
                 }
             }
             Event::NewEvents(StartCause::Init) => {}
@@ -830,6 +858,17 @@ fn main() {
                 Err(text) => send(&webview, json!({ "type": "notice", "level": "error", "text": text })),
             }
         }
+        for (key, link) in std::mem::take(&mut app.strategy_open) {
+            if let Some(open) = strategies.iter().find(|w| w.key == key) {
+                open.window.set_minimized(false);
+                open.window.set_focus();
+                continue;
+            }
+            match open_strategy_window(target, &mut web_context, &proxy, &app, &key, &link) {
+                Ok(win) => strategies.push(win),
+                Err(text) => send(&webview, json!({ "type": "notice", "level": "error", "text": text })),
+            }
+        }
         for (key, message) in std::mem::take(&mut app.acceptance.out) {
             for acc in accs.iter().filter(|a| a.key == key) {
                 send(&acc.webview, message.clone());
@@ -849,6 +888,9 @@ fn main() {
             for acc in &accs {
                 apply_theme(&acc.window, &app.state.settings.theme);
                 send(&acc.webview, json!({ "type": "appearance", "theme": app.state.settings.theme, "accent": app.state.settings.accent }));
+            }
+            for strategy in &strategies {
+                apply_theme(&strategy.window, &app.state.settings.theme);
             }
             for grid in &grids {
                 apply_theme(&grid.window, &app.state.settings.theme);
@@ -901,6 +943,76 @@ fn open_grid(
         .build(&window)
         .map_err(|e| format!("Could not show the monitor's window: {e}"))?;
     Ok(GridWindow { name: name.to_string(), window, webview })
+}
+
+/// The origin of a chat host's address (`http://127.0.0.1:port`), or None for anything else.
+pub(crate) fn loopback_origin(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    if end == 0 {
+        return None;
+    }
+    Some(&url[..("http://127.0.0.1:".len() + end)])
+}
+
+/// The Strategy window's address: the host's one-time link, with the window's mode, accent and palette in its query.
+fn strategy_window_url(link: &str, scheme: &str, accent: &str) -> Option<String> {
+    let origin = loopback_origin(link)?;
+    let (before, fragment) = link.split_once('#')?;
+    if !before[origin.len()..].starts_with("/?view=strategy") || !fragment.starts_with("t=") {
+        return None;
+    }
+    let mut url = before.to_string();
+    if scheme == "light" || scheme == "dark" {
+        url.push_str(&format!("&scheme={scheme}"));
+    }
+    if accent.len() == 7 && accent.starts_with('#') && accent[1..].chars().all(|c| c.is_ascii_hexdigit()) {
+        url.push_str(&format!("&accent=%23{}", &accent[1..]));
+    }
+    if edition::open_code() {
+        url.push_str("&palette=opencode");
+    }
+    Some(format!("{url}#{fragment}"))
+}
+
+/// Fire Open Code: a chat's Strategy window - its own host's page showing the chart alone, on the chat's session.
+fn open_strategy_window(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    web_context: &mut WebContext,
+    proxy: &EventLoopProxy<UserEvent>,
+    app: &App,
+    key: &str,
+    link: &str,
+) -> Result<StrategyWindow, String> {
+    let accent = app.state.project(key).and_then(|p| p.accent.clone()).unwrap_or_else(|| app.state.settings.accent.clone());
+    let url = strategy_window_url(link, &app.state.settings.theme, &accent).ok_or_else(|| "The Strategy window's address was not one this chat's host gives.".to_string())?;
+    let origin = loopback_origin(&url).unwrap_or_default().to_string();
+    let title = app.state.chat_title(key).unwrap_or_else(|| "Chat".into());
+    let mut builder = WindowBuilder::new()
+        .with_title(format!("{title} — Strategy"))
+        .with_min_inner_size(LogicalSize::new(720.0, 460.0))
+        .with_inner_size(LogicalSize::new(1280.0, 800.0));
+    if let Ok(icon) = Icon::from_resource(1, None) {
+        builder = builder.with_window_icon(Some(icon));
+    }
+    let window = builder.build(target).map_err(|e| format!("Could not open the Strategy window: {e}"))?;
+    apply_theme(&window, &app.state.settings.theme);
+    let (from, proxy) = (window.id(), proxy.clone());
+    let webview = WebViewBuilder::new_with_web_context(web_context)
+        .with_url(url)
+        .with_additional_browser_args(BROWSER_ARGS)
+        .with_devtools(cfg!(debug_assertions))
+        .with_browser_accelerator_keys(false)
+        .with_default_context_menus(cfg!(debug_assertions))
+        .with_ipc_handler(move |request: Request<String>| {
+            let _ = proxy.send_event(UserEvent::StrategyIpc { window: from, body: request.body().clone() });
+        })
+        // Only this chat's own host: the page stays on its address (a fragment change for a fresh link included).
+        .with_navigation_handler(move |to| to == "about:blank" || loopback_origin(&to) == Some(origin.as_str()))
+        .with_new_window_req_handler(|_url, _features| NewWindowResponse::Deny)
+        .build(&window)
+        .map_err(|e| format!("Could not show the Strategy window: {e}"))?;
+    Ok(StrategyWindow { key: key.to_string(), window, webview })
 }
 
 /// A chat's acceptance tests, in their own Fire Code window, beside the chat.
@@ -3044,5 +3156,37 @@ fn lifecycle_log(paths: &state::Paths, what: &str, id: &str, at: &std::panic::Lo
     }
     if let Ok(mut out) = std::fs::OpenOptions::new().create(true).append(true).open(&file) {
         let _ = writeln!(out, "{} {what} {id} ({}:{}; on screen: {})", state::now_millis(), at.file(), at.line(), active.unwrap_or("-"));
+    }
+}
+
+#[cfg(test)]
+mod strategy_window_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_chat_hosts_own_loopback_origin_is_read() {
+        assert_eq!(loopback_origin("http://127.0.0.1:5123/?view=strategy#t=x"), Some("http://127.0.0.1:5123"));
+        assert_eq!(loopback_origin("http://127.0.0.1:5123"), Some("http://127.0.0.1:5123"));
+        assert_eq!(loopback_origin("http://127.0.0.1:/x"), None);
+        assert_eq!(loopback_origin("http://127.0.0.10:80/"), None);
+        assert_eq!(loopback_origin("https://127.0.0.1:5123/"), None);
+        assert_eq!(loopback_origin("http://example.com/"), None);
+    }
+
+    #[test]
+    fn the_window_address_carries_mode_and_accent_before_the_one_time_link() {
+        let url = strategy_window_url("http://127.0.0.1:5123/?view=strategy#t=abc", "dark", "#3b5cf6").unwrap();
+        assert!(url.starts_with("http://127.0.0.1:5123/?view=strategy&scheme=dark&accent=%233b5cf6"));
+        assert!(url.ends_with("#t=abc"));
+        // "system" leaves the page to follow Windows; a malformed accent is left out.
+        let plain = strategy_window_url("http://127.0.0.1:5123/?view=strategy#t=abc", "system", "red").unwrap();
+        assert!(!plain.contains("scheme=") && !plain.contains("accent="));
+    }
+
+    #[test]
+    fn anything_but_the_strategy_link_is_refused() {
+        assert!(strategy_window_url("http://127.0.0.1:5123/#t=abc", "dark", "#000000").is_none());
+        assert!(strategy_window_url("http://127.0.0.1:5123/?view=strategy", "dark", "#000000").is_none());
+        assert!(strategy_window_url("http://evil.test/?view=strategy#t=abc", "dark", "#000000").is_none());
     }
 }

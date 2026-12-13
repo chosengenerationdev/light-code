@@ -2954,6 +2954,15 @@ export function App(props: AppProps): ReactElement {
               openSettings()
               if (tab !== undefined) setRequestedTab({ tab, nonce: Date.now() })
             }}
+            plan={plan}
+            planCheckpoints={planCheckpoints}
+            onSetPlan={(next) => {
+              setPlan(next)
+              props.transport.post({ type: 'setPlan', plan: next } satisfies UiToHostMessage)
+            }}
+            notes={messages
+              .flatMap((message) => (message.kind === 'observerNote' && message.from === undefined ? [message.content] : []))
+              .reverse()}
           />
         ) : hasNoProviders ? (
           <div style={{ padding: 20, textAlign: 'center' }}>

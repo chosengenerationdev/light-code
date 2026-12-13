@@ -73,6 +73,8 @@ fs.cpSync(path.join(sun, 'npm-open'), stage, { recursive: true })
 fs.copyFileSync(exe, path.join(stage, 'dist', 'fire-opencode.exe'))
 fs.copyFileSync(helper, path.join(stage, 'dist', 'fire-fs.exe'))
 fs.copyFileSync(host, path.join(stage, 'dist', 'host', 'light-code.cjs'))
+// OpenCode's MCP relay on its own, small, so each relay process does not load the whole host (docs/fire-open-code.md).
+fs.copyFileSync(path.join(path.dirname(host), 'relay.cjs'), path.join(stage, 'dist', 'host', 'relay.cjs'))
 fs.copyFileSync(ripgrep, path.join(stage, 'dist', 'rg.exe'))
 const qdrant = fetchQdrant()
 fs.mkdirSync(path.join(stage, 'dist', 'qdrant'), { recursive: true })

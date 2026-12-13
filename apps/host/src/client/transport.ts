@@ -278,7 +278,12 @@ export class HttpTransport implements Transport {
          * URLs behave as two URLs — opening /admin in a second tab does not retroactively change
          * what the first one is, and a reload of either lands where it was.
          */
-        const view = window.location.pathname.startsWith('/admin') ? '?view=admin' : ''
+        /*
+         * A second window on the same chat (Fire Open Code's Strategy window, `?view=strategy`) joins the session as an
+         * extra viewer: as the only stream it would take the chat page's place, and the side panel would go quiet.
+         */
+        const extra = new URLSearchParams(window.location.search).get('view') === 'strategy'
+        const view = window.location.pathname.startsWith('/admin') ? '?view=admin' : extra ? '?viewer=extra' : ''
         trace('opening event stream', { url: `${API}api/events${view}` })
         openedAt = Date.now()
         const response = await fetch(`${API}api/events${view}`, {

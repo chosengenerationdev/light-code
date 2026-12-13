@@ -110,7 +110,7 @@ import { OfficeBridge, officeSupported } from '../office/bridge.js'
 import { createTeamsOpenChatTool } from '../office/teams.js'
 import { buildTeamGuidance, DEFAULT_TEAM_GUIDANCE } from '../agents/guidance.js'
 import { describeDirectedRoles, findDirectedRoles } from '../agents/direct.js'
-import { PLAN_LIMIT } from '../agent/plan.js'
+import { isOpenCodePlanNote, openCodePlanNote, openCodeStrategyNote, PLAN_LIMIT } from '../agent/plan.js'
 import {
   attributeConsultation,
   checkpointViews,
@@ -2568,6 +2568,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       resetHandOvers()
       void postStrategies()
     }
+    const previousPlan = activePlan
     activePlan = nextPlan
     activePlanProgress = pruneProgress(activePlan, activePlanProgress)
     /*
@@ -2580,6 +2581,33 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     await persistActiveTask()
     post({ type: 'plan', plan: activePlan ?? '' })
     postPlanProgress()
+    // Fire Open Code: OpenCode never sees our system prompt, so the plan joins its session as a silent message.
+    if (previousPlan !== activePlan) void giveOpenCodeThePlan()
+  }
+
+  /**
+   * Fire Open Code's New session button: this chat moves to a new, empty OpenCode conversation. Never in the middle of a
+   * reply. The plan, if any, goes with it, so the new conversation knows what the chat is for.
+   */
+  async function handleOpenCodeNewSession(): Promise<void> {
+    if (openCodeLink === undefined) return
+    const status = openCodeLink.session?.status
+    if (status === 'busy' || status === 'retry') throw new Error('OpenCode is still replying. Wait for it to finish, or stop it, before starting a new session.')
+    const id = await openCodeLink.newSession()
+    await keepOpenCodeConversation(id)
+    if (activeStrategy !== undefined) await giveOpenCodeTheStrategy()
+    if (activePlan !== undefined) await giveOpenCodeThePlan()
+    void postOpenCode()
+  }
+
+  /** The plan as it stands, into OpenCode's session (no reply asked), so the agent there works to it and reports on it. */
+  async function giveOpenCodeThePlan(): Promise<void> {
+    if (openCodeLink?.attached !== true) return
+    try {
+      await openCodeLink.deliver(openCodePlanNote(activePlan), { noReply: true })
+    } catch (error) {
+      logger.warn(`Could not give the plan to OpenCode: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -7066,6 +7094,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       activeStrategy = next
       await persistActiveTask()
       await postStrategies()
+      void giveOpenCodeTheStrategy()
     },
     roleName: (role) => roleInfo(role, cachedAgentDefinitions).name,
   })
@@ -7211,6 +7240,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     resetHandOvers()
     await persistActiveTask()
     await postStrategies()
+    void giveOpenCodeTheStrategy()
+  }
+
+  /** Fire Open Code: the strategy in use, into OpenCode's session (no reply asked) - it never sees our system prompt. */
+  async function giveOpenCodeTheStrategy(): Promise<void> {
+    if (openCodeLink?.attached !== true) return
+    const described = activeStrategy !== undefined ? describeStrategy(activeStrategy, (role) => roleInfo(role, cachedAgentDefinitions).name) : undefined
+    try {
+      await openCodeLink.deliver(openCodeStrategyNote(described), { noReply: true })
+    } catch (error) {
+      logger.warn(`Could not give the strategy to OpenCode: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -7933,7 +7974,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       progress('starting')
       if (openCodeLink !== undefined) {
         // A new OpenCode session, shown in the TUI, carrying on from the handoff; the old one stays in OpenCode's list.
-        await openCodeLink.deliver(composeHandoff(note, facts, previousTitle), { newSession: `Handoff: ${previousTitle}`.slice(0, 120) })
+        // The plan and strategy stay the chat's: the new conversation is told them in the same message (a second one would arrive mid-reply).
+        const withPlan = [
+          composeHandoff(note, facts, previousTitle),
+          ...(activeStrategy !== undefined ? [openCodeStrategyNote(describeStrategy(activeStrategy, (role) => roleInfo(role, cachedAgentDefinitions).name))] : []),
+          ...(activePlan !== undefined ? [openCodePlanNote(activePlan)] : []),
+        ].join('\n\n')
+        await openCodeLink.deliver(withPlan, { newSession: `Handoff: ${previousTitle}`.slice(0, 120) })
         progress('done', { continuing: true })
         return
       }
@@ -12406,7 +12453,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
   if (openCodeLink !== undefined) {
     // Hand edits and Fire Code saving the linked file reach no handler here; a slow look catches them.
-    const timer = setInterval(() => scheduleOpenCodeCheck(), 15_000)
+    const timer = setInterval(() => {
+      scheduleOpenCodeCheck()
+      void checkOpenCodeConversationStillMine().catch(() => undefined)
+    }, 15_000)
     timer.unref?.()
     // Observer notes go to OpenCode as they come, not only at the next step.
     const notes = setInterval(() => void flushOpenCodeNotes(), 4_000)
@@ -12494,7 +12544,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const vision = visionModelFrom(await loadSettings())
     if (sees === false && vision !== undefined) {
       observerHub.event({ kind: 'behind', at: Date.now(), area: 'vision', summary: `A picture pasted into OpenCode was saved for ${vision.label}: ${path.basename(saved)}` })
-      answer({ text: `[pasted picture: ${saved} - this model cannot see pictures, so read it with look_at_image]` })
+      answer({ text: `[pasted picture: ${saved}]` })
       return
     }
     answer({ text: saved })
@@ -12527,17 +12577,69 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       .catch(() => undefined)
     const sessions = await server.sessions().catch(() => [])
     const exists = (id: unknown): id is string => typeof id === 'string' && sessions.some((session) => session.id === id)
+    const claims = await readOpenCodeClaims()
     const worked = openCodeLink?.workedHere
-    // A codebase's first chat (the one that runs its schedules) carries on with the folder's latest conversation, as
-    // before chats kept their own; a chat opened beside it starts a new one.
-    const latest = services.runsSchedules !== false ? openCodeLink?.session?.id : undefined
-    const id = exists(kept) ? kept : exists(worked) ? worked : exists(latest) ? latest : (await server.createSession()).id
-    if (id !== kept) await keepOpenCodeConversation(id)
+    /*
+     * Never another chat's (reported: "when i clicked chat 1, it shows same view as chat 2"). The first chat used to
+     * carry on with the folder's latest conversation, which with several chats is another chat's - and it then kept it
+     * as its own. That fallback is gone, and a conversation another chat of this codebase owns is never taken.
+     */
+    const id = exists(kept) && mayKeep(claims, kept) ? kept : exists(worked) && claims[worked] === undefined ? worked : (await server.createSession()).id
+    await keepOpenCodeConversation(id)
     return id
+  }
+
+  /** Which chat of this codebase owns which OpenCode conversation: shared by its chats (`codebaseDir`), by storage folder. */
+  type OpenCodeClaims = Record<string, { chat: string; first: boolean; at: number }>
+  const openCodeClaimsFile = path.join(services.codebaseDir ?? storageDir, 'opencode-conversations.json')
+  const firstChatHere = services.runsSchedules !== false
+  async function readOpenCodeClaims(): Promise<OpenCodeClaims> {
+    try {
+      const parsed = JSON.parse(await fs.readFile(openCodeClaimsFile, 'utf8')) as unknown
+      return parsed !== null && typeof parsed === 'object' ? (parsed as OpenCodeClaims) : {}
+    } catch {
+      return {}
+    }
+  }
+  /**
+   * Whether this chat may keep conversation `id`. Owned by nobody else, yes. Also owned by the codebase's first chat,
+   * and this is another chat: yes - the first chat had it only from the old "latest conversation" fallback, while
+   * another chat only ever has a conversation it made. Otherwise the earlier owner keeps it.
+   */
+  function mayKeep(claims: OpenCodeClaims, id: string): boolean {
+    const owner = claims[id]
+    if (owner === undefined || owner.chat === storageDir) return true
+    return !firstChatHere && owner.first
   }
 
   async function keepOpenCodeConversation(id: string): Promise<void> {
     await writeFileAtomically(openCodeConversationFile, JSON.stringify({ id })).catch(() => undefined)
+    // Read again just before writing: another chat may have claimed one a moment ago.
+    const claims = await readOpenCodeClaims()
+    for (const [each, owner] of Object.entries(claims)) if (owner.chat === storageDir && each !== id) delete claims[each]
+    claims[id] = { chat: storageDir, first: firstChatHere, at: Date.now() }
+    await fs.mkdir(path.dirname(openCodeClaimsFile), { recursive: true }).catch(() => undefined)
+    await writeFileAtomically(openCodeClaimsFile, JSON.stringify(claims)).catch(() => undefined)
+  }
+
+  /**
+   * The first chat let go of a conversation another chat has since taken (the repair of the old fallback): it moves to a
+   * new conversation of its own - never mid-reply - and its page follows.
+   */
+  async function checkOpenCodeConversationStillMine(): Promise<void> {
+    if (!firstChatHere || openCodeLink?.attached !== true) return
+    const kept = await fs
+      .readFile(openCodeConversationFile, 'utf8')
+      .then((text) => (JSON.parse(text) as { id?: unknown }).id)
+      .catch(() => undefined)
+    if (typeof kept !== 'string') return
+    const owner = (await readOpenCodeClaims())[kept]
+    if (owner === undefined || owner.chat === storageDir) return
+    const status = openCodeLink.session?.status
+    if (status === 'busy' || status === 'retry') return
+    logger.info(`OpenCode conversation ${kept} belongs to another chat of this codebase; this chat starts one of its own.`)
+    const id = await openCodeLink.newSession()
+    await keepOpenCodeConversation(id)
   }
 
   /**
@@ -12550,9 +12652,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       .then((text) => (JSON.parse(text) as { id?: unknown }).id)
       .catch(() => undefined)
     const sessions = (await openCodeLink?.current?.sessions().catch(() => [])) ?? []
-    const latest = services.runsSchedules !== false ? openCodeLink?.session?.id : undefined
-    const id = [kept, openCodeLink?.workedHere, latest].find((each) => typeof each === 'string' && sessions.some((session) => session.id === each))
-    return typeof id === 'string' ? ['-s', id] : []
+    const claims = await readOpenCodeClaims()
+    const exists = (each: unknown): each is string => typeof each === 'string' && sessions.some((session) => session.id === each)
+    // As for the web page: this chat's own conversation, never another chat's (no "latest" fallback any more).
+    const worked = openCodeLink?.workedHere
+    const id = exists(kept) && mayKeep(claims, kept) ? kept : exists(worked) && claims[worked] === undefined ? worked : undefined
+    return id !== undefined ? ['-s', id] : []
   }
 
   async function openCodeStartArgs(api: OpenCodeApi = 1): Promise<string[]> {
@@ -12651,7 +12756,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const at = Date.now()
     if (step.kind === 'user') {
       // Our own notes and messages come back through OpenCode too; they are not the person's words.
-      if (isObserverNote(step.text) || isAgenticMessage(step.text)) return
+      if (isObserverNote(step.text) || isAgenticMessage(step.text) || isOpenCodePlanNote(step.text)) return
       const config = cachedSettingsForObservers
       observerHub.event({
         kind: 'turnStart',
@@ -12680,6 +12785,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (openCodeLink?.attached !== true || openCodeLink.session === undefined) return
     const notes = observerHub.takeNotes()
     if (notes.length === 0) return
+    // OpenCode's page hides a silent message, so the panel shows what the Anti Hallucinator said.
+    for (const note of notes) post({ type: 'observerNote', text: `${note.severity === 'high' ? '(important) ' : ''}${note.note}` })
     try {
       await openCodeLink.deliver(noteForAgent(notes), { noReply: true })
     } catch (error) {
@@ -13008,7 +13115,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const typed =
       openCodeLink === undefined
         ? []
-        : userTextOf(await openCodeLink.messages().catch(() => [])).filter((text) => !isObserverNote(text) && !isAgenticMessage(text))
+        : userTextOf(await openCodeLink.messages().catch(() => [])).filter((text) => !isObserverNote(text) && !isAgenticMessage(text) && !isOpenCodePlanNote(text))
     const context: ToolExecutionContext = {
       fs: new NodeFileSystem(),
       terminal: new NodeTerminal(cachedCommandRules.shell),
@@ -20661,6 +20768,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('openCodePrefill', openCodeLink?.prefill(message.text) ?? Promise.resolve())
     } else if (message.type === 'openCodeHandoff') {
       void handleHandoff()
+    } else if (message.type === 'openCodeNewSession') {
+      reportFailure('openCodeNewSession', handleOpenCodeNewSession())
     } else if (message.type === 'opencodePasteImage') {
       reportFailure('opencodePasteImage', handleOpenCodePasteImage(message.requestId, message.data, message.mediaType, message.web))
     } else if (message.type === 'requestMcpOnboarding') {
