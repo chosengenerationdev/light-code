@@ -502,3 +502,13 @@ conversation; 27 GB with three chats; pasted pictures had become a line of text.
   picture it sent (`fire-open-code:thumbs`, newest 40) and shows it under the message and above the box, muting the line.
 - **Skills in OpenCode's list** are OpenCode's own (`.opencode`, `.claude`, `.agents`); Light Code's are found with
   `firecode_search_docs` and are deliberately not listed there (the prompt cost the dispatcher avoids).
+
+## The handoff button shows its work (Fire Open Code 0.3.15, 2026-12-13)
+
+Reported: the handoff button opened the Fire Code panel and seemed to do nothing. It did hand off, out of sight: the new
+conversation was opened in OpenCode 2 only by restarting OpenCode, and the restart waits for the reply the handoff's
+first message had just started. Now the host names the new conversation to the window at once (`onConversationChange`
+-> a `web` line -> `opencodeWeb`), for New session too, so the page moves there while OpenCode replies; the restart (for
+the terminal screen) still follows when it is idle. The button no longer opens the panel: the page forwards
+`handoffProgress` and the tab shows it over OpenCode (`__oc.handoff`), with Cancel (`cancelHandoff`). The panel button
+draws Fire Open Code's mark (brackets and a flame) instead of a window outline.

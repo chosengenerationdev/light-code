@@ -347,7 +347,7 @@ if (embedder !== undefined) {
      * Fire Open Code's buttons over OpenCode: a new conversation for this chat, a handoff into one, and the Strategy
      * window (a window of its own, which the host asks Fire Code to open).
      */
-    if (data.ask === 'openCodeNewSession' || data.ask === 'openCodeHandoff' || data.ask === 'openStrategyWindow') {
+    if (data.ask === 'openCodeNewSession' || data.ask === 'openCodeHandoff' || data.ask === 'cancelHandoff' || data.ask === 'openStrategyWindow') {
       transport.post({ type: data.ask })
       return
     }
@@ -445,6 +445,11 @@ transport.onMessage((message) => {
   }
   // Fire Open Code: the Anti Hallucinator said something. Only that it did - the text stays in this page's panel.
   if (incoming.type === 'observerNote' && embedder !== undefined) window.parent.postMessage({ source: 'light-code', observerNote: true }, embedder)
+  // Fire Open Code: a handoff's progress, shown on the tab over OpenCode - the panel need not be open to see it.
+  if (incoming.type === 'handoffProgress' && embedder !== undefined) {
+    const progress = message as { phase: string; written?: number; message?: string }
+    window.parent.postMessage({ source: 'light-code', handoff: { phase: progress.phase, written: progress.written ?? 0, message: progress.message ?? '' } }, embedder)
+  }
   if (incoming.type !== undefined) {
     if (BUSY_MESSAGES.has(incoming.type)) reportState('busy')
     else if (incoming.type === 'approvalRequest') reportState('attention', false, 'approval')

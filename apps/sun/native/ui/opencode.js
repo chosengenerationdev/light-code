@@ -29,8 +29,12 @@ function decodeBase64(text) {
 
 /** The buttons over OpenCode, as icons (16 px, stroked like the rest of Fire Code's). */
 const OC_ICONS = {
-  // The Fire Code panel: a window with its right-hand column.
-  panel: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="M9.75 2.75v10.5"/>',
+  // The Fire Code panel: Fire Open Code's own mark - code brackets around a flame (assets/open-code.svg), the brackets in
+  // the button's colour and the flame in its orange.
+  panel:
+    '<path d="M5 4.25 2.25 8 5 11.75M11 4.25 13.75 8 11 11.75"/>' +
+    '<path fill="#F97316" stroke="none" d="M8 3.5c.25 1.35 1.9 2.3 1.9 4.6 0 1.6-.85 2.65-1.9 2.65S6.1 9.7 6.1 8.25c0-1.25.65-1.9 1.05-2.75.25.85.55 1.25.95 1.35.3-.95.25-2.15-.1-3.35Z"/>' +
+    '<path fill="#FDE68A" stroke="none" d="M8.05 8.15c.55.6.8 1.15.8 1.6 0 .6-.38.95-.85.95s-.85-.37-.85-.9c0-.5.35-1.05.9-1.65Z"/>',
   // OpenCode's terminal: a prompt.
   terminal: '<rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5"/><path d="m4.5 6.25 2 1.75-2 1.75M8.25 10h3.25"/>',
   // OpenCode's web page: a browser window.
@@ -71,11 +75,8 @@ function terminalFor(pane, key) {
   const viewToggle = iconButton('oc-view-toggle', OC_ICONS.web, '', () => setView(key, terminals[key]?.view === 'web' ? 'terminal' : 'web'))
   const sound = el('button', { class: 'oc-sound', 'aria-haspopup': 'menu', onclick: (e) => showSoundMenu(key, e.currentTarget) })
   const newSession = iconButton('oc-new-session', OC_ICONS.newSession, 'New session - a new, empty OpenCode conversation in this chat. The current one stays in OpenCode' + String.fromCharCode(8217) + 's list, and the chat' + String.fromCharCode(8217) + 's plan goes with it.', () => askChat(key, 'openCodeNewSession'))
-  const handoff = iconButton('oc-handoff', OC_ICONS.handoff, 'New session with a handoff - this conversation is written up (goal, decisions, what is done, next steps) and a new one carries on from it. A clean start instead of compacting.', () => {
-    // The panel shows the handoff being written, with Cancel.
-    setSideOpen(true)
-    askChat(key, 'openCodeHandoff')
-  })
+  // Its progress shows on the tab (`__oc.handoff`), and the new conversation opens by itself when it is ready.
+  const handoff = iconButton('oc-handoff', OC_ICONS.handoff, 'New session with a handoff - this conversation is written up (goal, decisions, what is done, next steps) and a new one carries on from it. A clean start instead of compacting.', () => askChat(key, 'openCodeHandoff'))
   const strategy = iconButton('oc-strategy', OC_ICONS.strategy, 'Strategy - draw how the agent uses its specialists, in a window of its own. The one this chat uses is given to OpenCode.', () => askChat(key, 'openStrategyWindow'))
   // Over OpenCode, at its top right: a strip of their own above it was a gap. The page moves its own icons left of them
   // (opencode-web-theme.js, `--session-header-inset-end`).
@@ -598,6 +599,27 @@ window.__oc = {
   note(key) {
     const entry = terminals[key]
     if (entry !== undefined && !sideOpen) entry.toggle.classList.add('oc-has-notes')
+  },
+  /** A handoff's progress, on the tab itself: the panel need not be open, and the new conversation opens when it is ready. */
+  handoff(key, progress) {
+    const entry = terminals[key]
+    if (entry === undefined || typeof progress?.phase !== 'string') return
+    const dots = String.fromCharCode(8230)
+    const cancel = () => el('button', { text: 'Cancel', onclick: () => askChat(key, 'cancelHandoff') })
+    clearTimeout(entry.handoffClear)
+    if (progress.phase === 'gathering') showNotice(key, 'Reading this conversation for the handoff' + dots, cancel())
+    else if (progress.phase === 'writing') showNotice(key, `Writing the handoff${dots}${progress.written > 0 ? ` ${String(progress.written)} characters` : ''}`, cancel())
+    else if (progress.phase === 'starting') showNotice(key, 'Opening the new conversation' + dots)
+    else if (progress.phase === 'done') {
+      showNotice(key, 'Handed off: the new conversation carries on from here.')
+      entry.handoffClear = setTimeout(() => showNotice(key, ''), 4000)
+    } else if (progress.phase === 'cancelled') {
+      showNotice(key, 'Handoff cancelled. This conversation is unchanged.')
+      entry.handoffClear = setTimeout(() => showNotice(key, ''), 4000)
+    } else if (progress.phase === 'failed') {
+      showNotice(key, typeof progress.message === 'string' && progress.message.length > 0 ? progress.message : 'The handoff could not be written.')
+      entry.handoffClear = setTimeout(() => showNotice(key, ''), 10_000)
+    }
   },
   /** Text for OpenCode's box from the Strategy window's "Ask the agent why": typed into the page, or pasted in the terminal. */
   prefill(key, text) {

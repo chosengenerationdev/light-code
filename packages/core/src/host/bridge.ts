@@ -712,6 +712,11 @@ export interface ChatBridge {
   openCode?: {
     attach: (port: number, options?: OpenCodeServerOptions) => void
     onLayerChange: (listener: (change: { restart: boolean }) => void) => void
+    /**
+     * Told when this chat's conversation changed (New session, a handoff): the web page is sent to the new one at once,
+     * rather than when OpenCode next restarts - which waits for the reply the handoff just started.
+     */
+    onConversationChange: (listener: () => void) => void
     reload: () => Promise<void>
     /** OpenCode 2 has no `-m`: its model is the layer's and the session's own. */
     startArgs: (api?: OpenCodeApi) => Promise<string[]>
@@ -819,6 +824,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           onSessionOpened: (sessionId) => {
             // This chat's conversation from now on (a handoff opened it): its web page must not reopen the old one.
             void keepOpenCodeConversation(sessionId).finally(() => {
+              for (const listener of openCodeConversationListeners) listener()
               openCodeRestartWanted = true
               scheduleOpenCodeCheck()
             })
@@ -12411,6 +12417,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * the model must change - never in the middle of a reply.
    */
   const openCodeLayerListeners: ((change: { restart: boolean }) => void)[] = []
+  const openCodeConversationListeners: (() => void)[] = []
   let openCodeLastLayer: string | undefined
   let openCodeCheckTimer: ReturnType<typeof setTimeout> | undefined
   let openCodeRestartWanted = false
@@ -22446,6 +22453,9 @@ ${contents}
             },
             onLayerChange: (listener: (change: { restart: boolean }) => void) => {
               openCodeLayerListeners.push(listener)
+            },
+            onConversationChange: (listener: () => void) => {
+              openCodeConversationListeners.push(listener)
             },
             reload: async () => {
               await openCodeLink.current?.reloadConfig()

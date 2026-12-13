@@ -339,6 +339,40 @@ describe("OpenCode's terminal", () => {
     expect(asks.every((m) => m.source === 'sun')).toBe(true)
   })
 
+  it("shows a handoff's progress on the tab, without opening the panel, and opens the new conversation's page when told", async () => {
+    await flush()
+    const chatPage = frameOf('p1')!
+    const asked: Record<string, unknown>[] = []
+    Object.defineProperty(chatPage, 'contentWindow', { configurable: true, value: { postMessage: (message: Record<string, unknown>) => asked.push(message) } })
+    const fromPage = (data: Record<string, unknown>): void => {
+      window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', ...data }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
+    }
+    fromPage({ ready: true })
+    const pane = document.querySelector('.pane[data-id="p1"]')!
+    const handoff = pane.querySelector<HTMLButtonElement>('.oc-buttons .oc-handoff')!
+    handoff.disabled = false
+    handoff.click()
+    // Reported: the button opened the Fire Code panel and nothing else seemed to happen.
+    expect(pane.classList.contains('oc-side-open')).toBe(false)
+    const notice = pane.querySelector<HTMLElement>('.oc-notice')!
+    fromPage({ handoff: { phase: 'writing', written: 1200, message: '' } })
+    expect(notice.hidden).toBe(false)
+    expect(notice.textContent).toContain('Writing the handoff')
+    expect(notice.textContent).toContain('1200 characters')
+    notice.querySelector<HTMLButtonElement>('button')!.click()
+    expect(asked.filter((m) => m.ask !== undefined).map((m) => m.ask)).toEqual(['openCodeHandoff', 'cancelHandoff'])
+    fromPage({ handoff: { phase: 'failed', written: 0, message: 'OpenCode is still replying. Wait for it to finish, then try again.' } })
+    expect(notice.textContent).toContain('OpenCode is still replying')
+    // The host names the new conversation at once: the page goes there without waiting for OpenCode to restart.
+    receive({ type: 'opencodeWeb', id: 'p1', url: 'http://127.0.0.1:47831/server/k/session/new?auth_token=t' })
+    expect(pane.querySelector<HTMLIFrameElement>('.oc-web iframe')?.src).toBe('http://127.0.0.1:47831/server/k/session/new?auth_token=t')
+  })
+
+  it('draws Fire Open Code\'s mark on the panel button', () => {
+    const toggle = document.querySelector('.pane[data-id="p1"] .oc-side-toggle svg')!
+    expect(toggle.querySelector('path[fill="#F97316"]')).not.toBeNull()
+  })
+
   it('marks the panel button when the Anti Hallucinator speaks, and opening the panel clears it and any full-window strategy', async () => {
     await flush()
     const toggle = document.querySelector<HTMLButtonElement>('.pane[data-id="p1"] .oc-side-toggle')!

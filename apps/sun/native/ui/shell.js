@@ -1709,6 +1709,7 @@ window.addEventListener('message', (event) => {
   // The Strategy window is a flow chart: while it is open, the chat gets the whole Fire Code window.
   // Fire Open Code: the Anti Hallucinator spoke in this chat; the panel button gets a dot (opencode.js).
   if (data.observerNote === true) window.__oc?.note?.(key)
+  if (data.handoff !== null && typeof data.handoff === 'object') window.__oc?.handoff?.(key, data.handoff)
   // Fire Open Code opens the Strategy window as a window of its own, so the chat never takes the whole window here.
   if (typeof data.strategyWindow === 'boolean' && key === model.active && window.__oc === undefined) {
     document.body.classList.toggle('strategy-focus', data.strategyWindow)

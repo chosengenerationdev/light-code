@@ -2370,8 +2370,10 @@ the issue's branch. Tokens are counted per issue from OpenCode's own counts.
 
 **The buttons over OpenCode** (top right, icons; hover for what each does): **New session** - a new, empty OpenCode
 conversation in this chat; **New session with a handoff** - this conversation written up and a new one carrying on from
-it; **Strategy** - draw how the agent uses its specialists, in a window of its own (the one this chat uses is given to
-OpenCode); then sound, web page or terminal, and the Fire Code panel. New session and handoff wait while OpenCode replies.
+it (its progress shows on the tab, with Cancel, and OpenCode's page moves to the new conversation as soon as it is
+started); **Strategy** - draw how the agent uses its specialists, in a window of its own (the one this chat uses is given
+to OpenCode); then sound, web page or terminal, and the Fire Code panel (the flame-and-brackets button). New session and
+handoff wait while OpenCode replies.
 
 **Plans**: OpenCode proposes a plan with \`update_plan\` (through \`firecode_call_tool\`), you approve it, and reports
 progress with \`plan_progress\`. You can also write or change the plan yourself in the panel's **Plan** section. The plan,

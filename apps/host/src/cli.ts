@@ -710,6 +710,19 @@ async function main(): Promise<void> {
     }
     if (openCode !== undefined) {
       await announce()
+      /** Where on the tab's own server OpenCode's web page should open: this chat's conversation. */
+      const sendWebPath = (): void => {
+        void (async () => {
+          const path = await openCode.link?.webPath().catch((error: unknown) => {
+            process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: { error: error instanceof Error ? error.message : String(error) } })}\n`)
+            return null
+          })
+          if (path === null) return
+          process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: path === undefined ? { error: 'OpenCode is not running in this tab yet.' } : { path } })}\n`)
+        })()
+      }
+      // A new session or a handoff: the web page goes to the new conversation now, not when OpenCode next restarts.
+      openCode.link?.onConversationChange(sendWebPath)
       control?.onOpenCode((op, message) => {
         if (op === 'announce') void announce()
         // Fire Open Code started OpenCode on this port: follow it (plans, handoff, observers, config reloads).
@@ -724,16 +737,7 @@ async function main(): Promise<void> {
           })()
         }
         // The tab switched to OpenCode's web page: where on the tab's own server it should open.
-        if (op === 'web') {
-          void (async () => {
-            const path = await openCode.link?.webPath().catch((error: unknown) => {
-              process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: { error: error instanceof Error ? error.message : String(error) } })}\n`)
-              return null
-            })
-            if (path === null) return
-            process.stdout.write(`light-code-opencode: ${JSON.stringify({ web: path === undefined ? { error: 'OpenCode is not running in this tab yet.' } : { path } })}\n`)
-          })()
-        }
+        if (op === 'web') sendWebPath()
         // Another OpenCode was chosen in Settings > OpenCode: prepare it, and have it started in place of this one.
         if (op === 'program' && typeof message['path'] === 'string') {
           process.env.FIRE_OPEN_CODE_OPENCODE = message['path']

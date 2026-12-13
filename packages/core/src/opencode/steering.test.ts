@@ -70,4 +70,13 @@ describe('the bridge, for Fire Open Code', () => {
     }
     expect(slice('function mayKeep')).toContain('!firstChatHere && owner.first')
   })
+
+  it('names the new conversation to the window as soon as a session opens, before OpenCode restarts', () => {
+    const at = bridge.indexOf('onSessionOpened: (sessionId) =>')
+    const body = bridge.slice(at, at + 600)
+    expect(body.indexOf('openCodeConversationListeners')).toBeGreaterThan(0)
+    expect(body.indexOf('openCodeConversationListeners')).toBeLessThan(body.indexOf('openCodeRestartWanted = true'))
+    const cli = readFileSync(path.join(__dirname, '..', '..', '..', '..', 'apps', 'host', 'src', 'cli.ts'), 'utf8')
+    expect(cli).toContain('onConversationChange(sendWebPath)')
+  })
 })
