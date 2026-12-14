@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Logger } from '../logging/logger.js'
 import type { SecretStore } from '../platform/secrets.js'
 import type { Tool, ToolPreview, ToolResult } from '../tools/types.js'
-import { McpConnection, type McpFetch, type McpToolDescriptor, type RawToolResult } from './client.js'
+import { McpConnection, type InterpolationOptions, type McpFetch, type McpToolDescriptor, type RawToolResult } from './client.js'
 import { denyCheck } from './deny.js'
 import type { McpToolCache, McpToolCacheEntry } from './toolCache.js'
 import {
@@ -134,6 +134,8 @@ export class McpRegistry {
     private readonly toolCache: McpToolCache | undefined = undefined,
     /** How an HTTP server is reached (`InterpolationOptions.fetch`); asked on every connect, so a changed setting applies. */
     private readonly fetchFor: ((name: string, config: McpServerConfig) => Promise<McpFetch | undefined>) | undefined = undefined,
+    /** The window's MCP server keeper, when there is one (`InterpolationOptions.sharedStdio`, `broker.ts`). Asked on every connect. */
+    private readonly sharedStdio: (() => InterpolationOptions['sharedStdio']) | undefined = undefined,
   ) {}
 
   /** Connections being opened, so two callers asking at once share one start rather than spawning two servers. */
@@ -338,7 +340,7 @@ export class McpRegistry {
     this.events.onStateChanged()
   }
 
-  private async connect(name: string, config: McpServerConfig): Promise<void> {
+  private async connect(name: string, config: McpServerConfig, restart = false): Promise<void> {
     this.statuses.set(name, 'connecting')
     this.errors.delete(name)
     this.appendLog(name, `Starting ${isStdioServer(config) ? config.command : config.url}…`)
@@ -359,13 +361,31 @@ export class McpRegistry {
       this.defaultTimeout,
       await (async () => {
         const fetch = isStdioServer(config) ? undefined : await this.fetchFor?.(name, config)
-        return { repositoryDefined: await this.isRepositoryServer(name), ...(fetch !== undefined ? { fetch } : {}) }
+        const shared = isStdioServer(config) ? this.sharedStdio?.() : undefined
+        return { repositoryDefined: await this.isRepositoryServer(name), ...(fetch !== undefined ? { fetch } : {}), ...(shared !== undefined ? { sharedStdio: shared } : {}) }
       })(),
     )
 
+    connection.onClosed = (reason) => {
+      if (this.connections.get(name) !== connection) return
+      this.connections.delete(name)
+      if (reason === 'restarted') {
+        // Another chat restarted the server it shares with this one: join the new copy.
+        this.appendLog(name, 'Restarted from another chat; reconnecting.')
+        const current = this.servers[name]
+        if (current !== undefined && current.disabled !== true) void this.connect(name, current)
+        return
+      }
+      const why = reason ?? 'The connection to the server ended.'
+      this.statuses.set(name, 'failed')
+      this.errors.set(name, `Stopped: ${why} Restart it from Settings → MCP.`)
+      this.appendLog(name, `Stopped: ${why}`)
+      this.events.onStateChanged()
+    }
+
     const startedAt = Date.now()
     try {
-      await connection.connect()
+      await connection.connect(restart)
       this.connections.set(name, connection)
       this.appendLog(name, 'Connected.')
       await this.refreshTools(name)
@@ -505,7 +525,8 @@ export class McpRegistry {
   async restart(name: string): Promise<void> {
     await this.disconnect(name)
     const config = this.servers[name]
-    if (config !== undefined && config.disabled !== true) await this.connect(name, config)
+    // `restart`: a server shared through the window's keeper is started again, not only rejoined.
+    if (config !== undefined && config.disabled !== true) await this.connect(name, config, true)
   }
 
   /**

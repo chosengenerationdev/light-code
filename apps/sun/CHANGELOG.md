@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.142.0
+
+- **Much lighter.** One copy of each MCP server runs for the whole window, shared by every chat and codebase that starts it the same way, instead of one per chat. Restart in any chat restarts it for all of them; one nobody uses stops after 10 minutes.
+- **Nothing starts ahead of time** unless you switch it on in Settings: no spare chat for **+**, no codebases at launch. Both were on before and are off once for everyone.
+- **Fixed:** the chats of a codebase did not share its checkpoints, Python environment and codebase instructions as they were meant to - each kept its own copy.
+- **MCP servers that stop are shown as stopped.** A server that exited used to keep showing as connected while every call to it failed; the MCP tab now says it stopped, with Restart.
+
 ## 0.129.0
 
 - **Agentic workspace: Close works, and no blank panel.** The board in the tab bar could not be closed, and on first enabling it showed an empty panel with no Close button. Both fixed; a board still loading says so.

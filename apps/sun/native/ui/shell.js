@@ -2919,13 +2919,13 @@ function openSettings() {
             'div',
             { class: 'row' },
             el('span', { class: 'meta' }, el('b', { text: 'Start recent codebases at launch' }), el('span', { text: 'They are ready before you click them.' })),
-            toggle(s.startRecent, (on) => patch({ startRecent: on })),
+            toggle(s.startAtLaunch === true, (on) => patch({ startAtLaunch: on })),
           ),
           el(
             'div',
             { class: 'row' },
             el('span', { class: 'meta' }, el('b', { text: 'Keep a new chat ready' }), el('span', { text: `The next chat of the codebase on screen is started ahead of time, so + opens it at once. Uses some memory (about ${model.openCode ? '500' : '300'} MB, and the MCP servers again); skipped when memory is short.` })),
-            toggle(s.warmChat !== false, (on) => patch({ warmChat: on })),
+            toggle(s.keepChatReady === true, (on) => patch({ keepChatReady: on })),
           ),
           el(
             'div',

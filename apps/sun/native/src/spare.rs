@@ -86,7 +86,7 @@ impl App {
             self.spare.away_since = if same { None } else { Some(self.spare.away_since.unwrap_or_else(Instant::now)) };
             let awake = self.runtime.iter().any(|(k, rt)| *k != key && state::project_of(k) == mine && rt.process.is_some());
             let away = self.spare.away_since.is_some_and(|since| since.elapsed() > AWAY);
-            if !self.state.settings.warm_chat || !awake || away || self.spare_inputs(&mine).as_deref() != Some(self.spare.started_with.as_str()) {
+            if !self.state.settings.keep_chat_ready || !awake || away || self.spare_inputs(&mine).as_deref() != Some(self.spare.started_with.as_str()) {
                 self.drop_spare(false, webview);
             }
             return;
@@ -100,7 +100,7 @@ impl App {
             return;
         }
         let since = *self.spare.settled_since.get_or_insert_with(Instant::now);
-        if !self.state.settings.warm_chat
+        if !self.state.settings.keep_chat_ready
             || since.elapsed() < SETTLED
             || self.spare.not_before.is_some_and(|at| at > Instant::now())
             || self.state.project(&project).is_none_or(|p| p.hub.is_some())

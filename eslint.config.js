@@ -71,6 +71,8 @@ export default tseslint.config(
      */
     files: [
       'apps/host/src/server.ts',
+      // OpenCode's MCP over HTTP, answered on the host's own listening socket (ingress).
+      'apps/host/src/opencodeMcpHttp.ts',
       'apps/host/src/security.ts',
       'apps/host/src/identity.ts',
       'apps/host/src/proxyIdentity.ts',

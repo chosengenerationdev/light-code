@@ -108,10 +108,10 @@ describe('names OpenCode sees', () => {
     expect(toOpenCodeMcp({ a: { command: 'x' } }, secrets, { timeoutSeconds: 120 })['a']?.['timeout']).toBe(120_000)
     // The layer itself never starts a second copy: each server is relayed to the one Light Code runs.
     const layer = buildOpenCodeLayer({ relayCommand: ['node', 'cli.cjs', '--opencode-mcp'], instructionsPath: 'i', skillPaths: [], mcpServers: { fast: { command: 'py', cwd: 'D:\\f' }, off: { command: 'x', disabled: true } } })
-    const mcp = layer.config['mcp'] as Record<string, { command: string[]; enabled: boolean; environment: Record<string, string> }>
-    expect(mcp['fast']?.command).toEqual(['node', 'cli.cjs', '--opencode-mcp', '--mcp-server', 'fast'])
+    const mcp = layer.config['mcp'] as Record<string, { type: string; url: string; enabled: boolean; headers: Record<string, string> }>
+    expect(mcp['fast']).toMatchObject({ type: 'remote', url: '{env:LIGHTCODE_TOOLS_URL}/api/opencode/mcp-http/fast' })
     expect(mcp['off']?.enabled).toBe(false)
-    expect(Object.keys(mcp['fast']?.environment ?? {}).sort()).toEqual(['LIGHTCODE_TOOLS_TOKEN', 'LIGHTCODE_TOOLS_URL'])
+    expect(mcp['fast']?.headers).toEqual({ 'x-lightcode-tools-token': '{env:LIGHTCODE_TOOLS_TOKEN}' })
   })
 
   it('names the other codebases and what may be read outside', () => {

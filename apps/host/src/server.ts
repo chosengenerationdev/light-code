@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import { createOpenCodeRelay, relayedServer, type RelayBackend, type RelayedServer, type RelayedTool } from './opencodeRelay.js'
+import { mcpHttpTarget, serveMcpOverHttp } from './opencodeMcpHttp.js'
 import { timingSafeEqual } from 'node:crypto'
 import { watchFile } from 'node:fs'
 import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
@@ -159,6 +161,10 @@ export interface ServerOptions {
   changeLedger?: { file: string; chat: string }
   /** See `SessionOptions.mirrorRoot`. */
   mirrorRoot?: string
+  /** See `SessionOptions.codebaseDir`. Declared and forwarded since 0.243.0: before, Fire Code's `--codebase-dir` was dropped here. */
+  codebaseDir?: string
+  /** See `SessionOptions.mcpBroker`. */
+  mcpBroker?: { pipe: string; token: string }
   /** See `SessionOptions.mentionName`. */
   mentionName?: string
   /** See `SessionOptions.jupyterHub`. */
@@ -572,6 +578,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.siblings !== undefined ? { siblings: options.siblings } : {}),
       ...(options.changeLedger !== undefined ? { changeLedger: options.changeLedger } : {}),
       ...(options.mirrorRoot !== undefined ? { mirrorRoot: options.mirrorRoot } : {}),
+      ...(options.codebaseDir !== undefined ? { codebaseDir: options.codebaseDir } : {}),
+      ...(options.mcpBroker !== undefined ? { mcpBroker: options.mcpBroker } : {}),
       ...(options.mentionName !== undefined ? { mentionName: options.mentionName } : {}),
       ...(options.jupyterHub !== undefined ? { jupyterHub: options.jupyterHub } : {}),
       ...(options.siblingHubs !== undefined ? { siblingHubs: options.siblingHubs } : {}),
@@ -1005,6 +1013,26 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     return connection.openCode
   }
 
+  /** The relay's handlers, answered by this host's own session (`/api/opencode/mcp-http`). */
+  async function openCodeNow() {
+    const openCode = await localOpenCode()
+    // The same words the relay program's HTTP backend uses, so `createOpenCodeRelay` waits for a session still opening.
+    if (openCode === undefined) throw new Error('The session is still starting (HTTP 503).')
+    return openCode
+  }
+  const inHostRelay: RelayBackend = {
+    tools: async () => ({ tools: (await (await openCodeNow()).tools()) as RelayedTool[] }),
+    call: async (name, args, signal) => {
+      const result = await (await openCodeNow()).call(name, args, signal)
+      return { content: result.content, isError: result.isError === true, images: result.images ?? [] }
+    },
+    mcp: async (server) => (await (await openCodeNow()).mcp(server)) as RelayedServer,
+    mcpCall: async (server, tool, args) => {
+      const result = await (await openCodeNow()).mcpCall(server, tool, args)
+      return { content: result.content, isError: result.isError === true, images: [] }
+    },
+  }
+
   async function handleOpenCode(url: URL, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const given = request.headers['x-lightcode-tools-token']
     const expected = Buffer.from(options.openCodeToken ?? '')
@@ -1015,6 +1043,14 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     }
     if (!(identity instanceof SingleUserIdentity)) {
       reject(response, { status: 404, reason: 'Fire Open Code needs a single-user host.' })
+      return
+    }
+    const target = mcpHttpTarget(url.pathname)
+    if (target !== undefined) {
+      // OpenCode's MCP servers over HTTP, answered here instead of by relay programs (opencodeMcpHttp.ts).
+      const body = request.method === 'POST' ? await readJsonBody(request) : undefined
+      const server = target.kind === 'firecode' ? createOpenCodeRelay(inHostRelay) : relayedServer(inHostRelay, target.name)
+      await serveMcpOverHttp(request, response, body, server)
       return
     }
     const openCode = await localOpenCode()
@@ -1056,9 +1092,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         reject(response, { status: 400, reason: 'A tool name is required.' })
         return
       }
-      // Cancelled with the relay's request: OpenCode stopping the call stops the tool.
+      // Cancelled with the relay's connection: OpenCode stopping the call stops the tool. The response's close, not the
+      // request's - Node closes the request once its body is read, which cancelled every call before 0.243.0.
       const abort = new AbortController()
-      request.on('close', () => {
+      response.on('close', () => {
         if (!response.writableEnded) abort.abort()
       })
       const result = await openCode.call(name, args, abort.signal)

@@ -17,16 +17,19 @@ import { isStdioServer, stdioCommandLine, type McpServersConfig } from '../mcp/t
 import type { ProviderProfile } from '../providers/types.js'
 import { ADVERTISED_TO_OPENCODE, openCodeToolName } from './surface.js'
 
-import { OPENCODE_SERVER_NAME, TOOLS_TOKEN_ENV, TOOLS_URL_ENV } from './relayNames.js'
+import { OPENCODE_MCP_HTTP_PATH, OPENCODE_SERVER_NAME, openCodeFolder, TOOLS_TOKEN_ENV, TOOLS_URL_ENV } from './relayNames.js'
 
-export { OPENCODE_SERVER_NAME, TOOLS_TOKEN_ENV, TOOLS_URL_ENV }
+export { OPENCODE_MCP_HTTP_PATH, OPENCODE_SERVER_NAME, openCodeFolder, TOOLS_TOKEN_ENV, TOOLS_URL_ENV }
 
 const SECRET_PATTERN = /\$\{secret:([^}]+)\}/g
 const ENV_PATTERN = /\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
 
 export interface OpenCodeLayerInput {
-  /** The program and arguments that start our relay: node, the host bundle, `--opencode-mcp`. */
-  relayCommand: string[]
+  /**
+   * The relay program (node, `relay.cjs`, `--opencode-mcp`). Unused since Fire Open Code 0.3.17: OpenCode reaches the
+   * host over HTTP. Kept so older callers still type-check.
+   */
+  relayCommand?: string[]
   /** The instructions file telling OpenCode to search our tools first. */
   instructionsPath: string
   /** Our skill folders (team, personal, project), added to OpenCode's own as native skills. */
@@ -143,25 +146,36 @@ export function toOpenCodeMcp(servers: McpServersConfig, secrets: Record<string,
 export const RELAYED_MCP_TIMEOUT_MS = 120_000
 
 /**
- * Our MCP servers for OpenCode, each reached through our relay (`--opencode-mcp --mcp-server <name>`) rather than
- * started a second time. Light Code runs the only copy, so:
+ * One MCP entry OpenCode reaches over HTTP at the chat's host - no program started. The address and token are OpenCode's
+ * own environment (`{env:}`), never written into the file. OAuth discovery is off: the host is ours and takes a token.
+ */
+function hostMcpEntry(pathSuffix: string, enabled: boolean, timeout: number): Record<string, unknown> {
+  return {
+    type: 'remote',
+    url: `{env:${TOOLS_URL_ENV}}${OPENCODE_MCP_HTTP_PATH}${pathSuffix}`,
+    headers: { 'x-lightcode-tools-token': `{env:${TOOLS_TOKEN_ENV}}` },
+    oauth: false,
+    enabled,
+    timeout,
+  }
+}
+
+/**
+ * Our MCP servers for OpenCode, each answered by Light Code's own connection to it rather than started a second time.
+ * Light Code runs the only copy, so:
  *  - a server that holds a file, port or lock, or a Python server in a virtual environment, no longer fails under
  *    OpenCode while the MCP tab shows it connected (two copies fought over it);
  *  - OpenCode's state for it is Light Code's - started, failed with the same reason, or switched off;
  *  - add-on servers reach OpenCode too, since nothing has to reproduce how they start.
- * The relay carries no secret: the server already has its settings in Light Code. A server named like ours is renamed.
+ * Since Fire Open Code 0.3.17 OpenCode reaches them over HTTP at the chat's host (`type: "remote"`). Before, it started a
+ * relay program for each (`--opencode-mcp --mcp-server <name>`), and OpenCode 2 starts every one twice: ~57 MB each,
+ * six programs a chat for two servers. A server named like ours is renamed.
  */
-export function relayedOpenCodeMcp(servers: McpServersConfig, relayCommand: readonly string[]): Record<string, Record<string, unknown>> {
+export function relayedOpenCodeMcp(servers: McpServersConfig): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
   for (const [rawName, server] of Object.entries(servers)) {
     const name = rawName === OPENCODE_SERVER_NAME ? `${rawName}-server` : rawName
-    out[name] = {
-      type: 'local',
-      command: [...relayCommand, '--mcp-server', rawName],
-      environment: { [TOOLS_URL_ENV]: `{env:${TOOLS_URL_ENV}}`, [TOOLS_TOKEN_ENV]: `{env:${TOOLS_TOKEN_ENV}}` },
-      enabled: server.disabled !== true,
-      timeout: Math.max(RELAYED_MCP_TIMEOUT_MS, Math.round((server.timeout ?? 0) * 1000)),
-    }
+    out[name] = hostMcpEntry(`/${encodeURIComponent(rawName)}`, server.disabled !== true, Math.max(RELAYED_MCP_TIMEOUT_MS, Math.round((server.timeout ?? 0) * 1000)))
   }
   return out
 }
@@ -285,19 +299,12 @@ export function fileReachPermissions(): { external_directory: string; read: Reco
 export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const secrets: Record<string, string> = {}
   const mcp: Record<string, Record<string, unknown>> = {
-    ...relayedOpenCodeMcp(input.mcpServers ?? {}, input.relayCommand),
-    [OPENCODE_SERVER_NAME]: {
-      type: 'local',
-      command: input.relayCommand,
-      environment: { [TOOLS_URL_ENV]: `{env:${TOOLS_URL_ENV}}`, [TOOLS_TOKEN_ENV]: `{env:${TOOLS_TOKEN_ENV}}` },
-      enabled: true,
-      /*
-       * OpenCode's own allowance for a local server is a few seconds. The relay is Node loading the host's bundle, and
-       * the host's first tool list waits for its start-up - on a machine with a virus scanner that often ran past it,
-       * so firecode failed until a retry found the files cached (reported).
-       */
-      timeout: RELAYED_MCP_TIMEOUT_MS,
-    },
+    ...relayedOpenCodeMcp(input.mcpServers ?? {}),
+    /*
+     * The host's first tool list waits for its start-up - on a machine with a virus scanner that often ran past OpenCode's
+     * few seconds, so firecode failed until a retry (reported). Hence the long allowance.
+     */
+    [OPENCODE_SERVER_NAME]: hostMcpEntry('', true, RELAYED_MCP_TIMEOUT_MS),
   }
   /*
    * OpenCode would ask before every MCP call under one name - `firecode_call_tool` - so a single "always" there would

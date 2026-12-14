@@ -58,11 +58,35 @@ const env = { ...process.env, LIGHT_CODE_RIPGREP: path.join(dist, 'rg.exe') }
 
 if (ours.includes('--cli')) {
   const home = process.env.FIRE_OPEN_CODE_HOME || path.join(process.env.LOCALAPPDATA || path.join(require('node:os').homedir(), 'AppData', 'Local'), 'fire-open-code')
-  const child = spawn(
-    process.execPath,
-    [host, '--opencode-cli', '--workspace', process.cwd(), '--data-dir', path.join(home, 'cli'), '--no-open', '--reach-anywhere', ...helpers, '--', ...theirs],
-    { stdio: 'inherit', env },
-  )
+  /*
+   * The window's setup for this folder's codebase (Fire Open Code 0.3.17): its settings, the shared keys and
+   * credentials, other codebases, the environment from Settings. Asked of fire-opencode.exe, which alone can open the
+   * saved keys; the key comes back in this pipe and goes to the host in its environment, which removes it at once.
+   */
+  let spec
+  const exePath = path.join(dist, 'fire-opencode.exe')
+  if (fs.existsSync(exePath)) {
+    const asked = require('node:child_process').spawnSync(exePath, ['--cli-spec', process.cwd()], { encoding: 'utf8', windowsHide: true, timeout: 20000 })
+    try {
+      spec = JSON.parse(String(asked.stdout || '').trim().split(/\r?\n/).pop() || '{}')
+    } catch {
+      spec = undefined
+    }
+  }
+  let hostArgs
+  const hostEnv = { ...env }
+  if (spec && Array.isArray(spec.args)) {
+    process.stderr.write(`fire-opencode: using the "${spec.codebase}" codebase's settings from the Fire Open Code window.\n`)
+    for (const problem of spec.problems || []) process.stderr.write(`fire-opencode: ${problem}\n`)
+    hostArgs = [host, '--opencode-cli', ...spec.args, '--no-open', ...helpers, '--', ...theirs]
+    Object.assign(hostEnv, spec.env || {})
+    if (spec.path) hostEnv.PATH = spec.path
+    hostEnv.LIGHT_CODE_SECRETS_KEY = spec.secretsKey
+  } else {
+    if (spec && spec.none) process.stderr.write(`fire-opencode: ${spec.none} Using settings of its own for now.\n`)
+    hostArgs = [host, '--opencode-cli', '--workspace', process.cwd(), '--data-dir', path.join(home, 'cli'), '--no-open', '--reach-anywhere', ...helpers, '--', ...theirs]
+  }
+  const child = spawn(process.execPath, hostArgs, { stdio: 'inherit', env: hostEnv })
   child.on('error', (error) => {
     process.stderr.write(`fire-opencode: could not start Node: ${error.message}\n`)
     process.exit(1)

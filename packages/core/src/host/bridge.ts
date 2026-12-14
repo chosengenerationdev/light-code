@@ -93,6 +93,7 @@ import { describeMigration, planMigration, runMigration } from '../migrate/folde
 import { defaultPythonToolsDir, REGISTRY_FILE } from '../python/registry.js'
 import { detectCommandTools, resolveShell, type CommandToolset } from '../platform/node/shell.js'
 import { fastFsCapabilities } from '../platform/node/fireHelper.js'
+import { BrokerClientTransport } from '../platform/node/mcpBrokerPipe.js'
 import { agentWrites, artifactKey, describeArtifact, kindOf, listArtifacts } from '../artifacts/artifacts.js'
 import { splitProxyLogin } from '../platform/proxy.js'
 import { createPythonLibraryTool } from '../tools/pythonLibrary.js'
@@ -4326,6 +4327,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       })
       return httpClient.fetchFunction(tls ?? {})
     },
+    // One running copy of each stdio server for the whole window, when the window runs a keeper (`mcp/broker.ts`).
+    services.mcpBroker === undefined
+      ? undefined
+      : () => {
+          const keeper = services.mcpBroker
+          if (keeper === undefined) return undefined
+          return (spec, restart) => new BrokerClientTransport({ pipe: keeper.pipe, token: keeper.token, spec, restart })
+        },
   )
 
   function postMcp(): void {

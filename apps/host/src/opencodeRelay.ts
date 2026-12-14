@@ -14,16 +14,34 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 
-interface RelayedTool {
+export interface RelayedTool {
   name: string
   description: string
   inputSchema: unknown
 }
 
-interface RelayedResult {
+export interface RelayedResult {
   content: string
   isError: boolean
   images: { label: string; mediaType: string; data: string }[]
+}
+
+export interface RelayedServer {
+  status: string
+  error?: string
+  tools: { name: string; description?: string; inputSchema?: unknown }[]
+}
+
+/**
+ * Where the relay's answers come from: the host over HTTP (the `relay.cjs` program, `httpRelayBackend`), or the host's own
+ * functions when the host serves OpenCode's MCP itself (`/api/opencode/mcp-http`, Fire Open Code 0.3.17) - one set of
+ * handlers either way, so the two cannot answer differently.
+ */
+export interface RelayBackend {
+  tools(): Promise<{ tools: RelayedTool[] }>
+  call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<RelayedResult>
+  mcp(server: string): Promise<RelayedServer>
+  mcpCall(server: string, tool: string, args: Record<string, unknown>): Promise<RelayedResult>
 }
 
 export interface RelayOptions {
@@ -35,8 +53,8 @@ export interface RelayOptions {
   pollMs?: number
 }
 
-/** The relay's MCP server, built on its own so a test can connect a client to it in memory. */
-export function createOpenCodeRelay(options: RelayOptions): Server {
+/** The host's `/api/opencode/*` routes, reached through core's HttpClient (invariant 2) with the token. */
+export function httpRelayBackend(options: RelayOptions): RelayBackend {
   const http = options.http ?? new FetchHttpClient()
   const base = options.url.replace(/\/+$/, '')
   const headers = { 'x-lightcode-tools-token': options.token, 'content-type': 'application/json' }
@@ -60,20 +78,38 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
     return response.json<T>()
   }
 
-  /**
-   * The tool list, waiting for a host that is still starting (its session opens a moment after OpenCode starts this
-   * relay): refused with 503 or not answering yet, asked again until `listWaitMs` - never failed on the first try.
-   */
+  return {
+    tools: () => ask<{ tools: RelayedTool[] }>('/api/opencode/tools'),
+    call: (name, args, signal) => ask<RelayedResult>('/api/opencode/call', { name, arguments: args }, signal),
+    mcp: (server) => ask<RelayedServer>(`/api/opencode/mcp?server=${encodeURIComponent(server)}`),
+    mcpCall: (server, tool, args) => ask<RelayedResult>('/api/opencode/mcp/call', { server, tool, arguments: args }),
+  }
+}
+
+function isBackend(value: RelayOptions | RelayBackend): value is RelayBackend {
+  return typeof (value as RelayBackend).tools === 'function'
+}
+
+/**
+ * The `firecode` MCP server: our tools, as OpenCode sees them. Built on its own so a test can connect a client to it in
+ * memory. The tool list waits for a host that is still starting (refused with 503 or not answering yet) until
+ * `listWaitMs`, asking again every `pollMs` - never failed on the first try.
+ */
+export function createOpenCodeRelay(source: RelayOptions | RelayBackend, timing: { listWaitMs?: number; pollMs?: number } = {}): Server {
+  const backend = isBackend(source) ? source : httpRelayBackend(source)
+  const listWaitMs = timing.listWaitMs ?? (isBackend(source) ? undefined : source.listWaitMs) ?? 100_000
+  const pollMs = timing.pollMs ?? (isBackend(source) ? undefined : source.pollMs) ?? 1000
+
   async function listTools(): Promise<{ tools: RelayedTool[] }> {
-    const until = Date.now() + (options.listWaitMs ?? 100_000)
+    const until = Date.now() + listWaitMs
     for (;;) {
       try {
-        return await ask<{ tools: RelayedTool[] }>('/api/opencode/tools')
+        return await backend.tools()
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error)
-        const starting = text.includes('(HTTP 503)') || text.includes('did not answer')
+        const starting = text.includes('(HTTP 503)') || text.includes('did not answer') || text.includes('still starting')
         if (!starting || Date.now() > until) throw error
-        await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 1000))
+        await new Promise((resolve) => setTimeout(resolve, pollMs))
       }
     }
   }
@@ -84,7 +120,7 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
     return { tools: tools.map((tool) => ({ name: openCodeToolName(tool.name), description: tool.description, inputSchema: tool.inputSchema as { type: 'object' } })) }
   })
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
-    const result = await ask<RelayedResult>('/api/opencode/call', { name: toolNameFromOpenCode(request.params.name), arguments: request.params.arguments ?? {} }, extra.signal)
+    const result = await backend.call(toolNameFromOpenCode(request.params.name), request.params.arguments ?? {}, extra.signal)
     return {
       content: [
         { type: 'text' as const, text: result.content },
@@ -96,60 +132,42 @@ export function createOpenCodeRelay(options: RelayOptions): Server {
   return server
 }
 
-interface RelayedServer {
-  status: string
-  error?: string
-  tools: { name: string; description?: string; inputSchema?: unknown }[]
-}
-
 /** How long a relayed server may take to start in Light Code before OpenCode is told it failed. */
 export const RELAYED_SERVER_WAIT_MS = 110_000
 
 /**
- * `--opencode-mcp --mcp-server <name>`: one of the codebase's MCP servers, as Light Code runs it. OpenCode starts this
- * relay instead of a second copy of the server, so a server that keeps a file, port or lock open, or a Python server in
- * a virtual environment, runs once - in Light Code - and OpenCode shows the state the MCP tab shows. A server that
- * failed or is switched off in Light Code fails here with Light Code's reason.
+ * Waits until Light Code has the server ready, or throws Light Code's reason: failed, switched off, gone, or still
+ * starting after `waitMs`. A host that is itself still starting (503, no answer) is asked again until then.
  */
-export async function connectRelayedServer(options: RelayOptions & { server: string; waitMs?: number; pollMs?: number }): Promise<Server> {
-  const http = options.http ?? new FetchHttpClient()
-  const base = options.url.replace(/\/+$/, '')
-  const headers = { 'x-lightcode-tools-token': options.token, 'content-type': 'application/json' }
-  async function ask<T>(path: string, body?: unknown): Promise<T> {
-    const response = await http.request(`${base}${path}`, {
-      method: body === undefined ? 'GET' : 'POST',
-      headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    })
-    if (response.status !== 200) {
-      const text = await response.text().catch(() => '')
-      throw new Error(`Fire Open Code's tool host refused the request (HTTP ${String(response.status)}): ${text.slice(0, 300)}`)
-    }
-    return response.json<T>()
-  }
-  const view = (): Promise<RelayedServer> => ask<RelayedServer>(`/api/opencode/mcp?server=${encodeURIComponent(options.server)}`)
-  const deadline = Date.now() + (options.waitMs ?? RELAYED_SERVER_WAIT_MS)
-  let current: RelayedServer
+export async function waitForRelayedServer(backend: RelayBackend, name: string, waitMs = RELAYED_SERVER_WAIT_MS, pollMs = 500): Promise<RelayedServer> {
+  const deadline = Date.now() + waitMs
   for (;;) {
+    let current: RelayedServer
     try {
-      current = await view()
+      current = await backend.mcp(name)
     } catch (error) {
-      // The host may still be starting (503); keep asking until the deadline.
       if (Date.now() > deadline) throw error
       current = { status: 'connecting', tools: [] }
     }
-    if (current.status === 'ready') break
-    if (current.status === 'failed') throw new Error(`"${options.server}" failed to start in Light Code: ${current.error ?? 'no reason given'}. See Light Code's MCP settings.`)
-    if (current.status === 'disabled') throw new Error(`"${options.server}" is switched off in Light Code's MCP settings.`)
-    if (current.status === 'unknown') throw new Error(`"${options.server}" is not one of this codebase's MCP servers any more.`)
-    if (Date.now() > deadline) throw new Error(`"${options.server}" was still starting in Light Code after ${String(Math.round((options.waitMs ?? RELAYED_SERVER_WAIT_MS) / 1000))} seconds.`)
-    await new Promise((resolve) => setTimeout(resolve, options.pollMs ?? 500))
+    if (current.status === 'ready') return current
+    if (current.status === 'failed') throw new Error(`"${name}" failed to start in Light Code: ${current.error ?? 'no reason given'}. See Light Code's MCP settings.`)
+    if (current.status === 'disabled') throw new Error(`"${name}" is switched off in Light Code's MCP settings.`)
+    if (current.status === 'unknown') throw new Error(`"${name}" is not one of this codebase's MCP servers any more.`)
+    if (Date.now() > deadline) throw new Error(`"${name}" was still starting in Light Code after ${String(Math.round(waitMs / 1000))} seconds.`)
+    await new Promise((resolve) => setTimeout(resolve, pollMs))
   }
+}
 
-  const server = new Server({ name: options.server, version: '1.0.0' }, { capabilities: { tools: {} } })
+/**
+ * One of the codebase's MCP servers, as Light Code runs it: OpenCode reaches this instead of a second copy of the
+ * server, so a server that keeps a file, port or lock open, or a Python server in a virtual environment, runs once - in
+ * Light Code - and OpenCode shows the state the MCP tab shows. The tool list waits for the server to be ready
+ * (`waitForRelayedServer`), so a server that failed or is switched off fails here with Light Code's reason.
+ */
+export function relayedServer(backend: RelayBackend, name: string, waitMs = RELAYED_SERVER_WAIT_MS, pollMs = 500): Server {
+  const server = new Server({ name, version: '1.0.0' }, { capabilities: { tools: {} } })
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const latest = await view()
-    if (latest.status !== 'ready') throw new Error(`"${options.server}" is ${latest.status} in Light Code${latest.error !== undefined ? `: ${latest.error}` : ''}.`)
+    const latest = await waitForRelayedServer(backend, name, waitMs, pollMs)
     return {
       tools: latest.tools.map((tool) => ({
         name: tool.name,
@@ -159,10 +177,20 @@ export async function connectRelayedServer(options: RelayOptions & { server: str
     }
   })
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const result = await ask<RelayedResult>('/api/opencode/mcp/call', { server: options.server, tool: request.params.name, arguments: request.params.arguments ?? {} })
+    const result = await backend.mcpCall(name, request.params.name, request.params.arguments ?? {})
     return { content: [{ type: 'text' as const, text: result.content }], ...(result.isError ? { isError: true } : {}) }
   })
   return server
+}
+
+/**
+ * `--opencode-mcp --mcp-server <name>`: the relay program for one server. It waits for the server before serving, so
+ * OpenCode shows a failed one with Light Code's reason in its log.
+ */
+export async function connectRelayedServer(options: RelayOptions & { server: string; waitMs?: number; pollMs?: number }): Promise<Server> {
+  const backend = httpRelayBackend(options)
+  await waitForRelayedServer(backend, options.server, options.waitMs, options.pollMs)
+  return relayedServer(backend, options.server, options.waitMs, options.pollMs)
 }
 
 /** Runs the relay on stdio until OpenCode closes it. With a server name, relays that one MCP server of Light Code's. */

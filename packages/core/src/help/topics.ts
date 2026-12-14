@@ -2204,12 +2204,15 @@ always asks you).
       'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode export chart', 'opencode save chart', 'opencode save diagram', 'opencode role list', 'opencode hash', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
       'opencode other codebase', 'opencode shared folder', 'opencode outside workspace', 'opencode external directory', 'opencode read share', 'opencode read', 'opencode read files', 'opencode paste', 'opencode paste image', 'opencode picture', 'opencode mcp timeout', 'opencode mcp failing',
-      'opencode new session', 'opencode strategy', 'opencode plan', 'plan in opencode', 'anti hallucinator opencode', 'opencode thumbnail', 'opencode memory', 'opencode ram', 'opencode uses a lot of memory', 'opencode same conversation',
+      'opencode new session', 'opencode strategy', 'opencode plan', 'plan in opencode', 'anti hallucinator opencode', 'opencode thumbnail', 'opencode memory', 'opencode ram', 'opencode uses a lot of memory', 'opencode same conversation', 'fire open code memory', 'fire opencode heavy', 'cli settings', 'cli mcp servers', 'cli uses window settings', 'use the window settings', 'window settings', 'fire-opencode --cli', 'mcp keeper', 'shared mcp servers',
     ],
     body: `
 **What it is**: \`npm i -g @chosengeneration/fire-open-code\`. \`fire-opencode\` opens a window like Fire Code's where
 each chat tab is **your own OpenCode** - its own terminal interface, drawn in the tab - and \`fire-opencode --cli\`
-runs OpenCode in the current terminal. (The command was \`fire-open-code\` before 0.3.0.) Either way OpenCode gets one MCP server, \`firecode\` (named \`lightcode\` before 0.3.1), with Fire Code's tools; our provider profiles appear in OpenCode as \`firecode-<profile>\`.
+runs OpenCode in the current terminal - **with the window's setup** when the folder belongs to one of its codebases
+(since 0.3.17): that codebase's providers, MCP servers, skills and tools, saved keys and credentials, other codebases
+and the environment from Settings. A folder that is not a codebase gets settings of its own, and says so; add it in the
+window to share them. (The command was \`fire-open-code\` before 0.3.0.) Either way OpenCode gets one MCP server, \`firecode\` (named \`lightcode\` before 0.3.1), with Fire Code's tools; our provider profiles appear in OpenCode as \`firecode-<profile>\`.
 
 **Which OpenCode**: OpenCode 1.x (\`npm i -g opencode-ai\`) and 2.x (\`npm i -g @opencode/cli\`) both work. It is found on
 PATH by itself; otherwise choose it in **Settings → OpenCode → Browse** (opencode.exe, npm's opencode.cmd, or the folder
@@ -2255,7 +2258,8 @@ copies and its per-codebase folders, so skills, Python tools (approved once per 
 memory are the same in both. "Use my Fire Code codebases" on the start page adds them linked to the same settings.
 
 **MCP servers run once, in Light Code**: OpenCode does not start its own copy of a server from the MCP tab. Each one
-reaches OpenCode through Fire Open Code's relay, using the server Light Code already runs. So OpenCode's state for a
+reaches OpenCode over HTTP at the chat's own Fire Code host (since 0.3.17; before, through a small relay program per
+server), using the server Light Code already runs. So OpenCode's state for a
 server is the MCP tab's (started, failed with the same reason, or switched off), a tool set to Never in the MCP tab
 is not offered, and add-on servers work too. Two copies were why servers failed under OpenCode and worked in Light Code:
 a Python server holding a file, port or lock failed as the second copy, and OpenCode handed servers its whole
@@ -2340,10 +2344,10 @@ calls touch-first; since 0.3.9 Fire Open Code tells it there is a keyboard.
 **Sounds**: the speaker button at the top right mutes OpenCode's sounds (a reply finished, a question, an error) in
 every chat, or opens OpenCode's own settings to choose which events make a sound and which one. Both are remembered.
 
-**New chats open quickly**: one chat is kept ready in the background for the codebase on screen, so **+** opens it at
-once. It takes memory (about 600 MB, only when 3 GB is free); Settings → **Keep a new chat ready** turns it off. The
-codebase you used last is started with the app itself. Each
-chat still has its own OpenCode server, because the tools and approvals belong to the chat that started it.
+**New chats**: nothing is started ahead of time unless you ask for it (since 0.3.17). Settings → **Keep a new chat
+ready** starts the next chat of the codebase on screen in the background so **+** opens it at once (about 500 MB, only
+when 3 GB is free); off by default. Each chat still has its own OpenCode server, because the tools and approvals belong
+to the chat that started it.
 
 **Opening one codebase opened several, or a codebase worked in another's folder**: codebases added together (Use my
 Fire Code codebases, or a setup import) could be given one shared id, so every one of them opened the first. Fixed in
@@ -2390,10 +2394,19 @@ gets is the saved picture's path, so a model that cannot see pictures is told ho
 **Each chat keeps its own conversation.** A new chat opens a new conversation, and a chat never opens one another chat
 of the same codebase holds.
 
-**Memory**: each chat runs its own OpenCode, its own Fire Code host and one small relay per MCP server. Pages of chats out
-of sight and idle for **Settings → Unload hidden chat pages after** (default 5 minutes) are let go and loaded again when shown -
-OpenCode keeps the conversation. Fewer chats open, or fewer MCP servers, use less. If memory still grows, Task Manager's
-Details tab (memory per process) shows which part.
+**Memory** (made lighter in 0.3.17, measured): each chat runs its own OpenCode and its own Fire Code host - nothing else.
+- **MCP servers run once for the whole window**, not once per chat: a small keeper starts each server the first time any
+  chat needs it and shares it with every chat and codebase that starts it the same way (same program, arguments, folder
+  and settings). A server set up differently for another codebase gets its own copy. Restart in one chat's MCP tab
+  restarts it for all of them, and the others reconnect by themselves; a server nobody uses stops after 10 minutes.
+- **No relay programs**: OpenCode reaches the tools over HTTP at the chat's host. It used to start a Node program per
+  MCP server, and OpenCode 2 started each twice.
+- **One copy of the project in OpenCode**: OpenCode treated \`d:\\x\` and \`D:\\x\` as two projects and opened yours twice
+  (two of every connection, file watcher and language server). Fire Open Code now always gives it one spelling.
+- **Nothing starts ahead of time**: no spare chat, no codebases at launch, unless switched on in Settings.
+Pages of chats out of sight and idle for **Settings → Unload hidden chat pages after** (default 5 minutes) are let go and
+loaded again when shown - OpenCode keeps the conversation. If memory still grows, Task Manager's Details tab (memory per
+process) shows which part; OpenCode's own language servers (started for the files it touches) are usually the largest.
 
 **Why the tools come through MCP and not an OpenCode plugin**: a configured plugin made every OpenCode start wait about
 two minutes with nothing on screen (measured on 1.19.6), and Light Code's tools need its secret store, approvals and
@@ -2505,10 +2518,11 @@ machine, so every other codebase holding the identical file approves it too, wit
 with a note saying so - whether the copies come from a bucket, a shared folder or each project's own
 .lightcode/tools. A changed byte is a different tool and asks again; a declined tool stays declined.
 
-**Opens quickly**: the codebase you used last starts with Fire Code, two more recent ones just after it (Settings →
-Start recent codebases at launch), and one new chat is kept ready for the codebase on screen, page and all, so **+** opens
-it at once. That chat takes memory (about 300 MB, plus its MCP servers) and is skipped below 3 GB free; Settings → **Keep a
-new chat ready** turns it off.
+**Starts light** (since Fire Code 0.142.0): a codebase starts when you open it. Settings → **Start recent codebases
+at launch** starts the codebase you used last with Fire Code and two more just after; Settings → **Keep a new chat
+ready** keeps the next chat of the codebase on screen started, page and all, so **+** opens it at once (about 300 MB,
+skipped below 3 GB free). Both are off unless you switch them on - they were on before, and every install starts with
+them off once.
 
 **Several chats per codebase**: the tabs above the chat. + (or Ctrl+T, or right-click → New chat) opens
 another chat on the same codebase — its own agent, working at the same time, with the same settings and
@@ -2649,7 +2663,10 @@ installed here are offered (installers, JetBrains Toolbox, PATH). A chat tab ope
 **unloaded after a few idle minutes** while its agent keeps running (Settings → *Unload hidden chat
 pages after*; never while it is working or waiting for you), and a whole codebase **sleeps** after
 the idle time set there. The chats of one codebase **share** its checkpoint store, its Python venv
-and its index bookkeeping, so a new chat no longer adds another copy of the codebase's snapshots.
+and its index bookkeeping, so a new chat no longer adds another copy of the codebase's snapshots (the codebase folder
+never reached the chats before Fire Code 0.142.0 - each chat kept its own copies until then). **MCP servers run once
+for the whole window**: a small keeper shares each server with every chat and codebase that starts it the same way,
+instead of every chat starting its own copy; restarting one in a chat's MCP tab restarts it for all of them.
 WebView2's cache is capped at 32 MB.
 
 **Starting a chat quickly.** MCP servers are processes of each chat's own agent, so they cannot be shared

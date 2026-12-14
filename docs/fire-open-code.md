@@ -519,3 +519,48 @@ and OpenCode starting stays centred.
 A **Files** button (folder icon) joined the row in 0.3.16: it opens the panel with the same Files list as the chat
 header's (`ArtifactsPanel`, asked for as `showFiles` -> `lc-show-files`), and Mention there sends `opencodeMention` to the
 window, which types `@path` into that chat's OpenCode box.
+
+## Lighter (Fire Open Code 0.3.17, Fire Code 0.142.0, host 0.243.0, 2026-12-14)
+
+Reported: Fire Open Code used 8 GB with one chat in use; `opencode` in a terminal uses under 1 GB. Measured first, on a
+scratch data folder with the reporting codebase's settings (two MCP servers): **42 processes, 2.4 GB at idle** for the
+one chat and the hidden spare - per chat a host (~143 MB, 81 MB heap), an OpenCode server (375-615 MB), six relay
+programs (~57 MB each), the MCP servers (an `npx` server keeps an extra 80 MB Node alive) and two browser pages; the
+window's WebView2 ~360 MB once. The growth to 8 GB during use was not reproduced (it needs a model), but OpenCode's log
+showed the cause most likely behind it:
+
+- **OpenCode opened the project twice.** It keys a project by the folder's text, and the host sent `d:\...` (as saved)
+  while OpenCode's own working folder came out `D:\...`: two instances in one server, so two of every MCP connection,
+  file watcher and language server - the language servers are the large part during use. `openCodeFolder` (core
+  `opencode/relayNames.ts`) and Rust `opencode_folder` give it one spelling (capital drive letter) everywhere: the host's
+  `location[directory]`, `opencode serve`'s and the terminal's working folder, `--cli`.
+- **No relay programs.** OpenCode reaches `firecode` and each MCP server over HTTP at the chat's host (`type: "remote"`,
+  `url: {env:LIGHTCODE_TOOLS_URL}/api/opencode/mcp-http[/<name>]`, token header from its environment, `oauth: false`).
+  `apps/host/src/opencodeMcpHttp.ts` answers with the same handlers the relay ran (`opencodeRelay.ts` now has a
+  `RelayBackend`: HTTP for the program, the session's own functions in the host), stateless Streamable HTTP with JSON
+  answers; the SDK's web-standard transport, not its Node wrapper (which loads `@hono/node-server`, which replaces Node's
+  global Request/Response by default). Verified with real OpenCode 2.5.1: `mcp list` shows all three connected.
+  **Found doing it:** `/api/opencode/call` cancelled every call at once - it listened to the request's `close`, which
+  Node emits as soon as the body is read. Both routes listen to the response's now.
+- **One copy of each MCP server for the whole window** (core `mcp/broker.ts`, `platform/node/mcpBrokerPipe.ts`, Rust
+  `keeper.rs`): `relay.cjs --mcp-keeper <pipe>`, started with the first chat in a job of its own (ends with the window,
+  not with a chat). Hosts get the pipe and a token in the environment (removed at once); a stdio server is joined by its
+  exact spec (program, arguments, folder - the host's working folder when none is set - and environment after secrets).
+  The keeper answers `initialize` once, renumbers ids both ways (and cancellations), routes progress, answers `ping` and
+  `roots/list`, sends other server requests to the last active host, broadcasts notifications and stderr (last 50 lines
+  replayed), cancels a departed host's calls, stops a server unused for 10 minutes. Restart from one host restarts it for
+  all (`restarted` -> the others reconnect). Every host still applies its own approvals, Never and deny rules.
+  `McpConnection` now notices a dropped connection (`onClosed`); before, a server that died still showed connected.
+- **Nothing ahead of time**: `warmChat`/`startRecent` became `keepChatReady`/`startAtLaunch`, off, so every install
+  starts light once.
+- **`--codebase-dir` never reached the session** (server.ts neither declared nor forwarded it): each chat kept its own
+  checkpoints, venv, MCP tool cache and codebase instructions. Forwarded now.
+- **`fire-opencode --cli` uses the window's setup**: the launcher asks `fire-opencode.exe --cli-spec <folder>` (Rust
+  `cli.rs`, before the single-instance check), which prints the codebase's launch as one JSON line - settings file,
+  shared secrets and credentials, codebase folder, approvals, siblings, Settings' environment - and the vault key, which
+  goes to the host as `LIGHT_CODE_SECRETS_KEY` (`--secrets-key-env`, removed before anything starts; stdin is OpenCode's
+  terminal there). A folder that is no codebase gets the old settings of its own, said in one line. The CLI does not
+  join the window's keeper.
+
+Not done: the Light Code panel page is still loaded for the chat on screen while the panel is closed (~80 MB); one
+OpenCode server and one host per chat remain, because OpenCode tells an MCP server nothing about which session calls it.

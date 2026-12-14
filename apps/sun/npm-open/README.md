@@ -5,7 +5,7 @@ Your own [OpenCode](https://opencode.ai), with Fire Code's tools - in a Windows 
 ```
 npm i -g @chosengeneration/fire-open-code
 fire-opencode             # the window: one tab per chat, each OpenCode's own terminal interface
-fire-opencode --cli       # OpenCode in this terminal, with the tools added
+fire-opencode --cli       # OpenCode in this terminal, with the window's setup for this folder's codebase
 ```
 
 ## What it adds, and what it leaves alone

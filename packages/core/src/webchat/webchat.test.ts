@@ -335,7 +335,8 @@ describe('the check and the launch read a server the same way', () => {
   // flag is ignored" both happen. Both go through `stdioCommandLine`.
   it('starts stdio servers through stdioCommandLine', () => {
     const client = readFileSync(path.join(__dirname, '..', 'mcp', 'client.ts'), 'utf8')
-    expect(client).toMatch(/const line = stdioCommandLine\(config\)[\s\S]{0,200}command: line\.command/)
+    // Both ways a stdio server starts - shared through the window's keeper, or here - take the command from that line.
+    expect(client).toMatch(/const line = stdioCommandLine\(config\)[\s\S]{0,600}sharedStdio\([\s\S]{0,300}command: line\.command[\s\S]{0,300}new StdioClientTransport\(\{\s*command: line\.command/)
     const guard = readFileSync(path.join(__dirname, 'guard.ts'), 'utf8')
     expect(guard).toContain('stdioCommandLine({ command: record.command')
   })

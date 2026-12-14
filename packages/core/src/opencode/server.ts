@@ -11,6 +11,7 @@
  */
 import type { HttpClient } from '../platform/http.js'
 import { V2EventMemo, v2EventToV1, v2MessagesToV1, v2SessionToInfo, type OpenCodeApi } from './v2.js'
+import { openCodeFolder } from './relayNames.js'
 
 export interface OpenCodeTodo {
   content: string
@@ -84,7 +85,7 @@ export class OpenCodeServer {
 
   private url(path: string): string {
     if (this.api === 1 || this.options.directory === undefined) return `http://127.0.0.1:${this.port}${path}`
-    return `http://127.0.0.1:${this.port}${path}${path.includes('?') ? '&' : '?'}location%5Bdirectory%5D=${encodeURIComponent(this.options.directory)}`
+    return `http://127.0.0.1:${this.port}${path}${path.includes('?') ? '&' : '?'}location%5Bdirectory%5D=${encodeURIComponent(openCodeFolder(this.options.directory))}`
   }
 
   private headers(extra: Record<string, string>): Record<string, string> {
@@ -133,7 +134,7 @@ export class OpenCodeServer {
 
   async sessions(): Promise<OpenCodeSessionInfo[]> {
     if (this.api === 2) {
-      const directory = this.options.directory !== undefined ? `&directory=${encodeURIComponent(this.options.directory)}` : ''
+      const directory = this.options.directory !== undefined ? `&directory=${encodeURIComponent(openCodeFolder(this.options.directory))}` : ''
       const list = (await this.data<Parameters<typeof v2SessionToInfo>[0][]>('GET', `/api/session?parentID=null&limit=50${directory}`)) ?? []
       return list.map(v2SessionToInfo)
     }

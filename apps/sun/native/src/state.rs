@@ -224,10 +224,13 @@ pub struct Settings {
     pub sidebar_hidden: bool,
     pub sidebar_width: u32,
     pub last_project: Option<String>,
-    /// Start the most recently used codebases at launch, so they are ready before they are clicked.
-    pub start_recent: bool,
-    /// Keep the next chat of the codebase on screen started, so + opens at once (spare.rs).
-    pub warm_chat: bool,
+    /// Start the most recently used codebases at launch, so they are ready before they are clicked. Off unless chosen:
+    /// every codebase started is a host, its MCP servers and (Fire Open Code) an OpenCode server. Saved under a new name
+    /// in Fire Code 0.142.0 (was `startRecent`, on), so every install starts light once.
+    pub start_at_launch: bool,
+    /// Keep the next chat of the codebase on screen started, so + opens at once (spare.rs). Off unless chosen, for the
+    /// same reason; was `warmChat` (on) before Fire Code 0.142.0.
+    pub keep_chat_ready: bool,
     /// Windows notifications when a background agent finishes or needs you.
     pub notifications: bool,
     /// system, light or dark. Every codebase's chat pane follows it.
@@ -259,8 +262,8 @@ impl Default for Settings {
             sidebar_hidden: false,
             sidebar_width: 264,
             last_project: None,
-            start_recent: true,
-            warm_chat: true,
+            start_at_launch: false,
+            keep_chat_ready: false,
             notifications: true,
             theme: "system".into(),
             // Fire Open Code starts in OpenCode's own blue, so the window, the panel and OpenCode's web page match.

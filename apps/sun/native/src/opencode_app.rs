@@ -154,6 +154,17 @@ fn web_path_ok(path: &str) -> bool {
     path.starts_with('/') && !path.starts_with("//") && path.len() < 600 && path.chars().all(|c| c.is_ascii_alphanumeric() || "/-_.~%".contains(c))
 }
 
+/// The folder as OpenCode is given it: drive letter in capitals, the form the host uses too (core `openCodeFolder`).
+/// OpenCode keys a project by the folder's text, so `d:\x` from one side and `D:\x` from the other opened the project
+/// twice in one server - two of every MCP connection, file watcher and language server (measured, Fire Open Code 0.3.16).
+pub(crate) fn opencode_folder(folder: &str) -> String {
+    let mut chars = folder.chars();
+    match (chars.next(), chars.next()) {
+        (Some(drive), Some(':')) if drive.is_ascii_lowercase() => format!("{}{}", drive.to_ascii_uppercase(), &folder[1..]),
+        _ => folder.to_string(),
+    }
+}
+
 /// OpenCode 2's web page on the tab's private server. The app reads `auth_token` (base64 of `opencode:<password>`,
 /// as its own pairing links carry it) and takes it out of the address once read. Loopback only.
 fn web_url(port: u16, password: &str, path: &str) -> String {
@@ -255,7 +266,7 @@ impl App {
 
     fn start_terminal(&mut self, id: &str, ready: Ready, webview: &WebView) {
         let workspace = match self.state.chat_folder(id).or_else(|| self.state.project(id).map(|p| p.path.clone())) {
-            Some(folder) => PathBuf::from(folder),
+            Some(folder) => PathBuf::from(opencode_folder(&folder)),
             None => return,
         };
         let server_log = self.paths.project_dir(id).join("opencode-server.log");
@@ -578,6 +589,14 @@ impl App {
 #[cfg(test)]
 mod web_tests {
     use super::*;
+
+    #[test]
+    fn opencode_is_given_one_spelling_of_a_folder() {
+        assert_eq!(opencode_folder("d:\\Developments\\test"), "D:\\Developments\\test");
+        assert_eq!(opencode_folder("D:\\x"), "D:\\x");
+        assert_eq!(opencode_folder("\\\\server\\share"), "\\\\server\\share");
+        assert_eq!(opencode_folder(""), "");
+    }
 
     #[test]
     fn the_web_page_stays_on_the_tabs_own_server() {

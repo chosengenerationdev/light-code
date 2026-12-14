@@ -15,7 +15,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import fs from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
-import { FetchHttpClient, openCodeInstructions, openCodeMajor, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type OpenCodeApi } from '@light-code/core'
+import { FetchHttpClient, openCodeFolder, openCodeInstructions, openCodeMajor, TOOLS_TOKEN_ENV, TOOLS_URL_ENV, type OpenCodeApi } from '@light-code/core'
 
 /**
  * The program an npm launcher names. `opencode.cmd`, `opencode.ps1` and the extensionless `opencode` script each say
@@ -189,7 +189,7 @@ export async function prepareOpenCode(options: Omit<OpenCodeCliOptions, 'passThr
   return {
     opencode: findOpenCode(),
     configPath,
-    environment: { ...layer.environment, ...loopbackNoProxy(process.env), OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl, [TOOLS_TOKEN_ENV]: options.token },
+    environment: { ...layer.environment, ...loopbackNoProxy(process.env), OPENCODE_CONFIG: configPath, [TOOLS_URL_ENV]: options.toolsUrl.replace(/\/+$/, ''), [TOOLS_TOKEN_ENV]: options.token },
     missingSecrets: layer.missingSecrets,
     missingText: layer.missingText ?? '',
     skippedProviders: layer.skippedProviders ?? [],
@@ -231,7 +231,7 @@ export async function runOpenCodeCli(options: OpenCodeCliOptions): Promise<numbe
   try {
     return await new Promise<number>((resolve) => {
       const child = spawn(opencode, passThrough, {
-        cwd: options.workspaceRoot,
+        cwd: openCodeFolder(options.workspaceRoot),
         stdio: 'inherit',
         env,
         windowsHide: false,
@@ -260,7 +260,7 @@ async function startPrivateServer(
   const port = await freePort()
   const password = randomBytes(24).toString('base64url')
   const child = spawn(opencode, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
-    cwd: workspaceRoot,
+    cwd: openCodeFolder(workspaceRoot),
     stdio: 'ignore',
     env: { ...env, OPENCODE_PASSWORD: password },
     windowsHide: true,
@@ -278,7 +278,8 @@ async function startPrivateServer(
   const url = `http://127.0.0.1:${String(port)}`
   const http = new FetchHttpClient()
   const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }
-  const where = `location%5Bdirectory%5D=${encodeURIComponent(workspaceRoot)}`
+  // The spelling OpenCode is started in (openCodeFolder): any other opens the project a second time.
+  const where = `location%5Bdirectory%5D=${encodeURIComponent(openCodeFolder(workspaceRoot))}`
   const deadline = Date.now() + 90_000
   let answered = false
   while (Date.now() < deadline && !exited) {

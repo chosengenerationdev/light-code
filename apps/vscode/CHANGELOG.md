@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.263.0
+
+- **MCP servers that stop are shown as stopped.** A server that exited used to keep showing as connected while every call to it failed; the MCP tab now says it stopped, with Restart.
+
 ## 0.259.0
 
 - **Charts can be copied and saved.** Every chart now has Copy image, Copy SVG, Save SVG and Save PNG, as diagrams did; diagrams gain Copy image. The saved chart is on white with its title, legend and numbers, ready for a document or slide.

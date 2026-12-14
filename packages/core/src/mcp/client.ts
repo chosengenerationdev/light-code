@@ -5,6 +5,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { SecretStore } from '../platform/secrets.js'
 import { isStdioServer, stdioCommandLine, type McpServerConfig } from './types.js'
+import type { StdioServerSpec } from './broker.js'
 
 const CLIENT_INFO = { name: 'light-code', version: '0.0.0' }
 
@@ -39,6 +40,12 @@ export interface InterpolationOptions {
    * first certificate" in Fire Code for a server that worked in VS Code.
    */
   fetch?: McpFetch
+  /**
+   * The window's MCP server keeper (`broker.ts`), when there is one: a stdio server is then shared with every other chat
+   * and codebase that starts it the same way, instead of started again here. Given the server exactly as it would be
+   * started, and whether this is a restart.
+   */
+  sharedStdio?: (spec: StdioServerSpec, restart: boolean) => Transport
 }
 
 /** The fetch the MCP SDK's HTTP transports take. */
@@ -88,11 +95,19 @@ async function buildTransport(
   config: McpServerConfig,
   secrets: SecretStore,
   options: InterpolationOptions,
+  restart = false,
 ): Promise<Transport> {
   if (isStdioServer(config)) {
     const configuredEnv = await interpolateSecrets(config.env, secrets, options)
     // Several options typed on one line become separate arguments (`stdioCommandLine`), as the person meant.
     const line = stdioCommandLine(config)
+    if (options.sharedStdio !== undefined) {
+      return options.sharedStdio(
+        // The folder is part of the server: started here it would have run in this host's working folder (the codebase).
+        { command: line.command, args: line.args, cwd: config.cwd ?? process.cwd(), env: { ...getDefaultEnvironment(), ...configuredEnv } },
+        restart,
+      )
+    }
     return new StdioClientTransport({
       command: line.command,
       ...(line.args.length > 0 ? { args: line.args } : {}),
@@ -181,6 +196,13 @@ export interface RawToolResult {
 export class McpConnection {
   private client: Client | undefined
   private transport: Transport | undefined
+  /**
+   * Called when a connected server's connection ends without `close` being asked for: the server exited, or the
+   * window's keeper restarted a shared server for another chat (`restarted`). Before 0.243.0 nothing noticed, and a
+   * server that had died still showed as connected.
+   */
+  onClosed: ((reason: string | undefined) => void) | undefined
+  private closing = false
 
   constructor(
     readonly serverName: string,
@@ -201,12 +223,15 @@ export class McpConnection {
     private readonly interpolation: InterpolationOptions = {},
   ) {}
 
-  async connect(): Promise<void> {
+  /** With `restart`, a server shared through the window's keeper is started again for everyone using it. */
+  async connect(restart = false): Promise<void> {
     const client = new Client(CLIENT_INFO, {
       capabilities: {},
       listChanged: { tools: { onChanged: () => this.onToolsChanged() } },
     })
-    const transport = await buildTransport(this.config, this.secrets, this.interpolation)
+    const transport = await buildTransport(this.config, this.secrets, this.interpolation, restart)
+    const shared = transport as Transport & { onStderrLine?: (line: string) => void; closeReason?: string }
+    if ('closeReason' in shared) shared.onStderrLine = (line) => this.onLog(line)
 
     // Attached *before* connect, so startup diagnostics aren't missed — and, more
     // importantly, so the pipe is drained. `stderr: 'pipe'` with no reader fills the OS
@@ -259,6 +284,13 @@ export class McpConnection {
     }
     this.client = client
     this.transport = transport
+    this.closing = false
+    client.onclose = () => {
+      if (this.closing || this.client !== client) return
+      this.client = undefined
+      this.transport = undefined
+      this.onClosed?.(shared.closeReason)
+    }
   }
 
   /** The other HTTP protocol, when this server never said which it speaks. */
@@ -332,6 +364,7 @@ export class McpConnection {
   }
 
   async close(): Promise<void> {
+    this.closing = true
     try {
       await this.client?.close()
     } finally {

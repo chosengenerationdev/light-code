@@ -50,7 +50,7 @@ import { runOpenCodeRelay } from './opencodeRelay.js'
 import { openCodeApiOf, prepareOpenCode, runOpenCodeCli } from './opencodeCli.js'
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, mkdirSync } from 'node:fs'
-import { openWithDefaultApp, type OpenCodeApi } from '@light-code/core'
+import { MCP_BROKER_PIPE_ENV, MCP_BROKER_TOKEN_ENV, openCodeFolder, openWithDefaultApp, type OpenCodeApi } from '@light-code/core'
 
 /**
  * The line of a failure that actually says what went wrong.
@@ -324,6 +324,20 @@ async function main(): Promise<void> {
     }
   }
   /*
+   * `fire-opencode --cli`: the same key from the environment, because there stdin is the terminal OpenCode draws in. Read
+   * and removed before anything is started, so no command, server or tool this host starts inherits it.
+   */
+  if (args.includes('--secrets-key-env')) {
+    const given = process.env['LIGHT_CODE_SECRETS_KEY']
+    delete process.env['LIGHT_CODE_SECRETS_KEY']
+    secretsKey = given === undefined ? undefined : parseVaultKey(given)
+    if (secretsKey === undefined) {
+      process.stderr.write('light-code: --secrets-key-env expected 64 hex characters in LIGHT_CODE_SECRETS_KEY.\n')
+      process.exitCode = 1
+      return
+    }
+  }
+  /*
    * Fire Code's control channel: stdin stays open after the key, and Fire Code's monitoring answers there.
    * One person's machine only - on a shared server stdin is the operator's terminal.
    */
@@ -355,6 +369,16 @@ async function main(): Promise<void> {
   const changeLedgerFile = valueOf(args, '--change-ledger')
   const mirrorDir = valueOf(args, '--mirror-dir')
   const codebaseDir = valueOf(args, '--codebase-dir')
+  // The window's MCP server keeper (Fire Code), named in the environment and then removed from it, so nothing this
+  // host starts - commands, Python, MCP servers - inherits the token.
+  const mcpBroker = ((): { pipe: string; token: string } | undefined => {
+    const pipe = process.env[MCP_BROKER_PIPE_ENV]
+    const token = process.env[MCP_BROKER_TOKEN_ENV]
+    delete process.env[MCP_BROKER_PIPE_ENV]
+    delete process.env[MCP_BROKER_TOKEN_ENV]
+    if (serverMode || pipe === undefined || pipe.length === 0 || token === undefined || token.length < 16) return undefined
+    return { pipe, token }
+  })()
   const mentionName = valueOf(args, '--mention-name')
   // A codebase that is JupyterHub folders: its connection, written by Fire Code (never a workspace file).
   const jupyterHubFile = valueOf(args, '--jupyter-hub')
@@ -579,6 +603,7 @@ async function main(): Promise<void> {
     ...(siblings.length > 0 ? { siblings } : {}),
     ...(mirrorDir !== undefined ? { mirrorRoot: path.resolve(mirrorDir) } : {}),
     ...(codebaseDir !== undefined ? { codebaseDir: path.resolve(codebaseDir) } : {}),
+    ...(mcpBroker !== undefined ? { mcpBroker } : {}),
     ...(mentionName !== undefined && mentionName.length > 0 ? { mentionName } : {}),
     ...(jupyterHub !== undefined ? { jupyterHub } : {}),
     ...(siblingHubs.length > 0 ? { siblingHubs } : {}),
@@ -727,7 +752,7 @@ async function main(): Promise<void> {
         if (op === 'announce') void announce()
         // Fire Open Code started OpenCode on this port: follow it (plans, handoff, observers, config reloads).
         if (op === 'attach' && typeof message['port'] === 'number') {
-          openCode.link?.attach(message['port'], api === 2 ? { api: 2, password: serverPassword, directory: workspaceRoot } : {})
+          openCode.link?.attach(message['port'], api === 2 ? { api: 2, password: serverPassword, directory: openCodeFolder(workspaceRoot) } : {})
         }
         // The tab shows the terminal: which conversation OpenCode 2's screen should open (it starts only when looked at).
         if (op === 'terminal') {
@@ -975,6 +1000,7 @@ const KNOWN_FLAGS = new Set([
   '--secrets-file',
   '--desktop-notify',
   '--secrets-key-stdin',
+  '--secrets-key-env',
   '--control-stdin',
   '--monitoring',
   '--monitor-executor',
@@ -1266,6 +1292,8 @@ Usage: light-code [options]
                       this one (Light Code Fire Code shows them as Windows notifications)
   --secrets-key-stdin Read the key that encrypts --secrets-file from the first
                       line of stdin (64 hex characters). Used by Fire Code
+  --secrets-key-env   The same key from LIGHT_CODE_SECRETS_KEY, removed from the
+                      environment at once. Used by fire-opencode --cli
   --reach-anywhere    Let the assistant read any drive or share and write
                       anywhere, asking every time it writes outside the
                       workspace (not with --server). Used by Fire Code

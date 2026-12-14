@@ -272,6 +272,7 @@ describe('finding the right topic', () => {
       ['how do I start a new session in opencode', 'fire-open-code'],
       ['can the agent plan in opencode', 'fire-open-code'],
       ['fire open code uses a lot of memory', 'fire-open-code'],
+      ['does fire-opencode --cli use the window settings and mcp servers', 'fire-open-code'],
       ['where does the opencode approval show', 'fire-open-code'],
       ['will it change my opencode config', 'fire-open-code'],
       ['how do I choose the model in opencode', 'fire-open-code'],

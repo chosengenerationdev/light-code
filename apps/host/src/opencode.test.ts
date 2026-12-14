@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { ADVERTISED_TO_OPENCODE, LEFT_OUT_FOR_OPENCODE, buildOpenCodeLayer, secretVariable, toolNameFromOpenCode } from '@light-code/core'
 import { afterEach, expect, it } from 'vitest'
@@ -125,10 +126,12 @@ it('writes no secret into the layer, and keeps it inside our own folder', () => 
   expect(text).not.toContain(secretVariable('jira-token'))
   expect(layer.secretEnvironment[secretVariable('docs')]).toBeUndefined()
   expect(layer.config.compaction).toEqual({ auto: false })
-  const mcp = layer.config.mcp as Record<string, { type: string; command?: string[] }>
-  expect(mcp.jira).toMatchObject({ type: 'local', command: ['node', 'cli.cjs', '--opencode-mcp', '--mcp-server', 'jira'] })
-  expect(mcp.docs).toMatchObject({ type: 'local', command: ['node', 'cli.cjs', '--opencode-mcp', '--mcp-server', 'docs'] })
-  expect(mcp.firecode?.command).toEqual(['node', 'cli.cjs', '--opencode-mcp'])
+  // Reached over HTTP at the chat's host: no program per server, and the address and token stay OpenCode's environment.
+  const mcp = layer.config.mcp as Record<string, { type: string; url?: string; headers?: Record<string, string>; oauth?: unknown; command?: string[] }>
+  expect(mcp.jira).toMatchObject({ type: 'remote', url: '{env:LIGHTCODE_TOOLS_URL}/api/opencode/mcp-http/jira', oauth: false })
+  expect(mcp.docs).toMatchObject({ type: 'remote', url: '{env:LIGHTCODE_TOOLS_URL}/api/opencode/mcp-http/docs' })
+  expect(mcp.firecode).toMatchObject({ type: 'remote', url: '{env:LIGHTCODE_TOOLS_URL}/api/opencode/mcp-http', headers: { 'x-lightcode-tools-token': '{env:LIGHTCODE_TOOLS_TOKEN}' } })
+  expect(Object.values(mcp).some((entry) => entry.command !== undefined)).toBe(false)
   const dataDir = path.join(os.tmpdir(), 'foc')
   expect(layerDirFor(dataDir, 'C:/work/My Repo').startsWith(path.join(dataDir, 'opencode') + path.sep)).toBe(true)
 })
@@ -226,3 +229,52 @@ it('waits for a host still starting instead of failing firecode on the first ref
   expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['search_docs'])
   expect(asked).toBe(3)
 })
+
+/** An MCP client speaking Streamable HTTP to the host, as OpenCode does with the layer's `remote` entries. */
+async function httpClient(url: string, pathSuffix: string, token = TOKEN): Promise<Client> {
+  const transport = new StreamableHTTPClientTransport(new URL(`${url}/api/opencode/mcp-http${pathSuffix}`), { requestInit: { headers: { 'x-lightcode-tools-token': token } } })
+  const client = new Client({ name: 'opencode-http-stand-in', version: '1' })
+  await client.connect(transport as unknown as Parameters<Client['connect']>[0])
+  return client
+}
+
+it('answers OpenCode over HTTP itself: firecode and each MCP server, with no relay program (Fire Open Code 0.3.17)', async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-opencode-http-'))
+  folders.push(dataDir)
+  const { script, starts } = await writeCountingServer(dataDir)
+  const configFile = path.join(dataDir, 'config.json')
+  await fs.writeFile(
+    configFile,
+    JSON.stringify({
+      mcpServers: {
+        counting: { command: process.execPath, args: [script], disabledTools: ['hidden'] },
+        broken: { command: process.execPath, args: ['-e', 'process.exit(3)'] },
+        off: { command: process.execPath, args: [script], disabled: true },
+      },
+    }),
+  )
+  running = await startServer({ workspaceRoot: dataDir, dataDir, configFile, clientAssets: {}, ripgrepPath: () => undefined, logSink: () => undefined, openCodeToken: TOKEN, eagerSession: true })
+  const url = running.url
+
+  const firecode = await httpClient(url, '')
+  const names = (await firecode.listTools()).tools.map((tool) => tool.name)
+  expect(names).toContain('search_docs')
+  expect(names).toContain('call_tool')
+  const found = await firecode.callTool({ name: 'search_docs', arguments: { query: 'help' } })
+  expect(found.isError).not.toBe(true)
+
+  const first = await httpClient(url, '/counting')
+  const second = await httpClient(url, '/counting')
+  expect((await first.listTools()).tools.map((t) => t.name)).toEqual(['echo'])
+  expect(JSON.stringify((await second.callTool({ name: 'echo', arguments: { text: 'hi' } })).content)).toContain('echo: hi')
+  expect((await first.callTool({ name: 'hidden', arguments: {} })).isError).toBe(true)
+  // Two OpenCode clients, one server process.
+  expect((await fs.readFile(starts, 'utf8')).trim().split('\n')).toHaveLength(1)
+
+  await expect((await httpClient(url, '/broken')).listTools()).rejects.toThrow(/failed to start in Light Code/)
+  await expect((await httpClient(url, '/off')).listTools()).rejects.toThrow(/switched off/)
+  await expect((await httpClient(url, '/nope')).listTools()).rejects.toThrow(/not one of this codebase/)
+
+  // No token, no tools: refused before MCP is spoken at all.
+  await expect(httpClient(url, '', 'wrong-token-0123456789abcd')).rejects.toThrow(/Not authenticated/)
+}, 90_000)

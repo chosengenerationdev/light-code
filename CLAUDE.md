@@ -5000,6 +5000,14 @@ read it before changing anything here. The load-bearing rules:
   relay is its own small bundle (`dist/relay.cjs`, `@light-code/core/relay` - keep the bridge out of it); hidden idle
   chats let go of OpenCode's page; **the shell's lookups of a chat's page skip `[data-oc-web]`** (a parked chat page made
   OpenCode's frame "the first frame", which was then replaced). Pasted pictures get thumbnails. See docs/fire-open-code.md.
+- **Lighter (Fire Open Code 0.3.17, Fire Code 0.142.0, host 0.243.0; docs/fire-open-code.md "Lighter")**: OpenCode
+  reaches `firecode` and MCP servers over HTTP at the chat's host (`opencodeMcpHttp.ts`, no relay programs); OpenCode is
+  always given a folder with a capital drive letter (`openCodeFolder` / Rust `opencode_folder` - it opened `d:\` and
+  `D:\` as two projects); **one copy of each stdio MCP server per window** through the keeper (core `mcp/broker.ts`,
+  `platform/node/mcpBrokerPipe.ts`, Rust `keeper.rs`, `relay.cjs --mcp-keeper`), joined by exact spec; spare chat and
+  launch starts off (`keepChatReady`, `startAtLaunch`); `--codebase-dir` and `mcpBroker` forwarded by `server.ts` (the
+  first never was); `fire-opencode --cli` takes the codebase's launch from `fire-opencode.exe --cli-spec`. A request's
+  `close` fires once its body is read - listen to the response's to cancel a call.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

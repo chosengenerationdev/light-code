@@ -189,6 +189,8 @@ export {
 } from './providers/hostModels.js'
 export { toPortableParameters } from './providers/schema.js'
 export { openWithDefaultApp, revealInFolder } from './platform/node/openWith.js'
+export { BrokerClientTransport, MCP_BROKER_PIPE_ENV, MCP_BROKER_TOKEN_ENV, serveMcpBroker, startStdioServer } from './platform/node/mcpBrokerPipe.js'
+export { McpBroker, specKey, type BrokerPeer, type KeeperNotice, type StdioServerSpec } from './mcp/broker.js'
 export { createRelayDebugEvaluator, createRelayDebugReader, createRelayLanguageModels, defaultRelayDir, NO_VSCODE_DEBUG, NO_VSCODE_WINDOW, startLmRelay } from './platform/node/lmRelay.js'
 export {
   toOpenAITools,

@@ -1,5 +1,13 @@
 # @chosengeneration/light-code
 
+## 0.243.0
+
+- **Fire Open Code is much lighter** (this package is what each chat runs): OpenCode reaches the tools and MCP servers over HTTP at the chat itself instead of through a Node program per server, and OpenCode is always given one spelling of the project folder - it had opened `d:\\…` and `D:\\…` as two projects, doubling its connections, file watchers and language servers.
+- **`fire-opencode --cli` uses the window's setup** for a folder that belongs to one of its codebases: the providers, MCP servers, skills, keys and credentials set up there.
+- **Fixed:** the codebase folder Fire Code passes (`--codebase-dir`) never reached the chat, so each chat kept its own checkpoints, Python environment and codebase instructions.
+- **Fixed:** a tool OpenCode called was told to stop as soon as it started.
+- **MCP servers that stop are shown as stopped.** A server that exited used to keep showing as connected while every call to it failed; the MCP tab now says it stopped, with Restart.
+
 ## 0.229.0
 
 - **Sub-agents show over the message box.** Once the assistant uses sub-agents, a panel lists each one: its name and model, the job it was given, the tool it is using now, steps, tokens and time. Open a row for the whole job and the start of its report.

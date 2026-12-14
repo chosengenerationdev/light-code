@@ -23,6 +23,8 @@ mod edition;
 mod editors;
 mod opencode_app;
 mod spare;
+mod keeper;
+mod cli;
 mod pty;
 mod agents;
 mod agentic;
@@ -282,6 +284,8 @@ struct App {
     opencode_notices: std::collections::HashSet<String>,
     /// The next chat, already started and not shown (spare.rs).
     spare: spare::Spare,
+    /// The window's MCP server keeper (keeper.rs), started with the first chat.
+    mcp_keeper: Option<keeper::Keeper>,
     script: ScriptState,
     /// Chats waiting for the startup script before they start.
     waiting: Vec<String>,
@@ -484,6 +488,12 @@ fn quiet_crash_dialogs() {
 
 fn main() {
     quiet_crash_dialogs();
+    // `fire-opencode --cli` asks how a chat of a folder's codebase is started, and exits (cli.rs). Before the
+    // single-instance check: it must answer while the window is open.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(at) = args.iter().position(|a| a == "--cli-spec") {
+        std::process::exit(cli::print_spec(args.get(at + 1).map(String::as_str).unwrap_or("")));
+    }
     let paths = Paths::new();
     if system::hand_over_to_running_instance(&paths.root) {
         return;
@@ -633,6 +643,7 @@ fn main() {
         env_warned: false,
         opencode_notices: std::collections::HashSet::new(),
         spare: spare::Spare::default(),
+        mcp_keeper: None,
         script: ScriptState::None,
         waiting: Vec::new(),
         git: HashMap::new(),
@@ -2350,6 +2361,8 @@ impl App {
             self.env_warned = true;
             send(webview, json!({ "type": "notice", "level": "error", "text": environment.problems.join(" ") }));
         }
+        // One copy of each MCP server for the whole window, started with the first chat (keeper.rs).
+        let keeper = keeper::Keeper::ensure(&mut self.mcp_keeper, &self.paths.root);
         // Fire Open Code: a fresh token per start, shared only with this host and the OpenCode it is for.
         rt.opencode_token = edition::open_code().then(opencode_app::new_token);
         let opencode_token = rt.opencode_token.clone();
@@ -2379,6 +2392,11 @@ impl App {
                         vars.retain(|(name, _)| name != "FIRE_OPEN_CODE_OPENCODE");
                         vars.push(("FIRE_OPEN_CODE_OPENCODE".into(), program.to_string_lossy().into_owned()));
                     }
+                }
+                if let Some((pipe, token)) = keeper {
+                    vars.retain(|(name, _)| name != "LIGHT_CODE_MCP_BROKER" && name != "LIGHT_CODE_MCP_BROKER_TOKEN");
+                    vars.push(("LIGHT_CODE_MCP_BROKER".into(), pipe));
+                    vars.push(("LIGHT_CODE_MCP_BROKER_TOKEN".into(), token));
                 }
                 vars
             },
@@ -3004,7 +3022,7 @@ impl App {
             let _ = self.proxy.send_event(UserEvent::Select(id.clone()));
         }
         // Fire Open Code starts a codebase only when it is opened: each one is an OpenCode as well as a host.
-        if !self.state.settings.start_recent || edition::open_code() {
+        if !self.state.settings.start_at_launch || edition::open_code() {
             return;
         }
         let mut recent: Vec<&Project> = self.state.projects.iter().filter(|p| Some(&p.id) != first.as_ref()).collect();
