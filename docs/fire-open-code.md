@@ -564,3 +564,11 @@ showed the cause most likely behind it:
 
 Not done: the Light Code panel page is still loaded for the chat on screen while the panel is closed (~80 MB); one
 OpenCode server and one host per chat remain, because OpenCode tells an MCP server nothing about which session calls it.
+
+## Header buttons measured (Fire Open Code 0.3.18, 2026-12-15)
+
+Reported: the window's buttons at the top right lay over OpenCode's own header icons. The page kept a fixed 214 px clear
+for them (`--session-header-inset-end`), and the row had grown to seven buttons since. `opencode.js` now measures the row
+(`theme.inset` = its width + 28) and sends it with the theme, again whenever the row changes size (a `ResizeObserver`);
+the frame script sets `--fire-buttons-inset`, which the header rules use (260 px until the first measurement).
+`opencode-web-theme.test.ts` pins it.

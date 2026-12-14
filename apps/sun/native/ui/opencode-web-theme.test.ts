@@ -111,6 +111,17 @@ describe("the script in OpenCode's web page", () => {
     expect(page.played).toHaveLength(3)
   })
 
+  it('keeps its own header icons clear of the window buttons, by their measured width', () => {
+    const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
+    const root = document.documentElement.style
+    expect(root.getPropertyValue('--fire-buttons-inset')).toBe('')
+    page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', inset: 247.4 } })
+    expect(root.getPropertyValue('--fire-buttons-inset')).toBe('247px')
+    // Nonsense is ignored rather than pushing the icons off the page.
+    page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', inset: 99999 } })
+    expect(root.getPropertyValue('--fire-buttons-inset')).toBe('247px')
+  })
+
   it('starts with the preferences kept by the window and hands it later changes', () => {
     const page = open(named({ scheme: 'dark', accent: '#f26b1d', kept: { 'settings.v3': '{"a":1}', 'opencode.global.dat:language': 'not json', other: '{}' } }))
     expect(localStorage.getItem('settings.v3')).toBe('{"a":1}')

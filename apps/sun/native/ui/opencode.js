@@ -91,6 +91,11 @@ function terminalFor(pane, key) {
   pane.classList.add('oc')
   // After the side panel: the shell finds the chat's own page as the pane's first frame.
   pane.append(host, side, web, buttons, notice)
+  // The row's width reaches OpenCode's page, which keeps its own icons clear of it.
+  new ResizeObserver(() => {
+    const frame = web.querySelector('iframe')
+    if (frame !== null) sendOpenCodeWebTheme(frame)
+  }).observe(buttons)
   const term = new Terminal({
     allowProposedApi: false,
     // OpenCode draws its own caret state; a blinking terminal cursor on top of its redraws reads as flicker.
@@ -184,7 +189,13 @@ function preferredView() {
 /** The mode and accent a tab's OpenCode web page is drawn in: the window's mode, the codebase's accent (opencode-web-theme.js). */
 function openCodeWebTheme(key) {
   const project = model.projects.find((p) => p.id === projectOf(key))
-  return { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project), muted: soundsMuted() }
+  const theme = { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project), muted: soundsMuted() }
+  // How much of OpenCode's header our buttons cover, measured: the row grows as buttons are added, and a fixed figure
+  // let OpenCode's own icons slide under it. 0 while the tab is not laid out; the page then keeps what it had.
+  const row = document.querySelector('.pane[data-id="' + CSS.escape(key) + '"] .oc-buttons')
+  const width = row === null ? 0 : Math.ceil(row.getBoundingClientRect().width)
+  if (width > 0) theme.inset = width + 28
+  return theme
 }
 
 // ---- OpenCode's sounds and its own preferences ----

@@ -75,9 +75,9 @@
         // What is left of the bar lies over the messages, so its buttons get a ground of their own, as the window's have.
         '[data-session-title] .session-header-actions,[data-session-title] .session-header-title>button{background:var(--v2-background-bg-base) !important;border-radius:8px;box-shadow:0 0 0 1px color-mix(in srgb,var(--v2-text-text-base) 14%,transparent)}' +
         // Its icons stop short of the window's buttons, which lie over the top right corner.
-        ':root,[style*="--session-header-inset-end"]{--session-header-inset-end:214px !important}' +
+        ':root,[style*="--session-header-inset-end"]{--session-header-inset-end:var(--fire-buttons-inset,260px) !important}' +
         // In a narrow tab (the side panel open) the page has a row of tabs there instead: they stop short too.
-        '[data-slot="session-mobile-view-navigation"]{padding-inline-end:192px !important}' +
+        '[data-slot="session-mobile-view-navigation"]{padding-inline-end:calc(var(--fire-buttons-inset,260px) - 22px) !important}' +
         // The whole width of the tab, not a column in the middle; "Focused" in OpenCode's settings still narrows it.
         ':root:not([data-timeline-width="focused"]){--container-session:none !important}' +
         // Names, paths and values stand out as in Fire Code: tinted in the accent. With them, its lines on quotes and tables.
@@ -827,6 +827,8 @@
       '--v2-icon-icon-accent': text,
       '--v2-icon-icon-accent-hover': hover,
     }
+    // The width the window's buttons cover at the top right (opencode.js), so OpenCode's own icons stop short of it.
+    if (typeof theme.inset === 'number' && theme.inset > 0 && theme.inset < 2000) vars['--fire-buttons-inset'] = Math.round(theme.inset) + 'px'
     current = vars
     paint()
   }
