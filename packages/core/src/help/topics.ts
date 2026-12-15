@@ -1303,6 +1303,11 @@ git since 2015. You clone once; opening a branch makes a folder for it beside th
 downloaded again, your codebase stays on its own branch, and a commit in any branch folder is in the one
 repository straight away.
 
+The folder gets a short name, never the whole branch name: the Jira key when the branch has one (PAY-1234), else the
+branch name if it is short, else its last part cut to 20 characters. Long branch names made long paths, and Python
+libraries with deep folders then failed on Windows' 260-character limit. The full branch name is under the chat
+name, and its tooltip shows both the branch and the folder. Folders made before this keep their names.
+
 **VS Code**: Light Code: Open Branch in New Window (Command Palette, or the branch button in Source Control)
 lists local branches, fetched remote branches and those already open, plus New branch… - which starts from
 the repository's main branch (the remote's default, else main or master) unless you pick another. The branch opens in a new VS Code window - running, debugging and terminals there use that
@@ -2261,7 +2266,8 @@ this got their tabs once, by themselves; **Add Fire Code's chats** in a codebase
 made in Fire Code since. The conversations do not come: they are Light Code's, which OpenCode cannot read, so each tab
 starts a fresh OpenCode conversation.
 
-**Fonts**: the size and fonts chosen in any chat's Settings → Appearance reach OpenCode's own page too.
+**Fonts**: the size and fonts chosen in any chat's Settings → Appearance reach OpenCode's own page too. The size
+changes the text only, never the spacing or icons, so the page is not zoomed.
 
 **MCP servers run once, in Light Code**: OpenCode does not start its own copy of a server from the MCP tab. Each one
 reaches OpenCode over HTTP at the chat's own Fire Code host (since 0.3.17; before, through a small relay program per

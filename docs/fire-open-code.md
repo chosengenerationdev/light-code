@@ -581,10 +581,22 @@ the frame script sets `--fire-buttons-inset`, which the header rules use (260 px
   records which); "Add Fire Code's chats" in the codebase menu brings later ones. The conversations do not come - they
   are Light Code's history, which OpenCode cannot load - so each tab starts a fresh OpenCode conversation.
 - **Fonts reach OpenCode's page.** The size and families chosen in any chat's Appearance tab go with the theme
-  (`theme.font`); the frame script sets the page's base font size (OpenCode sizes text in rem; 13 there = 16 here) and
-  `--oc-font-sans`/`--oc-font-mono`. A value cleared is taken off again (`painted`).
+  (`theme.font`) as `--oc-font-sans`/`--oc-font-mono`. A value cleared is taken off again (`painted`). The size: see
+  0.3.20 below (setting the page's base size zoomed it).
 - **No Anti Hallucinator notes on screen** (asked for): OpenCode is given them; the panel section and the button's dot
   are gone.
 - **Memory**: the sidebar's total is `host::tree_memory` - Fire Code and every process under it (WebView2 pages, hosts,
   OpenCode, the MCP keeper), private working set as Task Manager's Memory column. It counted only the chats' jobs, so
   closing the window freed about a gigabyte more than it showed (reported: 3 GB shown, 4 GB freed).
+
+## Text size without zoom (Fire Open Code 0.3.20, Fire Code 0.144.0, 2026-12-16)
+
+- Reported: changing the font size in Fire Open Code looked like zooming. Measured on OpenCode 2.5's served CSS (a
+  private `opencode serve` with its own XDG folders): text is in pixels (76 rules at `font-size:13px`, `--font-size-base:
+  14px`, line heights in px) and spacing is in rem (`--spacing:.25rem`). Changing the root size grew spacing and icons
+  and left most text alone.
+- The frame script now scales every `font-size`, `line-height`, `--font-size*`, `--line-height*` and `--*-font-size`
+  given in pixels in the page's own stylesheets by size / 13, always from OpenCode's value (kept in a `WeakMap` per
+  declaration) so going back restores it exactly. Sheets that arrive later (OpenCode loads parts lazily) are scaled
+  when a `<link>`/`<style>` is added or loads. The root size is no longer touched. Our own constructed sheet is not in
+  `document.styleSheets`, so it is left alone.

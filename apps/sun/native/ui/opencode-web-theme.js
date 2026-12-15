@@ -803,18 +803,87 @@
   window.addEventListener('load', paint)
 
   /*
-   * The window's font choice (Settings -> Appearance in any chat). OpenCode's page sizes its text in rem, so the page's
-   * own base size moves all of it together, as the size does in Fire Code's chats (13 there is OpenCode's 16 here);
-   * the families go where its own font settings are read.
+   * The window's font choice (Settings -> Appearance in any chat). OpenCode sizes its text in pixels and its spacing
+   * in rem, so changing the page's base size zoomed the layout and left most text as it was (measured on 2.5: 76 rules
+   * at 13px, spacing .25rem). Text alone grows instead: every font-size and line-height given in pixels in the page's
+   * own stylesheets is scaled by size / 13 (13 is Fire Code's default), from the value as OpenCode wrote it - so a
+   * change back restores it exactly. Sheets loaded later (OpenCode loads parts as they are opened) are scaled as they
+   * arrive. The families go where its own font settings are read.
    */
+  var textScale = 1
+  var TEXT_PROPS = /^(font-size|line-height|--font-size[a-z0-9-]*|--line-height[a-z0-9-]*|--[a-z0-9-]*-font-size)$/
+  var originals = new WeakMap()
+  var scaledSheets = new WeakMap()
+  function scaledValue(value, scale) {
+    var m = /^\s*(-?[0-9.]+)px\s*$/.exec(value)
+    if (m === null) return null
+    var px = parseFloat(m[1]) * scale
+    return (Math.round(px * 100) / 100) + 'px'
+  }
+  function scaleStyle(style) {
+    var kept = originals.get(style)
+    if (kept === undefined) {
+      kept = null
+      for (var i = 0; i < style.length; i++) {
+        var name = style[i]
+        if (!TEXT_PROPS.test(name)) continue
+        var value = style.getPropertyValue(name)
+        if (scaledValue(value, 1) === null) continue
+        if (kept === null) kept = {}
+        kept[name] = [value.trim(), style.getPropertyPriority(name)]
+      }
+      originals.set(style, kept)
+    }
+    if (kept === null) return
+    for (var prop in kept) {
+      var to = textScale === 1 ? kept[prop][0] : scaledValue(kept[prop][0], textScale)
+      if (to !== null && style.getPropertyValue(prop).trim() !== to) style.setProperty(prop, to, kept[prop][1])
+    }
+  }
+  function scaleRules(rules) {
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i]
+      if (rule.style) scaleStyle(rule.style)
+      if (rule.cssRules) scaleRules(rule.cssRules)
+    }
+  }
+  function scaleText() {
+    var sheets = document.styleSheets
+    for (var i = 0; i < sheets.length; i++) {
+      var sheet = sheets[i]
+      if (scaledSheets.get(sheet) === textScale) continue
+      try {
+        scaleRules(sheet.cssRules)
+        scaledSheets.set(sheet, textScale)
+      } catch {
+        /* a sheet whose rules cannot be read (not yet loaded): taken when it loads */
+      }
+    }
+  }
+  try {
+    new MutationObserver(function (changes) {
+      for (var c = 0; c < changes.length; c++) {
+        var added = changes[c].addedNodes
+        for (var n = 0; n < added.length; n++) {
+          if (added[n].tagName === 'LINK' || added[n].tagName === 'STYLE') return scaleText()
+        }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true })
+    document.addEventListener('load', function (event) {
+      if (event.target && (event.target.tagName === 'LINK' || event.target.tagName === 'STYLE')) scaleText()
+    }, true)
+  } catch {
+    /* no observer: sheets present when the size was chosen are scaled */
+  }
   function fontName(value) {
     return typeof value === 'string' ? value.replace(/["\\;{}<>]/g, '').trim().slice(0, 100) : ''
   }
   function fontVars(font, vars) {
-    if (font === null || typeof font !== 'object') return
-    if (typeof font.size === 'number' && font.size >= 9 && font.size <= 24 && font.size !== 13) {
-      vars['font-size'] = ((16 * font.size) / 13).toFixed(2) + 'px'
+    if (font === null || typeof font !== 'object') {
+      textScale = 1
+      return
     }
+    textScale = typeof font.size === 'number' && font.size >= 9 && font.size <= 24 ? font.size / 13 : 1
     var sans = fontName(font.family)
     if (sans.length > 0) {
       vars['--oc-font-sans'] = '"' + sans + '", system-ui, sans-serif'
@@ -865,6 +934,7 @@
     if (inset !== '') vars['--fire-buttons-inset'] = inset
     current = vars
     paint()
+    scaleText()
   }
 
   try {

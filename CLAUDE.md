@@ -3209,7 +3209,7 @@ folders beside the repository, approvals and instructions shared across branches
 - **One implementation per language, same rules**: `packages/core/src/git/worktrees.ts` (VS Code, the host's
   setup) and `apps/sun/native/src/branches.rs` (Fire Code). Arguments as lists, never a shell;
   `check-ref-format --branch` and a leading-dash refusal before a name is used. Folder:
-  `<parent>/<repo>.worktrees/<branch slug>` or `branches.folder`; never an existing folder. **A new branch starts from the main branch** - origin/HEAD, else
+  `<parent>/<repo>.worktrees/<alias>` or `branches.folder`; never an existing folder. **The alias is short** (`branchFolderName` / Rust `folder_name`, same answers, both tested): the Jira key, else the name if 20 characters or fewer, else its last part cut at a word to 20 - reported: long branch names put Python libraries past Windows' 260-character path limit. The tab tooltip shows the full branch and the folder. **A new branch starts from the main branch** - origin/HEAD, else
   main, else master, only then the checked-out branch (`defaultBaseBranch` / `Branches.default_branch`; asked for:
   "by default it should clone from main or master"). **An empty repository** (no commits: git makes a branch with the
   first commit) is said plainly in both products (`Branches.no_commits`; VS Code: no local or remote branches) -
@@ -5008,6 +5008,7 @@ read it before changing anything here. The load-bearing rules:
   launch starts off (`keepChatReady`, `startAtLaunch`); `--codebase-dir` and `mcpBroker` forwarded by `server.ts` (the
   first never was); `fire-opencode --cli` takes the codebase's launch from `fire-opencode.exe --cli-spec`. A request's
   `close` fires once its body is read - listen to the response's to cancel a call.
+- **Fire Open Code 0.3.20 (2026-12-16)**: the font size scales OpenCode's pixel text sizes and line heights in its stylesheets, never the root size (spacing is rem, so that zoomed the page).
 - **Fire Open Code 0.3.19 / Fire Code 0.143.0 / host 0.244.0 (2026-12-15)**: Fire Code's chat tabs come with its codebases
   (`merge_fire_code_chats`, once for older ones, and a menu item; conversations do not - OpenCode cannot read them);
   fonts reach OpenCode's page; no Anti Hallucinator notes on screen; the memory total is every process under Fire Code

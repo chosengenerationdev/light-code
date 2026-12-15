@@ -112,15 +112,35 @@ describe("the script in OpenCode's web page", () => {
   })
 
   it('follows the font size and families chosen in the window, and goes back when they are cleared', () => {
+    // OpenCode's own sheet as it is shaped: text in pixels, spacing in rem.
+    const own = document.createElement('style')
+    own.textContent = ':root{--font-size-base:14px;--spacing:.25rem}.msg{font-size:13px;line-height:20px;padding:1rem}@media (min-width:1px){.big{font-size:16px !important}}'
+    document.head.append(own)
     const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
     const root = document.documentElement.style
+    const rules = (own.sheet as CSSStyleSheet).cssRules
+    const msg = (rules[1] as CSSStyleRule).style
     page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', font: { size: 15.6, family: 'Segoe UI";}x{', codeFamily: 'Cascadia Code' } } })
-    expect(root.getPropertyValue('font-size')).toBe('19.2px')
+    // Text grows; the page is not zoomed (spacing and the root size stay).
+    expect(root.getPropertyValue('font-size')).toBe('')
+    expect(msg.getPropertyValue('font-size')).toBe('15.6px')
+    expect(msg.getPropertyValue('line-height')).toBe('24px')
+    expect(msg.getPropertyValue('padding')).toBe('1rem')
+    expect((rules[0] as CSSStyleRule).style.getPropertyValue('--font-size-base').trim()).toBe('16.8px')
+    expect((rules[0] as CSSStyleRule).style.getPropertyValue('--spacing').trim()).toBe('.25rem')
+    const big = ((rules[2] as CSSMediaRule).cssRules[0] as CSSStyleRule).style
+    expect(big.getPropertyValue('font-size')).toBe('19.2px')
+    expect(big.getPropertyPriority('font-size')).toBe('important')
     expect(root.getPropertyValue('--oc-font-sans')).toBe('"Segoe UIx", system-ui, sans-serif')
     expect(root.getPropertyValue('--oc-font-mono')).toContain('"Cascadia Code"')
+    // A smaller size is worked out from OpenCode's value, not from the last one.
+    page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', font: { size: 11.7 } } })
+    expect(msg.getPropertyValue('font-size')).toBe('11.7px')
     page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', font: {} } })
-    expect(root.getPropertyValue('font-size')).toBe('')
+    expect(msg.getPropertyValue('font-size')).toBe('13px')
+    expect(msg.getPropertyValue('line-height')).toBe('20px')
     expect(root.getPropertyValue('--oc-font-sans')).toBe('')
+    own.remove()
   })
 
   it('keeps its own header icons clear of the window buttons, by their measured width', () => {

@@ -152,7 +152,7 @@ describe('branch chats', () => {
       configFile: 'c',
       chats: [
         { id: 2, name: 'Chat 2' },
-        { id: 3, name: 'Hotfix work', folder: 'D:/one.worktrees/PAY-1234-add-retry', branch: 'PAY-1234-add-retry-to-the-settlement-batch-job' },
+        { id: 3, name: 'Hotfix work', folder: 'D:/one.worktrees/PAY-1234', branch: 'PAY-1234-add-retry-to-the-settlement-batch-job' },
       ],
     },
   ]
@@ -165,6 +165,8 @@ describe('branch chats', () => {
     const branch = tab.querySelector('.tab-branch') as HTMLElement
     expect(branch.textContent).toBe('PAY-1234 add-retry-to-the-…')
     expect(branch.title).toContain('PAY-1234-add-retry-to-the-settlement-batch-job')
+    // The folder has a short name (the key), so the tooltip says where it is.
+    expect(branch.title).toContain('In its own folder: D:/one.worktrees/PAY-1234')
     expect(document.querySelector('.tab[data-key="p1~2"] .tab-branch')).toBeNull()
 
     tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))

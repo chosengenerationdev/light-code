@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.144.0 (Fire Open Code 0.3.20)
+
+- **Short branch folders.** A new branch folder is named by the branch's Jira key (`PAY-1234`), or the branch name when it is short, or its last part cut to 20 characters - never the whole long branch name, which made paths long enough for Python libraries with deep folders to fail on Windows' 260-character limit. The full branch name is still shown, and its tooltip gives the folder. Existing folders keep their names.
+- **Fire Open Code: the font size changes the text, not the zoom.** OpenCode sets its text in pixels and its spacing in rem; the size used to change the page's base size, which zoomed spacing and icons and left most text as it was. Now every text size and line height in OpenCode's page is scaled instead.
+
 ## 0.143.0
 
 - **Stop stops.** Pressing Stop ends the turn within a few seconds whatever is running: an MCP server is sent a cancellation, a Python tool's worker is ended (it starts again on the next call), and a tool that still has not stopped after three seconds is left to finish in the background - the chat says so. It used to wait for the tool, which could take minutes or need a restart.

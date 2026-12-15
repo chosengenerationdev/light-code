@@ -90,12 +90,53 @@ pub fn check_name(repo: &Path, name: &str) -> Result<(), String> {
     git(&["check-ref-format", "--branch", name], repo).map(|_| ()).map_err(|_| format!("\"{name}\" is not a branch name git accepts."))
 }
 
-/// `feature/login` -> `feature-login`; an `origin/` prefix is dropped.
+/// The longest a branch folder's name is made, so deep project paths stay under Windows' 260-character limit.
+pub const FOLDER_MAX: usize = 20;
+
+fn clean_folder(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = if "\\/:*?\"<>|".contains(c) || c.is_whitespace() { '-' } else { c };
+        if c == '-' && out.ends_with('-') { continue }
+        out.push(c);
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// The first Jira-like key in a branch name (`PAY-1234`), standing on its own.
+fn jira_key(name: &str) -> Option<String> {
+    let chars: Vec<char> = name.chars().collect();
+    for start in 0..chars.len() {
+        if start > 0 && chars[start - 1].is_ascii_alphanumeric() { continue }
+        if !chars[start].is_ascii_uppercase() { continue }
+        let mut i = start + 1;
+        while i < chars.len() && (chars[i].is_ascii_uppercase() || chars[i].is_ascii_digit()) { i += 1 }
+        let letters = i - start;
+        if !(2..=10).contains(&letters) || i >= chars.len() || chars[i] != '-' { continue }
+        let mut j = i + 1;
+        while j < chars.len() && chars[j].is_ascii_digit() { j += 1 }
+        if j > i + 1 { return Some(chars[start..j].iter().collect()) }
+    }
+    None
+}
+
+/// A short folder name for a branch (an alias; the branch keeps its full name, shown in the tab's tooltip):
+/// `feature/login` -> `feature-login`; a Jira key when there is one (`bugfix/PAY-1234-retry` -> `PAY-1234`);
+/// otherwise the last part of a long name, cut at a word to at most 20 characters. Reported: a folder named after a
+/// long branch put a Python library's files past Windows' 260-character limit. Same answers as core's
+/// `branchFolderName`.
 pub fn folder_name(branch: &str) -> String {
-    let branch = branch.strip_prefix("origin/").unwrap_or(branch);
-    let name: String = branch.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_whitespace() { '-' } else { c }).collect();
-    let name = name.trim_matches('-').to_string();
-    if name.is_empty() { "branch".into() } else { name }
+    let name = branch.strip_prefix("origin/").unwrap_or(branch);
+    if let Some(key) = jira_key(name) { return key }
+    let or_branch = |s: String| if s.is_empty() { "branch".to_string() } else { s };
+    let whole = clean_folder(name);
+    if whole.chars().count() <= FOLDER_MAX { return or_branch(whole) }
+    let last = clean_folder(name.split('/').filter(|p| !p.trim().is_empty()).last().unwrap_or(name));
+    if last.chars().count() <= FOLDER_MAX { return or_branch(last) }
+    let chars: Vec<char> = last.chars().collect();
+    let cut = chars[..=FOLDER_MAX].iter().rposition(|c| *c == '-').filter(|at| *at >= 8);
+    let short: String = chars[..cut.unwrap_or(FOLDER_MAX)].iter().collect();
+    or_branch(short.trim_end_matches(['-', '.']).to_string())
 }
 
 /// Beside the repository (`<repo>.worktrees/<branch>`), or under a folder the user chose; never an existing folder.
@@ -266,5 +307,14 @@ mod tests {
     fn names_folders() {
         assert_eq!(folder_name("feature/login"), "feature-login");
         assert_eq!(folder_name("origin/release/2.0"), "release-2.0");
+        // The same answers as core's branchFolderName (worktrees.test.ts).
+        assert_eq!(folder_name("bugfix/PAY-1234-retry-the-settlement-batch-job"), "PAY-1234");
+        assert_eq!(folder_name("origin/feature/ABC2-77"), "ABC2-77");
+        assert_eq!(folder_name("feature/add-retry-to-the-settlement-batch-job"), "add-retry-to-the");
+        assert_eq!(folder_name("feature/averyveryverylongwordwithnodashes"), "averyveryverylongwor");
+        assert_eq!(folder_name("release-2.0"), "release-2.0");
+        for name in ["a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p".to_string(), "x".repeat(80), format!("feature/{}", "word-".repeat(20))] {
+            assert!(folder_name(&name).chars().count() <= FOLDER_MAX, "{name}");
+        }
     }
 }

@@ -143,9 +143,27 @@ export async function checkBranchName(folder: string, name: string): Promise<voi
   }
 }
 
-/** A folder name for a branch: \`feature/login\` -> \`feature-login\`. */
+/** The longest a branch folder's name is made, so deep project paths stay under Windows' 260-character limit. */
+export const BRANCH_FOLDER_MAX = 20
+
+/**
+ * A short folder name for a branch (an alias; the branch keeps its full name, shown in the tab's tooltip):
+ * \`feature/login\` -> \`feature-login\`; a Jira key when the branch has one (\`bugfix/PAY-1234-retry-the-batch\`
+ * -> \`PAY-1234\`); otherwise the last part of a long name, cut at a word to at most 20 characters. Reported: a branch
+ * folder named after a long branch put files of a Python library past Windows' 260-character path limit.
+ * Fire Code's \`branches.rs\` \`folder_name\` gives the same answers.
+ */
 export function branchFolderName(branch: string): string {
-  return branch.replace(/^[^/]+\/(?=.)/, (prefix) => (prefix === 'origin/' ? '' : prefix)).replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '') || 'branch'
+  const name = branch.replace(/^origin\//, '')
+  const clean = (text: string): string => text.replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '')
+  const key = /(?:^|[^A-Za-z0-9])([A-Z][A-Z0-9]{1,9}-[0-9]+)(?![0-9])/.exec(name)
+  if (key?.[1] !== undefined) return key[1]
+  const whole = clean(name)
+  if (whole.length <= BRANCH_FOLDER_MAX) return whole || 'branch'
+  const last = clean(name.split('/').filter((part) => part.trim().length > 0).pop() ?? name)
+  if (last.length <= BRANCH_FOLDER_MAX) return last || 'branch'
+  const cut = last.lastIndexOf('-', BRANCH_FOLDER_MAX)
+  return (cut >= 8 ? last.slice(0, cut) : last.slice(0, BRANCH_FOLDER_MAX)).replace(/[-.]+$/, '') || 'branch'
 }
 
 /**

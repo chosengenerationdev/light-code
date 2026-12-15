@@ -583,6 +583,12 @@ const isBranchChat = (key) => {
   const p = model.projects.find((x) => x.id === projectOf(key))
   return key.includes('~') && p?.chats?.find((c) => `${p.id}~${c.id}` === key)?.folder !== undefined
 }
+/** The tab's tooltip: the branch's full name, and the folder it is in (short: a Jira key or a few words). */
+const branchTitle = (key) => {
+  const p = model.projects.find((x) => x.id === projectOf(key))
+  const folder = key.includes('~') ? p?.chats?.find((c) => `${p.id}~${c.id}` === key)?.folder : undefined
+  return `Branch ${chatBranch(key)}${folder !== undefined ? `\nIn its own folder: ${folder}` : ''}`
+}
 /**
  * A long branch name, trimmed - never through a leading Jira key, the part people look for. The same rule
  * as Light Code's packages/core/src/git/branchLabel.ts; shell.test.ts holds the two to the same cases.
@@ -686,7 +692,7 @@ function renderTabs() {
           { class: 'tab-text' },
           el('span', { class: 'tab-name', text: !k.includes('~') && agenticOn(p.id) && chatName(k) === 'Chat 1' ? 'Master' : chatName(k) }),
           chatBranch(k) !== undefined
-            ? el('span', { class: 'tab-branch', text: branchLabel(chatBranch(k)), title: `Branch ${chatBranch(k)}${isBranchChat(k) ? ' - in its own folder' : ''}` })
+            ? el('span', { class: 'tab-branch', text: branchLabel(chatBranch(k)), title: branchTitle(k) })
             : null,
         ),
         s.unread && k !== key ? el('span', { class: 'unread' }) : null,

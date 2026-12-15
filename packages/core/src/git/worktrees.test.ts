@@ -125,6 +125,17 @@ describe('naming', () => {
     expect(branchFolderName('origin/release/2.0')).toBe('release-2.0')
   })
 
+  it('names a long branch by a short alias, so paths stay under Windows\' limit', () => {
+    expect(branchFolderName('bugfix/PAY-1234-retry-the-settlement-batch-job')).toBe('PAY-1234')
+    expect(branchFolderName('origin/feature/ABC2-77')).toBe('ABC2-77')
+    expect(branchFolderName('feature/add-retry-to-the-settlement-batch-job')).toBe('add-retry-to-the')
+    expect(branchFolderName('feature/averyveryverylongwordwithnodashes')).toBe('averyveryverylongwor')
+    expect(branchFolderName('release-2.0')).toBe('release-2.0')
+    for (const name of ['a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p', 'x'.repeat(80), 'feature/' + 'word-'.repeat(20)]) {
+      expect(branchFolderName(name).length).toBeLessThanOrEqual(20)
+    }
+  })
+
   it('shows a long branch trimmed, keeping a Jira key whole', () => {
     expect(branchLabel('main')).toBe('main')
     expect(branchLabel('PAY-1234-add-retry-to-the-settlement-batch-job')).toBe('PAY-1234 add-retry-to-the-…')
