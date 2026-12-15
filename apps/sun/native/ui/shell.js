@@ -2188,9 +2188,11 @@ function showMenu(project, x, y) {
     el('hr'),
     item('settings', 'Settings source…', () => openConfigChooser(project)),
     item('rename', 'Codebase instructions…', () => openInstructions(project)),
-    project.hub ? null : item('bolt', agenticOn(project.id) ? 'Agentic workspace settings…' : 'Enable agentic workspace…', () => openAgenticSettings(project), { checked: agenticOn(project.id) }),
+    item('bolt', agenticOn(project.id) ? 'Agentic workspace settings…' : 'Enable agentic workspace…', () => openAgenticSettings(project), { checked: agenticOn(project.id) }),
     boardOf(project.id)?.config ? item('log', 'Agentic board', () => (openProject(project.id), openAgenticBoard(project.id))) : null,
     project.hub ? item('link', 'JupyterHub settings…', () => openHubSettings(project)) : null,
+    // Fire Open Code: a codebase taken from Fire Code - chats made there since get a tab here too, by name.
+    project.fireCode ? item('plus', 'Add Fire Code’s chats', () => send('takeFireCodeChats', { id: project.id })) : null,
     item('rename', 'Rename', () => startRename(project)),
     item('log', 'Reports…', () => openReportList(project)),
     item('log', 'View agent log', () => send('openLog', { id: current })),
@@ -5085,6 +5087,8 @@ function searchPick({ value = '', placeholder = '', options, onPick, width, uppe
 function openAgenticSettings(project, carried) {
   showModal('agentic', (scrim, modal) => {
     modal.projectId = project.id
+    // A JupyterHub codebase: changes are made on the hub itself - no Bitbucket, no branches, no pull requests.
+    const onHub = Boolean(project.hub)
     const saved = boardOf(project.id)?.config
     const cfg = JSON.parse(JSON.stringify(carried ?? agenticDrafts[project.id] ?? saved ?? {}))
     cfg.who ??= 'meOrUnassigned'
@@ -5143,7 +5147,12 @@ function openAgenticSettings(project, carried) {
       const jiraOk = jiraLocal ? live('jira') : false
       const bbOk = bbLocal ? live('bitbucket') : false
       const repo = c.repo
-      checksBox.replaceChildren(
+      if (c.hub === true) {
+        checksBox.replaceChildren(
+          checkRow(jiraOk, 'Jira', jiraLocal ? `${c.jira} · ${liveText('jira', jiraOk)}` : c.jiraProblem),
+          checkRow(true, 'JupyterHub codebase', 'Each issue gets its own chat here, and its edits are saved to the hub as they land - no Bitbucket, branches or pull requests needed.'),
+        )
+      } else checksBox.replaceChildren(
         checkRow(jiraOk, 'Jira', jiraLocal ? `${c.jira} · ${liveText('jira', jiraOk)}` : c.jiraProblem),
         checkRow(bbOk, 'Bitbucket', bbLocal ? `${c.bitbucket} · ${liveText('bitbucket', bbOk)}${bbOk && s?.data?.bitbucket?.defaultBranch ? ` · default branch ${s.data.bitbucket.defaultBranch}` : ''}` : c.bitbucketProblem),
         checkRow(c.originProblem ? false : repo ? true : undefined, 'Git origin', c.originProblem ?? (repo ? `${repo.project}/${repo.repo} on ${repo.host}` : '')),
@@ -5648,10 +5657,10 @@ function openAgenticSettings(project, carried) {
         projectSkill.node,
         finalSkill.node,
         el('h3', { class: 'group', text: 'Jira statuses to move to' }),
-        el('div', { class: 'ag-moves' }, el('label', {}, 'When work starts', moveInput('statusInProgress', 'In Progress')), el('label', {}, 'Needs information', moveInput('statusNeedsInfo', 'leave as it is')), el('label', {}, 'Pull request open', moveInput('statusInReview', 'leave as it is')), el('label', {}, 'Done or answered', moveInput('statusDone', 'leave as it is'))),
+        el('div', { class: 'ag-moves' }, el('label', {}, 'When work starts', moveInput('statusInProgress', 'In Progress')), el('label', {}, 'Needs information', moveInput('statusNeedsInfo', 'leave as it is')), onHub ? null : el('label', {}, 'Pull request open', moveInput('statusInReview', 'leave as it is')), el('label', {}, 'Done or answered', moveInput('statusDone', 'leave as it is'))),
         el('p', { class: 'hint', text: 'Moves after the start, and every comment, are proposed by the agent and asked of you first.' }),
-        el('h3', { class: 'group', text: 'Branches' }),
-        el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'New branches start from' }), el('span', { text: 'bugfix/KEY-summary for bug fixes, feature/KEY-summary for the rest.' })), baseBranch),
+        onHub ? null : el('h3', { class: 'group', text: 'Branches' }),
+        onHub ? null : el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'New branches start from' }), el('span', { text: 'bugfix/KEY-summary for bug fixes, feature/KEY-summary for the rest.' })), baseBranch),
         el('h3', { class: 'group', text: 'Token use' }),
         el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Total tokens' }), el('span', { text: 'A number field: everything the work took, specialists and sub-agents included.' })), tokenTotal),
         el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Detail by model and agent' }), el('span', { text: 'A text field: the detail as JSON - or, with OpenSearch in the project, the id of the full record there.' })), tokenDetail),
@@ -5682,7 +5691,7 @@ function openAgenticSettings(project, carried) {
         baseBranch.input.placeholder = `${m.data.bitbucket.defaultBranch} (the default branch)`
       }
       for (const box of [projectInput, statusAdd, baseBranch, tokenTotal, tokenDetail, ...moveBoxes]) box.redraw()
-      if (m.data?.jira?.ok && m.data?.bitbucket?.ok) requestVerify()
+      if (m.data?.jira?.ok && (onHub || m.data?.bitbucket?.ok)) requestVerify()
       renderChecks()
       renderStatuses()
       renderStrategies()

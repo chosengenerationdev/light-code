@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.244.0
+
+- **Stop stops.** Pressing Stop ends the turn within a few seconds whatever is running: an MCP server is sent a cancellation, a Python tool's worker is ended (it starts again on the next call), and a tool that still has not stopped after three seconds is left to finish in the background - the chat says so. It used to wait for the tool, which could take minutes or need a restart.
+- **New chats start faster with Python tools.** Where uv is and which packages the tools lack are found once and shared by the codebase's chats, instead of two program starts in every new or woken chat; checked again whenever a package is installed or removed.
+
 ## 0.243.0
 
 - **Fire Open Code is much lighter** (this package is what each chat runs): OpenCode reaches the tools and MCP servers over HTTP at the chat itself instead of through a Node program per server, and OpenCode is always given one spelling of the project folder - it had opened `d:\\…` and `D:\\…` as two projects, doubling its connections, file watchers and language servers.

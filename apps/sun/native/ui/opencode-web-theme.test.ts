@@ -111,6 +111,18 @@ describe("the script in OpenCode's web page", () => {
     expect(page.played).toHaveLength(3)
   })
 
+  it('follows the font size and families chosen in the window, and goes back when they are cleared', () => {
+    const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
+    const root = document.documentElement.style
+    page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', font: { size: 15.6, family: 'Segoe UI";}x{', codeFamily: 'Cascadia Code' } } })
+    expect(root.getPropertyValue('font-size')).toBe('19.2px')
+    expect(root.getPropertyValue('--oc-font-sans')).toBe('"Segoe UIx", system-ui, sans-serif')
+    expect(root.getPropertyValue('--oc-font-mono')).toContain('"Cascadia Code"')
+    page.say({ fireOpenCodeTheme: { scheme: 'dark', accent: '#f26b1d', font: {} } })
+    expect(root.getPropertyValue('font-size')).toBe('')
+    expect(root.getPropertyValue('--oc-font-sans')).toBe('')
+  })
+
   it('keeps its own header icons clear of the window buttons, by their measured width', () => {
     const page = open(named({ scheme: 'dark', accent: '#f26b1d' }))
     const root = document.documentElement.style

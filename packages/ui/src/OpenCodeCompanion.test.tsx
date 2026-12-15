@@ -90,7 +90,7 @@ describe('Fire Open Code’s companion', () => {
     expect(view.textContent).toContain('90k of 128k tokens')
   })
 
-  it("shows the chat's plan, saves a new one, and shows the Anti Hallucinator's notes newest first", () => {
+  it("shows the chat's plan and saves a new one, and not the Anti Hallucinator's notes", () => {
     const { transport } = fakeTransport()
     const saved: string[] = []
     const view = mount(transport, {
@@ -110,8 +110,9 @@ describe('Fire Open Code’s companion', () => {
     })
     act(() => [...view.querySelectorAll('button')].find((b) => b.textContent === 'Save plan')!.click())
     expect(saved).toEqual(['1. Read\n2. Fix'])
-    expect(view.textContent).toContain('Anti Hallucinator')
-    expect(view.textContent?.indexOf('never run')).toBeLessThan(view.textContent?.indexOf('wrong file') ?? 0)
+    // Asked for: OpenCode is given them; the panel does not show them.
+    expect(view.textContent).not.toContain('Anti Hallucinator')
+    expect(view.textContent).not.toContain('never run')
   })
 
   it('chooses a model of a Fire Code provider for OpenCode', () => {

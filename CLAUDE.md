@@ -5008,6 +5008,14 @@ read it before changing anything here. The load-bearing rules:
   launch starts off (`keepChatReady`, `startAtLaunch`); `--codebase-dir` and `mcpBroker` forwarded by `server.ts` (the
   first never was); `fire-opencode --cli` takes the codebase's launch from `fire-opencode.exe --cli-spec`. A request's
   `close` fires once its body is read - listen to the response's to cancel a call.
+- **Fire Open Code 0.3.19 / Fire Code 0.143.0 / host 0.244.0 (2026-12-15)**: Fire Code's chat tabs come with its codebases
+  (`merge_fire_code_chats`, once for older ones, and a menu item; conversations do not - OpenCode cannot read them);
+  fonts reach OpenCode's page; no Anti Hallucinator notes on screen; the memory total is every process under Fire Code
+  (`host::tree_memory`, private working set). **Stop** ends a turn within three seconds whatever runs (`untilStopped` in
+  `agent/loop.ts`; MCP calls get the signal, a Python call ends its worker). **Python setup is shared** by a codebase's
+  chats (`python/envCache.ts`: uv's location and the package check, keyed by site-packages times). **A JupyterHub
+  codebase may be an agentic workspace with Jira alone** (`Config.hub`/`AgenticConfig.hub`): no Bitbucket, branch or
+  pull request; each issue's chat works on the hub codebase and reports done with the files it changed.
 - **The agentic workspace over OpenCode**: `agenticBusy` counts OpenCode's session replying; every agentic message is
   delivered with `agenticGuidance` after it (OpenCode never sees our system prompt), naming `firecode_call_tool` (the MCP server is `firecode` since 0.3.1; `light_code_help` is shown as `firecode_help`) for
   the agentic tools; the OpenCode registry is rebuilt when the chat's agentic part changes; OpenCode's tokens are counted

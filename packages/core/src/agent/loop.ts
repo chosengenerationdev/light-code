@@ -682,6 +682,35 @@ export async function runToolCallOutsideTurn(
  * is at least bounded — the turn continues instead of stopping forever — and the result says so
  * rather than implying the work was undone.
  */
+/** How long a tool is given to stop by itself once Stop is pressed, before the turn stops waiting for it. */
+export const STOP_GRACE_MS = 3000
+
+/**
+ * Stop always stops the turn. A tool is asked to stop through its signal and given `STOP_GRACE_MS`; one that is still
+ * running then (it cannot be interrupted, or it ignores the signal) is left to finish in the background and the turn
+ * ends with that said. Waiting for it was what made Stop take minutes, or need Fire Code closed and opened again.
+ */
+export function untilStopped(tool: Tool, running: Promise<ToolResult>, signal: AbortSignal | undefined, graceMs = STOP_GRACE_MS): Promise<ToolResult> {
+  if (signal === undefined) return running
+  return new Promise<ToolResult>((resolve, reject) => {
+    let grace: ReturnType<typeof setTimeout> | undefined
+    const onAbort = (): void => {
+      grace = setTimeout(() => {
+        resolve({
+          content: `Stopped by the user. "${tool.name}" did not stop when asked and may still finish in the background; anything it changed has not been undone.`,
+          isError: true,
+        })
+      }, graceMs)
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    running.then(resolve, reject).finally(() => {
+      if (grace !== undefined) clearTimeout(grace)
+      signal.removeEventListener('abort', onAbort)
+    })
+  })
+}
+
 async function runWithTimeout(
   tool: Tool,
   params: Record<string, unknown>,
@@ -689,7 +718,7 @@ async function runWithTimeout(
   options: RunAgentTurnOptions,
 ): Promise<ToolResult> {
   const seconds = options.timeoutForTool?.(tool.name)
-  if (seconds === undefined) return tool.execute(params, context)
+  if (seconds === undefined) return untilStopped(tool, tool.execute(params, context), context.signal)
 
   const controller = new AbortController()
   // Chained to the turn's own signal, so cancelling the turn still cancels the tool.
@@ -707,7 +736,7 @@ async function runWithTimeout(
   }, seconds * 1000)
 
   try {
-    return await tool.execute(params, { ...context, signal: controller.signal })
+    return await untilStopped(tool, tool.execute(params, { ...context, signal: controller.signal }), outer)
   } catch (error) {
     if (!timedOut) throw error
     return {

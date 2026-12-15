@@ -37,11 +37,17 @@
    * style changes - only when a value differs, so this never loops.
    */
   var current = null
+  var painted = {}
+  var inset = ''
   var muted = false
   function paint() {
     if (current === null) return
     var root = document.documentElement
+    // Set before and not now (a font size cleared back to the default): taken off again.
+    for (var gone in painted) if (!(gone in current)) root.style.removeProperty(gone)
+    painted = {}
     for (var name in current) {
+      painted[name] = true
       if (root.style.getPropertyValue(name) !== current[name] || root.style.getPropertyPriority(name) !== 'important') {
         root.style.setProperty(name, current[name], 'important')
       }
@@ -796,6 +802,31 @@
   document.addEventListener('DOMContentLoaded', paint)
   window.addEventListener('load', paint)
 
+  /*
+   * The window's font choice (Settings -> Appearance in any chat). OpenCode's page sizes its text in rem, so the page's
+   * own base size moves all of it together, as the size does in Fire Code's chats (13 there is OpenCode's 16 here);
+   * the families go where its own font settings are read.
+   */
+  function fontName(value) {
+    return typeof value === 'string' ? value.replace(/["\\;{}<>]/g, '').trim().slice(0, 100) : ''
+  }
+  function fontVars(font, vars) {
+    if (font === null || typeof font !== 'object') return
+    if (typeof font.size === 'number' && font.size >= 9 && font.size <= 24 && font.size !== 13) {
+      vars['font-size'] = ((16 * font.size) / 13).toFixed(2) + 'px'
+    }
+    var sans = fontName(font.family)
+    if (sans.length > 0) {
+      vars['--oc-font-sans'] = '"' + sans + '", system-ui, sans-serif'
+      vars['--font-family'] = vars['--oc-font-sans']
+    }
+    var mono = fontName(font.codeFamily)
+    if (mono.length > 0) {
+      vars['--oc-font-mono'] = '"' + mono + '", ui-monospace, Consolas, monospace'
+      vars['--mono-font-family'] = vars['--oc-font-mono']
+    }
+  }
+
   function apply(theme) {
     if (theme === null || typeof theme !== 'object') return
     var scheme = theme.scheme === 'dark' ? 'dark' : 'light'
@@ -828,7 +859,10 @@
       '--v2-icon-icon-accent-hover': hover,
     }
     // The width the window's buttons cover at the top right (opencode.js), so OpenCode's own icons stop short of it.
-    if (typeof theme.inset === 'number' && theme.inset > 0 && theme.inset < 2000) vars['--fire-buttons-inset'] = Math.round(theme.inset) + 'px'
+    fontVars(theme.font, vars)
+    // Not measured this time (the tab not laid out): the last measurement stands.
+    if (typeof theme.inset === 'number' && theme.inset > 0 && theme.inset < 2000) inset = Math.round(theme.inset) + 'px'
+    if (inset !== '') vars['--fire-buttons-inset'] = inset
     current = vars
     paint()
   }

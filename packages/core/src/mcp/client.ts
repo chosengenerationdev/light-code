@@ -343,7 +343,7 @@ export class McpConnection {
     }
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<string> {
+  async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
     if (this.client === undefined) throw new Error(`MCP server "${this.serverName}" is not connected.`)
     /*
      * The SDK's own timeout, rather than a race against our own timer.
@@ -355,11 +355,10 @@ export class McpConnection {
     // Most specific wins: this tool's own limit, then the server's, then the SDK's default.
     // Most specific wins: this tool, then this server, then the global default, then the SDK's.
     const timeoutSeconds = this.config.toolTimeouts?.[name] ?? this.config.timeout ?? this.defaultTimeout?.()
-    const result = await this.client.callTool(
-      { name, arguments: args },
-      undefined,
-      timeoutSeconds === undefined ? undefined : { timeout: timeoutSeconds * 1000 },
-    )
+    const result = await this.client.callTool({ name, arguments: args }, undefined, {
+      ...(timeoutSeconds === undefined ? {} : { timeout: timeoutSeconds * 1000 }),
+      ...(signal === undefined ? {} : { signal }),
+    })
     return renderToolResult(result)
   }
 

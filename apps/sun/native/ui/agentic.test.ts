@@ -257,6 +257,18 @@ describe('turning it on', () => {
     },
   }
 
+  it('lets a JupyterHub codebase turn it on with Jira alone - no Bitbucket, branches or pull requests', () => {
+    // The same codebase, as a hub one (Fire Code sends hub on the project).
+    receive({ type: 'projects', projects: [{ id: 'p1', name: 'Payments', path: 'D:/payments', chats: [{ id: 2, name: 'PAY-7 · Login fails' }], configMode: 'new', configFile: 'c', hub: { url: 'https://hub.example', user: 'a' } }] })
+    const modal = openSettings()
+    receive({ type: 'agenticCheck', id: 'p1', checks: { ok: true, hub: true, jira: 'https://jira.example.com' }, config: {} })
+    const text = modal.querySelector('.ag-checks')!.textContent!
+    expect(text).toContain('JupyterHub codebase')
+    expect([...modal.querySelectorAll('.ag-checks b')].map((b) => b.textContent)).toEqual(['Jira', 'JupyterHub codebase'])
+    expect(modal.textContent).not.toContain('New branches start from')
+    expect(modal.textContent).not.toContain('Pull request open')
+  })
+
   it('checks Jira, Bitbucket and git first, and says which is missing', () => {
     const modal = openSettings()
     expect(agenticSent('check')).toHaveLength(1)

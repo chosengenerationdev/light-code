@@ -206,6 +206,23 @@ describe('starting work: the form', () => {
     expect(result.content).toContain('continues in the chat "PAY-9 · Refund rounding"')
   })
 
+  it('on a JupyterHub codebase: no Bitbucket at all, its own chat on the hub, and a work order without branches', async () => {
+    const hubConfig = { ...config, hub: true }
+    const { world, propose } = harness({ submitted: true, values: { decision: 'start', kind: 'bug', strategy: '__none' } }, { role: 'master', config: hubConfig })
+    const result = await propose(proposal)
+    expect(result.isError).toBeUndefined()
+    expect(world.forms[0]!.description).toContain('A new chat opens on this JupyterHub codebase')
+    expect(world.forms[0]!.description).not.toContain('Branch ')
+    expect(world.created).toEqual([])
+    const start = world.asked.find((a) => a.op === 'start')!
+    expect(start.args['branch']).toBeUndefined()
+    const text = String(start.args['text'])
+    expect(text).toContain('JupyterHub codebase: there is no branch and no pull request')
+    expect(text).toContain('outcome "done"')
+    expect(text).not.toContain('bitbucket_write_pull_request')
+    expect(result.content).toContain('on this hub codebase')
+  })
+
   it('creates nothing when the user declines, postpones, or closes the form', async () => {
     for (const [answer, outcome] of [
       [{ submitted: true, values: { decision: 'decline', note: 'Not ours' } }, 'declined'],
@@ -415,6 +432,13 @@ describe('the readiness check before Turn On', () => {
       model: async () => overrides.model ?? { ok: true, detail: 'Gateway · glm answers.' },
     }
   }
+
+  it('checks no Bitbucket for a JupyterHub codebase', async () => {
+    const result = await verifyAgenticSetup(deps(), { ...config, hub: true })
+    expect(result.ok).toBe(true)
+    expect(result.checks.map((c) => c.id)).not.toContain('bitbucket')
+    expect(result.checks.map((c) => c.id)).not.toContain('repo')
+  })
 
   it('passes when everything the workspace needs is in place', async () => {
     const result = await verifyAgenticSetup(deps(), config)

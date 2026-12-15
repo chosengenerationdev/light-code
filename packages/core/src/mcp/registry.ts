@@ -27,7 +27,7 @@ function adaptTool(
   toolName: string,
   description: string,
   inputSchema: unknown,
-  call: (args: Record<string, unknown>) => Promise<string>,
+  call: (args: Record<string, unknown>, signal?: AbortSignal) => Promise<string>,
 ): Tool {
   return {
     name: namespacedToolName(serverName, toolName),
@@ -39,9 +39,10 @@ function adaptTool(
     parametersSchema: z.record(z.string(), z.unknown()),
     // Passed through untouched: §11 names schema translation as a silent-failure source.
     rawJsonSchema: inputSchema,
-    async execute(params): Promise<ToolResult> {
+    async execute(params, context): Promise<ToolResult> {
       try {
-        return { content: await call(params) }
+        // Stop reaches the server: the SDK sends it a cancellation and stops waiting.
+        return { content: await call(params, context?.signal) }
       } catch (error) {
         return {
           content: `MCP tool "${toolName}" on server "${serverName}" failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -188,7 +189,7 @@ export class McpRegistry {
       name,
       descriptors.map((descriptor) => ({
         descriptor,
-        tool: adaptTool(name, descriptor.name, descriptor.description, descriptor.inputSchema, async (args) => {
+        tool: adaptTool(name, descriptor.name, descriptor.description, descriptor.inputSchema, async (args, signal) => {
           /*
            * Checked here, at the one place a call leaves for the server.
            *
@@ -202,7 +203,7 @@ export class McpRegistry {
             this.appendLog(name, decision.message ?? 'Refused by a deny rule.')
             throw new Error(decision.message ?? 'Refused by a deny rule.')
           }
-          return (await connectionFor()).callTool(descriptor.name, args)
+          return (await connectionFor()).callTool(descriptor.name, args, signal)
         }),
       })),
     )

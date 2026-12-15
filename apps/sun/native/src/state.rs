@@ -252,6 +252,10 @@ pub struct Settings {
     /// `FIRE_OPEN_CODE_OPENCODE`, then PATH.
     pub opencode_program: Option<String>,
     pub window: Option<WindowBounds>,
+    /// Fire Open Code: the codebases taken from Fire Code whose chat tabs were brought over once by themselves
+    /// (`take_fire_code_chats`) - so a codebase taken before that existed gets them, and a tab closed here later stays closed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fire_code_chats: Vec<String>,
 }
 
 impl Default for Settings {
@@ -275,6 +279,7 @@ impl Default for Settings {
             startup_script: None,
             opencode_program: None,
             window: None,
+            fire_code_chats: Vec::new(),
         }
     }
 }

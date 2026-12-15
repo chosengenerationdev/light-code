@@ -2255,7 +2255,13 @@ new key is needed - never in the middle of a reply.
 
 **Sharing with Fire Code**: when Fire Code is installed, Fire Open Code uses its saved keys and credentials, its bucket
 copies and its per-codebase folders, so skills, Python tools (approved once per machine), codebase instructions and
-memory are the same in both. "Use my Fire Code codebases" on the start page adds them linked to the same settings.
+memory are the same in both. "Use my Fire Code codebases" on the start page adds them linked to the same settings,
+**with their chat tabs** - the same names, and a branch chat's folder when it is still there. Codebases added before
+this got their tabs once, by themselves; **Add Fire Code's chats** in a codebase's right-click menu brings over chats
+made in Fire Code since. The conversations do not come: they are Light Code's, which OpenCode cannot read, so each tab
+starts a fresh OpenCode conversation.
+
+**Fonts**: the size and fonts chosen in any chat's Settings → Appearance reach OpenCode's own page too.
 
 **MCP servers run once, in Light Code**: OpenCode does not start its own copy of a server from the MCP tab. Each one
 reaches OpenCode over HTTP at the chat's own Fire Code host (since 0.3.17; before, through a small relay program per
@@ -2407,6 +2413,8 @@ of the same codebase holds.
 Pages of chats out of sight and idle for **Settings → Unload hidden chat pages after** (default 5 minutes) are let go and
 loaded again when shown - OpenCode keeps the conversation. If memory still grows, Task Manager's Details tab (memory per
 process) shows which part; OpenCode's own language servers (started for the files it touches) are usually the largest.
+The figure at the bottom of the sidebar is everything Fire Code uses - the window and its pages, every chat and what it
+started, the MCP keeper - counted as Task Manager's Memory column counts it (private working set).
 
 **Why the tools come through MCP and not an OpenCode plugin**: a configured plugin made every OpenCode start wait about
 two minutes with nothing on screen (measured on 1.19.6), and Light Code's tools need its secret store, approvals and
@@ -3827,6 +3835,11 @@ Fire Code watches the Jira project and the codebase's first chat - the **master 
 **What it needs**, checked when the window opens: Jira and Bitbucket set up in this codebase's Settings → DevOps (not
 read-only), and a git **origin** that points at the Bitbucket repository. The window says which is missing.
 
+**A JupyterHub codebase** needs Jira only (Fire Code and Fire Open Code). Changes are made on the hub itself, so there
+is no Bitbucket, branch or pull request: each started issue gets its own chat on the hub codebase, its edits are saved
+to the hub as they land, issues worked at the same time claim their files first, and the chat reports "done" with the
+files it changed. The final steps skill says what happens after that.
+
 **The settings**: the Jira project; whose issues (assigned to you, unassigned, either, anyone); the statuses that
 mean "ready for the agent" - custom ones too, offered from the project; optional extra JQL; how often to check; how
 many issues at once. **Kinds of work**: New, Enhancement, Bug fix and Support, read from a field you choose (the
@@ -3993,6 +4006,7 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       // "nothing happened" is how people report a turn that ended silently, and it matched no
       // topic at all - so the best score was body noise from somewhere unrelated.
       'nothing happens', 'nothing happened', 'no response', 'stuck', 'hangs', 'hung', 'frozen',
+      'stop button', 'stop does not stop', 'takes ages to stop', 'cannot stop',
       'silent', 'crashed', 'stopped', 'ripgrep', 'rg', 'lightcode folder',
       'eperm', 'ebusy', 'could not save', 'permission denied saving', 'operation not permitted',
       // Settings saved in one window and missing in another: a window runs the version it started with.
@@ -4004,6 +4018,11 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       'reaching the model', 'first reply slow', 'first message slow', 'first prompt slow', 'folder names', 'directory names',
     ],
     body: `
+**Stop** ends the turn within a few seconds whatever is running. A tool is asked to stop first: an MCP server is
+sent a cancellation, a Python tool's worker is ended (it starts again on the next call), a command's process tree is
+killed. A tool that still has not stopped after three seconds is left to finish in the background, and the chat says
+so - anything it already changed has not been undone.
+
 **The agent crashed, or python.exe "stopped working".** A Python tool's worker that crashes is restarted on the
 next call, and the call that hit it says why - the Windows crash code in words (an access violation in a native
 library, a stack overflow, a missing DLL) and Python's own last lines, which it now prints on a native crash. It no

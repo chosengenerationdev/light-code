@@ -334,30 +334,6 @@ function ChatPlan(props: { plan: string; checkpoints: CheckpointView[]; onSetPla
   )
 }
 
-/** The Anti Hallucinator's notes on this chat, newest first: OpenCode reads them, its page does not show them. */
-function ReviewerNotes(props: { notes: string[] }): ReactElement {
-  const [all, setAll] = useState(false)
-  const shown = all ? props.notes : props.notes.slice(0, 5)
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {shown.map((note, index) => (
-        <div
-          key={`${String(props.notes.length - index)}`}
-          style={{ fontSize: fs(12), padding: '6px 8px', borderRadius: 6, background: colors.inputBackground, borderLeft: `3px solid ${note.startsWith('(important)') ? colors.warning : colors.border}`, whiteSpace: 'pre-wrap' }}
-        >
-          {note}
-        </div>
-      ))}
-      {props.notes.length > 5 && (
-        <button type="button" style={{ ...secondaryButtonStyle(), alignSelf: 'flex-start' }} onClick={() => setAll(!all)}>
-          {all ? 'Show the latest only' : `Show all ${String(props.notes.length)}`}
-        </button>
-      )}
-      <div style={{ fontSize: fs(11), color: colors.muted }}>Given to OpenCode as it works; it checks each against the evidence and corrects course or carries on.</div>
-    </div>
-  )
-}
-
 export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
   useEffect(() => {
     props.transport.post({ type: 'requestOpenCode' } satisfies UiToHostMessage)
@@ -396,11 +372,6 @@ export function OpenCodeCompanion(props: OpenCodeCompanionProps): ReactElement {
       {session !== undefined && session.todos.length > 0 && (
         <Section title="OpenCode's todo list">
           <TodoList todos={session.todos} />
-        </Section>
-      )}
-      {(props.notes ?? []).length > 0 && (
-        <Section title="Anti Hallucinator">
-          <ReviewerNotes notes={props.notes ?? []} />
         </Section>
       )}
       <Section title="Model">{state !== undefined ? <ModelPicker state={state} transport={props.transport} onOpenSettings={props.onOpenSettings} /> : <span style={{ color: colors.muted }}>Loading…</span>}</Section>

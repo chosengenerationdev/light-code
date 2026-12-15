@@ -190,6 +190,9 @@ function preferredView() {
 function openCodeWebTheme(key) {
   const project = model.projects.find((p) => p.id === projectOf(key))
   const theme = { scheme: document.documentElement.classList.contains('dark') ? 'dark' : 'light', accent: accentOf(project), muted: soundsMuted() }
+  // The fonts chosen in any chat's Appearance tab: OpenCode's page is not a Light Code page and did not follow them.
+  const font = model.settings.font
+  if (font !== null && typeof font === 'object') theme.font = { size: font.size, family: font.family, codeFamily: font.codeFamily }
   // How much of OpenCode's header our buttons cover, measured: the row grows as buttons are added, and a fixed figure
   // let OpenCode's own icons slide under it. 0 while the tab is not laid out; the page then keeps what it had.
   const row = document.querySelector('.pane[data-id="' + CSS.escape(key) + '"] .oc-buttons')
@@ -619,11 +622,8 @@ window.__oc = {
       .map((item) => ({ value: item.value.slice(0, 500), note: typeof item.note === 'string' ? item.note.slice(0, 200) : '' }))
     frame.contentWindow.postMessage({ fireOpenCodeSuggestions: { id: answer.id, items } }, new URL(frame.src).origin)
   },
-  /** The Anti Hallucinator said something in this chat: a dot on the panel button until the panel is opened. */
-  note(key) {
-    const entry = terminals[key]
-    if (entry !== undefined && !sideOpen) entry.toggle.classList.add('oc-has-notes')
-  },
+  /** The Anti Hallucinator said something in this chat. Not shown (asked for): OpenCode is given the note, which is enough. */
+  note() {},
   /** A handoff's progress, on the tab itself: the panel need not be open, and the new conversation opens when it is ready. */
   handoff(key, progress) {
     const entry = terminals[key]

@@ -338,6 +338,8 @@ enum Command {
     OpenCodeWeb { id: String },
     /// Fire Open Code: add these of Fire Code's codebases (by Fire Code's ids), sharing their settings and folders.
     ImportFireCode { ids: Vec<String> },
+    /// Fire Open Code: bring Fire Code's chat tabs (by name) into a codebase taken from it.
+    TakeFireCodeChats { id: String },
     PickFolder,
     PickConfig,
     Sources,
@@ -1217,7 +1219,9 @@ impl App {
                 }),
             );
         }
-        json!({ "type": "status", "statuses": map, "totalMemory": total })
+        // Everything Fire Code uses, as Task Manager counts it; the codebases' own sum where that cannot be read.
+        let whole = host::tree_memory();
+        json!({ "type": "status", "statuses": map, "totalMemory": if whole > 0 { whole } else { total } })
     }
 
     /// The saved credentials and where each is used - names only, never a value.
@@ -1260,6 +1264,10 @@ impl App {
         };
         match command {
             Command::Ready => {
+                // Fire Open Code: codebases taken from Fire Code before their chats came along get them, once.
+                if edition::open_code() {
+                    self.take_fire_code_chats(None);
+                }
                 send(
                     webview,
                     json!({
@@ -1395,6 +1403,16 @@ impl App {
             Command::PtyOpen { id } => self.pty_open(&id),
             Command::OpenCodeWeb { id } => self.opencode_web(&id, webview),
             Command::ImportFireCode { ids } => self.import_fire_code(&ids, webview),
+            Command::TakeFireCodeChats { id } => {
+                let added = self.take_fire_code_chats(Some(&id));
+                self.push_projects(webview);
+                let text = match added {
+                    0 => "Every Fire Code chat of this codebase already has a tab here.".to_string(),
+                    1 => "Added 1 chat from Fire Code, by its name. Its OpenCode conversation starts fresh.".to_string(),
+                    n => format!("Added {n} chats from Fire Code, by their names. Their OpenCode conversations start fresh."),
+                };
+                send(webview, json!({ "type": "notice", "level": "info", "text": text }));
+            }
             Command::PickPath { id, purpose, kind, extensions } => {
                 // Only a chat that exists, and only an answer the user chose in a Windows dialog.
                 if !self.state.has_chat(&id) || purpose.len() > 200 {

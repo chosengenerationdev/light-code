@@ -572,3 +572,19 @@ for them (`--session-header-inset-end`), and the row had grown to seven buttons 
 (`theme.inset` = its width + 28) and sends it with the theme, again whenever the row changes size (a `ResizeObserver`);
 the frame script sets `--fire-buttons-inset`, which the header rules use (260 px until the first measurement).
 `opencode-web-theme.test.ts` pins it.
+
+## Fire Code's chats, fonts, a quiet panel (Fire Open Code 0.3.19, Fire Code 0.143.0, host 0.244.0, 2026-12-15)
+
+- **Chat tabs come from Fire Code** (asked for). Adding a Fire Code codebase brings its chat tabs: the same names, and a
+  branch chat's folder when it is still there (`merge_fire_code_chats` in `opencode_app.rs`; numbered after every chat
+  folder this codebase has used). Codebases added earlier get them once, at the next start (`Settings.fire_code_chats`
+  records which); "Add Fire Code's chats" in the codebase menu brings later ones. The conversations do not come - they
+  are Light Code's history, which OpenCode cannot load - so each tab starts a fresh OpenCode conversation.
+- **Fonts reach OpenCode's page.** The size and families chosen in any chat's Appearance tab go with the theme
+  (`theme.font`); the frame script sets the page's base font size (OpenCode sizes text in rem; 13 there = 16 here) and
+  `--oc-font-sans`/`--oc-font-mono`. A value cleared is taken off again (`painted`).
+- **No Anti Hallucinator notes on screen** (asked for): OpenCode is given them; the panel section and the button's dot
+  are gone.
+- **Memory**: the sidebar's total is `host::tree_memory` - Fire Code and every process under it (WebView2 pages, hosts,
+  OpenCode, the MCP keeper), private working set as Task Manager's Memory column. It counted only the chats' jobs, so
+  closing the window freed about a gigabyte more than it showed (reported: 3 GB shown, 4 GB freed).

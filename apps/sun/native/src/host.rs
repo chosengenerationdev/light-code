@@ -23,7 +23,8 @@ use windows_sys::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
-use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -467,15 +468,96 @@ fn job_memory(job: HANDLE) -> u64 {
             if process.is_null() {
                 continue;
             }
-            let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
-            counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-            if K32GetProcessMemoryInfo(process, &mut counters, counters.cb) != 0 {
-                total += counters.WorkingSetSize as u64;
-            }
+            total += private_memory(process);
             CloseHandle(process);
         }
     }
     total
+}
+
+/// What Task Manager's Memory column shows for a process: its private working set (pages only it uses, in RAM).
+/// The plain working set also counts DLL pages every process shares, which added up overstates; Windows before
+/// 10 1809 has no private figure, and the plain one stands in.
+unsafe fn private_memory(process: HANDLE) -> u64 {
+    let mut ex2: PROCESS_MEMORY_COUNTERS_EX2 = std::mem::zeroed();
+    ex2.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+    if K32GetProcessMemoryInfo(process, &mut ex2 as *mut _ as *mut PROCESS_MEMORY_COUNTERS, ex2.cb) != 0 && ex2.PrivateWorkingSetSize > 0 {
+        return ex2.PrivateWorkingSetSize as u64;
+    }
+    let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    if K32GetProcessMemoryInfo(process, &mut counters, counters.cb) != 0 {
+        counters.WorkingSetSize as u64
+    } else {
+        0
+    }
+}
+
+/// Everything Fire Code is using: itself and every process under it - the window's web pages (WebView2), each chat's
+/// host and what it started, the MCP keeper and its servers. The per-codebase figures count only their own job, so
+/// their sum left out the window and the keeper (reported: 3 GB shown, 4 GB freed on closing).
+pub fn tree_memory() -> u64 {
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot as isize == -1 {
+            return 0;
+        }
+        let mut parents: Vec<(u32, u32)> = Vec::new();
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                parents.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+        let ours = tree_of(std::process::id(), &parents);
+        let mut total = 0u64;
+        for pid in ours {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if process.is_null() {
+                continue;
+            }
+            total += private_memory(process);
+            CloseHandle(process);
+        }
+        total
+    }
+}
+
+/// A process and all its descendants, from (pid, parent) pairs. Each id once, so a recycled id cannot loop.
+fn tree_of(root: u32, parents: &[(u32, u32)]) -> Vec<u32> {
+    let mut found = vec![root];
+    let mut next = 0;
+    while next < found.len() {
+        let parent = found[next];
+        next += 1;
+        for &(pid, of) in parents {
+            if of == parent && pid != parent && !found.contains(&pid) {
+                found.push(pid);
+            }
+        }
+    }
+    found
+}
+
+#[cfg(test)]
+mod tree_tests {
+    #[test]
+    fn a_tree_is_the_root_and_everything_under_it_once() {
+        let parents = [(10, 1), (20, 10), (21, 10), (30, 20), (40, 2), (10, 30)];
+        let mut tree = super::tree_of(10, &parents);
+        tree.sort();
+        assert_eq!(tree, vec![10, 20, 21, 30]);
+    }
+
+    #[test]
+    fn this_process_is_measured() {
+        assert!(super::tree_memory() > 0);
+    }
 }
 
 /// How many crashed runs' logs are kept per chat. Each is one run, so this is plenty to compare.

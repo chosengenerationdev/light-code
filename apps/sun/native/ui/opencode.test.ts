@@ -402,13 +402,14 @@ describe("OpenCode's terminal", () => {
     expect(toggle.querySelector('path[fill="#F97316"]')).not.toBeNull()
   })
 
-  it('marks the panel button when the Anti Hallucinator speaks, and opening the panel clears it and any full-window strategy', async () => {
+  it('does not mark the panel button when the Anti Hallucinator speaks, and opening the panel clears it and any full-window strategy', async () => {
     await flush()
     const toggle = document.querySelector<HTMLButtonElement>('.pane[data-id="p1"] .oc-side-toggle')!
     if (toggle.closest('.pane')?.classList.contains('oc-side-open')) toggle.click()
     const chatPage = frameOf('p1')!
     window.dispatchEvent(new MessageEvent('message', { data: { source: 'light-code', observerNote: true }, origin: 'http://127.0.0.1:5000', source: chatPage.contentWindow }))
-    expect(toggle.classList.contains('oc-has-notes')).toBe(true)
+    // Asked for: its notes go to OpenCode only, nothing on screen.
+    expect(toggle.classList.contains('oc-has-notes')).toBe(false)
     // Reported: the codebases and tabs were gone after the panel was closed over a full-window strategy.
     document.body.classList.add('strategy-focus')
     toggle.click()

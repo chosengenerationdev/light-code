@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.143.0
+
+- **Stop stops.** Pressing Stop ends the turn within a few seconds whatever is running: an MCP server is sent a cancellation, a Python tool's worker is ended (it starts again on the next call), and a tool that still has not stopped after three seconds is left to finish in the background - the chat says so. It used to wait for the tool, which could take minutes or need a restart.
+- **New chats start faster with Python tools.** Where uv is and which packages the tools lack are found once and shared by the codebase's chats, instead of two program starts in every new or woken chat; checked again whenever a package is installed or removed.
+- **Agentic workspace on a JupyterHub codebase.** It needs Jira only: no Bitbucket, branch or pull request. Each started issue gets its own chat on the hub codebase, its edits are saved to the hub as they land, and it reports done with the files it changed.
+- **The memory figure is everything Fire Code uses**, as Task Manager counts it: the window and its pages and the MCP keeper too, not only the chats.
+
 ## 0.142.0
 
 - **Much lighter.** One copy of each MCP server runs for the whole window, shared by every chat and codebase that starts it the same way, instead of one per chat. Restart in any chat restarts it for all of them; one nobody uses stops after 10 minutes.

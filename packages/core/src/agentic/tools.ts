@@ -156,7 +156,7 @@ export async function tokenFieldId(jira: JiraClient, field: string, want: 'numbe
 }
 
 /** What the setup window shows: whether each connection works, and what to choose from. */
-export async function agenticSetup(clients: AgenticClients, args: { repo?: AgenticConfig['repo']; jiraProject?: string }): Promise<Record<string, unknown>> {
+export async function agenticSetup(clients: AgenticClients, args: { repo?: AgenticConfig['repo']; jiraProject?: string; hub?: boolean }): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {}
   const jiraPart = (async () => {
     try {
@@ -190,6 +190,8 @@ export async function agenticSetup(clients: AgenticClients, args: { repo?: Agent
     }
   })()
   const bitbucketPart = (async () => {
+    // A JupyterHub codebase has no Bitbucket: changes are made on the hub itself.
+    if (args.hub === true) return
     try {
       const bitbucket = await clients.bitbucket()
       const user = await bitbucket.currentUser()
@@ -359,6 +361,8 @@ export async function verifyAgenticSetup(
   })()
 
   const bitbucketPart = (async () => {
+    // A JupyterHub codebase: no Bitbucket, no branches (asked for - changes are made on the hub itself).
+    if (config.hub === true) return
     let bitbucket: BitbucketClient
     try {
       bitbucket = await deps.clients.bitbucket()
@@ -528,6 +532,8 @@ export function createAgenticTools(options: {
     kind: WorkKind
     branch?: string
     base?: string
+    /** Code work on a JupyterHub codebase: its own chat on the codebase itself, no branch. */
+    onHub?: boolean
     move?: { id: string; to: string }
     moveNote?: string
     /** Someone else has it now (another person's workspace, or a person): nothing is started. */
@@ -572,7 +578,9 @@ export function createAgenticTools(options: {
       ...(taken !== undefined ? { taken } : {}),
       ...(issue.assignee === undefined && me !== undefined && me.name.length > 0 ? { assignTo: me } : {}),
     }
-    if (kind !== 'support') {
+    if (kind !== 'support' && ctx.config.hub === true) {
+      result.onHub = true
+    } else if (kind !== 'support') {
       const bitbucket = await options.clients.bitbucket()
       result.base = ctx.config.baseBranch ?? (await bitbucket.defaultBranch(ctx.config.repo)) ?? 'main'
       const wanted = branch?.trim()
@@ -590,7 +598,12 @@ export function createAgenticTools(options: {
 
   function whatHappens(p: Plan): string {
     return [
-      ...(p.branch !== undefined
+      ...(p.onHub === true
+        ? [
+            `• A new chat opens on this JupyterHub codebase and starts: tests first, then the ${p.kind === 'bug' ? 'fix' : 'change'}`,
+            '• Its edits are saved to the hub as they land - no branch, no pull request',
+          ]
+        : p.branch !== undefined
         ? [
             `• Branch ${p.branch} is created in Bitbucket ${p.config.repo.project}/${p.config.repo.repo}, from ${p.base ?? 'main'}`,
             `• A new chat opens on that branch and starts: tests first, then the ${p.kind === 'bug' ? 'fix' : 'change'}`,
@@ -617,7 +630,7 @@ export function createAgenticTools(options: {
     group: 'always',
     description:
       'Agentic workspace: after assessing a Jira issue, ask the user (a form) to start it and choose its strategy. Code work ' +
-      'then gets a Bitbucket branch and its own chat; support is answered here.',
+      'then gets its own chat (on a Bitbucket branch, or on a JupyterHub codebase the hub itself); support is answered here.',
     parametersSchema: proposeSchema,
     async execute(params, context: ToolExecutionContext): Promise<ToolResult> {
       const problem = belongs(params.key)
@@ -778,12 +791,12 @@ export function createAgenticTools(options: {
         notes.push(p.moveNote)
       }
       const text =
-        p.branch !== undefined
+        p.branch !== undefined || p.onHub === true
           ? composeWorkOrder({
               item: p.item,
               config: p.config,
               kind: p.kind,
-              branch: p.branch,
+              branch: p.branch ?? '',
               base: p.base ?? 'main',
               ...(chosenStrategy !== undefined ? { strategy: chosenStrategy.name } : {}),
               ...(note.length > 0 ? { userNote: note } : {}),
@@ -800,12 +813,12 @@ export function createAgenticTools(options: {
           item: p.item,
           kind: p.kind,
           ...(chosenStrategy !== undefined ? { strategyId: chosenStrategy.id, strategyName: chosenStrategy.name } : {}),
-          ...(p.branch !== undefined ? { branch: p.branch, base: p.base, text } : {}),
+          ...(p.branch !== undefined ? { branch: p.branch, base: p.base, text } : p.onHub === true ? { text } : {}),
         })
       } catch (error) {
         return { content: `${notes.join('\n')}\nFire Code could not open the work: ${messageOf(error)}`, isError: true }
       }
-      if (p.branch === undefined) {
+      if (p.branch === undefined && p.onHub !== true) {
         options.workStarted?.(p.item.key)
         if (chosenStrategy !== undefined) await options.useStrategy(chosenStrategy.id)
         notes.push(
@@ -819,7 +832,7 @@ export function createAgenticTools(options: {
       } else {
         const chat = typeof started['chat'] === 'string' ? started['chat'] : 'a new chat'
         notes.push(
-          `The work continues in the chat "${chat}" on branch ${p.branch}${chosenStrategy !== undefined ? `, following the strategy "${chosenStrategy.name}"` : ''}${typeof started['note'] === 'string' ? ` (${started['note']})` : ''}. Nothing more to do here for ${p.item.key}.`,
+          `The work continues in the chat "${chat}" ${p.onHub === true ? 'on this hub codebase' : `on branch ${p.branch ?? ''}`}${chosenStrategy !== undefined ? `, following the strategy "${chosenStrategy.name}"` : ''}${typeof started['note'] === 'string' ? ` (${started['note']})` : ''}. Nothing more to do here for ${p.item.key}.`,
         )
       }
       return { content: notes.join('\n') }

@@ -7789,6 +7789,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           agenticSetup(agenticClients, {
             ...(typeof args['jiraProject'] === 'string' ? { jiraProject: args['jiraProject'] } : {}),
             ...(typeof args['repo'] === 'object' && args['repo'] !== null ? { repo: args['repo'] as AgenticConfig['repo'] } : {}),
+            ...(args['hub'] === true ? { hub: true } : {}),
           }),
           agenticStrategies(),
         ])

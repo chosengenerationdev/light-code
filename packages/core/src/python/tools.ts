@@ -805,9 +805,10 @@ export function adaptPythonTool(
       }
     },
 
-    async execute(params): Promise<ToolResult> {
+    async execute(params, run): Promise<ToolResult> {
       try {
         const call = await context.worker.call(registered.name, registered.filePath, params, {
+          ...(run?.signal !== undefined ? { signal: run.signal } : {}),
           // Reloaded every call: the file is the source of truth, and an edit between calls
           // must take effect without restarting the session (§13).
           reload: true,

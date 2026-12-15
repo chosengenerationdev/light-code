@@ -39,10 +39,10 @@ function labelFields(labels: Attribution | undefined): { author?: string; projec
     ...(labels.updated !== undefined ? { updated: labels.updated } : {}),
   }
 }
+import { cachedEnvironmentCheck, detectUvCached } from './envCache.js'
 import { findMissingPackages, interpreterCheck, isInstallableRequirement, type ToolSource } from './missingPackages.js'
 import type { WorkerToolDescription } from './worker.js'
 import {
-  detectUv,
   detectBareInterpreter,
   discoverWorkspaceVenv,
   ensureVenv,
@@ -433,7 +433,7 @@ export class PythonManager {
 
     if (this.uv === undefined) {
       this.progress('checking for uv')
-      this.uv = await detectUv(config.uvPath)
+      this.uv = await detectUvCached(config.uvPath, this.envCacheDir())
     }
 
     /*
@@ -638,6 +638,11 @@ export class PythonManager {
    * waiting for approval alike, since a tool whose import fails cannot be approved until its
    * packages are present. One interpreter start for all of them.
    */
+  /** Shared by a codebase's chats where it has a shared folder (`envCache.ts`). */
+  private envCacheDir(): string {
+    return this.options.venvRoot ?? this.options.storageDir
+  }
+
   private async checkPackages(): Promise<Map<string, string[]>> {
     // Read whether or not packages can be checked: an always-ask declaration must hold regardless.
     this.alwaysAsk = new Set()
@@ -667,7 +672,9 @@ export class PythonManager {
       }
     }
     try {
-      return await findMissingPackages(sources, interpreterCheck(this.interpreter, await this.childEnv()))
+      const env = await this.childEnv()
+      const check = cachedEnvironmentCheck(interpreterCheck(this.interpreter, env), { interpreter: this.interpreter, env, dir: this.envCacheDir() })
+      return await findMissingPackages(sources, check)
     } catch (error) {
       this.options.logger.debug('could not check which packages Python tools need', String(error))
       return new Map()

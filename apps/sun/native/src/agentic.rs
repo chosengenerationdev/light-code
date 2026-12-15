@@ -111,6 +111,10 @@ pub struct Config {
     /// Ask before starting each issue - always true: kept in the file so nobody reads its absence as "no".
     pub ask_first: bool,
     pub repo: Repo,
+    /// A JupyterHub codebase (set by Fire Code, never by the window): no Bitbucket, no branches - each issue's chat works
+    /// on the hub codebase itself and its edits are saved to the hub as they land.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hub: bool,
 }
 
 impl Default for Config {
@@ -143,6 +147,7 @@ impl Default for Config {
             token_detail_field: None,
             ask_first: true,
             repo: Repo::default(),
+            hub: false,
         }
     }
 }
@@ -825,6 +830,8 @@ pub struct Checks {
     pub origin: Option<String>,
     pub repo: Option<Repo>,
     pub origin_problem: Option<String>,
+    /// A JupyterHub codebase: Bitbucket and a git origin are not needed (asked for: changes are made on the hub).
+    pub hub: bool,
     pub ok: bool,
 }
 
@@ -857,6 +864,12 @@ pub fn check(config_file: &str, folder: &str, hub: bool) -> Checks {
     if config.get("jira").and_then(|j| j.get("readOnly")) == Some(&Value::Bool(true)) {
         c.jira_problem = Some("Jira is set to read-only access in Settings → DevOps, so the agent could not move issues or comment. Untick read-only first.".into());
     }
+    c.hub = hub;
+    if hub {
+        // Changes are made directly on the hub: no branches or pull requests, so no Bitbucket and no git origin here.
+        c.ok = c.jira_problem.is_none();
+        return c;
+    }
     match site("bitbucket") {
         Ok(url) => c.bitbucket = Some(url),
         Err(why) => c.bitbucket_problem = Some(format!("Bitbucket is {why}. Set it up in this codebase's Settings → DevOps → Bitbucket.")),
@@ -864,9 +877,7 @@ pub fn check(config_file: &str, folder: &str, hub: bool) -> Checks {
     if config.get("bitbucket").and_then(|j| j.get("readOnly")) == Some(&Value::Bool(true)) {
         c.bitbucket_problem = Some("Bitbucket is set to read-only access in Settings → DevOps, so branches and pull requests could not be made. Untick read-only first.".into());
     }
-    if hub {
-        c.origin_problem = Some("A JupyterHub codebase is a copy of folders on the hub, not a git checkout here - an agentic workspace needs a local git repository.".into());
-    } else {
+    {
         let (ok, out) = crate::git::run_git(folder, &["remote", "get-url", "origin"], Duration::from_secs(10));
         let origin = out.lines().next().unwrap_or("").trim().to_string();
         if !ok || origin.is_empty() {
@@ -1357,6 +1368,10 @@ impl App {
             return;
         }
         let Some(repo) = self.state.project(id).map(|p| PathBuf::from(&p.path)) else { return };
+        // A hub codebase's folder is a copy of the hub, not a git checkout: nothing to fetch.
+        if config.hub {
+            return;
+        }
         let idle = self.runtime.get(id).map(|rt| rt.agent == "idle").unwrap_or(false);
         let may_update = idle && !self.agentic.assessing.contains_key(id);
         self.agentic.master_asked.insert(id.to_string(), Instant::now());
@@ -1867,6 +1882,15 @@ impl App {
         let branch = args.get("branch").and_then(Value::as_str).unwrap_or("").to_string();
         let base = args.get("base").and_then(Value::as_str).unwrap_or("main").to_string();
         let text = args.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+        // A hub codebase: the issue's chat works on the codebase itself (its edits reach the hub as they land), no branch.
+        let on_hub = self.board(&project).enabled().map(|c| c.hub).unwrap_or(false);
+        if on_hub {
+            if text.is_empty() {
+                return self.agentic_reply(from, generation, &id, Err("No work was sent.".into()));
+            }
+            let done = BranchDone { project, item: key, branch: String::new(), text, strategy_id, result: Ok((String::new(), String::new(), None)), reply: (from.to_string(), generation, id) };
+            return self.agentic_branch_done(done, webview);
+        }
         if branch.is_empty() || text.is_empty() {
             return self.agentic_reply(from, generation, &id, Err("No branch or work was sent.".into()));
         }
@@ -1909,7 +1933,9 @@ impl App {
         let Some(p) = self.state.project_mut(&project) else { return };
         let next = p.next_chat_id(&on_disk);
         p.last_chat = next;
-        p.chats.push(state::Chat { id: next, name: title.clone(), folder: Some(folder), branch: Some(local.clone()) });
+        // On a hub codebase (no folder made): the chat works on the codebase itself, beside the others.
+        let on_hub = folder.is_empty();
+        p.chats.push(state::Chat { id: next, name: title.clone(), folder: (!on_hub).then_some(folder), branch: (!on_hub).then(|| local.clone()) });
         let key = format!("{project}~{next}");
         self.state.save(&self.paths);
         let config = self.board(&project).enabled().cloned();
@@ -1918,7 +1944,7 @@ impl App {
             match board.item_mut(&item) {
                 Some(entry) => {
                     entry.chat = Some(key.clone());
-                    entry.branch = Some(local.clone());
+                    entry.branch = (!on_hub).then(|| local.clone());
                     entry.note = note.clone();
                     entry.wire()
                 }
@@ -1935,7 +1961,8 @@ impl App {
         self.push_projects(webview);
         self.start(&key, webview);
         self.push_agentic(webview);
-        send(webview, json!({ "type": "notice", "level": "info", "text": format!("{item}: work started in the new tab \"{title}\" on branch {local}.") }));
+        let place = if on_hub { "on the hub codebase".to_string() } else { format!("on branch {local}") };
+        send(webview, json!({ "type": "notice", "level": "info", "text": format!("{item}: work started in the new tab \"{title}\" {place}.") }));
         let mut data = json!({ "chat": title });
         if let Some(note) = note {
             data["note"] = json!(note);
@@ -1956,8 +1983,8 @@ impl App {
                     webview,
                     json!({ "type": "agenticCheck", "id": pid, "checks": checks, "config": board.config.unwrap_or_default(), "skillTemplatePath": suggested_skill.to_string_lossy() }),
                 );
-                // The repository's branches for the base branch list - git here, off the window's thread.
-                {
+                // The repository's branches for the base branch list - git here, off the window's thread. A hub codebase has none.
+                if !checks.hub {
                     let proxy = self.proxy.clone();
                     let repo = PathBuf::from(&project.path);
                     let id = pid.clone();
@@ -1987,7 +2014,7 @@ impl App {
                     if !master_up {
                         self.start(&pid, webview);
                     }
-                    self.agentic_request(&pid, "setup", json!({ "repo": repo, "jiraProject": jira_project }), Pending::Setup { project: pid.clone() });
+                    self.agentic_request(&pid, "setup", json!({ "repo": repo, "jiraProject": jira_project, "hub": checks.hub }), Pending::Setup { project: pid.clone() });
                 }
             }
             // Skills to choose from: this codebase's and, by meaning, the team pool's (the master chat's host searches).
@@ -2015,8 +2042,8 @@ impl App {
                 self.agentic_request(&pid, "shared", json!({ "action": action, "name": name, "config": config }), Pending::Shared { project: pid.clone() });
             }
             "lookup" => {
-                let repo = check(&project.config_file, &project.path, project.hub.is_some()).repo;
-                self.agentic_request(&pid, "setup", json!({ "repo": repo, "jiraProject": args.get("jiraProject") }), Pending::Setup { project: pid.clone() });
+                let checks = check(&project.config_file, &project.path, project.hub.is_some());
+                self.agentic_request(&pid, "setup", json!({ "repo": checks.repo, "jiraProject": args.get("jiraProject"), "hub": checks.hub }), Pending::Setup { project: pid.clone() });
             }
             // A starting point in this codebase's skills folder, chosen at once; the user fills it in. Never replaces one.
             "createSkill" => {
@@ -2050,6 +2077,7 @@ impl App {
                 };
                 let mut config = config;
                 config.repo = checks.repo.clone().unwrap_or_default();
+                config.hub = checks.hub;
                 config.enabled = true;
                 let settings = serde_json::to_string(&config).unwrap_or_default();
                 let master_up = self.runtime.get(&pid).map(|rt| rt.process.is_some()).unwrap_or(false);
@@ -2073,6 +2101,7 @@ impl App {
                     Err(error) => return send(webview, json!({ "type": "agenticSaved", "id": pid, "ok": false, "error": error })),
                 };
                 config.repo = checks.repo.unwrap_or_default();
+                config.hub = checks.hub;
                 config.enabled = true;
                 // Only settings the master chat's host checked and passed: every sign-in, status, skill and the model.
                 if self.agentic.verified.get(&pid) != Some(&serde_json::to_string(&config).unwrap_or_default()) {
@@ -2250,6 +2279,26 @@ fn make_branch_folder(repo: &Path, branch: &str, base: &str, folder: &Path) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asked for: a JupyterHub codebase has no Bitbucket (changes are made on the hub), and may still be a workspace.
+    #[test]
+    fn a_hub_codebase_needs_jira_only() {
+        let dir = std::env::temp_dir().join(format!("fc-hubcheck-{}", state::now_millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.json");
+        std::fs::write(&config, r#"{"jira":{"baseUrl":"https://jira.example","tokenRef":"jira:token"}}"#).unwrap();
+        let folder = dir.to_string_lossy().into_owned();
+        let hub = check(&config.to_string_lossy(), &folder, true);
+        assert!(hub.ok && hub.hub, "{hub:?}");
+        assert!(hub.bitbucket_problem.is_none() && hub.origin_problem.is_none());
+        // Elsewhere Bitbucket and a git origin are still required.
+        let local = check(&config.to_string_lossy(), &folder, false);
+        assert!(!local.ok && local.bitbucket_problem.is_some());
+        // And without Jira, not even a hub codebase.
+        std::fs::write(&config, "{}").unwrap();
+        assert!(!check(&config.to_string_lossy(), &folder, true).ok);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A real remote and a clone: behind is fast-forwarded; local edits, own commits or a busy chat leave it alone.
     #[test]

@@ -79,6 +79,11 @@ export interface AgenticConfig {
   tokenDetailField?: string
   /** The Bitbucket repository the codebase's git origin points at (read by Fire Code from `git remote`). */
   repo: { project: string; repo: string; host: string }
+  /**
+   * A JupyterHub codebase (set by Fire Code): changes are made directly on the hub, so there is no Bitbucket, no branch
+   * and no pull request - each issue's chat works on the codebase itself and its edits are saved to the hub as they land.
+   */
+  hub?: boolean
 }
 
 /** One issue, as the queue knows it. */
@@ -284,7 +289,7 @@ export function composeAssessMessage(item: AgenticItem, config: AgenticConfig, i
         ? '   (What happens once work is finished is in the user’s final steps below - plan so the work ends with them.)'
         : undefined,
     extraInstructions(config.finalSkillExtra, 'the final steps'),
-    '   - It can be done here: call agentic_propose_work with the kind (new, enhancement, bug or support), your assessment, the plan and the tests. It shows the user a form to start it - choosing the strategy to follow - or to decline. On start, code work gets its own branch and chat; a support question is answered here.',
+    `   - It can be done here: call agentic_propose_work with the kind (new, enhancement, bug or support), your assessment, the plan and the tests. It shows the user a form to start it - choosing the strategy to follow - or to decline. On start, code work gets its own ${config.hub === true ? 'chat on this hub codebase' : 'branch and chat'}; a support question is answered here.`,
     '   - Information is missing: propose a comment to the requester with jira_write_issue' +
       (config.statusNeedsInfo !== undefined ? ` (with transition "${config.statusNeedsInfo}")` : '') +
       ' - it asks the user first - then call agentic_report with outcome "needsInfo".',
@@ -394,6 +399,7 @@ export function composeWorkOrder(options: {
   item: AgenticItem
   config: AgenticConfig
   kind: WorkKind
+  /** Empty on a hub codebase (`config.hub`): no branch, the work is on the hub itself. */
   branch: string
   base: string
   /** The strategy the user chose for it, by name. */
@@ -410,12 +416,16 @@ export function composeWorkOrder(options: {
   const { item, config } = options
   const others = (options.inflight ?? []).filter((work) => work.key !== item.key)
   const kind = WORK_KIND_LABELS[options.kind].toLowerCase()
+  const hub = config.hub === true
   const lines: (string | undefined)[] = [
     AGENTIC_PREFIX,
     '',
     `**Work on ${item.key}: ${item.summary}** (${kind}, started by the user)`,
     item.url,
-    `You are on branch \`${options.branch}\`, made from \`${options.base}\`, in this chat's own folder. Other chats work on other branches; stay in this folder and never change their branches.`,
+    hub
+      ? 'This is a JupyterHub codebase: there is no branch and no pull request. You work on the codebase itself, and every edit is saved to the hub as it lands - so the change is live there as you make it. Other issues may be worked on in other chats on the same folders at the same time.'
+      : undefined,
+    hub ? undefined : `You are on branch \`${options.branch}\`, made from \`${options.base}\`, in this chat's own folder. Other chats work on other branches; stay in this folder and never change their branches.`,
     others.length > 0
       ? `Also in progress on other branches (they reach \`${options.base}\` too - where you change the same files, expect a conflict and keep your change there small):\n${others.map((work) => `- ${work.key} (${work.branch}): ${listFiles(work.files)}`).join('\n')}`
       : undefined,
@@ -437,11 +447,18 @@ export function composeWorkOrder(options: {
       ? '2. Tests first: find the tests for this area. Write a test that reproduces the bug and run it - it must fail for the reason in the issue. If the area has no tests at all, first write tests for its current correct behaviour and make sure they pass.'
       : '2. Tests first: find the tests for this area; if what exists has none, write them and make sure they pass. Then write tests for the new behaviour and run them - they fail until it is built.',
     options.tester ? '   A tester specialist is configured: ask it (ask_agent, role "tester") to review the tests - missing cases, edge cases - before you implement.' : undefined,
-    '   Before your first change to a file: call agentic_coordinate with kind "claim" and every file you plan to change, each with the change in one line (claim again when the plan grows). It answers with the other issues changing any of them and what they said they do there. Where the changes can clash, propose terms to that issue in one call (kind "propose": who changes what, shared signatures, whose pull request merges first) and work on the other files meanwhile; where they cannot clash, just carry on.',
-    '3. Implement, following the project skill and any terms agreed with other issues. Run the tests you wrote and the existing suite for the area until all pass. Never weaken a test to make it pass.',
-    `4. Commit with a message starting "${item.key}: ". Then bring the branch up to date with \`${options.base}\` - other work may have been merged meanwhile: \`git fetch origin\` and \`git merge origin/${options.base}\` (merge, never rebase or force-push a pushed branch, unless the project skill says otherwise). Resolve any conflict keeping the intent of both changes - read the other change's commits or its Jira issue when it is not clear - and run all the tests again. Push the branch, and open a pull request into \`${options.base}\` with bitbucket_write_pull_request (title starting with ${item.key}).`,
-    `5. Call agentic_report with outcome "review", the summary and the pull request link` +
-      (config.statusInReview !== undefined ? `, and move ${item.key} to "${config.statusInReview}" with jira_write_issue (it asks the user).` : '.'),
+    hub
+      ? '   Before your first change to a file: call agentic_coordinate with kind "claim" and every file you plan to change, each with the change in one line (claim again when the plan grows). Other chats edit the same hub folders directly, so this matters more here: where another issue claimed a file you need, propose terms to it (kind "propose": who changes what, and in which order) and wait for its answer before touching that file; work on the other files meanwhile.'
+      : '   Before your first change to a file: call agentic_coordinate with kind "claim" and every file you plan to change, each with the change in one line (claim again when the plan grows). It answers with the other issues changing any of them and what they said they do there. Where the changes can clash, propose terms to that issue in one call (kind "propose": who changes what, shared signatures, whose pull request merges first) and work on the other files meanwhile; where they cannot clash, just carry on.',
+    `3. Implement, following the project skill and any terms agreed with other issues. Run the tests you wrote and the existing suite for the area${hub ? ' on the hub (hub_run)' : ''} until all pass. Never weaken a test to make it pass.`,
+    hub
+      ? '4. Nothing to commit, push or merge: your edits are already on the hub (hub_sync with "push" for anything changed outside the edit tools). If the project skill says the hub folder is a git repository to commit in, do that as it says (hub_git asks the user).'
+      : `4. Commit with a message starting "${item.key}: ". Then bring the branch up to date with \`${options.base}\` - other work may have been merged meanwhile: \`git fetch origin\` and \`git merge origin/${options.base}\` (merge, never rebase or force-push a pushed branch, unless the project skill says otherwise). Resolve any conflict keeping the intent of both changes - read the other change's commits or its Jira issue when it is not clear - and run all the tests again. Push the branch, and open a pull request into \`${options.base}\` with bitbucket_write_pull_request (title starting with ${item.key}).`,
+    hub
+      ? `5. Follow the final steps (below, if any), then call agentic_report with outcome "done" and a summary naming every file you changed` +
+        (config.statusDone !== undefined ? `, and move ${item.key} to "${config.statusDone}" with jira_write_issue (it asks the user).` : '.')
+      : `5. Call agentic_report with outcome "review", the summary and the pull request link` +
+        (config.statusInReview !== undefined ? `, and move ${item.key} to "${config.statusInReview}" with jira_write_issue (it asks the user).` : '.'),
     config.finalSkill !== undefined
       ? `6. Final steps: follow the final steps skill ${skillRef(config.finalSkill)} for what happens once the work is done (deploying, release notes, telling the requester). Every step that changes something asks the user.`
       : config.finalSkillExtra?.trim()

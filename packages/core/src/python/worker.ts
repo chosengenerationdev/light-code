@@ -292,8 +292,9 @@ export class PythonWorker {
     }
   }
 
-  private request<T>(method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<T> {
+  private request<T>(method: string, params: Record<string, unknown>, timeoutMs?: number, signal?: AbortSignal): Promise<T> {
     if (this.disposed) return Promise.reject(new PythonWorkerError('The Python worker has been shut down.'))
+    if (signal?.aborted === true) return Promise.reject(new PythonWorkerError('Stopped.'))
     const child = this.start()
     const id = this.nextId++
 
@@ -312,6 +313,20 @@ export class PythonWorker {
       }, budget)
 
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer })
+      /*
+       * Stop: a running Python call cannot be interrupted from outside, so the worker goes, as on a timeout - the
+       * whole tree, a subprocess the tool started included. It starts again on the next call.
+       */
+      signal?.addEventListener(
+        'abort',
+        () => {
+          if (!this.pending.has(id)) return
+          clearTimeout(timer)
+          this.pending.delete(id)
+          void this.killTree().then(() => reject(new PythonWorkerError('Stopped by the user; the tool was ended.')))
+        },
+        { once: true },
+      )
       child.stdin.write(`${JSON.stringify({ id, method, params })}\n`)
     })
   }
@@ -335,12 +350,13 @@ export class PythonWorker {
     name: string,
     filePath: string,
     args: Record<string, unknown>,
-    options: { reload?: boolean; timeoutMs?: number } = {},
+    options: { reload?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
   ): Promise<WorkerCallResult> {
     return this.request<WorkerCallResult>(
       'call',
       { name, path: filePath, arguments: args, reload: options.reload === true },
       options.timeoutMs,
+      options.signal,
     )
   }
 

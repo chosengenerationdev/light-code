@@ -461,8 +461,8 @@ impl App {
 
     /// Adds Fire Code's codebases: each uses Fire Code's own settings file (linked, so a change in either app reaches
     /// the other) and its codebase folder (`Project::fire_code`), with Fire Code's vault shared - so its providers,
-    /// skills, Python tools and their approvals, instructions and memory work here unchanged. Chats are not copied:
-    /// each app keeps its own conversations.
+    /// skills, Python tools and their approvals, instructions and memory work here unchanged. Its chat tabs come too,
+    /// by name (`merge_fire_code_chats`); the conversations do not - OpenCode cannot read Light Code's.
     pub(crate) fn import_fire_code(&mut self, ids: &[String], webview: &WebView) {
         let Some(root) = crate::edition::fire_code_root() else {
             send(webview, json!({ "type": "notice", "level": "error", "text": "Fire Code is not set up for this Windows user, so there is nothing to take from it." }));
@@ -499,6 +499,10 @@ impl App {
                 last_chat: 0,
                 fire_code: Some(project.id.clone()),
             });
+            if let Some(mine) = self.state.projects.last_mut() {
+                merge_fire_code_chats(mine, project, &[]);
+            }
+            self.state.settings.fire_code_chats.push(id.clone());
             added.push(id);
         }
         self.state.save(&self.paths);
@@ -512,6 +516,39 @@ impl App {
         if let Some(first) = added.first().cloned() {
             self.select(&first, webview);
         }
+    }
+
+    /// Brings Fire Code's chat tabs into codebases taken from it (asked for: "retain the chats too with the same name"):
+    /// each Fire Code chat this codebase has no tab of the same name for gets one - its name, and its branch folder
+    /// when that folder is still there. The conversation itself is Light Code's history, which OpenCode cannot load, so
+    /// each starts a fresh OpenCode conversation. `only`: one codebase, on request; otherwise every codebase taken from
+    /// Fire Code that has not had its chats brought over once. Returns how many tabs were added.
+    pub(crate) fn take_fire_code_chats(&mut self, only: Option<&str>) -> usize {
+        let Some(root) = crate::edition::fire_code_root() else { return 0 };
+        let theirs = crate::state::State::load(&crate::state::Paths { root });
+        let mut added = 0;
+        let ids: Vec<String> = self
+            .state
+            .projects
+            .iter()
+            .filter(|p| p.fire_code.is_some())
+            .filter(|p| match only {
+                Some(id) => p.id == id,
+                None => !self.state.settings.fire_code_chats.contains(&p.id),
+            })
+            .map(|p| p.id.clone())
+            .collect();
+        for id in ids {
+            let on_disk = crate::state::chat_numbers_on_disk(&self.paths.project_dir(&id));
+            let Some(mine) = self.state.project_mut(&id) else { continue };
+            let Some(source) = mine.fire_code.clone().and_then(|from| theirs.projects.iter().find(|p| p.id == from).cloned()) else { continue };
+            added += merge_fire_code_chats(mine, &source, &on_disk);
+            if !self.state.settings.fire_code_chats.contains(&id) {
+                self.state.settings.fire_code_chats.push(id);
+            }
+        }
+        self.state.save(&self.paths);
+        added
     }
 
     /// Settings > OpenCode: what was chosen, the program that runs, and its version (read off the window's thread -
@@ -662,5 +699,58 @@ mod finding {
             assert_eq!(resolve_opencode(&folder.join("missing.exe")), None);
             let _ = std::fs::remove_dir_all(&folder);
         }
+    }
+}
+
+/// Adds to `mine` a tab for each of `theirs`' chats it has none of the same name for (open or archived, any case):
+/// the name, and the branch folder and branch when the folder is still there. The first chat's name too, when this
+/// one has none of its own. Numbered after everything this codebase has used, so no old chat folder is reused.
+pub(crate) fn merge_fire_code_chats(mine: &mut crate::state::Project, theirs: &crate::state::Project, on_disk: &[u32]) -> usize {
+    if mine.first_chat_name.is_none() {
+        mine.first_chat_name = theirs.first_chat_name.clone();
+    }
+    let mut added = 0;
+    for chat in &theirs.chats {
+        let name = chat.name.trim();
+        let taken = mine.chats.iter().map(|c| c.name.as_str()).chain(mine.archived.iter().map(|c| c.name.as_str())).any(|n| n.trim().eq_ignore_ascii_case(name));
+        if name.is_empty() || taken {
+            continue;
+        }
+        let folder = chat.folder.clone().filter(|f| Path::new(f).is_dir());
+        let branch = folder.as_ref().and(chat.branch.clone());
+        let id = mine.next_chat_id(on_disk);
+        mine.last_chat = id;
+        mine.chats.push(crate::state::Chat { id, name: name.to_string(), folder, branch });
+        added += 1;
+    }
+    added
+}
+
+#[cfg(test)]
+mod fire_code_chat_tests {
+    use super::merge_fire_code_chats;
+    use crate::state::Project;
+
+    fn project(chats: serde_json::Value) -> Project {
+        serde_json::from_value(serde_json::json!({ "id": "p", "name": "Payments", "path": "D:/payments", "configMode": "new", "configFile": "c", "chats": chats })).unwrap()
+    }
+
+    #[test]
+    fn fire_codes_tabs_come_over_by_name_once_with_folders_that_still_exist() {
+        let here = std::env::temp_dir();
+        let mut theirs = project(serde_json::json!([
+            { "id": 2, "name": "Refunds" },
+            { "id": 3, "name": "PAY-7 · Login", "folder": here.to_string_lossy(), "branch": "bugfix/PAY-7" },
+            { "id": 4, "name": "Gone branch", "folder": "Z:/no/such/folder", "branch": "feature/x" }
+        ]));
+        theirs.first_chat_name = Some("Main".into());
+        let mut mine = project(serde_json::json!([{ "id": 2, "name": "refunds" }]));
+        assert_eq!(merge_fire_code_chats(&mut mine, &theirs, &[5]), 2);
+        let names: Vec<_> = mine.chats.iter().map(|c| (c.id, c.name.as_str(), c.branch.as_deref())).collect();
+        // "refunds" was already here; numbering goes past the folder 5 on disk; a folder that is gone is not kept.
+        assert_eq!(names, vec![(2, "refunds", None), (6, "PAY-7 · Login", Some("bugfix/PAY-7")), (7, "Gone branch", None)]);
+        assert_eq!(mine.first_chat_name.as_deref(), Some("Main"));
+        // Again: nothing new.
+        assert_eq!(merge_fire_code_chats(&mut mine, &theirs, &[5]), 0);
     }
 }
