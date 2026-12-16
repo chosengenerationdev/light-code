@@ -1,4 +1,5 @@
 import type { HttpClient } from '../platform/http.js'
+import { fillTemplate, formatPathProblem, pickPath, placeholdersIn, responsePathProblem, serverSays } from '../providers/requestFormat.js'
 import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
 
 /**
@@ -57,7 +58,7 @@ export interface Decision {
   best?: { id: string; probability: number }
   /** A score question's answer, 0 to 1. */
   score?: number
-  source: 'systemone' | 'json' | 'logprobs' | 'none'
+  source: 'systemone' | 'format' | 'json' | 'logprobs' | 'none'
   /** The first 2,000 characters of what the model returned, for the Test button and the audit record. */
   raw: string
   error?: string
@@ -303,6 +304,41 @@ export interface DecisionModel {
    * with no fallback; `chat` is chat completions only. An office gateway may put D3 at a path of its own.
    */
   endpoint?: string | undefined
+  /**
+   * A request shape of the deployment's own (config `decisionModel.format`), written by the assistant from internal
+   * documentation with `setup_decision_model` and tested before it was saved. Wins over `endpoint`; no fallback.
+   */
+  format?: DecisionFormat | undefined
+}
+
+/** A decision request described as data (providers/requestFormat.ts): where, what body, where the answer is. */
+export interface DecisionFormat {
+  /** Added to the profile's base URL; '' is the base URL itself. */
+  path: string
+  /** The body for a choice question, and for every question that has no body of its own. */
+  body: Record<string, unknown>
+  yesnoBody?: Record<string, unknown> | undefined
+  scoreBody?: Record<string, unknown> | undefined
+  /**
+   * `probabilities`: an object keyed by option key (or yes/no, true/false, a level's number or name), or a list in the
+   * order of the options (yes then no; the levels lowest first). `yes`: the probability of yes, for yes/no questions.
+   */
+  response: { probabilities?: string | undefined; yes?: string | undefined }
+}
+
+/** What a format's body may use, with what each is for (shown to the assistant by setup_decision_model). */
+export const DECISION_PLACEHOLDERS: Readonly<Record<string, string>> = {
+  model: 'the model name',
+  state: 'the text (and data) the decision is about',
+  question: 'the question, as an instruction',
+  type: 'D3\'s word for the kind: choice, noul or score',
+  kind: 'choice, yesno or score',
+  criteria: 'D3-style criteria: for choice an object option key -> description; for yes/no {"false": ..., "true": ...}; for score the levels, lowest first',
+  options: 'choice: an object option key -> description ({} otherwise)',
+  option_keys: 'choice: the option keys, in order (["yes","no"] for yes/no; level numbers for score)',
+  option_list: 'choice: a list of {key, label, description}',
+  levels: 'score: the level names, lowest first',
+  images: 'pictures as data URLs (often empty)',
 }
 
 /** Why an endpoint setting cannot be used, or undefined. A path on the profile's base URL, never another host. */
@@ -326,6 +362,112 @@ function optionKeys(options: readonly DecisionOption[]): Map<string, string> {
     keys.set(key, option.id)
   }
   return keys
+}
+
+/** Every placeholder's value for one question, and how option keys map back to our ids. */
+export function decisionValues(model: string, question: DecisionQuestion): { values: Record<string, unknown>; keys: Map<string, string> } {
+  const inputs = question.inputs ?? {}
+  const state = [inputs.text !== undefined && inputs.text.trim().length > 0 ? inputs.text.slice(0, 24_000) : '', inputs.json !== undefined ? JSON.stringify(inputs.json).slice(0, 24_000) : '']
+    .filter((part) => part.length > 0)
+    .join('\n\n')
+  const options = question.kind === 'choice' ? (question.options ?? []).slice(0, 255) : []
+  const keys = question.kind === 'choice' ? optionKeys(options) : new Map<string, string>()
+  const described: Record<string, string> = {}
+  const list: { key: string; label: string; description: string }[] = []
+  for (const [key, id] of keys) {
+    const option = options.find((o) => o.id === id)
+    const text = option === undefined ? key : `${option.label}${option.description !== undefined && option.description.length > 0 ? ` - ${option.description}` : ''}`
+    described[key] = text
+    list.push({ key, label: option?.label ?? key, description: option?.description ?? '' })
+  }
+  const criteria = question.kind === 'choice' ? described : question.kind === 'yesno' ? { false: 'No', true: 'Yes' } : [...SCORE_LEVELS]
+  return {
+    values: {
+      model,
+      state: state.length > 0 ? state : '(no input)',
+      question: question.question,
+      type: question.kind === 'yesno' ? 'noul' : question.kind,
+      kind: question.kind,
+      criteria,
+      options: described,
+      option_keys: question.kind === 'choice' ? [...keys.keys()] : question.kind === 'yesno' ? ['yes', 'no'] : SCORE_LEVELS.map((_l, i) => String(i)),
+      option_list: list,
+      levels: [...SCORE_LEVELS],
+      images: (inputs.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`),
+    },
+    keys,
+  }
+}
+
+/** A score level from an answer's key: its number (D3 answers "0" to "4") or its name. */
+function levelIndex(key: string): number {
+  if (/^\d+$/.test(key)) {
+    const n = Number(key)
+    return n < SCORE_LEVELS.length ? n : -1
+  }
+  return SCORE_LEVELS.indexOf(key.toLowerCase() as (typeof SCORE_LEVELS)[number])
+}
+
+/** Probabilities however a server keys them, read into a decision. `given` is an object or a list in option order. */
+function decisionFromProbabilities(
+  given: unknown,
+  yes: number | undefined,
+  question: DecisionQuestion,
+  keys: ReadonlyMap<string, string>,
+  source: Decision['source'],
+  raw: string,
+  ms: number,
+): Decision {
+  const weights = new Map<string, number>()
+  const order = question.kind === 'choice' ? [...keys.keys()] : question.kind === 'yesno' ? ['yes', 'no'] : SCORE_LEVELS.map((_l, i) => String(i))
+  const entries: [string, unknown][] = Array.isArray(given)
+    ? given.map((value, i) => [order[i] ?? String(i), typeof value === 'object' && value !== null ? ((value as Record<string, unknown>)['probability'] ?? (value as Record<string, unknown>)['score']) : value])
+    : given !== null && typeof given === 'object'
+      ? Object.entries(given as Record<string, unknown>)
+      : []
+  const byLabel = new Map<string, string>()
+  for (const option of question.options ?? []) {
+    byLabel.set(option.id.toLowerCase(), option.id)
+    byLabel.set(option.label.toLowerCase(), option.id)
+  }
+  for (const [key, value] of entries) {
+    const p = num(value)
+    if (p === undefined) continue
+    if (question.kind === 'choice') {
+      const id = keys.get(key) ?? byLabel.get(key.toLowerCase())
+      if (id !== undefined) weights.set(id, p)
+    } else if (question.kind === 'yesno') {
+      const k = key.toLowerCase()
+      if (k === 'yes' || k === 'true' || k === '1') weights.set('yes', p)
+      else if (k === 'no' || k === 'false' || k === '0') weights.set('no', p)
+    } else {
+      const index = levelIndex(key)
+      if (index >= 0) weights.set(SCORE_LEVELS[index] as string, p)
+    }
+  }
+  if (question.kind === 'yesno' && yes !== undefined && !weights.has('yes')) {
+    weights.set('yes', yes)
+    weights.set('no', 1 - yes)
+  }
+  if (question.kind === 'yesno' && weights.has('yes') && !weights.has('no')) weights.set('no', Math.max(0, 1 - (weights.get('yes') ?? 0)))
+  const probabilities = normalise(weights)
+  if (probabilities === undefined) return { ok: false, source, raw, error: 'The decision model answered without probabilities for this question that could be read.', ms }
+  if (question.kind === 'score') {
+    // The expected level, 0 (the first) to 1 (the last).
+    let sum = 0
+    let mass = 0
+    for (const [level, p] of Object.entries(probabilities)) {
+      const index = levelIndex(level)
+      if (index < 0) continue
+      sum += (index / (SCORE_LEVELS.length - 1)) * p
+      mass += p
+    }
+    if (mass === 0) return { ok: false, source, raw, error: 'The decision model answered with levels it was not given.', ms }
+    return { ok: true, probabilities, score: sum / mass, source, raw, ms }
+  }
+  let best: Decision['best']
+  for (const [id, probability] of Object.entries(probabilities)) if (best === undefined || probability > best.probability) best = { id, probability }
+  return { ok: true, probabilities, ...(best !== undefined ? { best } : {}), source, raw, ms }
 }
 
 /** The `/v1/systemone` request for one question, and how its option keys map back. */
@@ -368,51 +510,69 @@ export function readSystemOne(body: unknown, question: DecisionQuestion, keys: R
   const answer = ((answers as Record<string, unknown>)['q'] ?? Object.values(answers as Record<string, unknown>)[0]) as Record<string, unknown> | undefined
   if (answer === undefined || typeof answer !== 'object') return undefined
   const raw = JSON.stringify(body).slice(0, 2000)
-  const given = typeof answer['probabilities'] === 'object' && answer['probabilities'] !== null ? (answer['probabilities'] as Record<string, unknown>) : {}
-  const weights = new Map<string, number>()
-  for (const [key, value] of Object.entries(given)) {
-    const p = num(value)
-    if (p === undefined) continue
-    if (question.kind === 'choice') {
-      const id = keys.get(key)
-      if (id !== undefined) weights.set(id, p)
-    } else if (question.kind === 'yesno') {
-      const k = key.toLowerCase()
-      if (k === 'yes' || k === 'no') weights.set(k, p)
-    } else {
-      weights.set(key, p)
-    }
-  }
-  // A yes/no with only `noul` (the probability of yes).
-  if (question.kind === 'yesno' && weights.size === 0) {
-    const yes = num(answer['noul'])
-    if (yes !== undefined) {
-      weights.set('yes', yes)
-      weights.set('no', 1 - yes)
-    }
-  }
-  const probabilities = normalise(weights)
-  if (probabilities === undefined) return { ok: false, source: 'systemone', raw, error: 'The decision model answered without probabilities for this question.', ms }
-  if (question.kind === 'score') {
-    // The expected level, 0 (the first) to 1 (the last); levels it did not name are ignored.
-    let sum = 0
-    let mass = 0
-    for (const [level, p] of Object.entries(probabilities)) {
-      const index = SCORE_LEVELS.indexOf(level as (typeof SCORE_LEVELS)[number])
-      if (index < 0) continue
-      sum += (index / (SCORE_LEVELS.length - 1)) * p
-      mass += p
-    }
-    if (mass === 0) return { ok: false, source: 'systemone', raw, error: 'The decision model answered with levels it was not given.', ms }
-    return { ok: true, probabilities, score: sum / mass, source: 'systemone', raw, ms }
-  }
-  let best: Decision['best']
-  for (const [id, probability] of Object.entries(probabilities)) if (best === undefined || probability > best.probability) best = { id, probability }
-  return { ok: true, probabilities, ...(best !== undefined ? { best } : {}), source: 'systemone', raw, ms }
+  return decisionFromProbabilities(answer['probabilities'], num(answer['noul']), question, keys, 'systemone', raw, ms)
 }
 
 /** Base URLs whose `/systemone` answered 404 or 405: asked as chat completions from then on. */
 const CHAT_ONLY = new Set<string>()
+/** Where D3's API answered, per base URL. */
+const SYSTEMONE_AT = new Map<string, string>()
+
+/** Every body the format would send for this question - the one for its kind, else the general one. */
+export function formatBodyFor(format: DecisionFormat, question: DecisionQuestion): Record<string, unknown> {
+  return (question.kind === 'yesno' ? format.yesnoBody : question.kind === 'score' ? format.scoreBody : undefined) ?? format.body
+}
+
+/** Why a format cannot be used, or undefined. */
+export function decisionFormatProblem(format: DecisionFormat): string | undefined {
+  const path = formatPathProblem(format.path)
+  if (path !== undefined) return path
+  for (const body of [format.body, format.yesnoBody, format.scoreBody]) {
+    if (body === undefined) continue
+    const unknown = placeholdersIn(body).filter((name) => !(name in DECISION_PLACEHOLDERS))
+    if (unknown.length > 0) return `The body uses ${unknown.map((n) => `{{${n}}}`).join(', ')}, which ${unknown.length === 1 ? 'is' : 'are'} not offered. Offered: ${Object.keys(DECISION_PLACEHOLDERS).map((n) => `{{${n}}}`).join(', ')}.`
+  }
+  if (format.response.probabilities === undefined && format.response.yes === undefined) return 'Say where the answer is: response.probabilities (and response.yes for yes/no questions, if the server answers those with one number).'
+  return responsePathProblem(format.response.probabilities, 'response.probabilities') ?? responsePathProblem(format.response.yes, 'response.yes')
+}
+
+async function decideWithFormat(
+  format: DecisionFormat,
+  base: string,
+  modelName: string,
+  question: DecisionQuestion,
+  post: (target: string, payload: Record<string, unknown>) => Promise<{ status: number; text: string }>,
+  started: number,
+): Promise<Decision> {
+  const problem = decisionFormatProblem(format)
+  if (problem !== undefined) return { ok: false, source: 'none', raw: '', error: problem, ms: 0 }
+  const target = `${base}${format.path}`
+  const { values, keys } = decisionValues(modelName, question)
+  let payload: unknown
+  try {
+    payload = fillTemplate(formatBodyFor(format, question), values)
+  } catch (error) {
+    return { ok: false, source: 'none', raw: '', error: error instanceof Error ? error.message : String(error), ms: 0 }
+  }
+  const answer = await post(target, payload as Record<string, unknown>)
+  const raw = answer.text.slice(0, 2000)
+  if (answer.status >= 400) {
+    const said = serverSays(answer.text)
+    return { ok: false, source: 'none', raw, error: `The decision model at ${target} answered HTTP ${String(answer.status)}${said !== '' ? `: ${said}` : ''}.`, ms: Date.now() - started }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(answer.text)
+  } catch {
+    return { ok: false, source: 'none', raw, error: 'The decision model did not answer with JSON.', ms: Date.now() - started }
+  }
+  const given = format.response.probabilities !== undefined ? pickPath(parsed, format.response.probabilities) : undefined
+  const yes = format.response.yes !== undefined ? num(pickPath(parsed, format.response.yes)) : undefined
+  if (given === undefined && yes === undefined) {
+    return { ok: false, source: 'format', raw, error: `Nothing at ${[format.response.probabilities, format.response.yes].filter((p) => p !== undefined).join(' or ')} in the answer.`, ms: Date.now() - started }
+  }
+  return decisionFromProbabilities(given, yes, question, keys, 'format', raw, Date.now() - started)
+}
 
 /** One question to the decision model. Never throws: a failure is `ok: false` with the reason. */
 export async function decide(model: DecisionModel, question: DecisionQuestion, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Decision> {
@@ -468,17 +628,35 @@ export async function decide(model: DecisionModel, question: DecisionQuestion, o
     const endpoint = model.endpoint === undefined || model.endpoint.trim() === '' ? undefined : model.endpoint.trim()
     const problem = decisionEndpointProblem(endpoint)
     if (problem !== undefined) return { ok: false, source: 'none', raw: '', error: problem, ms: Date.now() - started }
+    if (model.format !== undefined) return await decideWithFormat(model.format, base, model.profile.model, question, post, started)
     if (endpoint !== 'chat' && (endpoint !== undefined || !CHAT_ONLY.has(base))) {
-      const target = `${base}${endpoint ?? '/systemone'}`
       const request = systemOneRequest(model.profile.model, question)
-      const answer = await post(target, request.body)
+      // D3's documented address is /v1/systemone from the server's root: a base URL with /v1 needs /systemone, one
+      // without needs /v1/systemone (then /systemone, for a gateway that drops the /v1).
+      const targets =
+        endpoint !== undefined ? [`${base}${endpoint}`] : SYSTEMONE_AT.has(base) ? [SYSTEMONE_AT.get(base) as string] : /\/v1$/.test(base) ? [`${base}/systemone`] : [`${base}/v1/systemone`, `${base}/systemone`]
+      let target = targets[0] as string
+      let answer = { status: 404, text: '' }
+      for (const candidate of targets) {
+        target = candidate
+        answer = await post(candidate, request.body)
+        if (answer.status !== 404 && answer.status !== 405) break
+      }
       // Automatic only: a deployment without D3's API is asked as chat completions from then on. A path that was set
       // is the one the user said - its 404 is reported, not worked around.
       if ((answer.status === 404 || answer.status === 405) && endpoint === undefined) {
         CHAT_ONLY.add(base)
       } else if (answer.status >= 400) {
-        return { ok: false, source: 'none', raw: answer.text.slice(0, 2000), error: `The decision model at ${target} answered HTTP ${String(answer.status)}.`, ms: Date.now() - started }
+        const said = serverSays(answer.text)
+        return {
+          ok: false,
+          source: 'none',
+          raw: answer.text.slice(0, 2000),
+          error: `The decision model at ${target} answered HTTP ${String(answer.status)}${said !== '' ? `: ${said}` : ''}.${answer.status === 400 || answer.status === 422 ? ' If this deployment expects a different payload, ask the assistant to set the decision model up from its documentation (setup_decision_model).' : ''}`,
+          ms: Date.now() - started,
+        }
       } else {
+        if (endpoint === undefined) SYSTEMONE_AT.set(base, target)
         let parsed: unknown
         try {
           parsed = JSON.parse(answer.text)

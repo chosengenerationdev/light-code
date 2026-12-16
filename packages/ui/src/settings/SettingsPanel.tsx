@@ -585,6 +585,8 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           />
           {transport !== undefined && <SubAgentsSection transport={transport} />}
           {transport !== undefined && <DecisionModelSection transport={transport} />}
+          {/* Beside the decision model too (asked for): it picks the right skill and tool on its own when there is no decision model. */}
+          {transport !== undefined && <RerankerSection transport={transport} panelId="agents.reranker" />}
           {transport !== undefined && <VisionModelSection transport={transport} />}
           {transport !== undefined && <SpeechModelSection transport={transport} />}
           {transport !== undefined && <WebChatSection transport={transport} />}

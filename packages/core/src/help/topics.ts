@@ -3520,12 +3520,14 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
       'reranker', 'rerank', 'reranking', 'bge', 'bge reranker', 'bge-reranker', 'cross encoder', 'cross-encoder', 'relevance',
       'relevance score', 'better search', 'search quality', 'wrong skill found', 'wrong tool found', 'test reranker', 'tei',
       'infinity', '/rerank', '/v1/rerank', '/v1/score', 'reranker 404', 'rerank 404', 'base url itself', 'no suffix', 'set aside', 'the reranker', 'reranker work', 'reranker for', 'with the reranker',
+      'setup_reranker', 'test_reranker_format', 'reranker payload', 'reranker format', 'set up the reranker', 'reranker 422', 'reranker picks',
     ],
     body: `
 **A reranker reads each thing a search found together with the question, and puts the most relevant first** - BAAI's
 bge-reranker-v2-m3 is one. Set it up under Settings → Providers as an **OpenAI-compatible** profile (its server's
 address as the base URL, with or without /v1, and its model name), then choose it in Settings → Search → **Reranker**
-(config:reranker.profileId). Until one is chosen, searches work exactly as before.
+(config:reranker.profileId) - the same panel is also under Settings → Agents, beside the decision model. Until one is
+chosen, searches work exactly as before.
 
 **Where it is used** (each can be switched off):
 - **Finding tools and skills** (\`search_docs\`, config:reranker.docs): the vector index's nearest
@@ -3536,6 +3538,9 @@ address as the base URL, with or without /v1, and its model name), then choose i
 - **With a decision model too** (config:reranker.picks): the per-chat skill and tool picks first narrow every skill and
   tool to the ten the reranker puts first, and the decision model chooses among those - sure of a choice between ten,
   where among a hundred and thirty it rarely was. Nothing else the decision model does involves the reranker.
+- **Without a decision model** (config:reranker.picks too): the chat's **Picks** (beside the mode picker) works with the
+  reranker alone. Before each reply it scores every skill and tool against the request, and the best two of each that
+  score at least config:reranker.pickScore (0.5) are added to your message as advice, labelled [Reranker].
 
 Results scoring under config:reranker.minScore (0.05) are set aside, and the result says how many.
 
@@ -3546,7 +3551,15 @@ itself**, and remembers which answered. **Address** chooses instead: **The base 
 adds nothing at all - for a gateway that gives the reranker its own full address, which every added path answers with
 404; put that whole address as the profile's base URL. **A path** (config:reranker.endpoint) is added to the base URL
 as typed. **Test reranker** ranks four sample texts against one question and shows the order, the scores, the time and
-where it answered - or, when nothing answered, every full address it tried and what each said.
+where it answered - or, when nothing answered, every full address it tried and what each said (the server's own
+words included).
+
+**A server with a payload of its own.** Give the assistant its documentation (a file, or a Confluence page) and ask it
+to set the reranker up. It tries request formats with \`test_reranker_format\` - nothing saved, the server's reply
+shown each time - and saves the one that works with \`setup_reranker\`, which asks you first, shows the format before
+and after, and runs the test again before saving (config:reranker.format). A format is a path on the profile's base URL,
+a JSON body with {{query}}, {{documents}}, {{count}} and {{model}}, and where the scores are in the answer. The panel says
+when one is in use; **Forget it** goes back to trying the usual APIs.
 
 **It never stops a search:** slow (5 seconds; 2 for the picks), refused or misshapen, and the search keeps its own
 order and says "The reranker did not answer (...)". It is sent the question and the texts searched - skill and tool
@@ -3625,6 +3638,8 @@ yours alone, never a repository's: it is sent every image you attach.
       'first pass', 'anti hallucinator first pass', 'decision step', 'hand-over score', 'triage', 'alert triage', 'role suggestion',
       'right skill', 'right tool', 'choose the skill', 'choose the tool', 'which skill', 'which tool',
       'judge the loop', 'sent to', 'answer it yourself', 'test decision model', 'systemone', 'decision endpoint', 'noul',
+      'decision model 422', 'http 422', 'setup_decision_model', 'test_decision_model_format', 'decision payload', 'decision format',
+      'set up the decision model', 'vllm-sr', 'vllm-sr-d3', 'd3 payload',
     ],
     body: `
 **A decision model answers narrow questions with probabilities** - D3 from vLLM Semantic Router is one. Set it up
@@ -3645,22 +3660,33 @@ With one chosen:
   between the judging specialist's own CONDITION line decides, as before.
 
 **How it is asked.** D3 does not generate text and does not serve chat completions: it answers on its own decision
-API, \`POST <base URL>/systemone\` (vLLM, and the Semantic Router engine), with a probability for every option of a
+API, \`POST /v1/systemone\` from the server's root (vLLM, the hosted API and the Semantic Router engine), with a probability for every option of a
 **choice**, a **noul** (yes/no) or a **score** (named levels) question. Light Code asks it that way: the input goes as
 \`state\`, the options with their descriptions as the question's \`criteria\`, pictures as data URLs, and the answer's
-\`structured_decision\` is read per option. **Endpoint** (config:decisionModel.endpoint) is the path on the profile's
-base URL: blank tries \`/systemone\` and, if that path is not there (404), chat completions from then on; a path you
+answers (\`answers.q.probabilities\`, \`answers.q.noul\`; a score's levels by number) are read per option. **Endpoint**
+(config:decisionModel.endpoint) is the path on the profile's base URL: blank asks \`/systemone\` on a base URL ending in
+/v1, else \`/v1/systemone\` then \`/systemone\`, and if none is there (404), chat completions from then on; a path you
 type - such as \`/d3/v1/systemone\` where an office gateway puts D3 behind its OpenAI-compatible address - is used as
 it is, with no fallback; \`chat\` is for a decision model that only answers chat completions (its probabilities are then
 read from JSON in the answer or from token log-probabilities). An answer with no probabilities is not used - a bare
 "B" says which, not how sure - and the note says why.
 
-**Test decision model** asks a yes/no and a choice sample and shows which API answered, what was read from it, and the
-raw answer. Press it first: a wrong endpoint shows here as HTTP 404 with the path that was asked.
+**Test decision model** asks a yes/no, a choice and a score sample and shows which API answered, what was read from it,
+and the raw answer. Press it first: a wrong endpoint shows here as HTTP 404 with the path that was asked, and a refusal
+(HTTP 400 or 422) with the server's own words.
+
+**A deployment with a payload of its own** (an HTTP 422, or no probabilities): give the assistant its documentation (a
+file, or a Confluence page) and ask it to set the decision model up. It tries request formats with
+\`test_decision_model_format\` - nothing saved, the server's reply shown each time - and saves the one every sample
+question answers with \`setup_decision_model\`, which asks you first, shows the format before and after, and runs the
+test again before saving (config:decisionModel.format). A format is a path on the profile's base URL, a JSON body with
+placeholders ({{model}}, {{state}}, {{question}}, {{type}}, {{criteria}}, {{options}}, {{option_keys}}, {{levels}},
+{{images}}...), optional separate bodies for yes/no and score questions, and where the probabilities are in the answer.
+It can also choose the profile and model. The panel says when one is in use; **Forget it** goes back to automatic.
 
 Also, each with its own switch in the same panel (all on once a decision model is chosen):
 - **The skill and the tool for each request**, in any mode - chosen **per chat** with **Picks** beside the mode picker
-  (it appears once a decision model is set up): **off**, **skills** only, **tools** only, or **skills & tools**. Skills
+  (it appears once a decision model is set up, or a reranker alone - see the reranker topic): **off**, **skills** only, **tools** only, or **skills & tools**. Skills
   only is often enough - a good skill names the tools to use - and is the quicker, with one question instead of two.
   The chat keeps the choice, and a chat started from it keeps it too: "+", a handoff, a new Fire Code tab. Before each
   reply it is asked which skill and/or which tool the request needs, from the request and the two messages before it;
@@ -4013,6 +4039,7 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       // topic at all - so the best score was body noise from somewhere unrelated.
       'nothing happens', 'nothing happened', 'no response', 'stuck', 'hangs', 'hung', 'frozen',
       'stop button', 'stop does not stop', 'takes ages to stop', 'cannot stop',
+      'fire code freezes', 'fire code frozen', 'window freezes', 'not responding', 'cannot click any tab', 'freeze log', 'kill fire code',
       'silent', 'crashed', 'stopped', 'ripgrep', 'rg', 'lightcode folder',
       'eperm', 'ebusy', 'could not save', 'permission denied saving', 'operation not permitted',
       // Settings saved in one window and missing in another: a window runs the version it started with.
@@ -4024,6 +4051,14 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       'reaching the model', 'first reply slow', 'first message slow', 'first prompt slow', 'folder names', 'directory names',
     ],
     body: `
+**Fire Code's whole window freezes** (no tab or box answers): its window is one thread, so anything slow on it stops
+everything. Fire Code now writes down what that was: after 8 seconds stuck - or a window kept busy almost all of ten
+seconds by many small things, such as a burst of agent output - it saves \`freezes\\freeze-<time>.log\` in its data
+folder (\`%LOCALAPPDATA%\\fire-code\`) with what it was doing, and a minidump beside it with every thread's stack, even
+if you then end it from Task Manager. When the window answers again it says so. Send those files with a report. Making
+and closing branch folders no longer runs on that thread (git can take minutes on a large repository), and the branch
+dialog stays open until the chat is there.
+
 **Stop** ends the turn within a few seconds whatever is running. A tool is asked to stop first: an MCP server is
 sent a cancellation, a Python tool's worker is ended (it starts again on the next call), a command's process tree is
 killed. A tool that still has not stopped after three seconds is left to finish in the background, and the chat says

@@ -152,6 +152,68 @@ describe("D3's own decision API (/v1/systemone)", () => {
   })
 })
 
+describe('what D3 documents, and a 422', () => {
+  it("reads a score answered by level number, as D3 answers it ('0' is the first level)", async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { answers: { q: { type: 'score', score: 3.5, probabilities: { '0': 0, '1': 0, '2': 0, '3': 0.5, '4': 0.5 }, confidence: 0.4 } }, model: 'd3', usage: {} } }))
+    const decision = await decide(gateway.model, { kind: 'score', question: 'How complete?' })
+    expect(decision.ok).toBe(true)
+    expect(decision.score).toBeCloseTo(0.875, 5)
+  })
+
+  it('asks /v1/systemone from a base URL without /v1, then /systemone', async () => {
+    const gateway = fakeGateway((url) => (url.endsWith('/v1/systemone') ? { status: 200, body: structured({ type: 'noul', noul: 0.8 }) } : { status: 404, body: 'no' }))
+    const model = { ...gateway.model, profile: { ...gateway.model.profile, baseUrl: gateway.model.profile.baseUrl.replace(/\/v1$/, '') } }
+    expect((await decide(model, YESNO)).ok).toBe(true)
+    expect(gateway.sent[0]?.url).toBe(`${model.profile.baseUrl}/v1/systemone`)
+    const older = fakeGateway((url) => (url.endsWith('/v1/systemone') ? { status: 404, body: 'no' } : url.endsWith('/systemone') ? { status: 200, body: structured({ type: 'noul', noul: 0.6 }) } : { status: 404, body: 'no' }))
+    const olderModel = { ...older.model, profile: { ...older.model.profile, baseUrl: older.model.profile.baseUrl.replace(/\/v1$/, '') } }
+    expect((await decide(olderModel, YESNO)).probabilities?.['yes']).toBeCloseTo(0.6, 5)
+    expect(older.sent.map((s) => s.url.replace(olderModel.profile.baseUrl, ''))).toEqual(['/v1/systemone', '/systemone'])
+  })
+
+  it("says what the server said with a 422, and how the assistant can set the payload up", async () => {
+    const gateway = fakeGateway(() => ({ status: 422, body: { error: { type: 'invalid_request', code: 'question_failed', message: 'question q failed', reason: 'criteria must list at least 2 options' } } }))
+    const decision = await decide(gateway.model, YESNO)
+    expect(decision.ok).toBe(false)
+    expect(decision.error).toContain('HTTP 422')
+    expect(decision.error).toContain('question q failed - criteria must list at least 2 options')
+    expect(decision.error).toContain('setup_decision_model')
+    const fastapi = fakeGateway(() => ({ status: 422, body: { detail: [{ loc: ['body', 'questions'], msg: 'field required', type: 'missing' }] } }))
+    expect((await decide(fastapi.model, YESNO)).error).toContain('field required (body.questions)')
+  })
+})
+
+describe('a request format of the deployment\'s own (setup_decision_model)', () => {
+  const format = {
+    path: '/decide',
+    body: { engine: '{{model}}', input: '{{state}}', ask: 'Q: {{question}}', labels: '{{option_keys}}' },
+    response: { probabilities: 'result.scores' },
+  }
+
+  it('fills the body, sends it to the path, and reads a list in option order', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { result: { scores: [0.1, 0.8, 0.1] } } }))
+    const decision = await decide({ ...gateway.model, format }, { ...CHOICE, inputs: { text: 'write tests' } })
+    expect(gateway.sent[0]?.url).toBe(`${gateway.model.profile.baseUrl}/decide`)
+    expect(gateway.sent[0]?.body).toEqual({ engine: 'vllm-sr/d3', input: 'write tests', ask: 'Q: Who should handle it?', labels: ['the_main_assistant', 'tester', 'database_expert'] })
+    expect(decision).toMatchObject({ ok: true, source: 'format', best: { id: 'tester', probability: 0.8 } })
+  })
+
+  it('uses a yes/no body of its own and one number for yes', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { p: 0.9 } }))
+    const decision = await decide({ ...gateway.model, format: { ...format, yesnoBody: { binary: '{{question}}' }, response: { probabilities: 'none', yes: 'p' } } }, YESNO)
+    expect(gateway.sent[0]?.body).toEqual({ binary: 'Is it met?' })
+    expect(decision.probabilities?.['yes']).toBeCloseTo(0.9, 5)
+  })
+
+  it('refuses a placeholder that is not offered, and says when the answer is not where the format says', async () => {
+    const bad = fakeGateway(() => ({ status: 200, body: {} }))
+    expect((await decide({ ...bad.model, format: { ...format, body: { x: '{{secret}}' } } }, YESNO)).error).toContain('{{secret}}')
+    expect(bad.sent).toHaveLength(0)
+    const missing = fakeGateway(() => ({ status: 200, body: { other: 1 } }))
+    expect((await decide({ ...missing.model, format }, CHOICE)).error).toContain('Nothing at result.scores')
+  })
+})
+
 describe('a decision model behind chat completions (when /systemone is not there)', () => {
   it('falls back once on 404, remembers it, and asks for token probabilities (again without them if refused)', async () => {
     const gateway = fakeGateway((url, body) =>

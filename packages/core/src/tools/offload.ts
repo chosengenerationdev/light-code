@@ -47,6 +47,11 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
   { label: 'Jenkins', about: 'jobs, builds, logs, queue, start, stop and replay a Jenkinsfile', matches: (n) => n.startsWith('jenkins_') },
   { label: 'AutoSys', about: 'job status, definitions, logs, dependencies, events and JIL', matches: (n) => n.startsWith('autosys_') },
   { label: 'DevOps setup', about: 'set up, show or test a Confluence, Jira, Bitbucket, Jenkins or AutoSys connection for the user', matches: named('devops_setup') },
+  {
+    label: 'Decision model and reranker setup',
+    about: "try and save the request format a deployment's decision model or reranker expects, from its documentation",
+    matches: named('test_decision_model_format', 'setup_decision_model', 'test_reranker_format', 'setup_reranker'),
+  },
   { label: 'Monitoring (Fire Code)', about: 'create monitors; their status, rows and alerts; run, show, pause, snooze, acknowledge', matches: (n) => n.startsWith('monitor_') },
   { label: 'JupyterHub', about: 'run code and inspect libraries on the hub, sync files, browse it', matches: (n) => n.startsWith('hub_') },
   { label: 'S3 buckets', about: 'list, read, download and upload files', matches: (n) => n.startsWith('s3_') },

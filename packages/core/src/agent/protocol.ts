@@ -82,6 +82,14 @@ export interface RerankerSettings {
   teamSkills?: boolean | undefined
   codebase?: boolean | undefined
   picks?: boolean | undefined
+  /** With no decision model, the least score for the reranker alone to suggest a skill or tool (default 0.5). */
+  pickScore?: number | undefined
+  /**
+   * A request format the assistant set up from the deployment's documentation (setup_decision_model / setup_reranker).
+   * Shown in the panel; a panel save keeps it unless `clearFormat` is sent.
+   */
+  format?: { path: string; source?: string | undefined } | undefined
+  clearFormat?: boolean | undefined
 }
 
 /** What Test reranker found: the sample texts in the order the reranker put them, with scores. */
@@ -155,6 +163,12 @@ export interface DecisionModelSettings {
   newTopics?: boolean | undefined
   triageAlerts?: boolean | undefined
   suggestThreshold?: number | undefined
+  /**
+   * A request format the assistant set up from the deployment's documentation (setup_decision_model / setup_reranker).
+   * Shown in the panel; a panel save keeps it unless `clearFormat` is sent.
+   */
+  format?: { path: string; source?: string | undefined } | undefined
+  clearFormat?: boolean | undefined
 }
 
 /** One sample question asked by Test decision model, and what was read from the answer. */
@@ -162,7 +176,7 @@ export interface DecisionTestResult {
   question: string
   expected: string
   ok: boolean
-  source: 'systemone' | 'json' | 'logprobs' | 'none'
+  source: 'systemone' | 'format' | 'json' | 'logprobs' | 'none'
   probabilities?: Record<string, number>
   error?: string
   raw: string
@@ -1960,6 +1974,11 @@ export type HostToUiMessage =
       composerCompletion: boolean
       /** The decision model's profile label, when one is set up: Agent team shows "decisions by …". */
       decisionLabel?: string
+      /**
+       * Who picks a skill and tool for each request when the chat's Picks is on: the decision model, else the reranker
+       * (when it is set up with picks not switched off). The header's Picks shows only when this is set.
+       */
+      picksBy?: string | undefined
       /** Seconds of silence before a model request is retried; 0 = never. */
       stallSeconds: number
       /** Retries for a failed or stalled model request. */

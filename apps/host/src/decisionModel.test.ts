@@ -76,7 +76,8 @@ async function standIn(d3: { p: number; api?: 'systemone' | 'chat' } | 'no-proba
         }
         const query = new Set(String(body.query).toLowerCase().match(/[a-z]{3,}/g) ?? [])
         const scores = body.texts.map((t, index) => {
-          const shared = (t.toLowerCase().match(/[a-z]{3,}/g) ?? []).filter((w) => query.has(w)).length
+          // Each shared word once: a long description must not win on length alone.
+          const shared = [...new Set(t.toLowerCase().match(/[a-z]{3,}/g) ?? [])].filter((w) => query.has(w)).length
           return { index, score: shared / (shared + 2) }
         })
         response.writeHead(200, { 'Content-Type': 'application/json' })
@@ -310,6 +311,27 @@ describe('the decision model in Agent team mode', () => {
     expect(options.some((option) => option.startsWith('search_files'))).toBe(true)
   })
 
+  // Asked for: a reranker alone, with no decision model, should still pick the right skill and tool.
+  it('with only a reranker, Picks still suggests the tool that fits, and the header offers Picks', async () => {
+    const { baseUrl, main, systemOne } = await standIn({ p: 0.9 })
+    const { post, until } = await host(baseUrl, {
+      modeId: 'auto',
+      profiles: [
+        { id: 'main', label: 'Main', wireFormat: 'openai', baseUrl, model: 'main', auth: { type: 'none' } },
+        { id: 'bge', label: 'BGE', wireFormat: 'openai', baseUrl, model: 'bge-reranker-v2-m3', auth: { type: 'none' } },
+      ],
+      reranker: { profileId: 'bge', pickScore: 0.5 },
+    })
+    await post({ type: 'setChatSkillToolPicks', value: 'tools' })
+    await until((m) => m.type === 'chatSkillToolPicks' && m['value'] === 'tools')
+    await post({ type: 'sendMessage', text: 'Search the files in this folder for a regular expression.' })
+    await until((m) => m.type === 'done')
+    expect(lastUser(main[0])).toContain('[Reranker] For this request these look right: tool `search_files`')
+    expect(systemOne).toHaveLength(0)
+    const settings = await until((m) => m.type === 'settings' && typeof m['picksBy'] === 'string')
+    expect(settings['picksBy']).toBe('BGE (reranker)')
+  })
+
   it('Test decision model shows what was read from each answer', async () => {
     const { baseUrl } = await standIn({ p: 0.95 })
     const { post, until } = await host(baseUrl, { decisionModel: { profileId: 'd3' } })
@@ -320,7 +342,7 @@ describe('the decision model in Agent team mode', () => {
     await post({ type: 'testDecisionModel' })
     const result = await until((m) => m.type === 'decisionModelTest')
     const results = result['results'] as { ok: boolean; source: string; probabilities: Record<string, number> }[]
-    expect(results.map((r) => r.ok)).toEqual([true, true])
+    expect(results.map((r) => r.ok)).toEqual([true, true, true])
     expect(results[0]?.source).toBe('systemone')
     expect(results[0]?.probabilities['yes']).toBeCloseTo(0.95, 5)
     // The stand-in gives the second option the probability, which in the sample question is the writer: what is read

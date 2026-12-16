@@ -14,7 +14,7 @@ import { SeatModelPicker } from './SeatModelPicker.js'
  * Asked for: a BGE reranker, served behind an OpenAI-compatible provider, used to find skills and tools, team skills
  * and code - and to work with the decision model when both are set up. With no profile chosen this is only the picker.
  */
-export function RerankerSection(props: { transport: Transport }): ReactElement {
+export function RerankerSection(props: { transport: Transport; panelId?: string }): ReactElement {
   const { transport } = props
   const [settings, setSettings] = useState<RerankerSettings | undefined>(undefined)
   const [profiles, setProfiles] = useState<{ id: string; label: string }[]>([])
@@ -65,7 +65,7 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
 
   return (
     <div style={{ padding: '0 12px 12px' }}>
-      <Panel id="search.reranker" title="Reranker" summary={chosen ? (profiles.find((p) => p.id === current.profileId)?.label ?? '') : 'Not set up'}>
+      <Panel id={props.panelId ?? 'search.reranker'} title="Reranker" summary={chosen ? (profiles.find((p) => p.id === current.profileId)?.label ?? '') : 'Not set up'}>
         <p style={{ color: colors.muted, fontSize: fs(12), margin: '0 0 8px' }}>
           A reranking model - such as BAAI&rsquo;s bge-reranker - set up under Providers as an OpenAI-compatible profile. It reads each thing a search
           found together with the question and puts the most relevant first, setting aside what does not fit. Without one, searches work as before.
@@ -85,6 +85,20 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
           </p>
         )}
         {error !== undefined && <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>{error}</p>}
+        {chosen && current.format !== undefined && (
+          <p data-testid="reranker-format" style={{ fontSize: fs(11), margin: '6px 0 0' }}>
+            Uses a request format the assistant set up{current.format.source !== undefined ? ` from ${current.format.source}` : ''} (sent to{' '}
+            <code style={{ fontFamily: monospaceFamily }}>{current.format.path === '' ? 'the base URL' : current.format.path}</code>).{' '}
+            <button type="button" style={secondaryButtonStyle()} title="Forget it and try the usual reranker APIs again." onClick={() => save({ ...current, format: undefined, clearFormat: true })}>
+              Forget it
+            </button>
+          </p>
+        )}
+        {chosen && (
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
+            If Test reranker fails because your server expects a payload of its own, give the assistant its documentation and ask it to set the reranker up.
+          </p>
+        )}
 
         {chosen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>
@@ -143,7 +157,10 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
                 ['docs', 'Finding tools and skills (search_docs) - with no vector index, it ranks every tool and skill itself'],
                 ['teamSkills', 'Team skills search (search_team_skills)'],
                 ['codebase', 'Codebase search (search_codebase)'],
-                ['picks', 'Skill and tool picks with the decision model: it narrows to the best ten, and the decision model chooses among them'],
+                [
+                  'picks',
+                  "The right skill and tool for each request (the chat's Picks): with a decision model it narrows to the best ten and the decision model chooses; without one it suggests the best two that score at least the number below",
+                ],
               ] as const
             ).map(([key, label]) => (
               <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
@@ -155,6 +172,12 @@ export function RerankerSection(props: { transport: Transport }): ReactElement {
               Set aside results scoring under
               {number('reranker-min', current.minScore ?? 0.05, 0, 0.95, 0.05, (v) => save({ ...current, minScore: v }))}
             </label>
+            {current.picks !== false && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} htmlFor="reranker-pick">
+                Suggest a skill or tool on its own when it scores at least
+                {number('reranker-pick', current.pickScore ?? 0.5, 0.05, 0.99, 0.05, (v) => save({ ...current, pickScore: v }))}
+              </label>
+            )}
             <label style={{ display: 'flex', alignItems: 'center', gap: 6 }} htmlFor="reranker-candidates">
               Give it the
               {number('reranker-candidates', current.candidates ?? 30, 5, 200, 5, (v) => save({ ...current, candidates: Math.round(v) }))}

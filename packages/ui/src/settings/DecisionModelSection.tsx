@@ -83,6 +83,21 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
           <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>Add the decision model under Providers (OpenAI-compatible) first.</p>
         )}
         {error !== undefined && <p style={{ color: colors.error, fontSize: fs(11), margin: '6px 0 0' }}>{error}</p>}
+        {chosen && current.format !== undefined && (
+          <p data-testid="decision-format" style={{ fontSize: fs(11), margin: '6px 0 0' }}>
+            Uses a request format the assistant set up{current.format.source !== undefined ? ` from ${current.format.source}` : ''} (sent to{' '}
+            <code style={{ fontFamily: monospaceFamily }}>{current.format.path === '' ? 'the base URL' : current.format.path}</code>).{' '}
+            <button type="button" style={secondaryButtonStyle()} title="Forget it and go back to automatic (D3's /v1/systemone, then chat completions)." onClick={() => save({ ...current, format: undefined, clearFormat: true })}>
+              Forget it
+            </button>
+          </p>
+        )}
+        {chosen && (
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '6px 0 0' }}>
+            If Test decision model fails because your deployment expects a payload of its own, give the assistant its documentation and ask it to set the
+            decision model up.
+          </p>
+        )}
 
         {chosen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12 }}>

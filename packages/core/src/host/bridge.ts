@@ -229,6 +229,7 @@ import {
 } from '../tools/office.js'
 import { createExcelChartTool, createExcelPivotTool } from '../tools/excelCharts.js'
 import { createDevopsSetupTool } from '../tools/devopsSetup.js'
+import { createModelSetupTools } from '../tools/modelSetup.js'
 import { createOutlookDraftTool } from '../tools/outlookDraft.js'
 import {
   createExcelCheckMacroTool,
@@ -672,6 +673,18 @@ const STUCK_RUN_MS = 30 * 60_000
 /**
  * A live bridge. Outlives any one view, so a host can rebuild its UI without rebuilding this.
  */
+
+/** The reranker's test: one question and four texts, the second plainly the answer. */
+const RERANK_SAMPLE = {
+  query: 'How do I deploy the pricing service to production?',
+  texts: [
+    'Recipe for a lemon cake: flour, sugar, eggs and lemons.',
+    'Deploying the pricing service: build the image, push it to the registry, then run the production release pipeline.',
+    'The quarterly holiday calendar for the London office.',
+    'Unit tests for the date parser and how to run them.',
+  ],
+}
+
 export interface ChatBridge {
   /** Re-pushes state a freshly created view could not have received. */
   resync: () => void
@@ -3987,6 +4000,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       unlimitedSteps: cachedUnlimitedSteps,
       composerCompletion: cachedComposerCompletion,
       ...(cachedDecisionLabel !== undefined ? { decisionLabel: cachedDecisionLabel } : {}),
+      ...(picksBy() !== undefined ? { picksBy: picksBy() } : {}),
       stallSeconds: cachedStallSeconds,
       retries: cachedRetries,
       accentColor: cachedAccentColor,
@@ -4887,6 +4901,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      */
     if (services.sharedServer !== true) {
       combined.register(createDevopsSetupTool({ status: atlassianStatus, save: saveAtlassianSettings, test: testAtlassian }))
+      // The decision model and the reranker, set up from a deployment's own documentation (tools/modelSetup.ts).
+      for (const tool of modelSetupTools()) combined.register(tool)
     }
     if (officeAvailable() && (cachedOffice.excel === true || cachedOffice.outlook === true)) {
       const officeOptions = { bridge: office(), budgetMs: outlookHarvestBudgetMs }
@@ -6063,6 +6079,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         auth: observerStrategy(config, found),
         ...(endpoint !== undefined && endpoint !== '' ? { endpoint } : {}),
         ...(settings.exactUrl === true ? { exactUrl: true } : {}),
+        ...(settings.format !== undefined ? { format: settings.format } : {}),
       },
       settings,
       label: seatLabel(found, settings.model),
@@ -6114,13 +6131,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** Test reranker: one question and four texts, one plainly the answer, so the order shows whether it works. */
   async function testReranker(): Promise<void> {
     const found = rerankerFrom(await loadSettings())
-    const query = 'How do I deploy the pricing service to production?'
-    const texts = [
-      'Recipe for a lemon cake: flour, sugar, eggs and lemons.',
-      'Deploying the pricing service: build the image, push it to the registry, then run the production release pipeline.',
-      'The quarterly holiday calendar for the London office.',
-      'Unit tests for the date parser and how to run them.',
-    ]
+    const { query, texts } = RERANK_SAMPLE
     if (found === undefined) {
       post({ type: 'rerankerTest', result: { ok: false, query, order: [], error: 'Choose a provider profile for the reranker first.', ms: 0 } })
       return
@@ -6366,7 +6377,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (found === undefined || found.wireFormat !== 'openai') return undefined
     const profile = withSeatModel(found, config.decisionModel?.model)
     const endpoint = config.decisionModel?.endpoint
-    return { model: { profile, http: httpClient, auth: observerStrategy(config, found), ...(endpoint !== undefined && endpoint.trim() !== '' ? { endpoint: endpoint.trim() } : {}) }, label: seatLabel(found, config.decisionModel?.model) }
+    const format = config.decisionModel?.format
+    return {
+      model: {
+        profile,
+        http: httpClient,
+        auth: observerStrategy(config, found),
+        ...(endpoint !== undefined && endpoint.trim() !== '' ? { endpoint: endpoint.trim() } : {}),
+        ...(format !== undefined ? { format } : {}),
+      },
+      label: seatLabel(found, config.decisionModel?.model),
+    }
   }
 
   /** One question, recorded in the audit record with its probabilities and what was done with it. */
@@ -6424,13 +6445,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     })
   }
 
-  /** Two sample questions, so the first real call shows whether this deployment's answers can be read. */
-  async function testDecisionModel(): Promise<void> {
-    const found = decisionModelFrom(await loadSettings())
-    if (found === undefined) {
-      post({ type: 'decisionModelTest', results: [{ question: 'Pick a profile first.', expected: '', ok: false, source: 'none', error: 'No decision model is set up.', raw: '', ms: 0 }] })
-      return
-    }
+  /** The sample questions every decision test asks: a yes/no, a choice and a score, each with a plain right answer. */
+  async function runDecisionSamples(model: DecisionModel): Promise<DecisionTestResult[]> {
     const samples: { question: DecisionQuestion; expected: string }[] = [
       { question: { kind: 'yesno', question: 'Is the number in the input even?', inputs: { text: '42' } }, expected: 'yes' },
       {
@@ -6446,10 +6462,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         },
         expected: 'tester',
       },
+      { question: { kind: 'score', question: 'How completely does the answer give the capital of France?', inputs: { text: 'Question: what is the capital of France?\nAnswer: Paris.' } }, expected: 'completely' },
     ]
     const results: DecisionTestResult[] = []
     for (const sample of samples) {
-      const decision = await decide(found.model, sample.question, { timeoutMs: 20_000 })
+      const decision = await decide(model, sample.question, { timeoutMs: 20_000 })
       results.push({
         question: `${sample.question.question} (${sample.question.inputs?.text ?? ''})`,
         expected: sample.expected,
@@ -6461,7 +6478,84 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ms: decision.ms,
       })
     }
-    post({ type: 'decisionModelTest', results })
+    return results
+  }
+
+  /** Sample questions, so the first real call shows whether this deployment's answers can be read. */
+  async function testDecisionModel(): Promise<void> {
+    const found = decisionModelFrom(await loadSettings())
+    if (found === undefined) {
+      post({ type: 'decisionModelTest', results: [{ question: 'Pick a profile first.', expected: '', ok: false, source: 'none', error: 'No decision model is set up.', raw: '', ms: 0 }] })
+      return
+    }
+    post({ type: 'decisionModelTest', results: await runDecisionSamples(found.model) })
+  }
+
+  /** The decision model and the reranker set up with the assistant (tools/modelSetup.ts). */
+  function modelSetupTools(): Tool[] {
+    const openAiProfiles = async (): Promise<ProviderProfile[]> => ((await loadSettings()).profiles ?? []).filter((profile) => profile.wireFormat === 'openai')
+    const profileFor = async (profileId: string | undefined): Promise<{ config: LightCodeConfig; found: ProviderProfile }> => {
+      const config = await loadSettings()
+      const found = (config.profiles ?? []).find((candidate) => candidate.id === profileId && candidate.wireFormat === 'openai')
+      if (found === undefined) throw new Error('That provider profile is not an OpenAI-compatible one in Settings → Providers.')
+      return { config, found }
+    }
+    return createModelSetupTools({
+      profiles: async () => (await openAiProfiles()).map((profile) => ({ id: profile.id, label: profile.label, baseUrl: profile.baseUrl, model: profile.model })),
+      decision: {
+        current: async () => (await loadSettings()).decisionModel ?? {},
+        test: async ({ profileId, model, format }) => {
+          const { config, found } = await profileFor(profileId)
+          const endpoint = config.decisionModel?.endpoint?.trim()
+          return runDecisionSamples({
+            profile: withSeatModel(found, model),
+            http: httpClient,
+            auth: observerStrategy(config, found),
+            ...(endpoint !== undefined && endpoint !== '' ? { endpoint } : {}),
+            ...(format !== undefined ? { format } : {}),
+          })
+        },
+        save: async ({ profileId, model, format, clearFormat }) => {
+          const current = (await loadSettings()).decisionModel ?? {}
+          const { format: kept, ...rest } = current
+          const next = { ...rest, profileId, ...(model !== undefined ? { model } : {}), ...(format !== undefined ? { format } : !clearFormat && kept !== undefined ? { format: kept } : {}) }
+          await configManager.save('user', { decisionModel: next })
+          await postSettings()
+          await postDecisionModel()
+        },
+      },
+      reranker: {
+        current: async () => (await loadSettings()).reranker ?? {},
+        test: async ({ profileId, model, format }) => {
+          const { config, found } = await profileFor(profileId)
+          const settings = config.reranker
+          const endpoint = settings?.endpoint?.trim()
+          const result = await rerank(
+            {
+              profile: withSeatModel(found, model),
+              http: httpClient,
+              auth: observerStrategy(config, found),
+              ...(endpoint !== undefined && endpoint !== '' ? { endpoint } : {}),
+              ...(settings?.exactUrl === true ? { exactUrl: true } : {}),
+              ...(format !== undefined ? { format } : {}),
+            },
+            RERANK_SAMPLE.query,
+            RERANK_SAMPLE.texts,
+            { timeoutMs: 20_000 },
+          )
+          const order = (result.scores ?? []).map((score, index) => ({ text: RERANK_SAMPLE.texts[index] ?? '', score, expectedFirst: index === 1 })).sort((a, b) => b.score - a.score)
+          return { ok: result.ok, order, ...(result.endpoint !== undefined ? { where: result.endpoint } : {}), ...(result.error !== undefined ? { error: result.error } : {}) }
+        },
+        save: async ({ profileId, model, format, clearFormat }) => {
+          const current = (await loadSettings()).reranker ?? {}
+          const { format: kept, ...rest } = current
+          const next = { ...rest, profileId, ...(model !== undefined ? { model } : {}), ...(format !== undefined ? { format } : !clearFormat && kept !== undefined ? { format: kept } : {}) }
+          await configManager.save('user', { reranker: next })
+          await postSettings()
+          await postReranker(undefined, true)
+        },
+      },
+    })
   }
 
   /**
@@ -19186,13 +19280,38 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   const SUGGEST_TIMEOUT_MS = 4_000
   /** With a reranker, the picks are chosen among this many skills and this many tools. */
   const PICKS_NARROWED = 10
+  /** Who makes the chat's skill and tool picks: the decision model, else the reranker; undefined when neither can. */
+  function picksBy(): string | undefined {
+    if (cachedDecision?.profileId !== undefined && cachedDecisionLabel !== undefined) return cachedDecisionLabel
+    if (cachedReranker !== undefined && cachedReranker.settings.picks !== false) return `${cachedReranker.label} (reranker)`
+    return undefined
+  }
+
   async function suggestSkillsAndTools(text: string, registry: ToolRegistry): Promise<string> {
     const picks = chatPicks
-    if (cachedDecision?.profileId === undefined || picks === undefined || text.trim().length < 6) return ''
+    if (picks === undefined || text.trim().length < 6) return ''
     const asked = withRecentChat(text, conversation.toArray())
     let usable = skills.filter((skill) => skill.always !== true)
     const control = new Set(['attempt_completion', 'ask_followup_question', 'call_tool', 'search_docs', 'forget_docs', 'read_tool_result', 'ask_user_form', 'light_code_help', 'update_plan', 'plan_progress'])
     let tools = registry.list().filter((tool) => !control.has(tool.name))
+    /*
+     * The reranker alone (asked for: with only a reranker set up, it should still find the right skill and tool): it
+     * scores every skill and tool against the request, and the best two of each at or above `reranker.pickScore`
+     * (0.5) are suggested, the same way the decision model's picks are.
+     */
+    if (cachedDecision?.profileId === undefined) {
+      const ranking = rerankingFor('picks', 3_000)
+      if (ranking === undefined) return ''
+      const least = cachedReranker?.settings.pickScore ?? 0.5
+      const strict = { ...ranking, minScore: least }
+      const [skillOrder, toolOrder] = await Promise.all([
+        picks !== 'tools' && usable.length > 0 ? reorder(strict, asked, usable, (skill) => `${skill.name}\n${skill.description}`, 2) : undefined,
+        picks !== 'skills' && tools.length > 0 ? reorder(strict, asked, tools, (tool) => `${tool.name}\n${tool.description}`, 2) : undefined,
+      ])
+      const skillPicks = skillOrder?.reranked === true ? skillOrder.items.map((entry) => ({ id: entry.item.name, probability: entry.score ?? 0, filePath: entry.item.filePath })) : []
+      const toolPicks = toolOrder?.reranked === true ? toolOrder.items.map((entry) => ({ id: entry.item.name, probability: entry.score ?? 0, hidden: registry.isDispatchOnly(entry.item.name) })) : []
+      return describeSuggestions(skillPicks, toolPicks, 'Reranker')
+    }
     /*
      * With a reranker too (asked for: "when both are set up, they should work with each other well"): the reranker
      * narrows every skill and tool to the most relevant few, and the decision model chooses among those - a choice
@@ -20459,8 +20578,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         void postReranker(endpointProblem)
         return
       }
-      void configManager
-        .save('user', { reranker: settings.profileId === undefined ? undefined : settings })
+      // A request format set up by the assistant is not a panel field: kept unless the panel says to forget it.
+      void (async () => {
+        // The panel's copy of the format is only what it shows (path, source); the saved one is kept whole.
+        const { clearFormat, format: shown, ...fields } = settings
+        void shown
+        const kept = clearFormat === true ? undefined : (await loadSettings()).reranker?.format
+        return { ...fields, ...(kept !== undefined ? { format: kept } : {}) }
+      })()
+        .then((next) => configManager.save('user', { reranker: next.profileId === undefined ? undefined : next }))
         .then(async () => {
           await postSettings()
           await postReranker(undefined, true)
@@ -20477,8 +20603,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         void postDecisionModel(endpointProblem)
         return
       }
-      void configManager
-        .save('user', { decisionModel: settings.profileId === undefined ? undefined : settings })
+      void (async () => {
+        const { clearFormat, format: shown, ...fields } = settings
+        void shown
+        const kept = clearFormat === true ? undefined : (await loadSettings()).decisionModel?.format
+        return { ...fields, ...(kept !== undefined ? { format: kept } : {}) }
+      })()
+        .then((next) => configManager.save('user', { decisionModel: next.profileId === undefined ? undefined : next }))
         .then(async () => {
           await postSettings()
           await postDecisionModel()

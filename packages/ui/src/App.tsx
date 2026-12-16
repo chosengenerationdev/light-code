@@ -215,6 +215,8 @@ export function App(props: AppProps): ReactElement {
   const [unlimitedSteps, setUnlimitedSteps] = useState(false)
   const [composerCompletion, setComposerCompletion] = useState(false)
   const [decisionLabel, setDecisionLabel] = useState<string | undefined>(undefined)
+  // Who makes the chat's skill and tool picks: the decision model, else the reranker.
+  const [picksBy, setPicksBy] = useState<string | undefined>(undefined)
   const [decisionRoute, setDecisionRoute] = useState<DecisionRoute | undefined>(undefined)
   const [chatPicks, setChatPicks] = useState<'off' | 'skills' | 'tools' | 'both'>('off')
   const [autoCompact, setAutoCompact] = useState(false)
@@ -736,6 +738,7 @@ export function App(props: AppProps): ReactElement {
         setUnlimitedSteps(message.unlimitedSteps === true)
         setComposerCompletion(message.composerCompletion === true)
         setDecisionLabel(message.decisionLabel)
+        setPicksBy(message.picksBy)
         setAutoCompact(message.autoCompact === true)
         setAutoHandoff(message.autoHandoff === true)
         setConnectionRetry({ stallSeconds: message.stallSeconds, retries: message.retries })
@@ -2027,12 +2030,12 @@ export function App(props: AppProps): ReactElement {
             This chat's skill-and-tool picks by the decision model, in any mode - switched on here, per chat, and kept by a
             chat started from it. Only once a decision model is set up (Settings → Agents).
           */}
-          {view === 'chat' && !openCodeMode && decisionLabel !== undefined && (
+          {view === 'chat' && !openCodeMode && picksBy !== undefined && (
             <Select
               compact
               value={chatPicks}
               ariaLabel="What the decision model picks for each request in this chat"
-              title={`What ${decisionLabel} picks for each request in this chat, as advice to the assistant. A new chat started from this one keeps it. Skills only is quicker, and a good skill names its tools.`}
+              title={`What ${picksBy} picks for each request in this chat, as advice to the assistant. A new chat started from this one keeps it. Skills only is quicker, and a good skill names its tools.`}
               options={[
                 { value: 'off', label: 'Picks: off' },
                 { value: 'skills', label: 'Picks: skills' },

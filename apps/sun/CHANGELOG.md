@@ -1,5 +1,13 @@
 # @chosengeneration/fire-code
 
+## 0.145.0 (Fire Open Code 0.3.21)
+
+- **When the window freezes, Fire Code writes down why.** After 8 seconds stuck, or a window kept busy almost all of ten seconds, it saves `freezes\freeze-<time>.log` in its data folder with what it was doing, and a minidump with every thread's stack - even if you then end it from Task Manager. It tells you once the window answers again.
+- **Fixed: making or closing a branch chat could freeze the window.** git ran on the window's own thread, and on a large repository that takes minutes. It runs in the background now, and the branch dialog stays open until the chat is there.
+- **Decision model (D3, vllm-sr): fixed against its documentation.** A base URL without /v1 is now asked at `/v1/systemone` (then `/systemone`), a score's levels are read by number as D3 answers them, and a refusal (HTTP 400 or 422) shows the server's own words instead of the status alone.
+- **The assistant can set up the decision model and the reranker from your documentation.** When a deployment expects a payload of its own, give the assistant its documentation and ask. It tries request formats (`test_decision_model_format`, `test_reranker_format` - nothing saved, the server's reply shown each time), then saves the one that works (`setup_decision_model`, `setup_reranker`). Saving always asks you, shows the format before and after, and runs the test again first. The panels say when such a format is in use, with **Forget it**.
+- **Reranker under Settings → Agents too**, beside the decision model. **With only a reranker, Picks works**: it suggests the best two skills and tools for each request that score at least 0.5 (adjustable).
+
 ## 0.144.0 (Fire Open Code 0.3.20)
 
 - **Short branch folders.** A new branch folder is named by the branch's Jira key (`PAY-1234`), or the branch name when it is short, or its last part cut to 20 characters - never the whole long branch name, which made paths long enough for Python libraries with deep folders to fail on Windows' 260-character limit. The full branch name is still shown, and its tooltip gives the folder. Existing folders keep their names.

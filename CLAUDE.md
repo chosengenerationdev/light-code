@@ -4221,6 +4221,43 @@ building it, "make sure we dont disturb any existing workings".
   room above the message box): a path shows as its last two parts; the whole line is the hover (`full` on each
   `startupProgress` entry) and the log keeps full paths.
 
+## 12bc2. Decision model and reranker set up from documentation; a freeze watchdog (VS Code 0.266.0, host 0.246.0, Fire Code 0.145.0, Fire Open Code 0.3.21)
+
+Reported: the decision model (`vllm-sr-d3`) answered HTTP 422; asked for the assistant to set it up from internal
+documentation, and the same for the reranker; a Reranker section beside the decision model; and Fire Code sometimes
+freezing whole.
+
+- **D3 as documented** (decision.vllm-sr.ai / app.vllm-sr.ai docs, the d3-edge vLLM recipe): `POST /v1/systemone` from the
+  server's root, `{model, state, questions: {id: {type, instructions, criteria}}}`, answers at `answers.<id>` - choice
+  `probabilities` by key, noul `noul` (P yes), score `probabilities` keyed **"0".."n"** (we read only names before: every
+  score failed). Automatic now asks `/systemone` on a base URL ending in /v1, else `/v1/systemone` then `/systemone`
+  (`SYSTEMONE_AT` remembers). Errors carry `serverSays` (providers/requestFormat.ts: message/detail/reason/loc). The
+  office 422's real cause is still unknown; the message now names it.
+- **Formats as data** (`providers/requestFormat.ts`): a body template - a string exactly `{{name}}` is replaced by the
+  value whatever its type, inside text as text, an unknown name is an error - and dotted response paths (a `data`/
+  `result` wrapper tried). `decisionModel.format` (`DecisionFormat`: path, body, yesnoBody, scoreBody,
+  response.probabilities|yes) and `reranker.format` (`RerankFormat`: path, body, response.scores|results+index+score);
+  each wins over endpoint/exactUrl with no fallback. Paths are on the profile's own base URL only.
+- **Tools** (`tools/modelSetup.ts`): `test_decision_model_format` / `test_reranker_format` are `read` (only the profile's
+  own host; nothing saved), so the agent iterates without an approval per try; `setup_decision_model` / `setup_reranker`
+  are `edit`, `ALWAYS_ASK_TOOLS`, `NEVER_AVAILABLE_TO_SCHEDULES`, re-run the live test at save time and refuse on any
+  failure; they may also choose the profile and model. Offload family "Decision model and reranker setup"; absent with
+  `--server`. Bodies arrive as JSON text. The test samples are shared with the panels' Test buttons
+  (`runDecisionSamples`, `RERANK_SAMPLE`; a score sample was added). **A panel save keeps a saved format** unless it sends
+  `clearFormat` (the whole-block-replace bug shape); panels show it with **Forget it**.
+- **Reranker alone makes Picks** (`suggestSkillsAndTools`): no decision model → the best two skills and tools scoring at
+  least `reranker.pickScore` (0.5), labelled [Reranker]. `settings.picksBy` (decision label, else "<reranker> (reranker)")
+  decides whether the header's Picks shows. `RerankerSection` also renders under Agents (`panelId`).
+- **Freeze watchdog** (`apps/sun/native/src/freeze.rs`): the event loop wraps every event in `Busy::begin(event_label)`,
+  long work names steps with `freeze::step` (the 3-second tick's parts); a thread writes `freezes/freeze-<ms>.log` + a
+  minidump (dbghelp `MiniDumpWriteDump`, declared directly) after `STALL` (8 s), and a flood log when short pieces filled
+  8.5 s of 10; skipped while a #32770 dialog of ours is open; the page gets a notice when it answers again; newest ten
+  kept. **Release builds are stripped, so the dump's stacks have no names** - the log's step label is the evidence.
+- **Branch git off the window thread** (ListBranches, NewBranchChat, CheckBranch, CloseBranch → threads,
+  `UserEvent::BranchReady`/`BranchClosed`): `git worktree add/remove` on a large repository froze the window for
+  minutes. The dialog stays open until `select` (or `branchFailed`). **Rule: no process start or network or share I/O on
+  the window thread** - check new commands against it. Not proven to be the office freeze; the watchdog will say.
+
 ## 12bd. Consulting the organisation's web chat through Chrome (VS Code 0.222.0, host 0.197.0, Fire Code 0.95.0)
 
 Asked for: Gemini is offered at the office only in a web chat ("not as a coding assistant api or through open ai

@@ -1,5 +1,6 @@
 import type { HttpClient } from '../platform/http.js'
 import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
+import { fillTemplate, formatPathProblem, pickPath, placeholdersIn, responsePathProblem, serverSays } from '../providers/requestFormat.js'
 
 /**
  * A reranker (a cross-encoder such as BAAI's bge-reranker-v2-m3): given a query and texts, a relevance score for each,
@@ -30,6 +31,69 @@ export interface RerankerModel {
    * an address of its own answered 404 on every path that was added). Wins over `endpoint`.
    */
   exactUrl?: boolean | undefined
+  /**
+   * A request shape of the deployment's own (config `reranker.format`), written by the assistant from internal
+   * documentation with `setup_reranker` and tested before it was saved. Wins over `endpoint` and `exactUrl`.
+   */
+  format?: RerankFormat | undefined
+}
+
+/** A rerank request described as data (providers/requestFormat.ts). */
+export interface RerankFormat {
+  /** Added to the profile's base URL; '' is the base URL itself. */
+  path: string
+  body: Record<string, unknown>
+  /**
+   * `scores`: a list of numbers in the order of the texts. Or `results`: a list of objects, each with the text's
+   * position in `index` (default "index") and its score in `score` (default "score"; relevance_score is also read).
+   */
+  response: { scores?: string | undefined; results?: string | undefined; index?: string | undefined; score?: string | undefined }
+}
+
+/** What a reranker format's body may use. */
+export const RERANK_PLACEHOLDERS: Readonly<Record<string, string>> = {
+  model: 'the model name',
+  query: 'the search query',
+  documents: 'the texts to score, a list of strings',
+  count: 'how many texts there are (a number)',
+}
+
+/** Why a format cannot be used, or undefined. */
+export function rerankFormatProblem(format: RerankFormat): string | undefined {
+  const path = formatPathProblem(format.path)
+  if (path !== undefined) return path
+  const unknown = placeholdersIn(format.body).filter((name) => !(name in RERANK_PLACEHOLDERS))
+  if (unknown.length > 0) return `The body uses ${unknown.map((n) => `{{${n}}}`).join(', ')}, not offered. Offered: ${Object.keys(RERANK_PLACEHOLDERS).map((n) => `{{${n}}}`).join(', ')}.`
+  if (!placeholdersIn(format.body).includes('documents')) return 'The body must send the texts: put {{documents}} where the server expects them.'
+  if (format.response.scores === undefined && format.response.results === undefined) return 'Say where the scores are: response.scores (a list in the texts\' order) or response.results (a list of {index, score}).'
+  return responsePathProblem(format.response.scores, 'response.scores') ?? responsePathProblem(format.response.results, 'response.results')
+}
+
+/** Scores from an answer read with a format; undefined when they are not where it says. */
+export function readFormatScores(text: string, count: number, format: RerankFormat): number[] | undefined {
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  if (format.response.scores !== undefined) {
+    const list = pickPath(body, format.response.scores)
+    return Array.isArray(list) && list.length === count && list.every((v) => typeof v === 'number') ? (list as number[]) : undefined
+  }
+  const list = format.response.results !== undefined ? pickPath(body, format.response.results) : undefined
+  if (!Array.isArray(list)) return undefined
+  const indexField = format.response.index ?? 'index'
+  const scoreField = format.response.score ?? 'score'
+  const scores = new Array<number>(count).fill(Number.NaN)
+  list.forEach((entry, position) => {
+    if (entry === null || typeof entry !== 'object') return
+    const record = entry as Record<string, unknown>
+    const index = typeof pickPath(record, indexField) === 'number' ? (pickPath(record, indexField) as number) : position
+    const score = pickPath(record, scoreField) ?? record['relevance_score'] ?? record['score']
+    if (typeof score === 'number' && index >= 0 && index < count) scores[index] = score
+  })
+  return scores.every((score) => Number.isFinite(score)) ? scores : undefined
 }
 
 export interface RerankResult {
@@ -47,7 +111,7 @@ export const RERANK_TEXT_LIMIT = 2000
 /** Texts sent in one request; more are sent in several, at most four at a time. */
 const BATCH = 64
 
-type Shape = 'documents' | 'texts' | 'score'
+type Shape = 'documents' | 'texts' | 'score' | 'format'
 /** One address and body shape to try. `label` is what Test reranker shows: the path, or "the base URL". */
 export interface RerankAttempt {
   url: string
@@ -99,7 +163,8 @@ export function rerankEndpointProblem(endpoint: string | undefined): string | un
   return undefined
 }
 
-function bodyFor(shape: Shape, model: string, query: string, texts: string[]): Record<string, unknown> {
+function bodyFor(shape: Shape, model: string, query: string, texts: string[], format?: RerankFormat): Record<string, unknown> {
+  if (shape === 'format' && format !== undefined) return fillTemplate(format.body, { model, query, documents: texts, count: texts.length }) as Record<string, unknown>
   if (shape === 'texts') return { query, texts, raw_scores: false, truncate: true }
   if (shape === 'score') return { model, text_1: query, text_2: texts }
   return { model, query, documents: texts, top_n: texts.length }
@@ -141,8 +206,9 @@ export async function rerank(
 ): Promise<RerankResult> {
   const started = Date.now()
   const base = model.profile.baseUrl.replace(/\/+$/, '')
+  const format = model.format
   const configured = model.exactUrl === true ? undefined : model.endpoint?.trim()
-  const problem = rerankEndpointProblem(configured)
+  const problem = format !== undefined ? rerankFormatProblem(format) : rerankEndpointProblem(configured)
   if (problem !== undefined) return { ok: false, error: problem, ms: 0 }
   if (texts.length === 0) return { ok: true, scores: [], ms: 0 }
 
@@ -159,7 +225,7 @@ export async function rerank(
       const response = await model.http.request(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers, ...model.profile.headers },
-        body: JSON.stringify(bodyFor(shape, model.profile.model, query, batch)),
+        body: JSON.stringify(bodyFor(shape, model.profile.model, query, batch, format)),
         signal: controller.signal,
         ...(tls !== undefined ? { tls } : {}),
       })
@@ -167,7 +233,7 @@ export async function rerank(
     }
     let answer = await post()
     if (answer.status === 401 && model.auth.onUnauthorized !== undefined && (await model.auth.onUnauthorized())) answer = await post()
-    const scores = answer.status < 300 ? readScores(answer.text, batch.length) : undefined
+    const scores = answer.status < 300 ? (shape === 'format' && format !== undefined ? readFormatScores(answer.text, batch.length, format) : readScores(answer.text, batch.length)) : undefined
     return { status: answer.status, text: answer.text, ...(scores !== undefined ? { scores } : {}) }
   }
 
@@ -175,8 +241,13 @@ export async function rerank(
     // Find a path and body that answer, with the first batch.
     const first = clipped.slice(0, BATCH)
     const workedKey = `${base}|${configured ?? ''}|${model.exactUrl === true ? 'exact' : ''}`
-    const remembered = WORKED.get(workedKey)
-    const tries = remembered !== undefined ? [remembered] : rerankAttempts(base, configured, model.exactUrl)
+    const remembered = format !== undefined ? undefined : WORKED.get(workedKey)
+    const tries =
+      format !== undefined
+        ? [{ url: `${base}${format.path}`, shape: 'format' as const, label: format.path === '' ? 'the base URL (your format)' : `${format.path} (your format)` }]
+        : remembered !== undefined
+          ? [remembered]
+          : rerankAttempts(base, configured, model.exactUrl)
     let chosen: RerankAttempt | undefined
     let firstScores: number[] | undefined
     const failures: string[] = []
@@ -187,15 +258,20 @@ export async function rerank(
         firstScores = answer.scores
         break
       }
-      failures.push(`${attempt.url} (${attempt.shape}) answered ${answer.status < 300 ? 'in a shape that is not a reranker\'s' : `HTTP ${String(answer.status)}`}`)
+      const said = answer.status >= 300 ? serverSays(answer.text) : ''
+      failures.push(
+        `${attempt.url} (${attempt.shape}) answered ${answer.status < 300 ? (attempt.shape === 'format' ? 'without scores where the format says they are' : 'in a shape that is not a reranker\'s') : `HTTP ${String(answer.status)}${said !== '' ? ` (${said})` : ''}`}`,
+      )
       if (answer.status === 401 || answer.status === 403) break
     }
     if (chosen === undefined || firstScores === undefined) {
       WORKED.delete(workedKey)
       const hint =
-        model.exactUrl === true
+        format !== undefined
           ? ''
-          : ' If your gateway gives the reranker an address of its own, make that whole address the profile\'s base URL and choose "The base URL itself" under Address.'
+          : model.exactUrl === true
+          ? ''
+          : ' If your gateway gives the reranker an address of its own, make that whole address the profile\'s base URL and choose "The base URL itself" under Address. If it expects a payload of its own, ask the assistant to set the reranker up from its documentation (setup_reranker).'
       return { ok: false, error: `No reranker answered: ${failures.join('; ')}.${hint}`, ms: Date.now() - started }
     }
     WORKED.set(workedKey, chosen)

@@ -225,6 +225,8 @@ const HANDLERS = {
     renderTabs()
   },
   select(m) {
+    // A branch chat being opened: its dialog closes once the chat is there.
+    if (openModal?.kind === 'branch' && openModal.waiting === true && projectOf(m.id) === openModal.project) closeModal()
     // The tab + opened, if a strategy is being carried to it.
     if (carry !== undefined && projectOf(m.id) === carry.project && !carry.known.has(m.id) && carry.to === undefined) {
       carry.to = m.id
@@ -881,9 +883,12 @@ function openBranchDialog(project) {
       error.hidden = true
       body.replaceChildren(el('p', { class: 'sub', text: from === undefined ? `Opening ${branch}…` : `Making ${branch} from ${from}…` }))
       send('newBranchChat', { id: project.id, branch, ...(from !== undefined ? { from } : {}) })
-      setTimeout(() => openModal?.kind === 'branch' && closeModal(), 400)
+      // Git works off the window's thread now, so this stays open until the chat is there (select) or git says no.
+      modal.waiting = true
+      body.append(el('p', { class: 'sub', text: 'On a large repository git can take a minute. Fire Code keeps answering meanwhile.' }))
     }
     modal.fail = (text) => {
+      modal.waiting = false
       error.textContent = text
       error.hidden = false
     }

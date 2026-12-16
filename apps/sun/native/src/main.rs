@@ -14,6 +14,7 @@ mod configs;
 mod environment;
 mod gherkin;
 mod files;
+mod freeze;
 mod branches;
 mod git;
 mod hub;
@@ -95,6 +96,10 @@ const OPENCODE_JS: &str = include_str!("../ui/opencode.js");
 
 enum UserEvent {
     Ipc(String),
+    /// A branch folder found or made off the window's thread (git can take minutes on a large repository).
+    BranchReady { id: String, outcome: BranchOutcome },
+    /// A branch folder removed off the window's thread: the chat it belonged to is closed now.
+    BranchClosed { id: String, folder: String, chat: u32, result: Result<(), String> },
     /// Fire Open Code: what OpenCode wrote to its terminal, for the chat's tab.
     PtyOut { id: String, generation: u64, data: Vec<u8> },
     /// Fire Open Code: OpenCode's terminal program ended.
@@ -488,6 +493,41 @@ fn quiet_crash_dialogs() {
     }
 }
 
+/// Where a new branch chat works, once git has answered.
+enum BranchOutcome {
+    /// The branch is the codebase's own checkout: its first chat is shown.
+    Main,
+    /// The branch already has a folder.
+    Open { path: String, branch: String },
+    /// A folder was made for it; `setup_error` if its one-time setup could not be marked.
+    Made { path: String, branch: String, setup_error: Option<String> },
+    Failed(String),
+}
+
+/// What the window is doing, in words, for the freeze log (freeze.rs). A request from the page names its type.
+fn event_label(event: &Event<UserEvent>) -> String {
+    match event {
+        Event::UserEvent(user) => match user {
+            UserEvent::Ipc(body) => {
+                let kind = body.split("\"type\"").nth(1).and_then(|rest| rest.split('"').nth(1)).unwrap_or("?");
+                format!("handling a click or request from the window ({kind})")
+            }
+            UserEvent::Tick => "running the 3-second timer".into(),
+            UserEvent::Host(_) => "reading what an agent process printed".into(),
+            UserEvent::PtyOut { .. } => "showing terminal output".into(),
+            UserEvent::Git(_) | UserEvent::GitDone { .. } => "showing git results".into(),
+            UserEvent::Page(_) => "sending a message to the window".into(),
+            UserEvent::GridIpc { .. } | UserEvent::MonitorFetched { .. } => "handling a monitoring window request".into(),
+            UserEvent::AcceptanceIpc { .. } | UserEvent::Acceptance(_) => "handling the acceptance tests window".into(),
+            UserEvent::StrategyIpc { .. } => "handling the Strategy window".into(),
+            UserEvent::StartLater(_) => "starting a codebase".into(),
+            _ => "handling an internal event".into(),
+        },
+        Event::WindowEvent { .. } => "handling a window event (resize, focus, close)".into(),
+        _ => "drawing or waiting".into(),
+    }
+}
+
 fn main() {
     quiet_crash_dialogs();
     // `fire-opencode --cli` asks how a chat of a folder's codebase is started, and exits (cli.rs). Before the
@@ -535,6 +575,13 @@ fn main() {
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
+    // What freezes the window, written down when it happens (freeze.rs); the page is told once it answers again.
+    {
+        let proxy = proxy.clone();
+        freeze::spawn(paths.root.join("freezes"), move |text| {
+            let _ = proxy.send_event(UserEvent::Page(json!({ "type": "notice", "level": "warning", "text": text })));
+        });
+    }
 
     let mut builder = WindowBuilder::new()
         .with_title(edition::name())
@@ -684,6 +731,7 @@ fn main() {
     let main_id = window.id();
     event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let _busy = freeze::Busy::begin(event_label(&event));
         match event {
             Event::UserEvent(UserEvent::MonitorFetched { id, result }) => app.answered(&id, result, &webview),
             Event::UserEvent(UserEvent::MonitorToast { name, action }) => {
@@ -783,6 +831,8 @@ fn main() {
                 }
             }
             Event::UserEvent(UserEvent::Tick) => app.tick(&window, &webview),
+            Event::UserEvent(UserEvent::BranchReady { id, outcome }) => app.branch_ready(&id, outcome, &webview),
+            Event::UserEvent(UserEvent::BranchClosed { id, folder, chat, result }) => app.branch_closed(&id, &folder, chat, result, &webview),
             Event::UserEvent(UserEvent::AgenticBranch(done)) => app.agentic_branch_done(*done, &webview),
             Event::UserEvent(UserEvent::AgenticInflight(done)) => app.agentic_inflight_done(*done, &webview),
             Event::UserEvent(UserEvent::AgenticMaster(done)) => {
@@ -1252,6 +1302,72 @@ impl App {
     fn push_projects(&self, webview: &WebView) {
         self.update_report_roots();
         send(webview, json!({ "type": "projects", "projects": self.project_views(), "fireCode": self.fire_code_offer() }));
+    }
+
+    /// A new branch chat's folder, now that git has answered (Command::NewBranchChat).
+    fn branch_ready(&mut self, id: &str, outcome: BranchOutcome, webview: &WebView) {
+        let Some(p) = self.state.project(id).cloned() else { return };
+        let (folder, local) = match outcome {
+            BranchOutcome::Failed(text) => {
+                send(webview, json!({ "type": "branchFailed", "id": p.id, "error": text }));
+                return;
+            }
+            BranchOutcome::Main => {
+                self.select(&p.id, webview);
+                send(webview, json!({ "type": "select", "id": p.id }));
+                return;
+            }
+            BranchOutcome::Open { path, branch } => {
+                let same = |a: &str| a.to_lowercase().replace('/', "\\") == path.to_lowercase().replace('/', "\\");
+                if let Some(chat) = p.chats.iter().find(|c| c.folder.as_deref().map(same).unwrap_or(false)) {
+                    let key = format!("{}~{}", p.id, chat.id);
+                    self.select(&key, webview);
+                    send(webview, json!({ "type": "select", "id": key }));
+                    return;
+                }
+                (path, branch)
+            }
+            BranchOutcome::Made { path, branch, setup_error } => {
+                if let Some(text) = setup_error {
+                    send(webview, json!({ "type": "notice", "level": "error", "text": text }));
+                }
+                (path, branch)
+            }
+        };
+        let on_disk = state::chat_numbers_on_disk(&self.paths.project_dir(&p.id));
+        let Some(project) = self.state.project_mut(&p.id) else { return };
+        let next = project.next_chat_id(&on_disk);
+        project.last_chat = next;
+        project.chats.push(state::Chat { id: next, name: format!("Chat {next}"), folder: Some(folder), branch: Some(local) });
+        let key = format!("{}~{}", project.id, next);
+        self.state.save(&self.paths);
+        self.push_projects(webview);
+        self.select(&key, webview);
+        send(webview, json!({ "type": "select", "id": key }));
+    }
+
+    /// A branch folder removed (Command::CloseBranch): its chat goes with it.
+    fn branch_closed(&mut self, id: &str, folder: &str, chat: u32, result: Result<(), String>, webview: &WebView) {
+        if let Err(text) = result {
+            send(webview, json!({ "type": "notice", "level": "error", "text": format!("Could not remove {folder}: {text}. If a program still has it open, close that first.") }));
+            send(webview, self.statuses());
+            return;
+        }
+        if let Some(p) = self.state.project_mut(id) {
+            p.last_chat = p.last_chat.max(chat);
+            p.chats.retain(|c| c.id != chat);
+        }
+        self.delete_chat_folder(id, webview);
+        let first = state::project_of(id).to_string();
+        if self.active.as_deref() == Some(id) {
+            self.select(&first, webview);
+            send(webview, json!({ "type": "select", "id": first }));
+        }
+        self.state.save(&self.paths);
+        self.push_projects(webview);
+        send(webview, json!({ "type": "removed", "id": id }));
+        send(webview, self.statuses());
+        send(webview, json!({ "type": "notice", "level": "info", "text": format!("Closed the branch folder {folder}. The branch is still in the repository.") }));
     }
 
     fn handle_ipc(&mut self, body: &str, window: &Window, webview: &WebView) {
@@ -1805,68 +1921,57 @@ impl App {
                 self.state.save(&self.paths);
                 self.push_projects(webview);
             }
+            // Git runs off the window's thread here: on a large repository it can take minutes (reported as Fire Code
+            // freezing), and the window must keep answering meanwhile.
             Command::ListBranches { id } => {
                 let Some(p) = self.state.project(&id) else { return };
                 let repo = PathBuf::from(&p.path);
-                match branches::list(&repo) {
-                    Ok(list) => send(webview, json!({ "type": "branches", "id": id, "branches": list })),
-                    Err(text) => send(webview, json!({ "type": "branches", "id": id, "error": format!("Could not read the branches of {}: {text}", p.name) })),
-                }
+                let name = p.name.clone();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let message = match branches::list(&repo) {
+                        Ok(list) => json!({ "type": "branches", "id": id, "branches": list }),
+                        Err(text) => json!({ "type": "branches", "id": id, "error": format!("Could not read the branches of {name}: {text}") }),
+                    };
+                    let _ = proxy.send_event(UserEvent::Page(message));
+                });
             }
             Command::NewBranchChat { id, branch, from } => {
                 let Some(p) = self.state.project(&id).cloned() else { return };
                 let repo = PathBuf::from(&p.path);
-                let fail = |webview: &WebView, text: String| send(webview, json!({ "type": "branchFailed", "id": p.id, "error": text }));
-                // Open already? Its chat if it has one, else a new chat on that folder.
-                let open = branches::list(&repo).ok().and_then(|l| l.open.into_iter().find(|o| o.branch == branch && from.is_none()));
-                let (folder, local) = match open {
-                    Some(o) if o.main => {
-                        let first = p.id.clone();
-                        self.select(&first, webview);
-                        send(webview, json!({ "type": "select", "id": first }));
-                        return;
-                    }
-                    Some(o) => {
-                        let same = |a: &str| a.to_lowercase().replace('/', "\\") == o.path.to_lowercase();
-                        if let Some(chat) = p.chats.iter().find(|c| c.folder.as_deref().map(same).unwrap_or(false)) {
-                            let key = format!("{}~{}", p.id, chat.id);
-                            self.select(&key, webview);
-                            send(webview, json!({ "type": "select", "id": key }));
-                            return;
-                        }
-                        (o.path.clone(), o.branch.clone())
-                    }
-                    None => {
-                        let chosen = branches::chosen_root(Path::new(&p.config_file));
-                        let target = branches::folder_for(&repo, &branch, chosen.as_deref());
-                        match branches::add(&repo, &branch, from.as_deref(), &target) {
-                            Ok((made, local)) => {
-                                if let Err(text) = branches::mark_for_setup(&made) {
-                                    send(webview, json!({ "type": "notice", "level": "error", "text": text }));
-                                }
-                                (made.to_string_lossy().into_owned(), local)
+                let chosen = branches::chosen_root(Path::new(&p.config_file));
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    // Open already? Its chat if it has one, else a new chat on that folder.
+                    let open = branches::list(&repo).ok().and_then(|l| l.open.into_iter().find(|o| o.branch == branch && from.is_none()));
+                    let outcome = match open {
+                        Some(o) if o.main => BranchOutcome::Main,
+                        Some(o) => BranchOutcome::Open { path: o.path, branch: o.branch },
+                        None => {
+                            let target = branches::folder_for(&repo, &branch, chosen.as_deref());
+                            match branches::add(&repo, &branch, from.as_deref(), &target) {
+                                Ok((made, local)) => BranchOutcome::Made {
+                                    path: made.to_string_lossy().into_owned(),
+                                    branch: local,
+                                    setup_error: branches::mark_for_setup(&made).err(),
+                                },
+                                Err(text) => BranchOutcome::Failed(format!("Could not open {branch}: {text}")),
                             }
-                            Err(text) => return fail(webview, format!("Could not open {branch}: {text}")),
                         }
-                    }
-                };
-                let on_disk = state::chat_numbers_on_disk(&self.paths.project_dir(&p.id));
-                let Some(project) = self.state.project_mut(&p.id) else { return };
-                let next = project.next_chat_id(&on_disk);
-                project.last_chat = next;
-                project.chats.push(state::Chat { id: next, name: format!("Chat {next}"), folder: Some(folder), branch: Some(local) });
-                let key = format!("{}~{}", project.id, next);
-                self.state.save(&self.paths);
-                self.push_projects(webview);
-                self.select(&key, webview);
-                send(webview, json!({ "type": "select", "id": key }));
+                    };
+                    let _ = proxy.send_event(UserEvent::BranchReady { id: p.id, outcome });
+                });
             }
             Command::CheckBranch { id } => {
                 let Some(folder) = self.branch_folder(&id) else { return };
-                match branches::status(Path::new(&folder)) {
-                    Ok(status) => send(webview, json!({ "type": "branchCheck", "id": id, "folder": folder, "status": status })),
-                    Err(text) => send(webview, json!({ "type": "branchCheck", "id": id, "folder": folder, "error": text })),
-                }
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let message = match branches::status(Path::new(&folder)) {
+                        Ok(status) => json!({ "type": "branchCheck", "id": id, "folder": folder, "status": status }),
+                        Err(text) => json!({ "type": "branchCheck", "id": id, "folder": folder, "error": text }),
+                    };
+                    let _ = proxy.send_event(UserEvent::Page(message));
+                });
             }
             Command::CloseBranch { id, force } => {
                 let Some(folder) = self.branch_folder(&id) else { return };
@@ -1875,26 +1980,11 @@ impl App {
                 // The agent first: its terminals and processes would hold the folder open.
                 self.stop(&id, Phase::Stopped);
                 self.runtime.remove(&id);
-                if let Err(text) = branches::remove(&repo, Path::new(&folder), force) {
-                    send(webview, json!({ "type": "notice", "level": "error", "text": format!("Could not remove {folder}: {text}. If a program still has it open, close that first.") }));
-                    send(webview, self.statuses());
-                    return;
-                }
-                if let Some(p) = self.state.project_mut(&id) {
-                    p.last_chat = p.last_chat.max(chat);
-                    p.chats.retain(|c| c.id != chat);
-                }
-                self.delete_chat_folder(&id, webview);
-                let first = state::project_of(&id).to_string();
-                if self.active.as_deref() == Some(id.as_str()) {
-                    self.select(&first, webview);
-                    send(webview, json!({ "type": "select", "id": first }));
-                }
-                self.state.save(&self.paths);
-                self.push_projects(webview);
-                send(webview, json!({ "type": "removed", "id": id }));
-                send(webview, self.statuses());
-                send(webview, json!({ "type": "notice", "level": "info", "text": format!("Closed the branch folder {folder}. The branch is still in the repository.") }));
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = branches::remove(&repo, Path::new(&folder), force);
+                    let _ = proxy.send_event(UserEvent::BranchClosed { id, folder, chat, result });
+                });
             }
             Command::RenameChat { id, name } => {
                 // Any chat, the first included - it is the codebase's own id, and its name is kept on the
@@ -2792,25 +2882,33 @@ impl App {
 
     fn tick(&mut self, window: &Window, webview: &WebView) {
         self.update_title(window);
+        freeze::step("running the 3-second timer: monitoring (reading monitor skill folders)");
         self.monitor_tick(webview);
+        freeze::step("running the 3-second timer: the agentic workspace");
         self.agentic_tick(webview);
+        freeze::step("running the 3-second timer: acceptance tests");
         self.acceptance_tick();
+        freeze::step("running the 3-second timer: archiving answered agent tabs");
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;
+        freeze::step("running the 3-second timer: the chat kept ready");
         self.keep_spare(webview);
         for rt in self.runtime.values_mut() {
             rt.memory = rt.process.as_ref().map(|p| p.memory()).unwrap_or(0);
         }
         // Every 30 seconds: what git says has changed in each codebase.
         if self.ticks % 10 == 5 {
+            freeze::step("running the 3-second timer: git status");
             self.refresh_git(None);
         }
         // Every 15 seconds: wake a codebase whose schedule is about to come due.
         if self.ticks % 5 == 0 {
+            freeze::step("running the 3-second timer: reading schedules from each codebase's settings file");
             self.wake_for_schedules(webview);
         }
         // Every 30 seconds: put idle codebases to sleep.
         if self.ticks % 10 == 0 {
+            freeze::step("running the 3-second timer: putting idle codebases to sleep");
             let limit = Duration::from_secs(self.state.settings.sleep_minutes as u64 * 60);
             // An agentic workspace's master chat reads Jira: it stays up while the workspace is on.
             let ids: Vec<String> = self.runtime.keys().cloned().collect();
@@ -2854,6 +2952,7 @@ impl App {
                 send(webview, json!({ "type": "unload", "id": id }));
             }
         }
+        freeze::step("running the 3-second timer: memory and status of each codebase");
         send(webview, self.statuses());
     }
 

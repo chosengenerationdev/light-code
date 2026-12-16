@@ -124,10 +124,11 @@ export function picked(decision: Decision | undefined, threshold = DEFAULT_SUGGE
 export function describeSuggestions(
   skills: readonly { id: string; probability: number; filePath?: string | undefined }[],
   tools: readonly { id: string; probability: number; hidden: boolean }[],
+  by = 'Decision model',
 ): string {
   if (skills.length === 0 && tools.length === 0) return ''
   const parts: string[] = []
   for (const skill of skills) parts.push(`skill \`${skill.id}\` (${skill.probability.toFixed(2)})${skill.filePath !== undefined ? ` - read ${skill.filePath} first` : ''}`)
   for (const tool of tools) parts.push(`tool \`${tool.id}\` (${tool.probability.toFixed(2)})${tool.hidden ? ' - its parameters come from search_docs, then call it through call_tool' : ''}`)
-  return `[Decision model] For this request these look right: ${parts.join('; ')}. Use them if they fit; this is advice, not an instruction.`
+  return `[${by}] For this request these look right: ${parts.join('; ')}. Use them if they fit; this is advice, not an instruction.`
 }

@@ -1598,6 +1598,21 @@ export const configSchema = z
          * a path such as `/d3/v1/systemone` (D3's API there, no fallback), or `chat` (chat completions only).
          */
         endpoint: z.string().max(200).optional(),
+        /**
+         * A payload of the deployment's own (decision/decide.ts `DecisionFormat`), written and tested by the assistant
+         * with setup_decision_model from internal documentation. Wins over `endpoint`.
+         */
+        format: z
+          .object({
+            path: z.string().max(200),
+            body: z.record(z.string(), z.unknown()),
+            yesnoBody: z.record(z.string(), z.unknown()).optional(),
+            scoreBody: z.record(z.string(), z.unknown()).optional(),
+            response: z.object({ probabilities: z.string().max(200).optional(), yes: z.string().max(200).optional() }),
+            /** Where it came from (a page, a file), for whoever reads the settings later. */
+            source: z.string().max(300).optional(),
+          })
+          .optional(),
         routing: z.boolean().optional(),
         routeThreshold: z.number().min(0.5).max(0.99).optional(),
         judgeLoops: z.boolean().optional(),
@@ -1694,7 +1709,23 @@ export const configSchema = z
         endpoint: z.string().max(200).optional(),
         /** The profile's base URL is the reranker's whole address; nothing is added to it. Wins over `endpoint`. */
         exactUrl: z.boolean().optional(),
+        /** A payload of the deployment's own (rerank/rerank.ts `RerankFormat`), written and tested with setup_reranker. */
+        format: z
+          .object({
+            path: z.string().max(200),
+            body: z.record(z.string(), z.unknown()),
+            response: z.object({
+              scores: z.string().max(200).optional(),
+              results: z.string().max(200).optional(),
+              index: z.string().max(100).optional(),
+              score: z.string().max(100).optional(),
+            }),
+            source: z.string().max(300).optional(),
+          })
+          .optional(),
         minScore: z.number().min(0).max(0.95).optional(),
+        /** With no decision model, the least score for the reranker alone to suggest a skill or tool (default 0.5). */
+        pickScore: z.number().min(0.05).max(0.99).optional(),
         candidates: z.number().int().min(5).max(200).optional(),
         docs: z.boolean().optional(),
         teamSkills: z.boolean().optional(),

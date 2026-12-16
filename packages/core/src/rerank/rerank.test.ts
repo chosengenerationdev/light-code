@@ -188,3 +188,33 @@ describe('reordering what a search found', () => {
     expect(content).toContain('set aside 1 weak match')
   })
 })
+
+describe("a request format of the deployment's own (setup_reranker)", () => {
+  it('fills the body, sends it to the path, and reads results by the fields named', async () => {
+    const fake = fakeHttp(() => ({ status: 200, body: { output: { ranked: [{ pos: 1, rel: 0.9 }, { pos: 0, rel: 0.2 }] } } }))
+    const result = await rerank(
+      { ...model(fake.http), format: { path: '/gw/rank', body: { q: '{{query}}', docs: '{{documents}}', n: '{{count}}', m: '{{model}}' }, response: { results: 'output.ranked', index: 'pos', score: 'rel' } } },
+      'deploy',
+      ['cake', 'deploy the service'],
+    )
+    expect(fake.urls).toEqual(['http://rerank.example.internal/v1/gw/rank'])
+    expect(result).toMatchObject({ ok: true, scores: [0.2, 0.9] })
+  })
+
+  it('reads a list of scores in order, and says the server\'s complaint when it refuses', async () => {
+    const fake = fakeHttp(() => ({ status: 200, body: { scores: [0.3, 0.7] } }))
+    expect((await rerank({ ...model(fake.http), format: { path: '', body: { query: '{{query}}', texts: '{{documents}}' }, response: { scores: 'scores' } } }, 'q', ['a', 'b'])).scores).toEqual([0.3, 0.7])
+    expect(fake.urls).toEqual(['http://rerank.example.internal/v1'])
+    const refused = fakeHttp(() => ({ status: 422, body: { detail: 'texts is required' } }))
+    const failed = await rerank({ ...model(refused.http), format: { path: '/rerank', body: { query: '{{query}}', documents: '{{documents}}' }, response: { scores: 'scores' } } }, 'q', ['a'])
+    expect(failed.ok).toBe(false)
+    expect(failed.error).toContain('texts is required')
+  })
+
+  it('refuses a format that does not send the texts', async () => {
+    const fake = fakeHttp(() => ({ status: 200, body: {} }))
+    const result = await rerank({ ...model(fake.http), format: { path: '/rerank', body: { query: '{{query}}' }, response: { scores: 'scores' } } }, 'q', ['a'])
+    expect(result.error).toContain('{{documents}}')
+    expect(fake.urls).toHaveLength(0)
+  })
+})

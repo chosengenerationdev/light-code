@@ -232,6 +232,22 @@ describe('a new branch', () => {
     ;(document.querySelector('.branch-new input') as HTMLInputElement).value = 'PAY-9-fix'
     ;[...document.querySelectorAll('.branch-new button')].find((b) => b.textContent === 'Make branch')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(sent.at(-1)).toEqual({ cmd: 'newBranchChat', id: 'p1', branch: 'PAY-9-fix', from: 'main' })
+    // Git works in the background now (it froze the window on large repositories): the dialog says so and waits.
+    expect(document.querySelector('.modal')!.textContent).toContain('Making PAY-9-fix from main')
+    expect(document.querySelector('.modal')!.textContent).toContain('keeps answering')
+    receive({ type: 'branchFailed', id: 'p1', error: 'Could not open PAY-9-fix: already exists' })
+    expect(document.querySelector('.modal .form-error')!.textContent).toContain('already exists')
+  })
+
+  it('closes once the new chat is there', () => {
+    ;(document.querySelector('.tab-new') as HTMLElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    ;[...document.querySelectorAll('.menu button')].find((b) => b.textContent === 'New chat on a branch…')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    receive({ type: 'branches', id: 'p1', branches: { local: ['main'], remote: [], open: [], current: 'main', defaultBranch: 'main' } })
+    ;(document.querySelector('.branch-new input') as HTMLInputElement).value = 'PAY-10-fix'
+    ;[...document.querySelectorAll('.branch-new button')].find((b) => b.textContent === 'Make branch')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(document.querySelector('.modal')).not.toBeNull()
+    receive({ type: 'select', id: 'p1' })
+    expect(document.querySelector('.modal')).toBeNull()
   })
 })
 

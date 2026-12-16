@@ -127,6 +127,9 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   'excel_pivot_table',
   // Sets where credentials go and what is trusted (a CA, switching certificate checks off); the user types the secrets.
   'devops_setup',
+  // Change which payload the decision model and reranker are sent (tools/modelSetup.ts).
+  'setup_decision_model',
+  'setup_reranker',
   /*
    * Running a macro executes somebody else's VBA as the user: it can rewrite the workbook, write
    * files, or send mail. That is not something a category toggle should ever cover, and the
