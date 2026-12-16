@@ -2261,6 +2261,8 @@ export type HostToUiMessage =
   /** Live token accounting, posted before each request. */
   | { type: 'contextUsage'; usage: ContextUsage }
   /** History was summarised; the UI says so rather than silently losing detail. */
+  /** A reply that took long to start: where the time went (agent/turnTiming.ts). Shown under the reply, not saved. */
+  | { type: 'turnTiming'; text: string }
   | { type: 'compacted'; summarisedCount: number }
   /** The draft the host kept, for a page that has none of its own. */
   | { type: 'composerDraft'; text: string }

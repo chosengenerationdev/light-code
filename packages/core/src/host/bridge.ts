@@ -230,6 +230,7 @@ import {
 import { createExcelChartTool, createExcelPivotTool } from '../tools/excelCharts.js'
 import { createDevopsSetupTool } from '../tools/devopsSetup.js'
 import { createModelSetupTools } from '../tools/modelSetup.js'
+import { TurnTiming } from '../agent/turnTiming.js'
 import { createOutlookDraftTool } from '../tools/outlookDraft.js'
 import {
   createExcelCheckMacroTool,
@@ -6562,7 +6563,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Agent team mode: the specialist the decision model sends this message to, or undefined (the main assistant, not
    * sure enough, or no decision model). Never under a strategy - the strategy already says who acts.
    */
-  async function routeMessage(text: string, signal: AbortSignal): Promise<{ role: string; name: string; probability: number } | undefined> {
+  async function routeMessage(text: string, signal: AbortSignal, asking?: () => void): Promise<{ role: string; name: string; probability: number } | undefined> {
+    asking?.()
     const settings = cachedDecision
     if (settings?.profileId === undefined || settings.routing === false || activeStrategy !== undefined) return undefined
     const team = cachedTeam.filter((agent) => agent.available)
@@ -8308,7 +8310,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     activeAbortController = new AbortController()
     // A scheduled run works on a conversation set aside for it; only the chat's own turn can be resumed.
     if (schedule === undefined) turnInFlight = true
+    // Where the time before the reply goes, said in the chat when it is long (agent/turnTiming.ts).
+    const timing = new TurnTiming()
     try {
+      timing.mark('reading settings')
       const config = await loadSettings()
 
       // Invariant 6: cert/key paths are unreadable by every file tool. Re-added each
@@ -8348,12 +8353,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           await configurePython(config)
         })(),
       )
+      timing.mark("asking the model's server for its context window")
       const capabilities = withReportedWindow(
         resolveModelCapabilities(profile.model, profile.modelCapabilities),
         await windowReady,
         profile.modelCapabilities,
       )
+      timing.mark('checking the expert')
       const expertCliInfo = await expertReady
+      timing.mark('search connections')
       const search = await resolveSearch(config)
       const embedder = await resolveEmbedder(config)
       const codebaseIndex = codebaseIndexName(config)
@@ -8368,6 +8376,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const mailSearch = mailCollection === undefined ? undefined : await resolveMailSearch(config)
       // Listed once per turn so the tool description can name real indexes; a failure here
       // only costs the model that hint, never the tool.
+      timing.mark('listing search indexes')
       const searchIndexes = search?.opensearch !== undefined ? await indexNamesFor(search.opensearch) : []
 
       // Rebuilt whenever the profile or expert availability changes, so the model can
@@ -8380,7 +8389,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * written during a turn therefore appears at the next one, which is what write_skill
        * tells the model.
        */
+      timing.mark('loading skills')
       await boundedWait(skillsReady, 'Skills')
+      timing.mark('memory and codebase instructions')
       // Read every turn, like skills: an edit in another chat or in Fire Code's dialog applies to the next message.
       // The codebase's memory: given to the agent after its instructions, and to the Anti Hallucinator with the request.
       // Past its budget, the entries that bear on this request (`selectMemory`) - by the reranker when there is one.
@@ -8624,7 +8635,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // MCP servers (connected when the panel opened, §11) and Python's worker, started above.
       // Failures are per-server and surface in the MCP tab.
       // 45 s: MCP servers with no remembered tools are waited for that long already (`ensureReady`).
+      timing.mark('starting MCP servers and Python tools')
       await boundedWait(toolsReady, 'Tools', 45)
+      timing.mark('preparing the tools')
 
       const toolContext: ToolExecutionContext = {
         fs: new NodeFileSystem(),
@@ -8758,7 +8771,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        */
       const routed =
         activeMode.id === 'agent-team' && schedule === undefined && directed.addressed.length === 0 && cachedDecision?.profileId !== undefined
-          ? await routeMessage(text, activeAbortController.signal).catch(() => undefined)
+          ? await routeMessage(text, activeAbortController.signal, () => timing.mark('the decision model choosing a specialist')).catch(() => undefined)
           : undefined
       const direction = [describeDirectedRoles(directed, cachedTeam), ...(routed !== undefined ? [describeRoute(routed.role, routed.name, routed.probability)] : [])]
         .filter((part) => part.length > 0)
@@ -8970,7 +8983,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       observeTurnEnd = observeEnd
       // The decision model's pick of skill and tool, appended like #role is - mid-conversation, never in the prompt's prefix.
       if (schedule === undefined) {
+        timing.mark('choosing the skill and tool (Picks)')
         const suggestion = await suggestSkillsAndTools(text, turnRegistry).catch(() => '')
+        timing.mark('building the request')
         if (suggestion.length > 0) messageText = `${messageText}\n\n${suggestion}`
       }
       observerHub.event({ kind: 'turnStart', at: Date.now(), text: messageText, mode: activeMode.name, model: profile.model, ...turnParticipants(config) })
@@ -8989,6 +9004,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         toolContext,
         {
           onContextUpdate: (breakdown, supersededCount, compactedCount) => {
+            timing.request()
             post({ type: 'contextUsage', usage: { ...breakdown, supersededCount, compactedCount } })
             // Before every request - so just after your message and after each tool result: saved as it goes.
             persistSoon()
@@ -9038,6 +9054,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             })
           },
           onTextChunk: (chunk) => {
+            timing.output()
             cumulativeText += chunk
             post({
               type: 'textChunk',
@@ -9046,11 +9063,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             })
           },
           onReasoningChunk: (chunk) => {
+            timing.output()
             cumulativeReasoning += chunk
             post({ type: 'reasoningChunk', text: cumulativeReasoning })
           },
           onToolCall: (toolCall) => {
             noteToolStarted(toolCall)
+            timing.output()
             // Before the reset below: the step's reasoning and text are whole now.
             observeStep()
             observerHub.event({ kind: 'toolCall', at: Date.now(), tool: toolCall.name, args: toolCall.arguments })
@@ -9198,6 +9217,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       observeTurnEnd?.('error', error instanceof Error ? error.message : String(error))
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     } finally {
+      // A slow start said in the chat and in the log - an office whose logs cannot be sent can still read it.
+      const slowStart = timing.describe()
+      if (slowStart !== undefined) {
+        logger.info(`[timing] ${slowStart} Steps: ${timing.steps().map((step) => `${step.label} ${String(step.ms)} ms`).join('; ')}`)
+        if (schedule === undefined && activeAbortController?.signal.aborted !== true) post({ type: 'turnTiming', text: slowStart })
+      }
       // A turn that ended by being stopped reports no done and no error; the observers still hear it ended.
       observeTurnEnd?.(activeAbortController?.signal.aborted === true ? 'cancelled' : 'done')
       observeTurnEnd = undefined

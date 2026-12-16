@@ -349,3 +349,47 @@ describe('AutoSys on its own', () => {
     expect(merged['autosys']?.username).toBe('bo')
   })
 })
+
+describe('the decision model and reranker, with the providers they use', () => {
+  const d3 = { id: 'd3', label: 'Office D3', wireFormat: 'openai', baseUrl: 'https://gateway.example.internal/ai/d3', model: 'vllm-sr-d3', auth: { type: 'apiKey', apiKeyRef: 'profile:d3:apiKey' } }
+  const bge = { id: 'bge', label: 'BGE', wireFormat: 'openai', baseUrl: 'https://gateway.example.internal/ai/rerank', model: 'bge-reranker-v2-m3', auth: { type: 'none' } }
+  const mine = { id: 'main', label: 'Main', wireFormat: 'openai', baseUrl: 'https://llm.example.internal/v1', model: 'glm', auth: { type: 'none' } }
+  const format = { path: '/v1/systemone', body: { model: '{{model}}', state: '{{state}}' }, response: { probabilities: 'answers.q.probabilities' }, source: 'Wiki: D3' }
+  const config = {
+    profiles: [mine, d3, bge],
+    decisionModel: { profileId: 'd3', routing: true, format },
+    reranker: { profileId: 'bge', exactUrl: true },
+  } as unknown as LightCodeConfig
+
+  it('exports both setups with their providers and addresses, never the whole provider list', () => {
+    const exported = buildExport(config, ['modelSeats'])
+    expect(exported.profiles).toBeUndefined()
+    expect(exported.decisionModel?.profile?.baseUrl).toBe('https://gateway.example.internal/ai/d3')
+    expect(exported.decisionModel?.format).toEqual(format)
+    expect(exported.reranker?.profile?.baseUrl).toBe('https://gateway.example.internal/ai/rerank')
+    expect(exported.reranker?.exactUrl).toBe(true)
+    // The live config is not changed by exporting it.
+    expect((config.decisionModel as { profile?: unknown }).profile).toBeUndefined()
+    // It survives being read back.
+    expect(configSchema.parse(JSON.parse(JSON.stringify(exported))).decisionModel?.profile?.id).toBe('d3')
+    const section = describeSections(config).find((s) => s.id === 'modelSeats')!
+    expect(section.detail).toContain('decision model Office D3 (https://gateway.example.internal/ai/d3)')
+    expect(section.secretRefs).toEqual(['Office D3: API key'])
+  })
+
+  it("adds the providers to the importer's own, replacing only the same id", () => {
+    const exported = JSON.parse(JSON.stringify(buildExport(config, ['modelSeats']))) as LightCodeConfig
+    const theirs = { profiles: [{ ...mine, id: 'theirs', label: 'Theirs' }, { ...d3, baseUrl: 'https://old.example.internal' }], activeProfileId: 'theirs' } as unknown as LightCodeConfig
+    const after = applyImport(theirs, exported, ['modelSeats'])
+    expect(after.profiles?.map((p) => [p.id, p.baseUrl])).toEqual([
+      ['theirs', 'https://llm.example.internal/v1'],
+      ['d3', 'https://gateway.example.internal/ai/d3'],
+      ['bge', 'https://gateway.example.internal/ai/rerank'],
+    ])
+    expect(after.activeProfileId).toBe('theirs')
+    expect(after.decisionModel).toMatchObject({ profileId: 'd3', routing: true, format })
+    expect((after.decisionModel as { profile?: unknown }).profile).toBeUndefined()
+    // The importer's sections are listed by the file: this one only.
+    expect(describeSections(exported).filter((s) => s.present).map((s) => s.id)).toEqual(['modelSeats'])
+  })
+})

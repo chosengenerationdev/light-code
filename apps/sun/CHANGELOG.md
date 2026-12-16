@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.146.0 (Fire Open Code 0.3.22)
+
+- **Export the decision model and reranker setup for the team.** Settings → Export → **Decision model and reranker** carries both, with the request format the assistant worked out, the endpoints, the model, and the provider profile each uses - including its base URL, such as your office's own address. Importing adds those providers to the colleague's own, replacing only one with the same id; the API key is entered once under Providers.
+- **A slow reply says why.** When a reply takes 15 seconds or more to start, a line under it says whether Light Code's own preparation took the time (and which steps: MCP servers, Python tools, skills…) or the model's server did. Nothing has to leave the office to find out.
+
 ## 0.145.0 (Fire Open Code 0.3.21)
 
 - **When the window freezes, Fire Code writes down why.** After 8 seconds stuck, or a window kept busy almost all of ten seconds, it saves `freezes\freeze-<time>.log` in its data folder with what it was doing, and a minidump with every thread's stack - even if you then end it from Task Manager. It tells you once the window answers again.

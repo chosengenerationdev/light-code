@@ -827,6 +827,9 @@ export function App(props: AppProps): ReactElement {
             content: `[${(message.reason.split('\n')[0] ?? 'The request failed').slice(0, 200).replace(/\.$/, '')}. Retrying in ${String(message.delaySeconds)}s (retry ${String(message.retry)} of ${String(message.maxRetries)}).]`,
           },
         ])
+      } else if (message.type === 'turnTiming') {
+        // A reply that took long to start: where the time went, so it can be read here (logs may not leave the office).
+        setMessages((prev) => [...prev, { kind: 'text', role: 'assistant', content: `[${message.text}]` }])
       } else if (message.type === 'compacted') {
         // Say so rather than letting detail vanish silently mid-session.
         setMessages((prev) => [

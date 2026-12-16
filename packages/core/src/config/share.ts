@@ -1,4 +1,5 @@
 import type { LightCodeConfig } from './schema.js'
+import type { ProviderProfile } from '../providers/types.js'
 
 /**
  * Sharing a configuration with the rest of a team.
@@ -45,6 +46,7 @@ import type { LightCodeConfig } from './schema.js'
 
 export type ShareSectionId =
   | 'profiles'
+  | 'modelSeats'
   | 'project'
   | 'observers'
   | 'strategies'
@@ -108,6 +110,13 @@ export interface ShareSection {
   strip?: readonly string[]
   /** Said beside the checkbox, so what `strip` removes is not a silent omission. */
   stripNote?: string
+  /**
+   * Each key's block names a provider profile (`profileId`), and that profile travels with it as `profile`: added to
+   * the importer's providers on import - replacing only one with the same id - rather than the whole Providers
+   * section, which would replace everybody's own list. Asked for so a decision model or reranker the assistant set up
+   * against an office's own address can be handed to a colleague in one file.
+   */
+  carriesProfiles?: boolean
 }
 
 /**
@@ -161,8 +170,8 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
   {
     id: 'search',
     label: 'Search and indexing',
-    description: 'Vector stores, the embedder, the reranker, and the dispatcher settings.',
-    keys: ['vectorStores', 'activeVectorStoreId', 'embedder', 'retrieval', 'reranker'],
+    description: 'Vector stores, the embedder, and the dispatcher settings.',
+    keys: ['vectorStores', 'activeVectorStoreId', 'embedder', 'retrieval'],
     /*
      * The names that identify *this person's* collections, and they are the one part of a search
      * setup that must differ across a team.
@@ -185,7 +194,17 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
     id: 'agents',
     label: 'Agents and expert',
     description: 'Specialist roles and their prompts, and which model holds each seat.',
-    keys: ['agents', 'expert', 'decisionModel', 'visionModel', 'speechModel', 'subAgents'],
+    keys: ['agents', 'expert', 'visionModel', 'speechModel', 'subAgents'],
+  },
+  {
+    id: 'modelSeats',
+    label: 'Decision model and reranker',
+    description:
+      'How the decision model and the reranker are set up - the request format the assistant worked out, endpoints, ' +
+      'the model, and the provider each uses with its address. Added to the importer\'s providers without replacing ' +
+      'the others. API keys are not included.',
+    keys: ['decisionModel', 'reranker'],
+    carriesProfiles: true,
   },
   {
     id: 'skills',
@@ -410,6 +429,14 @@ function detailFor(section: ShareSection, config: LightCodeConfig): string {
     }
     case 'agents':
       return count(Object.keys(config.agents?.roles ?? {}).length, 'role')
+    case 'modelSeats': {
+      const named = (block: { profileId?: string | undefined; model?: string | undefined } | undefined, what: string): string | undefined => {
+        if (block?.profileId === undefined) return undefined
+        const profile = (config.profiles ?? []).find((p) => p.id === block.profileId)
+        return `${what} ${profile?.label ?? block.profileId}${block.model !== undefined ? ` · ${block.model}` : ''}${profile !== undefined ? ` (${profile.baseUrl})` : ''}`
+      }
+      return [named(config.decisionModel, 'decision model'), named(config.reranker, 'reranker')].filter((p) => p !== undefined).join(', ') || 'not set up'
+    }
     case 's3':
       return count((config.s3?.connections ?? []).length, 'connection')
     case 'atlassian': {
@@ -467,6 +494,15 @@ function secretRefsFor(section: ShareSection, config: LightCodeConfig): string[]
        * already listed under Providers. Saying it twice would send somebody looking for a
        * credential that does not exist.
        */
+      break
+    case 'modelSeats':
+      // The providers carried along: each one's key is the importer's to enter.
+      for (const id of new Set([config.decisionModel?.profileId, config.reranker?.profileId])) {
+        const profile = (config.profiles ?? []).find((p) => p.id === id) ?? [config.decisionModel?.profile, config.reranker?.profile].find((p) => p?.id === id)
+        if (profile === undefined) continue
+        if (profile.auth.type === 'apiKey') refs.push(`${profile.label}: API key`)
+        else if (profile.auth.type === 'apigeeMtls') refs.push(`${profile.label}: client secret`)
+      }
       break
     case 's3':
       for (const connection of config.s3?.connections ?? []) {
@@ -595,6 +631,14 @@ export function buildExport(
       if (hasValue(value)) setPath(exported, path, value)
     }
     for (const path of section.strip ?? []) stripPath(exported, path)
+    if (section.carriesProfiles === true) {
+      for (const key of section.keys) {
+        const block = exported[key] as { profileId?: string; profile?: unknown } | undefined
+        const profile = block?.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === block.profileId)
+        // A copy: the live block must not gain the profile.
+        if (block !== undefined && profile !== undefined) exported[key] = { ...block, profile }
+      }
+    }
   }
   return exported as LightCodeConfig
 }
@@ -662,6 +706,18 @@ export function applyImport(
      */
     for (const path of section.strip ?? []) {
       carryPath(existing as Record<string, unknown>, merged, path)
+    }
+  }
+  // The providers a seat carries, added after the whole-key sections - so ticking Providers too still ends with them.
+  for (const section of SHARE_SECTIONS) {
+    if (!chosen.has(section.id) || section.carriesProfiles !== true) continue
+    for (const key of section.keys) {
+      const block = merged[key] as { profileId?: string; profile?: ProviderProfile } | undefined
+      if (block?.profile === undefined) continue
+      const { profile, ...rest } = block
+      const profiles = ((merged['profiles'] as ProviderProfile[] | undefined) ?? []).filter((p) => p.id !== profile.id)
+      merged['profiles'] = [...profiles, profile]
+      merged[key] = { ...rest, profileId: profile.id }
     }
   }
   // After the whole-key sections, so a nested part is the same whichever combination was ticked.

@@ -1591,6 +1591,12 @@ export const configSchema = z
     decisionModel: z
       .object({
         profileId: z.string().min(1).optional(),
+        /**
+         * In an exported file only: the provider profile this seat uses (its base URL - an office's own address -
+         * model and wire format; never a key). An import adds it to the importer's providers and removes it from
+         * here (config/share.ts, section "Decision model and reranker").
+         */
+        profile: providerProfileSchema.optional(),
         /** A model from that profile's provider, when not the profile's own (providers/seat.ts). */
         model: z.string().min(1).max(200).optional(),
         /**
@@ -1704,6 +1710,12 @@ export const configSchema = z
     reranker: z
       .object({
         profileId: z.string().min(1).optional(),
+        /**
+         * In an exported file only: the provider profile this seat uses (its base URL - an office's own address -
+         * model and wire format; never a key). An import adds it to the importer's providers and removes it from
+         * here (config/share.ts, section "Decision model and reranker").
+         */
+        profile: providerProfileSchema.optional(),
         /** A model from that profile's provider, when not the profile's own (providers/seat.ts). */
         model: z.string().min(1).max(200).optional(),
         endpoint: z.string().max(200).optional(),

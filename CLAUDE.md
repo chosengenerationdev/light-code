@@ -4253,6 +4253,13 @@ freezing whole.
   minidump (dbghelp `MiniDumpWriteDump`, declared directly) after `STALL` (8 s), and a flood log when short pieces filled
   8.5 s of 10; skipped while a #32770 dialog of ours is open; the page gets a notice when it answers again; newest ten
   kept. **Release builds are stripped, so the dump's stacks have no names** - the log's step label is the evidence.
+- **Exported with its providers** (VS Code 0.267.0): share section `modelSeats` ("Decision model and reranker") owns
+  `decisionModel` and `reranker` (moved out of Agents and Search) and has `carriesProfiles`: the export adds each block's
+  profile as `profile` (schema field, export-only), and an import upserts it into `profiles` by id - never the whole
+  Providers section - and removes it. Keys never travel; `secretRefsFor` names them.
+- **Slow starts said on screen** (`agent/turnTiming.ts`, message `turnTiming`): the send path marks its steps, the first
+  request and first output are noted, and a reply that took 15 s+ to start gets a line - Light Code's slow steps versus
+  the model's server. Asked for because the office's logs cannot be sent.
 - **Branch git off the window thread** (ListBranches, NewBranchChat, CheckBranch, CloseBranch → threads,
   `UserEvent::BranchReady`/`BranchClosed`): `git worktree add/remove` on a large repository froze the window for
   minutes. The dialog stays open until `select` (or `branchFailed`). **Rule: no process start or network or share I/O on

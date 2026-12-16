@@ -3561,6 +3561,11 @@ and after, and runs the test again before saving (config:reranker.format). A for
 a JSON body with {{query}}, {{documents}}, {{count}} and {{model}}, and where the scores are in the answer. The panel says
 when one is in use; **Forget it** goes back to trying the usual APIs.
 
+**Passing it to the team:** Settings → Export → **Decision model and reranker** carries both setups - the request format,
+endpoints and model - with the provider profile each uses, base URL included. Importing it adds those profiles to the
+importer's providers (replacing only one with the same id) without touching their others; each person enters the API
+key once under Providers.
+
 **It never stops a search:** slow (5 seconds; 2 for the picks), refused or misshapen, and the search keeps its own
 order and says "The reranker did not answer (...)". It is sent the question and the texts searched - skill and tool
 descriptions, code chunks - only at the profile's own address; the setting is yours alone, never a repository's.
@@ -3683,6 +3688,8 @@ test again before saving (config:decisionModel.format). A format is a path on th
 placeholders ({{model}}, {{state}}, {{question}}, {{type}}, {{criteria}}, {{options}}, {{option_keys}}, {{levels}},
 {{images}}...), optional separate bodies for yes/no and score questions, and where the probabilities are in the answer.
 It can also choose the profile and model. The panel says when one is in use; **Forget it** goes back to automatic.
+Settings → Export → **Decision model and reranker** passes the whole setup to a colleague, the provider's address
+included (not its key).
 
 Also, each with its own switch in the same panel (all on once a decision model is chosen):
 - **The skill and the tool for each request**, in any mode - chosen **per chat** with **Picks** beside the mode picker
@@ -4039,6 +4046,7 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       // topic at all - so the best score was body noise from somewhere unrelated.
       'nothing happens', 'nothing happened', 'no response', 'stuck', 'hangs', 'hung', 'frozen',
       'stop button', 'stop does not stop', 'takes ages to stop', 'cannot stop',
+      'slow reply', 'slow to start', 'stalling', 'stalls', 'takes long to answer', 'slow response', 'reply took',
       'fire code freezes', 'fire code frozen', 'window freezes', 'not responding', 'cannot click any tab', 'freeze log', 'kill fire code',
       'silent', 'crashed', 'stopped', 'ripgrep', 'rg', 'lightcode folder',
       'eperm', 'ebusy', 'could not save', 'permission denied saving', 'operation not permitted',
@@ -4051,6 +4059,11 @@ the run executed. When nothing is linked it says why (usually steps with no defi
       'reaching the model', 'first reply slow', 'first message slow', 'first prompt slow', 'folder names', 'directory names',
     ],
     body: `
+**A reply that is slow to start** says why, under it, when it took 15 seconds or more: how long Light Code took to be
+ready to ask the model and which of its steps were slow (starting MCP servers and Python tools, loading skills, search
+connections, Picks...), and how long the model's server took to send anything back - so you can tell a slow setup from a
+slow gateway without sending any log. The same line goes into the log, prefixed [timing].
+
 **Fire Code's whole window freezes** (no tab or box answers): its window is one thread, so anything slow on it stops
 everything. Fire Code now writes down what that was: after 8 seconds stuck - or a window kept busy almost all of ten
 seconds by many small things, such as a burst of agent output - it saves \`freezes\\freeze-<time>.log\` in its data
