@@ -1,6 +1,6 @@
 import type { HttpClient } from '../platform/http.js'
 import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
-import { fillTemplate, formatPathProblem, pickPath, placeholdersIn, responsePathProblem, serverSays } from '../providers/requestFormat.js'
+import { checkTemplate, fillTemplate, formatPathProblem, pickPath, responsePathProblem, serverSays, type TemplateScope } from '../providers/requestFormat.js'
 
 /**
  * A reranker (a cross-encoder such as BAAI's bge-reranker-v2-m3): given a query and texts, a relevance score for each,
@@ -54,17 +54,20 @@ export interface RerankFormat {
 export const RERANK_PLACEHOLDERS: Readonly<Record<string, string>> = {
   model: 'the model name',
   query: 'the search query',
-  documents: 'the texts to score, a list of strings',
+  documents: 'the texts to score, a list of strings (shape each with {"$each": "documents", "as": {"text": "{{item}}"}})',
   count: 'how many texts there are (a number)',
 }
+
+/** What a reranker format's body may use; `documents` can be shaped text by text with `$each` / `$object`. */
+export const RERANK_SCOPE: TemplateScope = { model: null, query: null, documents: [], count: null }
 
 /** Why a format cannot be used, or undefined. */
 export function rerankFormatProblem(format: RerankFormat): string | undefined {
   const path = formatPathProblem(format.path)
   if (path !== undefined) return path
-  const unknown = placeholdersIn(format.body).filter((name) => !(name in RERANK_PLACEHOLDERS))
-  if (unknown.length > 0) return `The body uses ${unknown.map((n) => `{{${n}}}`).join(', ')}, not offered. Offered: ${Object.keys(RERANK_PLACEHOLDERS).map((n) => `{{${n}}}`).join(', ')}.`
-  if (!placeholdersIn(format.body).includes('documents')) return 'The body must send the texts: put {{documents}} where the server expects them.'
+  const { problem, used } = checkTemplate(format.body, RERANK_SCOPE)
+  if (problem !== undefined) return problem
+  if (!used.includes('documents')) return 'The body must send the texts: put {{documents}} where the server expects them.'
   if (format.response.scores === undefined && format.response.results === undefined) return 'Say where the scores are: response.scores (a list in the texts\' order) or response.results (a list of {index, score}).'
   return responsePathProblem(format.response.scores, 'response.scores') ?? responsePathProblem(format.response.results, 'response.results')
 }

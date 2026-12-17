@@ -214,6 +214,61 @@ describe('a request format of the deployment\'s own (setup_decision_model)', () 
   })
 })
 
+describe('a body that shapes each item of a list ($each, $object) - a server with its own item shape', () => {
+  // Reported: choices wanted as [{"value", "description"}] and score levels as [{"label", "description"}].
+  const format = {
+    path: '/judge',
+    body: {
+      text: '{{state}}',
+      instruction: '{{question}}',
+      choices: { $each: 'choices', as: { value: '{{key}}', description: '{{description}}' } },
+    },
+    scoreBody: {
+      text: '{{state}}',
+      instruction: '{{question}}',
+      score_levels: { $each: 'score_levels', as: { label: '{{label}}', description: '{{description}}' } },
+    },
+    response: { probabilities: 'probabilities' },
+  }
+
+  it('sends choices in the server\'s shape and reads a list of {value, probability} back', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { probabilities: [{ value: 'database_expert', probability: 0.7 }, { value: 'tester', probability: 0.2 }, { value: 'the_main_assistant', probability: 0.1 }] } }))
+    const decision = await decide({ ...gateway.model, format }, CHOICE)
+    const sent = gateway.sent[0]?.body as { choices: { value: string; description: string }[] }
+    expect(sent.choices.map((c) => c.value)).toEqual(['the_main_assistant', 'tester', 'database_expert'])
+    expect(Object.keys(sent.choices[0] ?? {})).toEqual(['value', 'description'])
+    expect(decision.best?.id).toBe('dba')
+    expect(decision.best?.probability).toBeCloseTo(0.7, 5)
+  })
+
+  it('sends score levels as {label, description} and reads probabilities keyed by label', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { probabilities: [{ label: 'mostly', probability: 1 }] } }))
+    const decision = await decide({ ...gateway.model, format }, { kind: 'score', question: 'How complete?' })
+    const sent = gateway.sent[0]?.body as { score_levels: { label: string; description: string }[] }
+    expect(sent.score_levels).toHaveLength(5)
+    expect(sent.score_levels[0]).toEqual({ label: 'not at all', description: 'It does not hold at all.' })
+    expect(decision.score).toBeCloseTo(0.75, 5)
+  })
+
+  it('yes/no goes as two choices; a named key and probability field are followed', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { out: [{ opt: { name: 'no' }, conf: 0.3 }, { opt: { name: 'yes' }, conf: 0.7 }] } }))
+    const decision = await decide({ ...gateway.model, format: { ...format, response: { probabilities: 'out', key: 'opt.name', probability: 'conf' } } }, YESNO)
+    expect((gateway.sent[0]?.body as { choices: { value: string }[] }).choices.map((c) => c.value)).toEqual(['yes', 'no'])
+    expect(decision.probabilities?.['yes']).toBeCloseTo(0.7, 5)
+  })
+
+  it('$object keys an object per item; a field that is not on the item is refused before sending', async () => {
+    const gateway = fakeGateway(() => ({ status: 200, body: { probabilities: { tester: 0.9 } } }))
+    await decide({ ...gateway.model, format: { ...format, body: { criteria: { $object: 'choices', key: '{{key}}', value: '{{label}}: {{description}}' } } } }, CHOICE)
+    expect((gateway.sent[0]?.body as { criteria: Record<string, string> }).criteria['tester']).toMatch(/^Tester: /)
+    const bad = fakeGateway(() => ({ status: 200, body: {} }))
+    const refused = await decide({ ...bad.model, format: { ...format, body: { c: { $each: 'choices', as: { v: '{{colour}}' } } } } }, CHOICE)
+    expect(refused.error).toContain('{{colour}} is not offered inside this item')
+    expect((await decide({ ...bad.model, format: { ...format, body: { c: { $each: 'model', as: {} } } } }, CHOICE)).error).toContain('names a list')
+    expect(bad.sent).toHaveLength(0)
+  })
+})
+
 describe('a decision model behind chat completions (when /systemone is not there)', () => {
   it('falls back once on 404, remembers it, and asks for token probabilities (again without them if refused)', async () => {
     const gateway = fakeGateway((url, body) =>

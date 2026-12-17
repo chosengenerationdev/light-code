@@ -4238,6 +4238,12 @@ freezing whole.
   `result` wrapper tried). `decisionModel.format` (`DecisionFormat`: path, body, yesnoBody, scoreBody,
   response.probabilities|yes) and `reranker.format` (`RerankFormat`: path, body, response.scores|results+index+score);
   each wins over endpoint/exactUrl with no fallback. Paths are on the profile's own base URL only.
+  **Item shapes are the assistant's too** (VS Code 0.268.0; reported: choice and score failed on a server wanting
+  choices `[{value, description}]` and levels `[{label, description}]`): `{"$each": list, "as": item}` and
+  `{"$object": list, "key", "value"}`, the item's fields as placeholders plus `item`/`index`; `checkTemplate` with a
+  `TemplateScope` (lists name their item fields) checks before sending. Decision lists `choices` (per question kind) and
+  `score_levels`; a list-of-objects answer is read by `response.key`/`response.probability` or the usual names. Data only,
+  never code.
 - **Tools** (`tools/modelSetup.ts`): `test_decision_model_format` / `test_reranker_format` are `read` (only the profile's
   own host; nothing saved), so the agent iterates without an approval per try; `setup_decision_model` / `setup_reranker`
   are `edit`, `ALWAYS_ASK_TOOLS`, `NEVER_AVAILABLE_TO_SCHEDULES`, re-run the live test at save time and refuse on any

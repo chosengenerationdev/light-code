@@ -1614,7 +1614,7 @@ export const configSchema = z
             body: z.record(z.string(), z.unknown()),
             yesnoBody: z.record(z.string(), z.unknown()).optional(),
             scoreBody: z.record(z.string(), z.unknown()).optional(),
-            response: z.object({ probabilities: z.string().max(200).optional(), yes: z.string().max(200).optional() }),
+            response: z.object({ probabilities: z.string().max(200).optional(), yes: z.string().max(200).optional(), key: z.string().max(100).optional(), probability: z.string().max(100).optional() }),
             /** Where it came from (a page, a file), for whoever reads the settings later. */
             source: z.string().max(300).optional(),
           })

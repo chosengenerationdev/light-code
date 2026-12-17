@@ -76,6 +76,12 @@ const decisionSchema = z.object({
     .optional()
     .describe('Dotted path in the answer to the probabilities: an object keyed by option key (or yes/no, true/false, level number), or a list in option order. Example: answers.q.probabilities'),
   yes: z.string().max(200).optional().describe('Dotted path to the probability of "yes" for yes/no questions, when the server gives one number. Example: answers.q.noul'),
+  key: z
+    .string()
+    .max(100)
+    .optional()
+    .describe('When probabilities is a list of objects: the field in each naming its option or level, e.g. value or label. Default: the first of key, value, label, option, name, choice, level, id.'),
+  probability: z.string().max(100).optional().describe('When probabilities is a list of objects: the field in each holding its probability. Default: probability, prob, p, score or confidence.'),
 })
 type DecisionParams = z.infer<typeof decisionSchema>
 const decisionSetupSchema = decisionSchema.extend({
@@ -121,7 +127,7 @@ async function profileIdFor(deps: ModelSetupDeps, wanted: string | undefined, cu
 function decisionFormatFrom(params: DecisionParams): DecisionFormat | undefined {
   const body = parseBody(params.body, 'body')
   if (body === undefined) {
-    if (params.yesnoBody !== undefined || params.scoreBody !== undefined || params.probabilities !== undefined || params.yes !== undefined) throw new Error('Give body as well: the payload is described as a whole.')
+    if (params.yesnoBody !== undefined || params.scoreBody !== undefined || params.probabilities !== undefined || params.yes !== undefined || params.key !== undefined || params.probability !== undefined) throw new Error('Give body as well: the payload is described as a whole.')
     return undefined
   }
   const yesnoBody = parseBody(params.yesnoBody, 'yesnoBody')
@@ -131,7 +137,12 @@ function decisionFormatFrom(params: DecisionParams): DecisionFormat | undefined 
     body,
     ...(yesnoBody !== undefined ? { yesnoBody } : {}),
     ...(scoreBody !== undefined ? { scoreBody } : {}),
-    response: { ...(params.probabilities !== undefined ? { probabilities: params.probabilities } : {}), ...(params.yes !== undefined ? { yes: params.yes } : {}) },
+    response: {
+      ...(params.probabilities !== undefined ? { probabilities: params.probabilities } : {}),
+      ...(params.yes !== undefined ? { yes: params.yes } : {}),
+      ...(params.key !== undefined ? { key: params.key } : {}),
+      ...(params.probability !== undefined ? { probability: params.probability } : {}),
+    },
   }
   const problem = decisionFormatProblem(format)
   if (problem !== undefined) throw new Error(problem)
@@ -182,16 +193,25 @@ function describeRerankTest(outcome: RerankTestOutcome): string {
   ].join('\n')
 }
 
+/** How a body shapes the items of a list: the server's own item shape, written by the assistant as data. */
+const SHAPING =
+  'The shape is yours to write: follow the documentation exactly, including the shape of each item in a list. ' +
+  '{"$each": "<list>", "as": <one item>} makes a list, one item per entry; {"$object": "<list>", "key": "{{key}}", "value": <one entry>} makes an object keyed per entry. ' +
+  "Inside, the entry's own fields are placeholders, with {{item}} (the entry) and {{index}}. " +
+  'Example: "choices": {"$each": "choices", "as": {"value": "{{key}}", "description": "{{description}}"}}, "levels": {"$each": "score_levels", "as": {"label": "{{label}}", "description": "{{description}}"}}. ' +
+  'If the answer is a list of objects, say which field names the option (key) and which holds the probability (probability), unless they are the usual names. '
+
 const DECISION_ABOUT =
   `Placeholders a body may use: ${Object.entries(DECISION_PLACEHOLDERS)
     .map(([k, v]) => `{{${k}}} (${v})`)
     .join('; ')}. A string that is exactly "{{name}}" becomes the value whatever its type; inside a longer string it becomes text. ` +
+  SHAPING +
   'D3 (vllm-sr) documents: POST /v1/systemone with {"model": "{{model}}", "state": "{{state}}", "questions": {"q": {"type": "{{type}}", "instructions": "{{question}}", "criteria": "{{criteria}}"}}}, ' +
   'answered with answers.q.probabilities (choice and score) and answers.q.noul (probability of yes).'
 
 const RERANK_ABOUT = `Placeholders a body may use: ${Object.entries(RERANK_PLACEHOLDERS)
   .map(([k, v]) => `{{${k}}} (${v})`)
-  .join('; ')}. Common shapes: {"model": "{{model}}", "query": "{{query}}", "documents": "{{documents}}", "top_n": "{{count}}"} answered with results [{index, relevance_score}]; ` +
+  .join('; ')}. ${SHAPING}Common shapes: {"model": "{{model}}", "query": "{{query}}", "documents": "{{documents}}", "top_n": "{{count}}"} answered with results [{index, relevance_score}]; ` +
   'TEI {"query": "{{query}}", "texts": "{{documents}}"} answered with a list of {index, score}.'
 
 export function createModelSetupTools(deps: ModelSetupDeps): Tool[] {

@@ -211,6 +211,17 @@ describe("a request format of the deployment's own (setup_reranker)", () => {
     expect(failed.error).toContain('texts is required')
   })
 
+  it('shapes each text as the server wants it ($each over documents)', async () => {
+    let sent: Record<string, unknown> = {}
+    const fake = fakeHttp((_url, body) => {
+      sent = body
+      return { status: 200, body: { scores: [0.1, 0.6] } }
+    })
+    const format = { path: '/rank', body: { query: '{{query}}', passages: { $each: 'documents', as: { id: '{{index}}', content: '{{item}}' } } }, response: { scores: 'scores' } }
+    expect((await rerank({ ...model(fake.http), format }, 'q', ['a', 'b'])).scores).toEqual([0.1, 0.6])
+    expect(sent['passages']).toEqual([{ id: 0, content: 'a' }, { id: 1, content: 'b' }])
+  })
+
   it('refuses a format that does not send the texts', async () => {
     const fake = fakeHttp(() => ({ status: 200, body: {} }))
     const result = await rerank({ ...model(fake.http), format: { path: '/rerank', body: { query: '{{query}}' }, response: { scores: 'scores' } } }, 'q', ['a'])

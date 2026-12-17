@@ -3687,6 +3687,10 @@ question answers with \`setup_decision_model\`, which asks you first, shows the 
 test again before saving (config:decisionModel.format). A format is a path on the profile's base URL, a JSON body with
 placeholders ({{model}}, {{state}}, {{question}}, {{type}}, {{criteria}}, {{options}}, {{option_keys}}, {{levels}},
 {{images}}...), optional separate bodies for yes/no and score questions, and where the probabilities are in the answer.
+The shape is the assistant's to write from the documentation, item shapes included: \`{"$each": "choices", "as":
+{"value": "{{key}}", "description": "{{description}}"}}\` makes a list with one item per choice, and \`$object\` an
+object keyed per item; \`choices\` (the options, yes and no, or the score levels) and \`score_levels\` (label,
+description) are the lists to shape. An answer that is a list of objects is read by the field naming each option.
 It can also choose the profile and model. The panel says when one is in use; **Forget it** goes back to automatic.
 Settings → Export → **Decision model and reranker** passes the whole setup to a colleague, the provider's address
 included (not its key).

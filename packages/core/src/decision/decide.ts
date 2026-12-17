@@ -1,5 +1,5 @@
 import type { HttpClient } from '../platform/http.js'
-import { fillTemplate, formatPathProblem, pickPath, placeholdersIn, responsePathProblem, serverSays } from '../providers/requestFormat.js'
+import { checkTemplate, fillTemplate, formatPathProblem, pickPath, responsePathProblem, serverSays, type TemplateScope } from '../providers/requestFormat.js'
 import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
 
 /**
@@ -320,10 +320,13 @@ export interface DecisionFormat {
   yesnoBody?: Record<string, unknown> | undefined
   scoreBody?: Record<string, unknown> | undefined
   /**
-   * `probabilities`: an object keyed by option key (or yes/no, true/false, a level's number or name), or a list in the
-   * order of the options (yes then no; the levels lowest first). `yes`: the probability of yes, for yes/no questions.
+   * `probabilities`: an object keyed by option key (or yes/no, true/false, a level's number or name), or a list - of
+   * numbers in the order of the options (yes then no; the levels lowest first), or of objects naming what each is for.
+   * In such an object `key` is the field naming the option or level (default: the first of key, value, label, option,
+   * name, choice, level, id that it has) and `probability` the field with its probability (default: probability, prob,
+   * p, score, confidence). `yes`: the probability of yes, for yes/no questions.
    */
-  response: { probabilities?: string | undefined; yes?: string | undefined }
+  response: { probabilities?: string | undefined; yes?: string | undefined; key?: string | undefined; probability?: string | undefined }
 }
 
 /** What a format's body may use, with what each is for (shown to the assistant by setup_decision_model). */
@@ -337,8 +340,21 @@ export const DECISION_PLACEHOLDERS: Readonly<Record<string, string>> = {
   options: 'choice: an object option key -> description ({} otherwise)',
   option_keys: 'choice: the option keys, in order (["yes","no"] for yes/no; level numbers for score)',
   option_list: 'choice: a list of {key, label, description}',
+  choices: 'a list of {key, label, description}: what this question can be answered with - the options; yes and no; or the score levels. Shape each item with $each',
+  score_levels: 'a list of {key, label, description, value}: the score levels lowest first, key "0" to "4", value 0 to 1. Shape each item with $each',
   levels: 'score: the level names, lowest first',
   images: 'pictures as data URLs (often empty)',
+}
+
+/** What a decision format's body may use, with the item fields of the lists it can shape with `$each` / `$object`. */
+export const DECISION_SCOPE: TemplateScope = {
+  ...Object.fromEntries(Object.keys(DECISION_PLACEHOLDERS).map((name) => [name, null])),
+  option_keys: [],
+  option_list: ['key', 'label', 'description'],
+  choices: ['key', 'label', 'description'],
+  score_levels: ['key', 'label', 'description', 'value'],
+  levels: [],
+  images: [],
 }
 
 /** Why an endpoint setting cannot be used, or undefined. A path on the profile's base URL, never another host. */
@@ -351,6 +367,18 @@ export function decisionEndpointProblem(endpoint: string | undefined): string | 
 
 /** A score question's levels, lowest first: D3 takes 2 to 10 named levels and answers a probability for each. */
 export const SCORE_LEVELS = ['not at all', 'a little', 'partly', 'mostly', 'completely'] as const
+/** What each level means, for a server that wants a description beside every level. */
+export const SCORE_LEVEL_DESCRIPTIONS: readonly string[] = [
+  'It does not hold at all.',
+  'It holds a little, but mostly not.',
+  'It partly holds.',
+  'It mostly holds.',
+  'It holds completely.',
+]
+
+function scoreLevelList(): { key: string; label: string; description: string; value: number }[] {
+  return SCORE_LEVELS.map((label, i) => ({ key: String(i), label, description: SCORE_LEVEL_DESCRIPTIONS[i] ?? label, value: i / (SCORE_LEVELS.length - 1) }))
+}
 
 /** Option keys D3 is given: readable (they are part of what it reads), unique, and mapped back to our ids. */
 function optionKeys(options: readonly DecisionOption[]): Map<string, string> {
@@ -381,6 +409,16 @@ export function decisionValues(model: string, question: DecisionQuestion): { val
     list.push({ key, label: option?.label ?? key, description: option?.description ?? '' })
   }
   const criteria = question.kind === 'choice' ? described : question.kind === 'yesno' ? { false: 'No', true: 'Yes' } : [...SCORE_LEVELS]
+  const levelList = scoreLevelList()
+  const choices =
+    question.kind === 'choice'
+      ? list
+      : question.kind === 'yesno'
+        ? [
+            { key: 'yes', label: 'Yes', description: 'Yes, it holds.' },
+            { key: 'no', label: 'No', description: 'No, it does not hold.' },
+          ]
+        : levelList.map(({ key, label, description }) => ({ key, label, description }))
   return {
     values: {
       model,
@@ -392,6 +430,8 @@ export function decisionValues(model: string, question: DecisionQuestion): { val
       options: described,
       option_keys: question.kind === 'choice' ? [...keys.keys()] : question.kind === 'yesno' ? ['yes', 'no'] : SCORE_LEVELS.map((_l, i) => String(i)),
       option_list: list,
+      choices,
+      score_levels: levelList,
       levels: [...SCORE_LEVELS],
       images: (inputs.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`),
     },
@@ -417,11 +457,20 @@ function decisionFromProbabilities(
   source: Decision['source'],
   raw: string,
   ms: number,
+  fields: { key?: string | undefined; probability?: string | undefined } = {},
 ): Decision {
   const weights = new Map<string, number>()
   const order = question.kind === 'choice' ? [...keys.keys()] : question.kind === 'yesno' ? ['yes', 'no'] : SCORE_LEVELS.map((_l, i) => String(i))
+  /** An entry of a list: its own name for the option or level when it carries one, else its place in the list. */
+  const listEntry = (value: unknown, i: number): [string, unknown] => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return [order[i] ?? String(i), value]
+    const record = value as Record<string, unknown>
+    const named = fields.key !== undefined ? pickPath(record, fields.key) : ['key', 'value', 'label', 'option', 'name', 'choice', 'level', 'id'].map((k) => record[k]).find((v) => typeof v === 'string' || typeof v === 'number')
+    const probability = fields.probability !== undefined ? pickPath(record, fields.probability) : ['probability', 'prob', 'p', 'score', 'confidence'].map((k) => record[k]).find((v) => num(v) !== undefined)
+    return [typeof named === 'string' || typeof named === 'number' ? String(named) : (order[i] ?? String(i)), probability]
+  }
   const entries: [string, unknown][] = Array.isArray(given)
-    ? given.map((value, i) => [order[i] ?? String(i), typeof value === 'object' && value !== null ? ((value as Record<string, unknown>)['probability'] ?? (value as Record<string, unknown>)['score']) : value])
+    ? given.map(listEntry)
     : given !== null && typeof given === 'object'
       ? Object.entries(given as Record<string, unknown>)
       : []
@@ -527,13 +576,18 @@ export function formatBodyFor(format: DecisionFormat, question: DecisionQuestion
 export function decisionFormatProblem(format: DecisionFormat): string | undefined {
   const path = formatPathProblem(format.path)
   if (path !== undefined) return path
-  for (const body of [format.body, format.yesnoBody, format.scoreBody]) {
+  for (const [name, body] of [['body', format.body], ['yesnoBody', format.yesnoBody], ['scoreBody', format.scoreBody]] as const) {
     if (body === undefined) continue
-    const unknown = placeholdersIn(body).filter((name) => !(name in DECISION_PLACEHOLDERS))
-    if (unknown.length > 0) return `The body uses ${unknown.map((n) => `{{${n}}}`).join(', ')}, which ${unknown.length === 1 ? 'is' : 'are'} not offered. Offered: ${Object.keys(DECISION_PLACEHOLDERS).map((n) => `{{${n}}}`).join(', ')}.`
+    const { problem } = checkTemplate(body, DECISION_SCOPE)
+    if (problem !== undefined) return `${name}: ${problem}`
   }
   if (format.response.probabilities === undefined && format.response.yes === undefined) return 'Say where the answer is: response.probabilities (and response.yes for yes/no questions, if the server answers those with one number).'
-  return responsePathProblem(format.response.probabilities, 'response.probabilities') ?? responsePathProblem(format.response.yes, 'response.yes')
+  return (
+    responsePathProblem(format.response.probabilities, 'response.probabilities') ??
+    responsePathProblem(format.response.yes, 'response.yes') ??
+    responsePathProblem(format.response.key, 'response.key') ??
+    responsePathProblem(format.response.probability, 'response.probability')
+  )
 }
 
 async function decideWithFormat(
@@ -571,7 +625,7 @@ async function decideWithFormat(
   if (given === undefined && yes === undefined) {
     return { ok: false, source: 'format', raw, error: `Nothing at ${[format.response.probabilities, format.response.yes].filter((p) => p !== undefined).join(' or ')} in the answer.`, ms: Date.now() - started }
   }
-  return decisionFromProbabilities(given, yes, question, keys, 'format', raw, Date.now() - started)
+  return decisionFromProbabilities(given, yes, question, keys, 'format', raw, Date.now() - started, { key: format.response.key, probability: format.response.probability })
 }
 
 /** One question to the decision model. Never throws: a failure is `ok: false` with the reason. */

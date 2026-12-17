@@ -8,7 +8,99 @@
  * object, a list, a number); `{{name}}` inside a longer string is replaced by the value as text. A name that is not
  * offered is an error, never silently left in. A response field is a dotted path (`answers.q.probabilities`,
  * `data.0.score`, `results`).
+ *
+ * A list is shaped item by item, because servers that follow no common standard want their own item shape (reported:
+ * a decision model wanting choices as [{"value", "description"}] and score levels as [{"label", "description"}]):
+ *
+ *   {"$each": "choices", "as": {"value": "{{key}}", "description": "{{description}}"}}  -> a list, one per item
+ *   {"$object": "choices", "key": "{{key}}", "value": "{{description}}"}               -> an object, one key per item
+ *
+ * Inside `as`, `key` and `value`, an item's own fields are placeholders, with {{item}} (the item itself) and {{index}}
+ * (0, 1, ...); everything outside is still offered. Data only: nothing in a format runs code.
  */
+
+/**
+ * What a body may use: each name maps to the fields of its items when it is a list that `$each`/`$object` can walk
+ * (an empty list of fields for a list of plain values), or to null when it is a single value.
+ */
+export type TemplateScope = Readonly<Record<string, readonly string[] | null>>
+
+const NAME = /\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}/gi
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** The list a `$each` or `$object` node walks, or undefined when the node is neither. */
+function listNode(node: Record<string, unknown>): { kind: '$each' | '$object'; name: unknown } | undefined {
+  if ('$each' in node) return { kind: '$each', name: node['$each'] }
+  if ('$object' in node) return { kind: '$object', name: node['$object'] }
+  return undefined
+}
+
+/**
+ * Whether a body can be filled from a scope, and which of the scope's names it uses (lists walked included). The
+ * problem names the first placeholder or list node that cannot work, and what is offered there.
+ */
+export function checkTemplate(template: unknown, scope: TemplateScope): { problem?: string; used: string[] } {
+  const used: string[] = []
+  let problem: string | undefined
+  const offered = (names: readonly string[]): string => names.map((n) => `{{${n}}}`).join(', ')
+  const walk = (node: unknown, inner: readonly string[] | undefined): void => {
+    if (problem !== undefined) return
+    if (typeof node === 'string') {
+      for (const match of node.matchAll(NAME)) {
+        const name = match[1] ?? ''
+        if (inner?.includes(name) === true) continue
+        if (!(name in scope)) {
+          problem = inner !== undefined
+            ? `{{${name}}} is not offered inside this item. Offered there: ${offered(inner)}, and outside: ${offered(Object.keys(scope))}.`
+            : `The body uses {{${name}}}, which is not offered. Offered: ${offered(Object.keys(scope))}.`
+          return
+        }
+        if (!used.includes(name)) used.push(name)
+      }
+      return
+    }
+    if (Array.isArray(node)) {
+      node.forEach((child) => walk(child, inner))
+      return
+    }
+    if (!isRecord(node)) return
+    const list = listNode(node)
+    if (list === undefined) {
+      Object.values(node).forEach((child) => walk(child, inner))
+      return
+    }
+    const lists = Object.entries(scope).filter(([, fields]) => fields !== null).map(([n]) => n)
+    const fields = typeof list.name === 'string' ? scope[list.name] : undefined
+    if (typeof list.name !== 'string' || fields === undefined || fields === null) {
+      problem = `"${list.kind}" names a list to walk: one of ${lists.join(', ') || '(none)'}.`
+      return
+    }
+    if (!used.includes(list.name)) used.push(list.name)
+    const allowed = list.kind === '$each' ? ['$each', 'as'] : ['$object', 'key', 'value']
+    const extra = Object.keys(node).filter((k) => !allowed.includes(k))
+    if (extra.length > 0) {
+      problem = `A "${list.kind}" node holds only ${allowed.map((k) => `"${k}"`).join(', ')}; it also has ${extra.map((k) => `"${k}"`).join(', ')}.`
+      return
+    }
+    const here = [...fields, 'item', 'index']
+    if (list.kind === '$each') {
+      if (!('as' in node)) problem = '"$each" needs "as": the shape of one item, e.g. {"$each": "choices", "as": {"value": "{{key}}"}}.'
+      else walk(node['as'], here)
+    } else {
+      if (typeof node['key'] !== 'string') problem = '"$object" needs "key": a text such as "{{key}}", the key of each entry.'
+      else if (!('value' in node)) problem = '"$object" needs "value": what each entry holds, e.g. "{{description}}".'
+      else {
+        walk(node['key'], here)
+        walk(node['value'], here)
+      }
+    }
+  }
+  walk(template, undefined)
+  return problem !== undefined ? { problem, used } : { used }
+}
 
 /** Placeholders in a body, in order of first appearance. */
 export function placeholdersIn(template: unknown): string[] {
@@ -23,30 +115,42 @@ export function placeholdersIn(template: unknown): string[] {
   return found
 }
 
-/** The body with every placeholder filled. Throws naming a placeholder that has no value. */
+/** The body with every placeholder filled, lists shaped item by item. Throws naming what cannot be filled. */
 export function fillTemplate(template: unknown, values: Readonly<Record<string, unknown>>): unknown {
-  const value = (name: string): unknown => {
-    if (!Object.prototype.hasOwnProperty.call(values, name)) throw new Error(`The body uses {{${name}}}, which is not one of: ${Object.keys(values).join(', ')}.`)
-    return values[name]
-  }
-  const fill = (node: unknown): unknown => {
+  const fill = (node: unknown, scope: Readonly<Record<string, unknown>>): unknown => {
+    const value = (name: string): unknown => {
+      if (!Object.prototype.hasOwnProperty.call(scope, name)) throw new Error(`The body uses {{${name}}}, which is not one of: ${Object.keys(scope).join(', ')}.`)
+      return scope[name]
+    }
     if (typeof node === 'string') {
       const whole = /^\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}$/i.exec(node)
       if (whole?.[1] !== undefined) return value(whole[1])
-      return node.replace(/\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}/gi, (_all, name: string) => {
+      return node.replace(NAME, (_all, name: string) => {
         const v = value(name)
         return typeof v === 'string' ? v : JSON.stringify(v)
       })
     }
-    if (Array.isArray(node)) return node.map(fill)
-    if (node !== null && typeof node === 'object') {
+    if (Array.isArray(node)) return node.map((child) => fill(child, scope))
+    if (!isRecord(node)) return node
+    const list = listNode(node)
+    if (list !== undefined) {
+      const items = typeof list.name === 'string' ? value(list.name) : undefined
+      if (!Array.isArray(items)) throw new Error(`"${list.kind}" names ${JSON.stringify(list.name)}, which is not a list.`)
+      const itemScope = (item: unknown, index: number): Record<string, unknown> => ({ ...scope, ...(isRecord(item) ? item : {}), item, index })
+      if (list.kind === '$each') return items.map((item, index) => fill(node['as'], itemScope(item, index)))
       const out: Record<string, unknown> = {}
-      for (const [key, child] of Object.entries(node)) out[key] = fill(child)
+      items.forEach((item, index) => {
+        const inner = itemScope(item, index)
+        const key = fill(node['key'], inner)
+        out[typeof key === 'string' ? key : JSON.stringify(key)] = fill(node['value'], inner)
+      })
       return out
     }
-    return node
+    const out: Record<string, unknown> = {}
+    for (const [key, child] of Object.entries(node)) out[key] = fill(child, scope)
+    return out
   }
-  return fill(template)
+  return fill(template, values)
 }
 
 /** The value at a dotted path, or undefined. A gateway's `data`/`result` wrapper is tried when the path misses. */
