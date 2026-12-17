@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.149.0 (Fire Open Code 0.3.25)
+
+- **No PowerShell any more.** Excel, Outlook, the Teams Enter keypress and Kerberos/NTLM (`negotiate`) requests used to run in a hidden Windows PowerShell, which some security software flagged. They now run in Light Code's own Rust helper (`fire-fs.exe`, already in the Windows package), using Windows' COM and WinHTTP directly. Everything works as before; nothing to configure. PowerShell runs only when you choose it yourself - as the shell for commands, or a `.ps1` startup script in Fire Code.
+
 ## 0.148.0 (Fire Open Code 0.3.24)
 
 - **Acceptance tests finish sooner and pick up where they left off.** "At once" in the header runs several features at the same time, the longest first; a feature tagged `@serial` runs on its own after the others. With Python 3.12 or later, coverage uses Python's low-overhead monitoring. On main, **Run what's left** runs only the features with no result for this code, and when Fire Code closed in the middle of a run, **Finish it** runs just the ones it had not reached.

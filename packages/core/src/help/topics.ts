@@ -813,7 +813,10 @@ repository cannot set them, and they are not exported.
     body: `
 **Settings → Tools** for the switches, **Settings → Outlook** for the mail index. Both off by
 default, both **user-scope only** (config:office), and **Windows only** — they attach over COM to
-an application on your desktop.
+an application on your desktop. The COM work is done by the Rust helper (\`fire-fs.exe\`, carried by
+the Windows VS Code package, the Windows Node host package and Fire Code), **never by PowerShell**: a
+hidden PowerShell started by an editor raised security alerts on managed machines. Without the helper
+(another platform, or a shared server) these tools are not offered.
 
 **Teams** (its own switch in the same panel, config:office.teams): \`teams_open_chat\` opens a Teams
 chat with colleagues, named by email, with a message already typed in - say, a pull request and its
@@ -1452,7 +1455,8 @@ file cannot send it somewhere else. Named the domain but not the exact host? It 
 **Credentials**: never paste a token into the chat. Save it as a secret and write \`\${secret:NAME}\` in a
 header (e.g. \`Authorization: Bearer \${secret:orders-token}\`); the approval shows the name, not the value.
 **Negotiate** (Kerberos/NTLM as your Windows login): ask for "negotiate" - it goes through Windows' own
-HTTP stack, trusts the Windows certificate store, and takes a client certificate only as a .pfx.
+HTTP stack (WinHTTP, through the Rust helper - no PowerShell), trusts the Windows certificate store, and
+takes a client certificate only as a .pfx.
 **Apigee or another gateway**: name a provider profile ("use the Gateway profile's auth") and its token,
 refreshing and certificates are used. **Certificates**: Settings → Network's global CA and machine
 certificate always apply; a request may add a CA file, a client cert + key, or a .pfx.
@@ -1768,6 +1772,7 @@ delete those from Settings → Skills or Python.
       'available tools', 'big file', 'huge log', 'find files', 'grep', 'grep files', 'search contents', 'search shares', 'read many files', 'query table', 'sqlite',
       'dataframe', 'python library', 'copy files', 'move files', 'zip', 'vs code rust', 'tools in vs code',
       'bundled helper', 'without fire code', 'node host rust', 'fire-fs agent', 'fire-fs watch',
+      'powershell', 'no powershell', 'powershell scripts', 'run powershell', 'security alert', 'antivirus', 'edr',
     ],
     body: `
 A Rust helper (\`fire-fs.exe\`) runs file and data work on every CPU core. Fire Code ships the full one;
@@ -1810,6 +1815,11 @@ It also runs two kinds of agent as processes of their own, each with its own mod
 
 To see whether they are on right now, look at the tool list in Settings → Tools, or ask "which tools do
 you have?" - the assistant answers from the tools it was actually given.
+
+**No PowerShell.** The same helper does the work that used to run in hidden PowerShell: Excel and Outlook
+(\`fire-fs office\`), the Teams Enter keypress, Kerberos/NTLM requests, and the company directory lookup.
+PowerShell runs only if you choose it: as the shell for commands (Settings → Approvals, default cmd.exe), or
+for a \`.ps1\` startup script you pick in Fire Code's Settings → Environment.
 
 
 **For a monitor**: find_files, grep_files, big_file (search), query_table, query_sqlite and dataframe take \`"records": true\` and answer as a JSON list of records, so a Fire Code monitor can use them as its source directly - Rust collects, Rust judges, no Python in between. See the Monitoring topic.`,

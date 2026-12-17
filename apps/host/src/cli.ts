@@ -559,6 +559,12 @@ async function main(): Promise<void> {
     // Single-user only, like --config-file: on a shared server this would be every user reaching everywhere.
     ...(args.includes('--reach-anywhere') && !serverMode ? { reachAnywhere: true } : {}),
     ...(fastFs !== undefined ? { fastFs } : {}),
+    // Excel, Outlook, Teams' keypress and Kerberos/NTLM: this package's own helper first, which is always as new as
+    // the host; Fire Code's otherwise (inside Fire Code there is no bundled one, and its helper is the same build).
+    ...((): { windowsHelper?: string } => {
+      const helper = bundledHelper() ?? fastFs
+      return helper !== undefined ? { windowsHelper: helper } : {}
+    })(),
     ...(qdrant !== undefined ? { qdrant } : {}),
     // Fire Code's monitoring: the agent's tools while it is on, and the background executor.
     ...(control !== undefined && args.includes('--monitoring') ? { monitoring: control.channel() } : {}),

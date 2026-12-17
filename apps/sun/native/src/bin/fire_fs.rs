@@ -32,6 +32,16 @@ mod role_agent;
 mod library;
 #[path = "../vault_read.rs"]
 mod vault_read;
+#[cfg(windows)]
+#[path = "../office_com.rs"]
+mod office_com;
+#[cfg(windows)]
+#[path = "../office.rs"]
+mod office;
+#[path = "../teams_keys.rs"]
+mod teams_keys;
+#[path = "../negotiate.rs"]
+mod negotiate;
 
 use rayon::prelude::*;
 use serde_json::{json, Map, Value};
@@ -48,6 +58,12 @@ fn main() {
     // its own context, fed by the host line by line. See `observer.rs`.
     if std::env::args().nth(1).as_deref() == Some("watch") {
         observer::run();
+        return;
+    }
+    // `fire-fs office`: Excel and Outlook, one request per line, for as long as the host keeps the pipe open.
+    #[cfg(windows)]
+    if std::env::args().nth(1).as_deref() == Some("office") {
+        office::run();
         return;
     }
     // `fire-fs agent`: one specialist of the agent team, with its own context and tool calls run by the host.
@@ -67,10 +83,10 @@ fn main() {
 
 /// Every operation `run` answers. A host asks with `capabilities` and offers only matching tools.
 #[cfg(feature = "dataframe")]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "vault", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "capabilities"];
 /// The slim helper bundled with the VS Code extension: everything but Polars.
 #[cfg(not(feature = "dataframe"))]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "vault", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "capabilities"];
 
 fn run(r: &Value) -> Result<Value, String> {
     match r.get("op").and_then(Value::as_str).unwrap_or("") {
@@ -96,6 +112,9 @@ fn run(r: &Value) -> Result<Value, String> {
         // Every skill and Python-tool file in a set of folders, read at once (`library.rs`).
         "library" => library::run(r),
         "vault" => vault_read::run(r),
+        // Teams' Enter keypress and a Kerberos/NTLM request: what Windows PowerShell did before.
+        "teamsEnter" => teams_keys::run(r),
+        "negotiate" => negotiate::run(r),
         // What this helper can do, so a host built for a newer helper offers only the tools it has.
         "capabilities" => Ok(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "ops": OPS })),
         other => Err(format!("Unknown operation \"{other}\".")),

@@ -159,7 +159,8 @@ describe('how it is gated', () => {
 })
 
 describe('the worker', () => {
-  const worker = read('../office/worker.ps1')
+  // The Rust helper that talks to Excel.
+  const worker = read('../../../../apps/sun/native/src/office.rs')
 
   /*
    * Bulk, not cell by cell. Reading 400 cells one at a time measured 315x slower than the array
@@ -167,29 +168,20 @@ describe('the worker', () => {
    * be a correct tool that is unusably slow — invisible to any test of what it returns.
    */
   it('writes the whole block in one assignment', () => {
-    expect(worker).toContain('$target.Formula = $block')
-    expect(worker).toContain("New-Object 'object[,]'")
+    expect(worker).toContain('target.put("Formula", block)?;')
+    expect(worker).toContain('let block = Var::Grid(')
   })
 
   it('captures what was there before writing over it', () => {
-    const body = worker.slice(worker.indexOf('function Invoke-ExcelWriteRange'))
-    expect(body.indexOf('$existing = $target.Formula')).toBeLessThan(
-      body.indexOf('$target.Formula = $block'),
+    const body = worker.slice(worker.indexOf('fn excel_write_range('))
+    expect(body.indexOf('let existing = target.get("Formula")?;')).toBeGreaterThan(-1)
+    expect(body.indexOf('let existing = target.get("Formula")?;')).toBeLessThan(
+      body.indexOf('target.put("Formula", block)?;'),
     )
   })
 
   /* A ragged block would write nulls into the short rows and look like it had worked. */
   it('refuses a block whose rows are different widths', () => {
     expect(worker).toContain('every row must be the same width')
-  })
-
-  /* Windows PowerShell decodes a BOM-less .ps1 as ANSI: one stray character is a dead worker. */
-  it('stays pure ASCII', () => {
-    // Checked by code point rather than by a regex range, which would itself need control
-    // characters written into the pattern and trips the lint rule that forbids them.
-    const offending = worker
-      .split('\n')
-      .filter((line) => [...line].some((character) => character.charCodeAt(0) > 127))
-    expect(offending).toEqual([])
   })
 })

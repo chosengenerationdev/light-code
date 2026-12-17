@@ -6,7 +6,8 @@ import { folderTreeOrder } from '../tools/office.js'
 
 import { MailStore } from './mailStore.js'
 import { syncMail, type HarvestedMessage } from './mailSync.js'
-import { OFFICE_WORKER_SOURCE } from './workerSource.js'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 /*
  * Reported: "Outlook did not answer within 60 secs, there is no security prompt ... it did scan fine for me". A
@@ -56,32 +57,39 @@ test('a folder the time ran out in is not recorded as having no history left', a
   expect(await store.loadBackfillState()).not.toHaveProperty('Alerts')
 })
 
-test('the worker reads to a time budget, a share per folder, without copying its results on every message', () => {
-  const harvest = OFFICE_WORKER_SOURCE.slice(OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookHarvest'))
-  const body = harvest.slice(0, harvest.indexOf('\nfunction ', 10))
-  expect(body).toContain('$Request.budgetMs')
-  expect(body).toContain('$folderDeadline')
-  expect(body).toContain('incomplete = ')
-  expect(body).not.toMatch(/\$harvested \+=/)
+/** The Rust helper's source (it was a PowerShell script until the user asked for none). */
+const OFFICE = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
+/** One method's body: from its `fn` line to the next method's. */
+function method(name: string): string {
+  const start = OFFICE.indexOf(`fn ${name}(`)
+  const next = OFFICE.indexOf('\n    fn ', start + 10)
+  return OFFICE.slice(start, next === -1 ? undefined : next)
+}
+
+test('the helper reads to a time budget, a share per folder, and says which folders it did not finish', () => {
+  const body = method('outlook_harvest')
+  expect(body).toContain('truthy(r, "budgetMs")')
+  expect(body).toContain('folder_deadline')
+  expect(body).toContain('"incomplete": incomplete')
 })
 
 describe("listing Outlook's folders on a slow mailbox", () => {
-  const folders = OFFICE_WORKER_SOURCE.slice(OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookFolders'), OFFICE_WORKER_SOURCE.indexOf('Resolving a folder path the way a person would write it.'))
+  const folders = method('outlook_folders')
 
   test('stops at the time it is given and says the list is partial, rather than answering with nothing', () => {
-    expect(folders).toContain('$Request.budgetMs')
-    expect(folders).toContain('incomplete = $incomplete')
+    expect(folders).toContain('truthy(r, "budgetMs")')
+    expect(folders).toContain('"incomplete": incomplete')
   })
 
   test("walks breadth-first, so a partial list holds every mailbox's top levels", () => {
-    expect(folders).toContain('Queue[object]')
-    expect(folders).not.toMatch(/function Walk-Folder/)
+    expect(folders).toContain('VecDeque')
+    expect(folders).toContain('queue.pop_front()')
   })
 
-  test('leaves out Public Folders unless asked, and builds its list without +=', () => {
-    expect(folders).toContain('ExchangeStoreType -eq 2')
+  test('leaves out Public Folders unless asked', () => {
+    expect(folders).toContain('"ExchangeStoreType"')
+    expect(folders).toContain('t == 2')
     expect(folders).toContain('publicFolders')
-    expect(folders).not.toMatch(/\$\w+\s*\+=/)
   })
 
   test('puts a breadth-first walk back into tree order: each folder followed by its own sub-folders', () => {

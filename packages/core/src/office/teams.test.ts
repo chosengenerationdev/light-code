@@ -1,11 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import { NEVER_AVAILABLE_TO_SCHEDULES } from '../schedule/runner.js'
 import type { ToolExecutionContext } from '../tools/types.js'
-import { createTeamsOpenChatTool, enterScript, teamsChatLink } from './teams.js'
+import { createTeamsOpenChatTool, pressEnterInTeams, teamsChatLink } from './teams.js'
+
+/** The helper as built by `cargo build -p fire-fs --no-default-features --target-dir target/slim`. */
+const BUILT_HELPER = fileURLToPath(new URL('../../../../apps/sun/native/target/slim/release/fire-fs.exe', import.meta.url))
 
 const NO_CONTEXT = {} as unknown as ToolExecutionContext
 
@@ -70,15 +74,30 @@ describe('teams_open_chat', () => {
     }
   })
 
-  it('checks the foreground window before the key goes down, with no model text in the script', () => {
-    const script = enterScript()
-    const lastCheck = script.lastIndexOf('GetForegroundWindow() -ne $window')
-    const keyDown = script.indexOf('keybd_event(0x0D')
+  /*
+   * The keypress is made by the Rust helper (teams_keys.rs) since PowerShell was removed. The last check of
+   * the foreground window comes immediately before the key goes down, and nothing the model wrote reaches it.
+   */
+  it('checks the foreground window before the key goes down, with no model text in the request', () => {
+    const rust = readFileSync(new URL('../../../../apps/sun/native/src/teams_keys.rs', import.meta.url), 'utf8')
+    const lastCheck = rust.lastIndexOf('GetForegroundWindow()')
+    const keyDown = rust.indexOf('keybd_event(VK_RETURN as u8, 0, 0, 0)')
     expect(lastCheck).toBeGreaterThan(0)
     expect(keyDown).toBeGreaterThan(lastCheck)
-    expect([...script].every((char) => char.charCodeAt(0) < 128)).toBe(true)
-    expect(enterScript({ dry: true })).toContain('$dry = $true')
+    const source = readFileSync(new URL('./teams.ts', import.meta.url), 'utf8')
+    expect(source).toContain("JSON.stringify({ op: 'teamsEnter', ...(options.dry === true")
+    expect(source).not.toMatch(/spawn\(\s*['"]powershell/i)
   })
+
+  it('says so when there is no helper, rather than pretending to send', async () => {
+    expect(await pressEnterInTeams(undefined)).toMatchObject({ outcome: 'failed' })
+  })
+
+  /* A dry run through the built helper: VS Code (or the test runner) is in front, not Teams, so nothing is pressed. */
+  it.runIf(process.platform === 'win32' && existsSync(BUILT_HELPER))('presses nothing when Teams is not in front', async () => {
+    const result = await pressEnterInTeams(BUILT_HELPER, { dry: true, waitSeconds: 1 })
+    expect(result.outcome).toBe('not-foreground')
+  }, 30_000)
 
   it('always asks, never runs unattended, and never goes through a shell', () => {
     expect(ALWAYS_ASK_TOOLS.has('teams_open_chat')).toBe(true)

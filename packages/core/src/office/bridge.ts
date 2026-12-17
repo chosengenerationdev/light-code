@@ -1,33 +1,31 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
-import fs from 'node:fs/promises'
-import path from 'node:path'
 
 import type { Logger } from '../logging/logger.js'
 import { withOutlookTurn } from './outlookTurn.js'
-import { OFFICE_WORKER_SOURCE } from './workerSource.js'
 
 /**
- * Talks to Excel and Outlook on this machine, through one long-lived PowerShell process.
+ * Talks to Excel and Outlook on this machine, through one long-lived `fire-fs office` process - the Rust
+ * helper Light Code already ships (apps/sun/native/src/office.rs).
  *
  * ## Why a persistent process
  *
  * Attaching to a running Office application takes about a second, and doing it per call would
  * make every question slow *and* risk launching a second Excel beside the one the user is
- * looking at. The worker keeps the COM handles and answers a request in milliseconds — the same
+ * looking at. The helper keeps the COM handles and answers a request in milliseconds — the same
  * shape as the Python tool worker, for the same reasons.
  *
- * ## Why powershell.exe specifically
+ * ## Why not PowerShell any more
  *
- * `Marshal::GetActiveObject` is the only way to reach an Office application that is *already
- * running*, and it does not exist in .NET Core, so `pwsh` throws PlatformNotSupported. Attaching
- * to the live session is the whole point, so Windows PowerShell 5.1 is resolved deliberately
- * rather than taking whatever `powershell` happens to mean.
+ * This was a Windows PowerShell 5.1 script until the user asked for no PowerShell at all: on managed
+ * machines a long-running `powershell.exe -ExecutionPolicy Bypass` reading stdin raised security alerts.
+ * The helper makes the same late-bound COM calls itself, with nothing compiled at run time and no script
+ * written to disk.
  *
  * ## Why nothing model-supplied ever reaches a command line
  *
  * Sheet names, ranges and search terms are model-authored text. They travel as JSON on stdin and
- * are only ever passed as *arguments* to COM methods (CLAUDE.md section 16). The script is
- * written to disk from a bundled constant, so there is nothing to interpolate and no shell.
+ * are only ever passed as *arguments* to COM methods (CLAUDE.md section 16). The command line is the
+ * helper's path and the word `office`, nothing else.
  */
 
 export interface OfficeRequest {
@@ -36,8 +34,8 @@ export interface OfficeRequest {
 }
 
 export interface OfficeBridgeOptions {
-  /** Where the worker script is written. The host's storage directory. */
-  storageDir: string
+  /** The fire-fs helper, or undefined when this install has none (then nothing here can run). */
+  helper: () => string | undefined
   logger: Logger
   /**
    * Per-request ceiling. Read from a function rather than fixed at construction, so raising the
@@ -93,7 +91,6 @@ export class OfficeBridge {
   private buffer = ''
   private counter = 0
   private readonly waiting = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
-  private scriptPath: string | undefined
   private starting: Promise<void> | undefined
 
   constructor(private readonly options: OfficeBridgeOptions) {}
@@ -167,7 +164,7 @@ export class OfficeBridge {
     }
   }
 
-  /** Started once, and shared: two callers racing must not spawn two PowerShell processes. */
+  /** Started once, and shared: two callers racing must not start two helpers. */
   private async ensureStarted(): Promise<void> {
     if (this.child !== undefined && this.child.exitCode === null) return
     this.starting ??= this.start().finally(() => {
@@ -177,26 +174,15 @@ export class OfficeBridge {
   }
 
   private async start(): Promise<void> {
-    const target = path.join(this.options.storageDir, 'office-worker.ps1')
-    /*
-     * Written with a BOM.
-     *
-     * Windows PowerShell 5.1 decodes a BOM-less .ps1 as ANSI, so any non-ASCII character in the
-     * file becomes mojibake — which, in a string literal, is a parse error and a worker that
-     * never starts. The generator also refuses non-ASCII source; this is the second belt.
-     */
-    await fs.mkdir(this.options.storageDir, { recursive: true })
-    // Written as an escape: a literal byte-order mark in source is invisible and lint flags it.
-    const BOM = '\uFEFF'
-    await fs.writeFile(target, `${BOM}${OFFICE_WORKER_SOURCE}`, 'utf8')
-    this.scriptPath = target
-
-    const child = spawn(
-      'powershell.exe',
-      // -Sta: the COM message filter that rides out "busy" only works on a single-threaded apartment.
-      ['-NoProfile', '-NonInteractive', '-Sta', '-ExecutionPolicy', 'Bypass', '-File', target],
-      { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
-    )
+    const helper = this.options.helper()
+    if (helper === undefined) {
+      throw new Error(
+        "Excel and Outlook need Light Code's Rust helper (fire-fs.exe), and this install does not have it. " +
+          'The Windows VS Code extension and the Node host carry it; reinstalling Light Code restores it.',
+      )
+    }
+    // `office`: the helper's long-running Excel/Outlook mode. Nothing else is on the command line.
+    const child = spawn(helper, ['office'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     this.child = child
     this.buffer = ''
 
@@ -204,9 +190,15 @@ export class OfficeBridge {
     child.stdout?.on('data', (chunk: string) => this.consume(chunk))
     child.stderr?.setEncoding('utf8')
     child.stderr?.on('data', (chunk: string) => {
-      // A PowerShell parse error arrives here and nowhere else. Silently dropping it is how a
-      // worker that never starts becomes a request that merely times out.
-      this.options.logger.warn(`office worker: ${String(chunk).trim().slice(0, 500)}`)
+      // What the helper says about itself (a busy filter it could not register) arrives here and nowhere else.
+      this.options.logger.warn(`office helper: ${String(chunk).trim().slice(0, 500)}`)
+    })
+    child.on('error', (error) => {
+      if (this.child !== child) return
+      this.child = undefined
+      const failure = new Error(`The Excel/Outlook helper could not start (${helper}): ${error.message}`)
+      for (const pending of this.waiting.values()) pending.reject(failure)
+      this.waiting.clear()
     })
     // A helper that died must not take the host with it through its input pipe.
     child.stdin?.on('error', () => undefined)
@@ -236,9 +228,9 @@ export class OfficeBridge {
       try {
         message = JSON.parse(line) as typeof message
       } catch {
-        // Not ours: PowerShell writes the odd banner or progress line. Logged rather than
-        // treated as a protocol failure, since discarding a real answer would be worse.
-        this.options.logger.warn(`office worker: unparsed output ${line.slice(0, 200)}`)
+        // Not a protocol line. Logged rather than treated as a failure, since discarding a real
+        // answer would be worse.
+        this.options.logger.warn(`office helper: unparsed output ${line.slice(0, 200)}`)
         continue
       }
 
@@ -260,8 +252,6 @@ export class OfficeBridge {
     this.waiting.clear()
     child?.stdin?.end()
     child?.kill()
-    if (this.scriptPath !== undefined) {
-      await fs.rm(this.scriptPath, { force: true }).catch(() => undefined)
-    }
+    await Promise.resolve()
   }
 }

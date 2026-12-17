@@ -179,6 +179,8 @@ export interface ServerOptions {
   editorName?: string
   /** See `SessionOptions.fastFs`. */
   fastFs?: string
+  /** See `SessionOptions.windowsHelper`. */
+  windowsHelper?: string
   /** See `HostServices.qdrant`. */
   qdrant?: string
   /** See `SessionOptions.secretsKey`. */
@@ -590,6 +592,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.credentialsFile !== undefined || options.fireCodeVault !== undefined ? { savedCredentials: readCredentials } : {}),
       ...(options.fireCodeVault !== undefined ? { fireCodeVault: options.fireCodeVault } : {}),
       ...(options.fastFs !== undefined ? { fastFs: options.fastFs } : {}),
+      ...(options.windowsHelper !== undefined ? { windowsHelper: options.windowsHelper } : {}),
       ...(options.qdrant !== undefined ? { qdrant: options.qdrant } : {}),
       ripgrepPath: options.ripgrepPath,
       logSink: log,

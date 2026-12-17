@@ -1,172 +1,115 @@
-import fs from 'node:fs/promises'
-import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { officeSupported } from './bridge.js'
-import { OFFICE_WORKER_SOURCE } from './workerSource.js'
 
 /**
- * The worker is a PowerShell file that has to exist on disk, inlined into the bundle because
- * esbuild does not copy `.ps1` and resolving a path relative to the bundle is the trap that once
- * shipped a VSIX that could not activate. So the risk is drift: editing the script and shipping
- * the old copy, which fails at runtime and nowhere else.
+ * Excel and Outlook are reached through the Rust helper (`fire-fs office`, apps/sun/native/src/office.rs).
+ *
+ * It was a Windows PowerShell script until the user asked for no PowerShell at all: on managed machines a
+ * long-running `powershell.exe -ExecutionPolicy Bypass` reading stdin raised security alerts. The rules the
+ * script kept are kept here, asserted against the helper's source - each was measured on a real machine and
+ * is invisible to a test of what a tool returns.
  */
-const workerPath = fileURLToPath(new URL('./worker.ps1', import.meta.url))
+const officeWhole = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
+/** The product code, without its own tests (the live Excel test starts one on purpose). */
+const office = officeWhole.slice(0, officeWhole.indexOf('#[cfg(test)]'))
+const com = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office_com.rs', import.meta.url)), 'utf8')
+const bridge = readFileSync(fileURLToPath(new URL('./bridge.ts', import.meta.url)), 'utf8')
 
-describe('the inlined PowerShell worker', () => {
-  it('matches worker.ps1 exactly', async () => {
-    const onDisk = await fs.readFile(workerPath, 'utf8')
-    expect(OFFICE_WORKER_SOURCE).toBe(onDisk)
+describe('the Office helper', () => {
+  /** The bridge starts the helper's own mode and nothing else: no PowerShell, no script on disk. */
+  it('starts fire-fs office, never PowerShell', () => {
+    expect(bridge).toContain("spawn(helper, ['office']")
+    expect(bridge).not.toMatch(/spawn\(\s*['"]powershell/i)
+    expect(bridge).not.toMatch(/writeFile/)
   })
 
   /**
-   * Windows PowerShell 5.1 decodes a BOM-less `.ps1` as ANSI, so a single non-ASCII character
-   * becomes mojibake — and inside a string literal that is a parse error and a worker that never
-   * starts. Measured, not theorised: an em dash in a comment cost one debugging round.
-   */
-  it('is pure ASCII, so it cannot be mangled by the ANSI fallback', () => {
-    const offenders = [...new Set([...OFFICE_WORKER_SOURCE].filter((c) => c.charCodeAt(0) > 127))]
-    expect(offenders).toEqual([])
-  })
-
-  /**
-   * Model-supplied text must never reach a command line (CLAUDE.md section 16).
-   *
-   * Comments are stripped first: the header explains *why* the cmdlet is absent, and naming it
-   * there is exactly right — a check that could not tell the two apart would push the
-   * explanation out of the file to keep itself happy.
-   */
-  it('never evaluates a string as code', () => {
-    const code = OFFICE_WORKER_SOURCE.split('\n')
-      .filter((line) => !line.trimStart().startsWith('#'))
-      .join('\n')
-    expect(code).not.toMatch(/Invoke-Expression/)
-    expect(code).not.toMatch(/\biex\b/)
-  })
-
-  /**
-   * `New-Object -ComObject Excel.Application` *launches* Excel. The feature is about the session
-   * someone already has open, and silently starting a second one — invisible, holding a file lock
-   * — is a worse outcome than saying "open it first".
+   * Creating the application object *launches* it. The feature is about the session someone already has
+   * open, and silently starting a second one — invisible, holding a file lock — is a worse outcome than
+   * saying "open it first".
    */
   it('attaches to a running Excel rather than starting one', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/GetActiveObject/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/is not running on this machine\. Open it and try again/)
+    expect(com).toContain('GetActiveObject(&id, None, &mut unknown)')
+    expect(office).toMatch(/is not running on this machine\. Open it and try again/)
   })
 
   /**
-   * Only the two routines where the user has named a file may start Excel.
-   *
-   * The rule above is about refusing to *guess*: answering "the spreadsheet I have open" with a
-   * second invisible copy holding a file lock is worse than saying "open it first". `Invoke-
-   * ExcelOpen` was the single exception because a named path leaves nothing to guess at, and
-   * `Invoke-ExcelCreate` joined it for exactly the same reason — a workbook that does not exist
-   * yet cannot be attached to, and refusing would only mean the user creates it by hand.
-   *
-   * This test is what keeps that from eroding. Without it, a launch added for one named-path case
-   * reads as permission to launch anywhere, and the next tool to hit a failed attach would quietly
-   * start a second invisible Excel. **Adding a name here should require this comment to still be
-   * true of it.**
+   * Only the two operations where the user has named a file may start Excel: `excel.open`, because a named
+   * path leaves nothing to guess at, and `excel.create`, because a workbook that does not exist yet cannot be
+   * attached to. **Adding a caller should require this comment to still be true of it.** Outlook is never
+   * started. (office.rs has the same test in Rust.)
    */
   it('starts Excel only where the user named a file', () => {
-    const launches = OFFICE_WORKER_SOURCE.split('\n')
-      .map((line, index) => ({ line: line.trim(), index }))
-      .filter((entry) => /New-Object -ComObject/.test(entry.line) && !entry.line.startsWith('#'))
-
-    // `Get-OfficeApp` keeps a generic launch for the non-attach-only case; Outlook never uses it.
-    const functions = OFFICE_WORKER_SOURCE.split('\n')
-    const owning = launches.map((entry) => {
-      for (let index = entry.index; index >= 0; index -= 1) {
-        const match = /^function ([A-Za-z-]+)/.exec(functions[index] ?? '')
-        if (match !== null) return match[1]
-      }
-      return '(top level)'
+    const owners = [...office.matchAll(/self\.start_excel\(\)/g)].map((match) => {
+      const fns = [...office.slice(0, match.index).matchAll(/\bfn (\w+)/g)]
+      return fns[fns.length - 1]?.[1]
     })
-    expect([...new Set(owning)].sort()).toEqual([
-      'Get-OfficeApp',
-      'Invoke-ExcelCreate',
-      'Invoke-ExcelOpen',
-    ])
+    expect(owners.sort()).toEqual(['excel_create', 'excel_open'])
+    expect(office.match(/com::create_object\(/g)).toHaveLength(1)
+    expect(office).not.toContain('create_object(OUTLOOK)')
   })
 
   /**
-   * Opening a workbook can run `Workbook_Open`, so investigating a file would be capable of
-   * executing whatever it carries. 3 is msoAutomationSecurityForceDisable.
+   * Opening a workbook can run `Workbook_Open`, so investigating a file would be capable of executing
+   * whatever it carries. 3 is msoAutomationSecurityForceDisable - and the setting is put back.
    */
   it('disables macros while opening a workbook', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/AutomationSecurity = 3/)
-    // And puts the setting back, so a later deliberate macro run is not silently neutered.
-    expect(OFFICE_WORKER_SOURCE).toMatch(/AutomationSecurity = \$previousSecurity/)
+    expect(office).toContain('app.put("AutomationSecurity", Var::Int(3))?;')
+    expect(office).toContain('let _ = app.put("AutomationSecurity", previous_security);')
   })
 
   /**
-   * Excel does not reliably register its Application object in the ROT: measured on a real
-   * machine, with a workbook open, `GetActiveObject` failed with MK_E_UNAVAILABLE and started
-   * working only once a second workbook appeared. The open *workbook* is always registered, so
-   * that is bound instead and its `.Application` taken.
-   *
-   * This is the fallback that makes "there is no open session" stop being reported while a
-   * spreadsheet is plainly on screen.
+   * Excel does not reliably register its Application object in the ROT: measured, `GetActiveObject` failed
+   * with a workbook open and started working only once a second appeared. The open *workbook* is always
+   * registered, so that is found instead and its Application taken.
    */
   it('falls back to the running object table when Excel does not advertise itself', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/BindToMoniker/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/Get-ExcelViaRot/)
+    expect(com).toContain('GetRunningObjectTable(0)')
+    expect(office).toContain('fn excel_via_rot()')
   })
 
-  /**
-   * A confident wrong diagnosis costs the user a search as well as the failure — the lesson from
-   * the Outlook timeout that sent them looking for a dialog that did not exist. If the process is
-   * there and unreachable, the cause is different and is named as likely, not as certain.
-   */
+  /** A confident wrong diagnosis costs a search as well as the failure. */
   it('tells a running-but-unreachable app apart from a closed one', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/different privilege levels/)
+    expect(office).toMatch(/different privilege levels/)
   })
 
   it('leaves the workbook unsaved after a macro write, and says so', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/Deliberately not saved/)
+    expect(office).toMatch(/Deliberately not saved/)
   })
 
   /**
-   * Measured against Excel 16: with the Trust Center setting off, `VBProject` returns **null**
-   * rather than throwing. The original try/catch therefore never fired and every caller reported
-   * "this workbook contains no VBA modules" — a confident wrong answer to a question that was
-   * really about a security setting.
+   * With the Trust Center setting off, `VBProject` returns **null** rather than throwing, so a missing
+   * object - not a failure - is what says access is blocked.
    */
   it('detects blocked VBA access by the null it actually returns', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/\$null -eq \$project/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/Trust access to the VBA project object model/)
+    expect(office).toMatch(/Ok\(Var::Obj\(project\)\) => Ok\(project\),\s*_ => Err/)
+    expect(office).toMatch(/Trust access to the VBA project object model/)
   })
 
-  /**
-   * An Excel error arrives over COM as a signed integer — #N/A is -2146826246 — which reads as a
-   * number a formula produced. Verified live: evaluating a failing VLOOKUP returned exactly that.
-   */
+  /** An Excel error arrives as a signed integer — #N/A is -2146826246 — which reads as a number. */
   it('turns error variants back into the text a person sees in the cell', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/#DIV\/0!/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/#N\/A/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/2042/)
+    expect(office).toMatch(/#DIV\/0!/)
+    expect(office).toMatch(/2042 => "#N\/A"/)
   })
 
   /** Running a macro is qualified with its workbook, or one of the same name elsewhere could run. */
   it('qualifies a macro with the workbook that owns it', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/\$qualified = /)
+    expect(office).toContain(`let qualified = format!("'{book}'!{}", s(r, "macro"));`)
+  })
+
+  /** Busy Office is waited out inside each call, by a message filter on a single-threaded apartment. */
+  it('rides out a busy Office inside each call', () => {
+    expect(com).toContain('CoRegisterMessageFilter')
+    expect(com).toContain('COINIT_APARTMENTTHREADED')
+    expect(com).toContain('pub const PATIENCE_MS: u32 = 30_000;')
   })
 })
 
 describe('platform support', () => {
   it('is claimed only on Windows', () => {
     expect(officeSupported()).toBe(process.platform === 'win32')
-  })
-})
-
-describe('the generated file', () => {
-  it('names the script it came from, so the next editor knows what to run', async () => {
-    const generated = await fs.readFile(
-      path.join(path.dirname(workerPath), 'workerSource.ts'),
-      'utf8',
-    )
-    expect(generated).toContain('generate-office-worker.mjs')
-    expect(generated).toContain('worker.ps1')
   })
 })

@@ -416,6 +416,8 @@ export interface SessionOptions {
   fireCodeVault?: FireCodeVault
   /** Fire Code's parallel Rust file helper; adds find_files, read_many_files, big_file, query_table. */
   fastFs?: string
+  /** The helper for Excel, Outlook, Teams' keypress and Kerberos/NTLM (`HostServices.windowsHelper`). */
+  windowsHelper?: string
   /** Fire Code's qdrant.exe, for the local vector store (`HostServices.qdrant`). */
   qdrant?: string
   ripgrepPath: () => string | undefined
@@ -562,6 +564,7 @@ export async function createSession(
     // One person's own machine only: on a shared server the account reaching everywhere is the service's.
     ...(options.reachAnywhere === true && options.shared !== true ? { fileReach: 'anywhere' as const } : {}),
     ...(options.fastFs !== undefined ? { fastFs: options.fastFs } : {}),
+    ...(options.windowsHelper !== undefined ? { windowsHelper: options.windowsHelper } : {}),
     // Never on a shared server: one person's Qdrant and storage folder are not every user's.
     ...(options.qdrant !== undefined && options.shared !== true ? { qdrant: options.qdrant } : {}),
     /*

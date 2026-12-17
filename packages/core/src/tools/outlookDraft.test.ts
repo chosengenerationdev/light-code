@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import { PathDenylist } from '../fs/denylist.js'
 import type { OfficeBridge } from '../office/bridge.js'
-import { OFFICE_WORKER_SOURCE } from '../office/workerSource.js'
 import { createOutlookDraftTool } from './outlookDraft.js'
 import type { ToolExecutionContext } from './types.js'
 
@@ -44,6 +45,11 @@ const reply = {
   unresolved: [],
 }
 
+/** The Rust helper that talks to Outlook. */
+const helperSource = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
+/** Without its own tests, which name `Send` to check it is absent. */
+const OFFICE_WORKER_SOURCE = helperSource.slice(0, helperSource.indexOf('#[cfg(test)]'))
+
 describe('the worker cannot send mail', () => {
   it('has no Send call anywhere in it', () => {
     /*
@@ -52,7 +58,7 @@ describe('the worker cannot send mail', () => {
      * the user asked for a draft they press Send on themselves, so there must be no path -
      * flag, parameter or otherwise - by which the assistant sends it.
      */
-    expect(OFFICE_WORKER_SOURCE).not.toMatch(/\.Send\(/)
+    expect(OFFICE_WORKER_SOURCE).not.toMatch(/"Send"/)
     expect(OFFICE_WORKER_SOURCE).not.toMatch(/\bolSend\b/)
   })
 
@@ -60,21 +66,21 @@ describe('the worker cannot send mail', () => {
     // `Display` and no `Save`: deciding against sending must not leave an item in Drafts. The
     // same escape hatch the Excel tools keep by leaving a workbook dirty.
     const routine = OFFICE_WORKER_SOURCE.slice(
-      OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookCreateDraft'),
-      OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookDisplay'),
+      OFFICE_WORKER_SOURCE.indexOf('fn outlook_create_draft('),
+      OFFICE_WORKER_SOURCE.indexOf('fn outlook_display('),
     )
-    expect(routine).toContain('$mail.Display($false)')
-    expect(routine).not.toContain('$mail.Save()')
+    expect(routine).toContain('mail.call("Display", &[bool_var(false)])')
+    expect(routine).not.toContain('"Save"')
   })
 
   it('attaches before it writes the body, or an embedded image renders broken', () => {
     const routine = OFFICE_WORKER_SOURCE.slice(
-      OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookCreateDraft'),
-      OFFICE_WORKER_SOURCE.indexOf('function Invoke-OutlookDisplay'),
+      OFFICE_WORKER_SOURCE.indexOf('fn outlook_create_draft('),
+      OFFICE_WORKER_SOURCE.indexOf('fn outlook_display('),
     )
     // The content id has to exist before the HTML that refers to it is set, or Outlook holds a
     // body whose img tags resolve to nothing — which looks like the picture failing to attach.
-    expect(routine.indexOf('0x3712001F')).toBeLessThan(routine.indexOf('$mail.HTMLBody = $body'))
+    expect(routine.indexOf('0x3712001F')).toBeLessThan(routine.indexOf('mail.put("HTMLBody"'))
   })
 })
 

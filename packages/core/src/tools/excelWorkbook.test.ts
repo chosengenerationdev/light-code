@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import type { OfficeBridge } from '../office/bridge.js'
-import { OFFICE_WORKER_SOURCE } from '../office/workerSource.js'
 import { PathDenylist } from '../fs/denylist.js'
 import { NEVER_AVAILABLE_TO_SCHEDULES } from '../schedule/runner.js'
 import { createExcelCreateTool, createExcelSaveTool, createExcelSheetsTool } from './office.js'
@@ -234,12 +235,16 @@ describe('how the three are gated', () => {
   })
 })
 
+/** The Rust helper that talks to Excel (apps/sun/native/src/office.rs), without its own tests. */
+const helperSource = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
+const OFFICE_WORKER_SOURCE = helperSource.slice(0, helperSource.indexOf('#[cfg(test)]'))
+
 describe('the worker half', () => {
   it('handles the three new operations', () => {
     // The tools are useless against a worker that does not know the op, and the dispatch table is
     // the one place that can be forgotten without a type error.
     for (const op of ['excel.create', 'excel.save', 'excel.sheets']) {
-      expect(OFFICE_WORKER_SOURCE).toContain(`'${op}'`)
+      expect(OFFICE_WORKER_SOURCE).toContain(`"${op}" => `)
     }
   })
 
@@ -250,22 +255,24 @@ describe('the worker half', () => {
      * tool times out, and is reported as Excel being slow. Restoring them matters just as much:
      * leaving alerts off would disarm the confirmations the user gets working in Excel afterwards.
      */
-    expect(OFFICE_WORKER_SOURCE).toContain('function Invoke-WithoutAlerts')
-    expect(OFFICE_WORKER_SOURCE).toContain('$App.DisplayAlerts = $previous')
+    expect(OFFICE_WORKER_SOURCE).toContain('fn without_alerts<T>(')
+    expect(OFFICE_WORKER_SOURCE).toContain('let _ = app.put("DisplayAlerts", previous);')
   })
 
   it('names the file format rather than letting SaveAs infer it', () => {
     // SaveAs with no format writes whatever the workbook currently is, so saving as `report.csv`
     // produces an xlsx called `report.csv` — silent at the point it is made, and read as data
     // corruption wherever it is opened next.
-    expect(OFFICE_WORKER_SOURCE).toContain('function Get-ExcelFormat')
-    expect(OFFICE_WORKER_SOURCE).toContain('$wb.SaveAs($path, $format)')
+    expect(OFFICE_WORKER_SOURCE).toContain('fn excel_format(path: &str)')
+    expect(OFFICE_WORKER_SOURCE).toContain('wb.call("SaveAs", &[Var::Str(path.clone()), format.clone()])')
   })
 
   it('only excel.create may start Excel, as before', () => {
     // §12c's attach-only rule: `excel_open_workbook` was the single exception, and creating a file
     // the user named is the same case. Nothing else may guess.
-    const starts = OFFICE_WORKER_SOURCE.split('New-Object -ComObject Excel.Application').length - 1
-    expect(starts).toBe(2)
+    // Two callers of the one routine that may start it (excel.open and excel.create), and that routine
+    // is the only place an Excel object is created.
+    expect(OFFICE_WORKER_SOURCE.split('self.start_excel()').length - 1).toBe(2)
+    expect(OFFICE_WORKER_SOURCE.split('com::create_object(').length - 1).toBe(1)
   })
 })

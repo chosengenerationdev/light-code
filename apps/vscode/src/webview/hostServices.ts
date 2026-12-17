@@ -249,6 +249,12 @@ export function createVSCodeHostServices(
       }
       return {}
     })(),
+    // Excel, Outlook, Teams' keypress and Kerberos/NTLM go through the helper this package carries: it is built with
+    // this extension, where Fire Code's may be older and lack them. No PowerShell (the user asked for none).
+    ...(() => {
+      const bundled = path.join(context.extensionPath, 'dist', 'bin', 'fire-fs.exe')
+      return process.platform === 'win32' && existsSync(bundled) ? { windowsHelper: bundled } : {}
+    })(),
     // Fire Code's qdrant.exe, when Fire Code is installed: the local vector store (platform/node/localQdrant.ts).
     ...(() => {
       const qdrant = findFireCodeQdrant()

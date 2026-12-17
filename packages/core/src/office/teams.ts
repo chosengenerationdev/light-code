@@ -27,8 +27,10 @@ import type { Tool, ToolPreview, ToolResult } from '../tools/types.js'
  *
  * **The link never reaches the network from here.** It is handed to the operating system's protocol
  * handler (`explorer.exe <link>`, no shell, so nothing in the message can become a command), and
- * `msteams:` belongs to the Teams client. The keypress script is fixed text with no model input in it,
- * passed as `-EncodedCommand`. Light Code opens no connection (invariant 2 is untouched).
+ * `msteams:` belongs to the Teams client. The keypress is made by the Rust helper (`fire-fs` op
+ * `teamsEnter`, apps/sun/native/src/teams_keys.rs), whose request carries no model text at all. It was a
+ * PowerShell script until the user asked for none: that shape raised security alerts. Light Code opens no
+ * connection (invariant 2 is untouched).
  */
 
 /** How long a deep link can get before Windows or Teams truncates it, with margin. */
@@ -67,6 +69,8 @@ export function teamsChatLink(params: Params): { link: string } | { problem: str
 export type EnterOutcome = 'sent' | 'not-foreground' | 'lost-focus' | 'failed'
 
 export interface TeamsToolOptions {
+  /** The Rust helper that presses Enter. */
+  helper?: string
   /** Hands a link to the operating system. Replaced in tests. */
   open?: (link: string) => Promise<void>
   /** Presses Enter in Teams once it is safely in front. Replaced in tests. */
@@ -86,87 +90,42 @@ function openWithWindows(link: string): Promise<void> {
   })
 }
 
-/** Teams' process names: new Teams, then classic. Lower case, as the script compares them. */
-const TEAMS_PROCESSES = ['ms-teams', 'teams']
-/** How long Teams must have been in front, unchanged, before Enter: long enough for the chat to load. */
-const SETTLE_MS = 2500
-/** How long to wait for Teams to come to the front at all. */
-const WAIT_SECONDS = 20
-
 /**
- * The keypress, in Windows PowerShell. Fixed text: nothing the model wrote is in it. Pure ASCII, for
- * the reason §12c records (a BOM-less script is read as ANSI). `$dry` makes it report instead of press.
+ * The keypress, made by the Rust helper (`teamsEnter`): it waits for a Teams window to be in front and
+ * unchanged for a moment, checks again immediately before the key goes down, and otherwise presses nothing
+ * and says which window was in front. The request is `dry` and a wait - no model text. `dry` reports instead
+ * of pressing.
  */
-export function enterScript(options: { dry?: boolean; waitSeconds?: number } = {}): string {
-  return [
-    `$dry = ${options.dry === true ? '$true' : '$false'}`,
-    `$names = @(${TEAMS_PROCESSES.map((name) => `'${name}'`).join(', ')})`,
-    'Add-Type -TypeDefinition @"',
-    'using System;',
-    'using System.Runtime.InteropServices;',
-    'public static class LcTeamsKeys {',
-    '  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();',
-    '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
-    '  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);',
-    '}',
-    '"@',
-    'function Get-ForegroundName {',
-    '  $h = [LcTeamsKeys]::GetForegroundWindow()',
-    '  $p = [uint32]0',
-    '  [void][LcTeamsKeys]::GetWindowThreadProcessId($h, [ref]$p)',
-    "  try { return (Get-Process -Id $p -ErrorAction Stop).ProcessName.ToLower() } catch { return '' }",
-    '}',
-    `$deadline = (Get-Date).AddSeconds(${String(options.waitSeconds ?? WAIT_SECONDS)})`,
-    '$since = $null',
-    '$window = [IntPtr]::Zero',
-    '$ready = $false',
-    '$last = ""',
-    'while ((Get-Date) -lt $deadline) {',
-    '  $h = [LcTeamsKeys]::GetForegroundWindow()',
-    '  $last = Get-ForegroundName',
-    '  if ($names -contains $last) {',
-    '    if ($since -eq $null -or $h -ne $window) { $since = Get-Date; $window = $h }',
-    `    elseif (((Get-Date) - $since).TotalMilliseconds -ge ${String(SETTLE_MS)}) { $ready = $true; break }`,
-    '  } else { $since = $null }',
-    '  Start-Sleep -Milliseconds 200',
-    '}',
-    'if (-not $ready) { Write-Output ("LC-ENTER:not-foreground:" + $last); exit 0 }',
-    // Checked again immediately before the key goes down: the person may have clicked away.
-    'if ([LcTeamsKeys]::GetForegroundWindow() -ne $window -or -not ($names -contains (Get-ForegroundName))) { Write-Output "LC-ENTER:lost-focus"; exit 0 }',
-    'if ($dry) { Write-Output "LC-ENTER:sent:dry"; exit 0 }',
-    '[LcTeamsKeys]::keybd_event(0x0D, 0, 0, [UIntPtr]::Zero)',
-    '[LcTeamsKeys]::keybd_event(0x0D, 0, 2, [UIntPtr]::Zero)',
-    'Write-Output "LC-ENTER:sent"',
-  ].join('\r\n')
-}
-
-/** Runs `enterScript` and reads the result behind its marker, never off the rest of the output. */
-export function runEnterScript(script: string = enterScript()): Promise<{ outcome: EnterOutcome; detail?: string }> {
+export function pressEnterInTeams(helper: string | undefined, options: { dry?: boolean; waitSeconds?: number } = {}): Promise<{ outcome: EnterOutcome; detail?: string }> {
+  if (helper === undefined) {
+    return Promise.resolve({ outcome: 'failed', detail: "this install has no Rust helper (fire-fs.exe) to press the key" })
+  }
   return new Promise((resolve) => {
-    const encoded = Buffer.from(script, 'utf16le').toString('base64')
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const child = spawn(helper, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
     let err = ''
     child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString('utf8')))
     child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString('utf8')))
-    const timer = setTimeout(() => child.kill(), (WAIT_SECONDS + 20) * 1000)
+    const timer = setTimeout(() => child.kill(), ((options.waitSeconds ?? 20) + 20) * 1000)
     child.once('error', (error) => {
       clearTimeout(timer)
-      resolve({ outcome: 'failed', detail: `Could not start PowerShell: ${error.message}` })
+      resolve({ outcome: 'failed', detail: `Could not start the Rust helper: ${error.message}` })
     })
     child.once('close', () => {
       clearTimeout(timer)
-      const match = /LC-ENTER:([a-z-]+)(?::([^\r\n]*))?/.exec(out)
-      const outcome = match?.[1]
-      if (outcome === 'sent' || outcome === 'not-foreground' || outcome === 'lost-focus') {
-        resolve({ outcome, ...(match?.[2] !== undefined && match[2].length > 0 ? { detail: match[2] } : {}) })
-      } else {
+      try {
+        const answer = JSON.parse(out) as { outcome?: string; detail?: string; error?: string }
+        if (answer.outcome === 'sent' || answer.outcome === 'not-foreground' || answer.outcome === 'lost-focus') {
+          resolve({ outcome: answer.outcome, ...(answer.detail !== undefined && answer.detail.length > 0 ? { detail: answer.detail } : {}) })
+          return
+        }
+        resolve({ outcome: 'failed', detail: answer.error ?? 'no result' })
+      } catch {
         resolve({ outcome: 'failed', detail: err.trim().split(/\r?\n/)[0] ?? 'no result' })
       }
     })
+    child.stdin.on('error', () => undefined)
+    child.stdin.end(JSON.stringify({ op: 'teamsEnter', ...(options.dry === true ? { dry: true } : {}), ...(options.waitSeconds !== undefined ? { waitSeconds: options.waitSeconds } : {}) }))
   })
 }
 
@@ -199,7 +158,7 @@ function describeEnter(result: { outcome: EnterOutcome; detail?: string }, peopl
 
 export function createTeamsOpenChatTool(options: TeamsToolOptions = {}): Tool<Params> {
   const open = options.open ?? openWithWindows
-  const pressEnter = options.pressEnter ?? (() => runEnterScript())
+  const pressEnter = options.pressEnter ?? (() => pressEnterInTeams(options.helper))
   return {
     name: 'teams_open_chat',
     group: 'command',

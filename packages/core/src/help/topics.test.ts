@@ -466,6 +466,8 @@ describe('finding the right topic', () => {
       ['confluence page does not look like the chat', 'confluence'],
       ['use my copilot subscription', 'github-copilot'],
       ['which fast tools are available', 'rust-tools'],
+      ['does light code run powershell scripts', 'rust-tools'],
+      ['powershell raised a security alert', 'rust-tools'],
       ['grep for text in files', 'rust-tools'],
       ['why are some tools not listed in the prompt', 'search'],
       ['reduce the context the tool definitions use', 'search'],

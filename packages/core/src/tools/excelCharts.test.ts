@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import type { OfficeBridge } from '../office/bridge.js'
-import { OFFICE_WORKER_SOURCE } from '../office/workerSource.js'
 import { NEVER_AVAILABLE_TO_SCHEDULES } from '../schedule/runner.js'
 import { CHART_TYPES, createExcelChartTool, createExcelPivotTool, PIVOT_SUMMARIES, renderGrid } from './excelCharts.js'
 import type { ToolExecutionContext } from './types.js'
@@ -26,6 +27,9 @@ function fakeBridge(replies: Record<string, unknown>): OfficeBridge & { requests
 
 const context = {} as ToolExecutionContext
 const shape = { workbook: 'Sales.xlsx', sheet: 'Data', address: 'A1:E40', rows: 40, columns: 5, areas: 1, headers: ['Region', 'Product', 'Month', 'Revenue', 'Units'], sheets: ['Data'] }
+
+/** The Rust helper that talks to Excel (apps/sun/native/src/office.rs). */
+const OFFICE_WORKER_SOURCE = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
 
 describe('excel_chart', () => {
   it('shows the data and its headings in the approval, read live', async () => {
@@ -124,16 +128,13 @@ describe('chart and pivot safety', () => {
   })
 
   it('offers only the names the worker maps to Excel constants', () => {
-    for (const type of CHART_TYPES) expect(OFFICE_WORKER_SOURCE).toContain(`'${type}' = `)
-    for (const fn of PIVOT_SUMMARIES) expect(OFFICE_WORKER_SOURCE).toContain(`'${fn}' = `)
+    for (const type of CHART_TYPES) expect(OFFICE_WORKER_SOURCE).toContain(`("${type}", `)
+    for (const fn of PIVOT_SUMMARIES) expect(OFFICE_WORKER_SOURCE).toContain(`("${fn}", `)
   })
 
   it('removes a half-made chart or pivot table when a create fails, so a retry does not leave two', () => {
-    expect(OFFICE_WORKER_SOURCE).toMatch(/\$chartObject\.Delete\(\) \| Out-Null/)
-    expect(OFFICE_WORKER_SOURCE).toMatch(/\$table\.TableRange2\.Clear\(\) \| Out-Null/)
+    expect(OFFICE_WORKER_SOURCE).toContain('let _ = object.call("Delete", &[]);')
+    expect(OFFICE_WORKER_SOURCE).toContain('t.obj("TableRange2").and_then(|range| range.call("Clear", &[]))')
   })
 
-  it('returns a Range wrapped, because PowerShell unrolls a bare one into its cells', () => {
-    expect(OFFICE_WORKER_SOURCE).toContain('return ,$first.CurrentRegion')
-  })
 })

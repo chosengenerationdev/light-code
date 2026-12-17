@@ -64,8 +64,9 @@ These are non-negotiable. The first two are enforced by ESLint; breaking them fa
 2. **All outbound network traffic goes through the single `HttpClient` in core.**
    `fetch`, `axios`, `undici`, and `node:http`/`node:https` are banned everywhere else.
    Enforced by `no-restricted-imports`. **One recorded exception (0.150.0):** `http_request` with
-   `auth: negotiate` goes through Windows PowerShell's .NET HttpClient (`platform/node/negotiateHttp.ts`),
-   because Kerberos/NTLM needs SSPI, which Node does not have. **Second recorded exception (0.158.0, asked
+   `auth: negotiate` goes through Windows' own HTTP stack, because Kerberos/NTLM needs SSPI, which Node does
+   not have - WinHTTP in the Rust helper (`fire-fs` op `negotiate`, `negotiate.rs`) since VS Code 0.270.0;
+   it was PowerShell's .NET HttpClient before (§12bw). **Second recorded exception (0.158.0, asked
    for by the user):** the usage dashboard reads the *company directory* (who a login name is) with Windows'
    own LDAP client - the Rust helper's `directory.rs` (wldap32), **never PowerShell since 0.161.0** -
    bound as the signed-in user to this machine's own domain, search only, eight fields, only while usage
@@ -806,9 +807,9 @@ directly, and opt-in: `office.excel` and `office.outlook`, both off, in Settings
 - **`office` is user-scope only** (invariant 5), and it is the sharpest entry on that list after
   `expert`: a repository able to set it would read your mail and your open spreadsheets the moment
   you opened the folder.
-- **Windows only.** `Marshal::GetActiveObject` is the only way to reach a running Office
-  application and it does not exist in .NET Core, so the worker is **powershell.exe (5.1)**, not
-  `pwsh`. Elsewhere the tools are absent rather than present and failing.
+- **Windows only.** The worker was **powershell.exe (5.1)** until VS Code 0.270.0; it is now the Rust
+  helper's `fire-fs office` mode (§12bw) - the PowerShell-specific notes below are history, their rules
+  are kept in `office.rs`. Elsewhere the tools are absent rather than present and failing.
 - **Neither app is ever launched.** Measured, not assumed: the first live test hung for a full
   60s timeout because `New-Object -ComObject Outlook.Application` *starts* Outlook. Both are
   attach-only now and say so.
@@ -5124,6 +5125,38 @@ Asked for together, from real use.
 - **An index at the wrong embedding width rebuilds itself** (VS Code 0.255.0, host 0.235.0, Fire Code 0.134.0; reported: "Collection stores 1536-dimensional vectors, but the configured embedding model produces 1024" on every try, even after emptying the local Qdrant folder - the running Qdrant kept it). Writers throw `CollectionWidthError` and gained `deleteCollection` (only a collection carrying Light Code's ownership mark); `ensureCollectionRebuilding` (`rag/rebuildCollection.ts`) deletes and remakes it for the tool and skill index, the codebase index (its manifest then counts as stale) and the person's own team skills collection (then every skill is sent). Mail, datasets and copies keep the error - their contents cannot all be read again here. Verified against the real bundled qdrant.exe.
 - **Not verified**: a live Fire Code vault from VS Code (a DPAPI-sealed test vault only), a real online-mode mailbox, a
   live IntelliJ/PyCharm debugger, and the IDE detection against real installs beyond this machine.
+
+## 12bw. No PowerShell: Office, Teams and negotiate in the Rust helper (VS Code 0.270.0, host 0.250.0, Fire Code 0.149.0, Fire Open Code 0.3.25, fire-fs 1.8.0)
+
+Asked for: "make sure we no longer use powershell script tools? some times it raises securities issue, please replace
+them with rust based tools". A hidden `powershell.exe -ExecutionPolicy Bypass` / `-EncodedCommand` started by an editor is
+the shape endpoint security flags (the directory lookup already moved for that reason, 0.161.0).
+
+- **`fire-fs office`** (`apps/sun/native/src/office.rs`, `office_com.rs`): a long-running mode, one JSON request per line
+  on stdin, `{id, ok, result|error}` per line on stdout - the worker.ps1 protocol, so `office/bridge.ts` changed only its
+  spawn (`helper office`). A function-for-function port: every `excel.*` and `outlook.*` op, the retry rules (TRANSIENT,
+  DISCONNECTED reconnect once), `advice`, the ROT and window-pane fallbacks, attach-only (`start_excel` has exactly two
+  callers, excel.open and excel.create), macros disabled while opening, no Send. `worker.ps1`, `workerSource.ts` and
+  `generate-office-worker.mjs` are deleted; the TypeScript tests read `office.rs` instead.
+- **Late-bound COM** with the `windows` 0.62 crate: `GetIDsOfNames` + `Invoke` (METHOD|PROPERTYGET as PowerShell did),
+  VARIANT <-> `Var`, a COM failure keeps its HRESULT (EXCEPINFO scode for DISP_E_EXCEPTION), `_NewEnum` read off the raw
+  VARIANT (it is VT_UNKNOWN, not a dispatch). A static `IOleMessageFilter` on an STA retries busy calls up to
+  `PATIENCE_MS` (30 s). **SAFEARRAY 2-D indices are `[row, col]` for both put and get** - measured; the other order is
+  DISP_E_BADINDEX.
+- **`teamsEnter`** (`teams_keys.rs`): the Teams Enter keypress, same rules (foreground Teams window unchanged for 2.5 s,
+  re-checked just before `keybd_event`); the request carries only `dry` and `waitSeconds`.
+- **`negotiate`** (`negotiate.rs`): WinHTTP, auto-logon policy low and default credentials on a 401, proxy credentials on
+  a 407, a named proxy bypassing loopback, else Windows' own proxy settings; a .pfx client certificate; body base64.
+- **`HostServices.windowsHelper`**: the helper for these three - VS Code's bundled slim `fire-fs.exe`, the Node host's
+  bundled one or Fire Code's (`bundledHelper() ?? fastFs`). `officeAvailable()` needs it; without one the Office tools,
+  Teams' send and negotiate are absent or say so.
+- **`noPowerShell.test.ts`** fails on any product code that starts PowerShell. Allowed: Fire Code's Settings →
+  Environment running a `.ps1` the user picked (`environment.rs`), and `commands.shell` set to PowerShell by the user.
+  Build scripts under `scripts/` are not product code.
+- **Verified**: every Excel op except open/create against a real Excel 16 in a private hidden instance (`excel_live`,
+  `LC_EXCEL_E2E=1`); negotiate and its proxy 407 against loopback servers; the Teams dry run (refuses with VS Code in
+  front). **Not verified**: Outlook (not running here), macros (VBA trust off), open/create (they show Excel), a real
+  Teams send, negotiate against a real Kerberos server.
 
 ## 13. Python interop and skills (phase 9)
 

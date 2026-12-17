@@ -98,7 +98,7 @@ import { agentWrites, artifactKey, describeArtifact, kindOf, listArtifacts } fro
 import { splitProxyLogin } from '../platform/proxy.js'
 import { createPythonLibraryTool } from '../tools/pythonLibrary.js'
 import { isOffloadable, offloadedCatalogue } from '../tools/offload.js'
-import { createHttpTool } from '../tools/http.js'
+import { createHttpTool, type NegotiateRequest } from '../tools/http.js'
 import { negotiateRequest } from '../platform/node/negotiateHttp.js'
 import { forgetGitCredential, gitCredentialFor } from '../platform/node/gitCredential.js'
 import { CONTINUE_PROMPT } from '../agent/unfinished.js'
@@ -2971,11 +2971,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /**
    * The Excel/Outlook helper, built on first use and never before.
    *
-   * Constructing it spawns PowerShell, which is exactly the sort of thing section 11 says must
+   * Constructing it starts the Rust helper's Office mode, which is exactly the sort of thing section 11 says must
    * not happen because a panel opened. Enabling the feature registers the tools; calling one is
    * what starts the process.
    */
   let officeBridge: OfficeBridge | undefined
+  /**
+   * The Rust helper that does this host's Windows work: Excel and Outlook, Teams' Enter keypress, Kerberos/NTLM
+   * requests. No PowerShell anywhere - the user asked for none, because it raised security alerts.
+   */
+  function windowsHelper(): string | undefined {
+    if (process.platform !== 'win32') return undefined
+    return services.windowsHelper ?? services.fastFs
+  }
   /**
    * Outlook belongs to the Windows user, not to a chat: the turn lock and the folder tree live where every Light Code of
    * this user sees them (the personal folder), so Fire Code's chats stop each walking the mailbox for themselves.
@@ -2984,7 +2992,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   const outlookFoldersCache = path.join(outlookSharedDir, 'outlook-folders.json')
   function office(): OfficeBridge {
     officeBridge ??= new OfficeBridge({
-      storageDir,
+      helper: windowsHelper,
       logger,
       // Every chat and window of this user takes turns with Outlook (office/outlookTurn.ts).
       turnDir: outlookSharedDir,
@@ -2998,7 +3006,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /**
    * How long one mail harvest may read before returning what it has: the request's limit less 15 seconds for Outlook to
    * answer and the reply to travel, never under 10. A mailbox too slow to read in one request then fills over several
-   * passes instead of failing every time (office/worker.ps1).
+   * passes instead of failing every time (apps/sun/native/src/office.rs).
    */
   function outlookHarvestBudgetMs(): number {
     const limitMs = cachedToolTimeoutSeconds === undefined ? 60_000 : cachedToolTimeoutSeconds * 1000
@@ -4170,7 +4178,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * one that did not would have left a tab, a timer or a tool behind.
    */
   function officeAvailable(): boolean {
-    return officeSupported() && services.offersOffice !== false
+    return officeSupported() && services.offersOffice !== false && windowsHelper() !== undefined
   }
 
   const userGate = new WebviewApprovalGate(post)
@@ -4408,7 +4416,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
       return createAuthStrategy(profile.auth, buildAuthContext(config, profile))
     },
-    ...(process.platform === 'win32' ? { negotiate: negotiateRequest } : {}),
+    ...(windowsHelper() !== undefined ? { negotiate: (request: NegotiateRequest, signal?: AbortSignal) => negotiateRequest(windowsHelper() as string, request, signal) } : {}),
     proxy: () => httpToolProxy(),
   })
 
@@ -4970,7 +4978,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     // Teams needs no helper process: it hands a link to the installed client. Same switch block and
     // the same Windows-desktop rule as Excel and Outlook (absent on a shared server).
-    if (officeAvailable() && cachedOffice.teams === true) combined.register(createTeamsOpenChatTool())
+    if (officeAvailable() && cachedOffice.teams === true) combined.register(createTeamsOpenChatTool({ helper: windowsHelper() as string }))
 
     /*
      * Debug-session reading, offered only when the host has one to give — the Node host and the
@@ -17699,7 +17707,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
-  /** Fire Code's helper, when it is installed and knows the operation; otherwise PowerShell does it. */
+  /** Fire Code's helper, when it is installed and knows the operation; otherwise there is no directory lookup. */
   function directoryHelper(): UsageHelper | undefined {
     const exe = services.fastFs
     if (exe === undefined || (fastFsOps !== undefined && !fastFsOps.has('directory'))) return undefined
@@ -22684,7 +22692,7 @@ ${contents}
       // Same reasoning for the Python interpreter, and it kills the whole tree so a tool
       // that spawned a subprocess does not outlive the session (§16).
       void python.dispose()
-      // Leaves no PowerShell holding a COM reference to the user's Excel.
+      // Leaves no helper holding a COM reference to the user's Excel.
       void officeBridge?.dispose()
       // A pending reindex would otherwise fire after teardown and post to a dead webview.
       if (docsReindexTimer !== undefined) clearTimeout(docsReindexTimer)

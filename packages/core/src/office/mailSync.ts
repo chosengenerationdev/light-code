@@ -31,7 +31,7 @@ export interface MailSyncOptions {
     requests: readonly { path: string; sinceMs?: number; beforeMs?: number }[],
     limits: { limit: number; previewChars: number },
   /**
-   * `incomplete`: folders the harvest stopped in, or never reached, because its time ran out (worker.ps1's budget, for
+   * `incomplete`: folders the harvest stopped in, or never reached, because its time ran out (the helper's budget, office.rs, for
    * mailboxes too slow to read in one request). They are neither finished nor empty: nothing is concluded about them.
    */
   ) => Promise<{ messages: HarvestedMessage[]; truncated: boolean; incomplete?: readonly string[] }>

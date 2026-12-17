@@ -4,10 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { createExcelCalculateTool } from './officeVba.js'
 
 /**
- * Reported: the agent could not "select the range of cells and do Shift+F9". The worker's
+ * Reported: the agent could not "select the range of cells and do Shift+F9". The helper's
  * Calculate methods are the same act as the keys; these pin the wording and the wiring.
  */
-const worker = readFileSync(fileURLToPath(new URL('../office/worker.ps1', import.meta.url)), 'utf8')
+/** The Rust helper that talks to Excel (apps/sun/native/src/office.rs). */
+const worker = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
 
 const toolWith = (respond: (request: Record<string, unknown>) => unknown) =>
   createExcelCalculateTool({ bridge: { request: async (request: Record<string, unknown>) => respond(request) } } as never)
@@ -39,10 +40,10 @@ describe('recalculating in Excel', () => {
   })
 
   it('is dispatched by the worker, with Calculate methods rather than keystrokes', () => {
-    expect(worker).toContain("'excel.calculate'       { return Invoke-ExcelCalculate -Request $Request }")
-    expect(worker).toMatch(/\$range\.Calculate\(\)/)
-    expect(worker).toMatch(/\$sheet\.Calculate\(\)/)
-    expect(worker).toMatch(/\$app\.CalculateFull\(\)/)
+    expect(worker).toContain('"excel.calculate" => self.excel_calculate(r)')
+    expect(worker).toContain('range.call("Calculate", &[])')
+    expect(worker).toContain('sheet.call("Calculate", &[])')
+    expect(worker).toContain('app.call("CalculateFull", &[])')
     expect(worker).not.toMatch(/SendKeys/)
   })
 })

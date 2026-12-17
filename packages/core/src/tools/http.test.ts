@@ -1,9 +1,11 @@
+import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { fileURLToPath } from 'node:url'
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
-import { NEGOTIATE_SCRIPT, negotiateRequest } from '../platform/node/negotiateHttp.js'
+import { negotiateRequest } from '../platform/node/negotiateHttp.js'
 import type { HttpClient, HttpRequestOptions, HttpResponse } from '../platform/http.js'
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import { createHttpTool, hostsIn, userNamedHost, type HttpToolOptions } from './http.js'
@@ -115,6 +117,13 @@ describe('http_request', () => {
   })
 })
 
+/**
+ * Negotiate goes through the Rust helper's WinHTTP client (`fire-fs` op `negotiate`) since PowerShell was
+ * removed. These run against the helper as built in apps/sun/native, and are skipped where it is not built.
+ */
+const HELPER = fileURLToPath(new URL('../../../../apps/sun/native/target/slim/release/fire-fs.exe', import.meta.url))
+const helperBuilt = process.platform === 'win32' && existsSync(HELPER)
+
 describe('negotiate transport', () => {
   let server: Server
   let base = ''
@@ -132,13 +141,8 @@ describe('negotiate transport', () => {
   })
   afterAll(() => server.close())
 
-  it('is pure ASCII and takes the request only on stdin', () => {
-    expect([...NEGOTIATE_SCRIPT].every((c) => c.charCodeAt(0) < 128)).toBe(true)
-    expect(NEGOTIATE_SCRIPT).not.toMatch(/Invoke-Expression|iex /i)
-  })
-
-  it.skipIf(process.platform !== 'win32')('sends through Windows\' HTTP stack and reads the answer', async () => {
-    const answer = await negotiateRequest({ method: 'POST', url: `${base}/echo`, headers: { 'X-Test': 'yes', 'Content-Type': 'application/json' }, body: '{"a":1}', timeoutSec: 20 })
+  it.runIf(helperBuilt)('sends through Windows\' HTTP stack and reads the answer', async () => {
+    const answer = await negotiateRequest(HELPER, { method: 'POST', url: `${base}/echo`, headers: { 'X-Test': 'yes', 'Content-Type': 'application/json' }, body: '{"a":1}', timeoutSec: 20 })
     expect(answer.status).toBe(200)
     const echoed = JSON.parse(Buffer.from(answer.body).toString('utf8')) as { method: string; body: string; header: string }
     expect(echoed).toEqual({ method: 'POST', body: '{"a":1}', header: 'yes' })
@@ -205,7 +209,7 @@ describe('the http_request proxy', () => {
 })
 
 describe('the negotiate transport through a proxy', () => {
-  it.skipIf(process.platform !== 'win32')('answers the proxy\'s login challenge with the stored credentials', async () => {
+  it.runIf(helperBuilt)('answers the proxy\'s login challenge with the stored credentials', async () => {
     const { request: forward } = await import('node:http')
     const target = createServer((_req, res) => res.end('{"via":"proxy"}'))
     await new Promise<void>((resolve) => target.listen(0, '127.0.0.1', resolve))
@@ -228,9 +232,9 @@ describe('the negotiate transport through a proxy', () => {
     })
     await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
     const port = (target.address() as AddressInfo).port
-    const answer = await negotiateRequest({
+    const answer = await negotiateRequest(HELPER, {
       method: 'GET',
-      // Not 127.0.0.1: .NET never sends a loopback address through a proxy.
+      // Not 127.0.0.1: a loopback address is never sent through a proxy.
       url: `http://api.corp.test:${String(port)}/x`,
       headers: {},
       timeoutSec: 20,

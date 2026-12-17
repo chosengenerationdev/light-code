@@ -313,6 +313,13 @@ export interface HostServices {
   /** Path to `fire-fs`, the parallel Rust file helper; its four tools are registered only when set. */
   fastFs?: string
   /**
+   * The fire-fs that does this host's Windows work - Excel and Outlook (`fire-fs office`), Teams' Enter keypress and
+   * Kerberos/NTLM requests - which Windows PowerShell did until the user asked for none. The helper built with this
+   * host (VS Code's bundled one, the Node host's own) when there is one, because Fire Code's may be older; absent,
+   * `fastFs` is used. With neither, those features are not offered.
+   */
+  windowsHelper?: string
+  /**
    * Fire Code's bundled qdrant.exe (`platform/node/localQdrant.ts`): with it, Settings → Search offers a local Qdrant,
    * started on first need on this machine and shared by every Light Code of this user. Absent: no local Qdrant.
    */

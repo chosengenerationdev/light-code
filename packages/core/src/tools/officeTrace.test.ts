@@ -20,24 +20,25 @@ import { createExcelOpenTool, createExcelTraceTool } from './office.js'
  * same reasoning as `config/retrieval.test.ts` reading `bridge.ts`, where the defect is a property
  * of the code rather than of any value it returns.
  */
-const workerPath = fileURLToPath(new URL('../office/worker.ps1', import.meta.url))
+/** The Rust helper that talks to Excel. */
+const workerPath = fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url))
 
 describe('the trace walks blocks, not cells', () => {
   it('asks Precedents for its Areas rather than enumerating it', async () => {
     const source = await fs.readFile(workerPath, 'utf8')
-    expect(source).toContain('$cell.Precedents.Areas')
+    expect(source).toContain('cell.obj("Precedents").and_then(|p| p.obj("Areas"))')
 
     /*
      * `foreach ($x in $cell.Precedents)` iterates one cell at a time. That single line is the whole
      * defect, so it is the thing pinned — a reviewer restoring it would restore the timeout.
      */
-    expect(source).not.toMatch(/foreach\s*\(\s*\$\w+\s+in\s+\$cell\.Precedents\s*\)/)
+    expect(source).not.toMatch(/obj\("Precedents"\)\?\.each\(\)/)
   })
 
   it('bounds the walk, so a pathological sheet ends rather than hangs', async () => {
     const source = await fs.readFile(workerPath, 'utf8')
-    expect(source).toContain('traceNodeLimit')
-    expect(source).toContain('traceTruncated')
+    expect(source).toContain('limit: 60')
+    expect(source).toContain('self.truncated = true')
   })
 
   /**
@@ -47,7 +48,7 @@ describe('the trace walks blocks, not cells', () => {
    */
   it('matches a cross-sheet range, not only a cross-sheet cell', async () => {
     const source = await fs.readFile(workerPath, 'utf8')
-    const line = source.split('\n').find((entry) => entry.includes('$pattern ='))
+    const line = source.split('\n').find((entry) => entry.includes('let pattern = regex::Regex::new('))
     expect(line).toBeDefined()
     expect(line).toContain('(?:')
     // The `:` alternation is the range half; without it only `Data!A1` matched.

@@ -1,4 +1,4 @@
-import fs from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
@@ -10,14 +10,11 @@ import type { OfficeBridge } from './bridge.js'
  * the next one.
  *
  * Both were measured rather than guessed at, and both are invisible to any test of what a tool
- * returns — so the shapes are asserted against `worker.ps1` directly, the same reasoning as
- * `officeTrace.test.ts` reading it for the precedent enumeration.
+ * returns — so the shapes are asserted against the Rust helper's source directly (it was a
+ * PowerShell script until the user asked for none), the same reasoning as `officeTrace.test.ts`.
  */
-const workerPath = fileURLToPath(new URL('./worker.ps1', import.meta.url))
-
-async function worker(): Promise<string> {
-  return fs.readFile(workerPath, 'utf8')
-}
+const office = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office.rs', import.meta.url)), 'utf8')
+const com = readFileSync(fileURLToPath(new URL('../../../../apps/sun/native/src/office_com.rs', import.meta.url)), 'utf8')
 
 describe('finding every running Excel, not just one', () => {
   /**
@@ -30,35 +27,27 @@ describe('finding every running Excel, not just one', () => {
    * answered with "not open". In an office that is the ordinary case: mail attachments and
    * Protected View each get their own instance.
    */
-  it('enumerates Excel windows rather than relying on the active object', async () => {
-    const source = await worker()
-    expect(source).toContain('XLMAIN')
-    expect(source).toContain('XLDESK')
-    expect(source).toContain('EXCEL7')
-    expect(source).toContain('AccessibleObjectFromWindow')
-  })
-
-  /**
-   * `out object` without this fails with "Specified OLE variant is invalid", which is what the
-   * first attempt did. The attribute is the whole fix.
-   */
-  it('marshals the accessibility hand-back as IUnknown', async () => {
-    expect(await worker()).toContain('[MarshalAs(UnmanagedType.IUnknown)] out object')
+  it('enumerates Excel windows rather than relying on the active object', () => {
+    expect(com).toContain('"XLMAIN"')
+    expect(com).toContain('"XLDESK"')
+    expect(com).toContain('"EXCEL7"')
+    expect(com).toContain('AccessibleObjectFromWindow')
+    // OBJID_NATIVEOM, asked for IDispatch.
+    expect(com).toContain('0xFFFF_FFF0, &IDispatch::IID')
   })
 
   /** Both remain as fallbacks: either reaches one instance, which beats reaching none. */
-  it('keeps the older routes as fallbacks', async () => {
-    const source = await worker()
-    expect(source).toContain('GetActiveObject')
-    expect(source).toContain('Get-ExcelViaRot')
+  it('keeps the older routes as fallbacks', () => {
+    const instances = office.slice(office.indexOf('fn excel_instances()'), office.indexOf('fn excel_via_rot()'))
+    expect(instances).toContain('com::excel_window_panes()')
+    expect(instances).toContain('com::active_object(EXCEL)')
+    expect(instances).toContain('excel_via_rot()')
   })
 
   /** A workbook is found wherever it is open, which is what the single-instance search broke. */
-  it('searches for a workbook across every instance', async () => {
-    const source = await worker()
-    expect(source).toContain('function Find-ExcelWorkbook')
-    // `Get-Workbook` must delegate rather than keep its own single-instance loop.
-    expect(source).toMatch(/function Get-Workbook \{[\s\S]{0,400}?Find-ExcelWorkbook/)
+  it('searches for a workbook across every instance', () => {
+    expect(office).toMatch(/fn workbook\(&mut self, r: &Value\) -> R<Found> \{[\s\S]{0,200}?self\.find_workbook/)
+    expect(office).toMatch(/fn find_workbook[\s\S]{0,200}?excel_instances\(\)/)
   })
 })
 
@@ -68,25 +57,22 @@ describe('surviving an Excel that is momentarily busy', () => {
    * every COM call fails with 0x80010001 RPC_E_CALL_REJECTED. It is not an error in any useful
    * sense; the same call a moment later succeeds.
    */
-  it('retries the three transient COM codes', async () => {
-    const source = await worker()
-    expect(source).toContain('0x80010001')
-    expect(source).toContain('0x8001010A')
-    expect(source).toContain('0x800AC472')
-    expect(source).toContain('function Invoke-ComWithRetry')
+  it('retries the three transient COM codes', () => {
+    expect(office).toContain('const TRANSIENT: &[&str] = &["0x80010001", "0x8001010A", "0x800AC472"];')
+    expect(office).toContain('fn with_retry(')
   })
 
   /**
    * Only those three. A blanket retry would turn a genuine "no such sheet" into four seconds of
    * silence followed by the same error.
    */
-  it('rethrows anything that is not transient, immediately', async () => {
-    expect(await worker()).toContain('$script:transientComCodes -notcontains $code')
+  it('rethrows anything that is not transient, immediately', () => {
+    expect(office).toContain('if attempt >= attempts || !TRANSIENT.contains(&code.as_str()) {')
   })
 
   /** Backed off: someone typing a sentence holds Excel for seconds, not milliseconds. */
-  it('backs off between attempts rather than hammering', async () => {
-    expect(await worker()).toMatch(/delayMs \* 2/)
+  it('backs off between attempts rather than hammering', () => {
+    expect(office).toMatch(/delay_ms = \(delay_ms \* 2\)\.min\(2000\)/)
   })
 
   /**
@@ -94,15 +80,15 @@ describe('surviving an Excel that is momentarily busy', () => {
    * rejected call leaves nothing half-done, so repeating the operation is safe — and this way a
    * tool added later is covered without knowing the mechanism exists.
    */
-  it('wraps every request, including ones added later', async () => {
-    expect(await worker()).toMatch(/Invoke-ComWithRetry -Action \{ Invoke-Request/)
+  it('wraps every request, including ones added later', () => {
+    expect(office).toContain('match worker.with_retry(&request)')
+    expect(office).toMatch(/fn with_retry[\s\S]{0,400}?self\.dispatch\(request\)/)
   })
 
   /** "Call was rejected by callee" tells nobody anything about their spreadsheet. */
-  it('replaces the raw COM message with something actionable', async () => {
-    const source = await worker()
-    expect(source).toContain('function Get-ComErrorAdvice')
-    expect(source).toContain('a cell is open for editing')
+  it('replaces the raw COM message with something actionable', () => {
+    expect(office).toContain('fn advice(code: &str, op: &str) -> String')
+    expect(office).toContain('a cell is open for editing')
   })
 })
 
@@ -161,7 +147,7 @@ describe('the diagnosis', () => {
 
   /**
    * A diagnosis that cannot run is itself the most informative result available: it points at
-   * the PowerShell worker rather than at Excel, which is a different problem.
+   * the Rust helper rather than at Excel, which is a different problem.
    */
   it('says so when it cannot run at all', async () => {
     const tool = createExcelDiagnoseTool({
@@ -170,6 +156,6 @@ describe('the diagnosis', () => {
     const result = await tool.execute({}, {} as never)
 
     expect(result.isError).toBe(true)
-    expect(result.content).toContain('points at the PowerShell worker')
+    expect(result.content).toContain('points at the Rust helper')
   })
 })

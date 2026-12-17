@@ -275,12 +275,12 @@ export function createExcelDiagnoseTool(options: OfficeToolOptions): Tool<Record
       } catch (error) {
         /*
          * A diagnosis that cannot run is itself the most informative result available: it means
-         * the PowerShell worker did not start, which is a different problem from Excel refusing.
+         * the Rust helper did not start, which is a different problem from Excel refusing.
          */
         return {
           content:
             `The diagnosis could not run: ${message(error)}\n` +
-            'That points at the PowerShell worker rather than at Excel — Office integration may be ' +
+            'That points at the Rust helper (fire-fs) rather than at Excel — Office integration may be ' +
             'switched off in Settings → Tools, or this may not be Windows.',
           isError: true,
         }
