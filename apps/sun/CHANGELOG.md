@@ -1,5 +1,11 @@
 # @chosengeneration/fire-code
 
+## 0.148.0 (Fire Open Code 0.3.24)
+
+- **Acceptance tests finish sooner and pick up where they left off.** "At once" in the header runs several features at the same time, the longest first; a feature tagged `@serial` runs on its own after the others. With Python 3.12 or later, coverage uses Python's low-overhead monitoring. On main, **Run what's left** runs only the features with no result for this code, and when Fire Code closed in the middle of a run, **Finish it** runs just the ones it had not reached.
+- **Tests that cannot run go to the chat's agent.** A feature that fails for a technical reason - a step with no definition, an import or a hook in environment.py failing, behave not starting - is marked "can't run" with the reason (a failed assertion or a timeout never is). When a run ends with such features, the chat's agent is asked to fix the tests only - never the application or what a scenario checks - with its changes approved by you in the chat; then those features run again, up to twice (⚙). The window shows what the agent said and names any file it changed that is not part of the tests.
+- **The Light Code feature page is up to date**: asking for a Confluence page about Light Code or Fire Code now covers the decision model and **Picks**, the reranker, setting both up from your documentation, slow-reply notes, Fire Code's acceptance tests and Fire Open Code. The README says the same.
+
 ## 0.147.0 (Fire Open Code 0.3.23)
 
 - **The assistant writes the whole request shape for the decision model and the reranker, item shapes included.** Some deployments want lists in a shape of their own - choices as `[{"value", "description"}]`, score levels as `[{"label", "description"}]`. A format can now shape each item: `{"$each": "choices", "as": {"value": "{{key}}", "description": "{{description}}"}}` (or `$object` for an object keyed per item), and yes/no, choice and score questions each offer `choices` and `score_levels` lists to shape. An answer given as a list of objects (`[{"value": ..., "probability": ...}]`) is read by name, and the fields can be named. Data only - nothing in a format runs code.

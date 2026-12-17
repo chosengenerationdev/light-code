@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolExecutionContext } from '../tools/types.js'
-import { answerFromConversation, createAskCodebaseAgentTool, MAX_DEPTH, type CodebaseAgentChannel } from './codebaseAgents.js'
+import { answerFromConversation, composeTaskMessage, createAskCodebaseAgentTool, MAX_DEPTH, type CodebaseAgentChannel } from './codebaseAgents.js'
 
 const channel = (asked: unknown[]): CodebaseAgentChannel => ({
   ask: async (codebase, message, options) => {
@@ -44,5 +44,14 @@ describe('the answer sent back', () => {
     expect(answerFromConversation([call('attempt_completion', { result: 'x' })]).waiting).toBeUndefined()
     expect(answerFromConversation([{ role: 'assistant', content: 'It is v2.' }])).toEqual({ ok: true, text: 'It is v2.' })
     expect(answerFromConversation([{ role: 'user', content: 'q' }]).ok).toBe(false)
+  })
+})
+
+describe('a fix asked for by Fire Code\'s acceptance tests', () => {
+  it('is framed as the acceptance tests asking, not as another codebase', () => {
+    const text = composeTaskMessage({ id: 'acc-1', from: 'Acceptance tests', message: 'Fix the steps.', depth: 1, origin: 'acceptance' })
+    expect(text).toContain("Fire Code's acceptance tests ask for a fix")
+    expect(text).toContain('Fix the steps.')
+    expect(text).not.toContain('agent working in codebase')
   })
 })

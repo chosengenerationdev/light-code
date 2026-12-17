@@ -136,9 +136,15 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
     a handoff, and a new chat started from it.
 - **A decision model** (such as D3 from vLLM Semantic Router) can route each message to the right
   specialist, judge loop conditions, choose a strategy's next step, and pick the skill and tool a
-  request needs — with calibrated probabilities, never granting anything.
+  request needs — with calibrated probabilities, never granting anything. **Picks**, beside the mode
+  picker, turns the skill-and-tool choice on per chat (skills, tools, or both).
 - **A reranker** (such as BGE) sharpens finding tools, skills, team skills and code — and, with a
   decision model, narrows the choice to the best ten before it decides.
+- **Set up from your documentation**: when a decision model or reranker behind your gateway expects a
+  request of its own, give the assistant its documentation; it works out the request shape (item by item),
+  tests it live and saves only one that answers. Export it, provider and address included, for the team.
+- **A slow reply says why**: one that takes 15 seconds or more to start names Light Code's slow steps, or
+  the model's server.
 - **A vision model** (such as Qwen VL) reads images for a chat model that cannot (such as GLM): attach a
   screenshot and the chat model asks it questions with `look_at_image`, and the Anti Hallucinator checks a
   reading against the picture before the agent acts on its text or numbers. Specialists can read images too.
@@ -208,7 +214,9 @@ can — the settings UI and the config file share one schema, so both fail the s
 agent working in parallel — background chats keep going while you look at another, and agents in
 different codebases can ask each other for help. A Rust helper reads huge logs, CSV, Excel and
 SQLite files and searches network shares in seconds; a monitoring dashboard runs checks you
-describe in chat; JupyterHub folders open as codebases. It can use the
+describe in chat; JupyterHub folders open as codebases. Its acceptance tests window shows every
+Gherkin feature per branch, runs only what changed or what is left, several at once, and hands tests
+that cannot run (a missing step, an import failing) to the chat's agent to fix — never the application. It can use the
 settings a codebase already has (the VS Code extension's, or IntelliJ/PyCharm's), installs with
 `npm i -g @chosengeneration/fire-code` without compiling or downloading anything, and is
 described in [apps/sun/README.md](apps/sun/README.md).

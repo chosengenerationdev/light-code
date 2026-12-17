@@ -179,10 +179,51 @@ describe('the acceptance tests window', () => {
     expect(sent.at(-1)).toEqual({ cmd: 'askAgent', features: [{ path: 'features/login.feature', name: 'Login', status: 'stale' }, { path: 'features/refunds.feature', name: 'Refunds', status: 'failed' }] })
   })
 
-  it('on main, runs every feature', () => {
+  it('on main, runs every feature - or only what is left when some already have a result', () => {
     receive(view(true, [login, refunds]))
     click(document.querySelector('.a-actions .btn.primary'))
+    expect(sent.at(-1)).toEqual({ cmd: 'run', items: [{ path: 'features/login.feature' }] })
+    expect(text('.a-actions .btn.primary')).toContain("Run what's left (1)")
+    click([...document.querySelectorAll('.a-actions .btn')].find((b) => b.textContent?.includes('Run all')))
     expect(sent.at(-1)).toEqual({ cmd: 'run', items: [{ path: 'features/login.feature' }, { path: 'features/refunds.feature' }] })
+  })
+
+  it('offers to finish a run that did not finish', () => {
+    receive({ ...view(true, [login, refunds]), unfinished: { items: [{ path: 'features/login.feature' }], startedAt: Date.now() - 3_600_000, total: 2 } })
+    expect(text('#a-notes')).toContain('A run did not finish')
+    click([...document.querySelectorAll('#a-notes .btn')].find((b) => b.textContent?.includes('Finish it (1)')))
+    expect(sent.at(-1)).toEqual({ cmd: 'run', items: [{ path: 'features/login.feature' }] })
+  })
+
+  it('changes how many features run at once from the header', () => {
+    receive(view(true, [login, refunds]))
+    const select = document.querySelector('.at-once select') as HTMLSelectElement
+    select.value = '4'
+    select.dispatchEvent(new Event('change'))
+    expect(sent.at(-1)).toMatchObject({ cmd: 'saveSettings', settings: { parallel: 4, coverage: true } })
+  })
+
+  it('marks a feature that could not run, and asks the agent to fix the test', () => {
+    const broken = { ...refunds, status: 'error', result: { ...refunds.result, status: 'error', technical: "ModuleNotFoundError: No module named 'helpers'" } }
+    receive(view(true, [broken]))
+    expect(text('.feature-row .source.technical')).toContain('can’t run')
+    expect(text('#a-detail .callout.failed')).toContain('No module named')
+    click([...document.querySelectorAll('#a-detail .btn')].find((b) => b.textContent?.includes('Ask the agent to fix it')))
+    expect(sent.at(-1)).toEqual({ cmd: 'fix', features: [{ path: 'features/refunds.feature', reason: "ModuleNotFoundError: No module named 'helpers'" }] })
+    expect(text('.a-actions')).toContain("Fix 1 that can't run")
+  })
+
+  it('shows the agent fixing, lets it be stopped, and says what it changed outside the tests', () => {
+    receive(view(true, [refunds]))
+    receive({ type: 'fixing', fixing: { features: [{ path: 'features/refunds.feature', reason: 'x' }], attempt: 1, max: 2, state: 'working', seconds: 3 } })
+    expect(text('#a-progress')).toContain('The agent is fixing 1 feature that could not run')
+    expect(text('#a-progress')).toContain('approve its changes there')
+    click([...document.querySelectorAll('.a-actions .btn')].find((b) => b.textContent?.includes('Stop')))
+    expect(sent.at(-1)).toEqual({ cmd: 'stop' })
+    receive({ type: 'fixing', fixing: null })
+    receive({ type: 'fixResult', ok: true, text: 'Added the missing helpers module.', outside: ['app/fees.py'], changed: 2, attempt: 1 })
+    expect(text('#a-notes')).toContain('The agent fixed the tests (2 files)')
+    expect(text('#a-notes .fix-outside')).toContain('app/fees.py')
   })
 
   it('shows the feature file with Gherkin highlighted and the failing step marked', () => {

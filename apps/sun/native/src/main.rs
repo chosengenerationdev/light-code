@@ -2426,7 +2426,7 @@ impl App {
     fn start(&mut self, id: &str, webview: &WebView) {
         lifecycle_log(&self.paths, "start", id, std::panic::Location::caller(), self.active.as_deref());
         let Some(project) = self.state.project(id).cloned() else { return };
-        let eager_session = self.agentic_chat(id);
+        let eager_session = self.agentic_chat(id) || self.acceptance.fixing(id);
         let rt = self.runtime.entry(id.to_string()).or_insert_with(Runtime::new);
         if rt.process.is_some() {
             return;
@@ -2751,6 +2751,7 @@ impl App {
             HostEvent::Exited { id, generation, code, tail } => {
                 // Whatever this host was asked by another agent will not be answered now; what it asked is dropped.
                 self.agent_host_exited(&id, webview);
+                self.acceptance_host_exited(&id);
                 // An assessment it was in the middle of goes back in the agentic queue; the board says the master stopped.
                 self.agentic_host_exited(&id);
                 self.push_agentic(webview);
@@ -2887,7 +2888,7 @@ impl App {
         freeze::step("running the 3-second timer: the agentic workspace");
         self.agentic_tick(webview);
         freeze::step("running the 3-second timer: acceptance tests");
-        self.acceptance_tick();
+        self.acceptance_tick(webview);
         freeze::step("running the 3-second timer: archiving answered agent tabs");
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;

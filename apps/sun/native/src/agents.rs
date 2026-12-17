@@ -55,6 +55,9 @@ impl App {
                 true
             }
             Some("agentDone") => {
+                if self.acceptance_fix_done(from, payload) {
+                    return true;
+                }
                 self.agent_done(from, payload, webview);
                 true
             }

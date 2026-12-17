@@ -3982,6 +3982,9 @@ the codebase; one outside it by name. Saving a name that exists replaces it and 
       'impacted features', 'shared libraries', 'shared code', 'test cache', 'reuse main results', 'coverage mapping',
       'no feature files', 'gherkin highlighted', 'feature file syntax', 'which python runs behave', 'behave venv',
       'python environment for tests', 'venv in branch folder', 'runs behave', 'behave uses',
+      'run what is left', "run what's left", 'resume tests', 'continue the run', 'unfinished run', 'tests already done',
+      'faster tests', 'tests take long', 'run tests in parallel', 'parallel tests', 'at once', 'serial', '@serial',
+      'fix the tests', 'test cannot run', "can't run", 'technical failure', 'missing step definition', 'agent fixes tests',
     ],
     body: `
 **Fire Code only.** Right-click a chat tab → **Acceptance tests…**, or click the pill at the right of the tab bar
@@ -3999,6 +4002,28 @@ feature files it says "No feature files are set up in this codebase, so there ar
 changed**. Features run with **behave** in the chat's own folder with Fire Code's environment, under \`coverage\` when
 it is installed, one at a time unless the settings (⚙) say more - only if the tests share no database, files or ports.
 Stop ends the whole process tree. A notification says how it went when you were looking elsewhere.
+
+**A bulk run that finishes sooner.** "At once" in the header sets how many features run at the same time, each in its
+own process - more is faster when the tests share no database, files or ports. The longest features start first (by
+how long each took last time), so the run does not end waiting on one long feature started last. Tag a feature
+\`@serial\` and it runs on its own, after the others. With Python 3.12 or later, coverage uses Python's low-overhead
+monitoring, so recording what each feature runs costs less.
+
+**Picking up where you left off.** Results are saved as each feature finishes, and kept for the code they ran against.
+On main, **Run what's left** runs only the features with no result for this code (never run, or code they run
+changed) and keeps the rest. If Fire Code closed in the middle of a run, the window says so: **Finish it** runs just
+the features that run had not reached.
+
+**Tests that cannot run.** A feature that fails for a technical reason - a step with no definition, an import that
+fails, a hook in environment.py failing, behave not starting - is marked "can't run", with the reason; a failed
+assertion never is, and neither is a timeout. When a run ends with such features (on by default, ⚙ "ask this chat's
+agent to fix the tests"), the chat's agent is asked to fix **the tests only** - step definitions, environment.py,
+fixtures, behave's configuration, test dependencies - never the application, and not what a scenario checks; when the
+only fix is in the application or outside the folder it changes nothing and says what is needed. It works in the chat
+as usual, its changes asked for your approval there; Fire Code waits if the chat is busy. When it finishes, Fire Code
+runs those features again - up to "Fixes per run" times (2) - and the window shows what the agent said, and names any
+file it changed that is not part of the tests. Any time: "Fix N that can't run" in the header, or "Ask the agent to fix
+it" on the feature.
 
 **Why branch chats run little**: a result belongs to the code it ran against, not to a branch. Each run records the
 feature's footprint - the feature file, the step files its steps match and what they import, behave's configuration,
@@ -4020,8 +4045,8 @@ folder, else Light Code's Python setting (\`python.venvPath\`, this codebase's o
 every environment found - those, the Python launcher's installed versions (\`py -0p\`) and the one on PATH - each saying
 whether behave and coverage are installed in it; click one to use it, or **Browse…** to any \`python.exe\`.
 
-**Settings** (⚙, per codebase): the Python, more behave arguments (\`--tags=~@wip\`), features at once, a time limit, coverage on or off, and
-shared files. They travel with Settings → Setup → Export; results do not.
+**Settings** (⚙, per codebase): the Python, more behave arguments (\`--tags=~@wip\`), features at once, a time limit, coverage on or off,
+whether the agent fixes tests that cannot run and how many times, and shared files. They travel with Settings → Setup → Export; results do not.
 
 **Grouping.** "Group by" above the list: folder, category, my groups, tag or status - up to three levels, each heading
 folds. A feature's **category** comes from its file: a \`# category: Payments / Refunds\` comment at the top, or a tag

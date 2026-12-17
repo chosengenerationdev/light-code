@@ -56,7 +56,7 @@ export const HIGHLIGHTS: { title: string; line: string }[] = [
   { title: 'Your gateway, your rules', line: 'Any OpenAI-compatible, Anthropic or Gemini endpoint, corporate certificates and Apigee sign-in. No telemetry; a fresh install contacts nothing.' },
   { title: 'Every change shown first', line: 'The real diff, the literal command, the actual source - approved by you, with checkpoints to roll back.' },
   { title: 'Works with your tools', line: 'Jira, Confluence, Bitbucket, Jenkins, AutoSys, Excel, Outlook and Teams, built in.' },
-  { title: 'A team of agents', line: 'Specialists and sub-agents on the models you choose, strategies you draw, and observers that keep it truthful.' },
+  { title: 'A team of agents', line: 'Specialists and sub-agents on the models you choose, a decision model that picks the right skill and tool, and observers that keep it truthful.' },
   { title: 'Learns how you work', line: 'Skills, Python tools, codebase instructions and memory - shared with your team, with owners and reviews.' },
   { title: 'Works while you are away', line: 'Scheduled prompts, monitors that alert you, and Jira issues picked up and worked with your approval.' },
 ]
@@ -76,7 +76,9 @@ export const ONLY_HERE: { capability: string; gives: string; where?: Where }[] =
   { capability: 'Team library with owners', gives: 'Skills and Python tools shared through a bucket, a Bitbucket repository or OpenSearch - with admins, owner review and a usage dashboard.' },
   { capability: 'Python tools pinned to what you read', gives: 'The agent writes a tool; it runs only after you approve its source, and changed code is refused until approved again.' },
   { capability: 'Scheduled prompts', gives: 'Unattended runs with only the tools you ticked, and a report waiting in the morning.' },
-  { capability: 'Seats for special models', gives: 'A decision model to route work, a reranker for search, a vision model for a text-only model, speech to text.' },
+  { capability: 'A decision model and a reranker', gives: 'Before each reply they pick the skill and tool the request needs, route work to the right specialist, judge review loops and rank every search - set up from your own documentation by the assistant, and shared with the team in one export.' },
+  { capability: 'Seats for special models', gives: 'A vision model so a text-only model reads screenshots, speech to text, and the decision model and reranker - each its own provider and model.' },
+  { capability: 'Acceptance tests per branch', gives: 'Every Gherkin feature with its result per branch: only what changed or what is left runs, several at once, and tests that cannot run are fixed by the agent - never the application.', where: 'fire' },
   { capability: 'JupyterHub as a codebase', gives: 'Edit locally, run on the hub’s kernel with its libraries, git on the hub.', where: 'fire' },
 ]
 
@@ -102,7 +104,11 @@ export const GROUPS: FeatureGroup[] = [
       { name: 'GitHub Copilot', line: 'Reuse the Copilot already signed in to VS Code.', topic: 'github-copilot' },
       { name: 'Per-model choices', line: 'Images and thinking level remembered for each model.', topic: 'providers' },
       { name: 'Long conversations', line: 'Compact, or hand off to a fresh chat that carries on by itself.', topic: 'context' },
-      { name: 'Vision, speech, decisions, reranking', line: 'A seat for each, so a strong text model can still read a screenshot or be routed well.', topic: 'vision-model' },
+      { name: 'Decision model and Picks', line: 'Picks the right skill and tool for each request (Picks, per chat), sends work to the right specialist and judges review loops - with real probabilities, and nothing changes when it is unsure.', topic: 'decision-model' },
+      { name: 'Reranker', line: 'Puts the best result first in every search - tools, skills, code, team skills - and narrows the choice before Picks decides.', topic: 'reranker' },
+      { name: 'Set up from your documentation', line: 'Give the assistant your gateway’s docs: it works out the request shape, tests it live, and saves only what answers.', topic: 'decision-model' },
+      { name: 'Vision and speech', line: 'A vision model reads screenshots for a text-only model; speak your request instead of typing it.', topic: 'vision-model' },
+      { name: 'Slow replies explained', line: 'A reply that takes a while to start says whether Light Code or the model’s server took the time.', topic: 'troubleshooting' },
     ],
   },
   {
@@ -159,14 +165,16 @@ export const GROUPS: FeatureGroup[] = [
       { name: 'Monitoring', line: 'Tiles, alerts and history for anything a tool can check.', where: 'fire', topic: 'monitoring' },
       { name: 'Agentic workspace', line: 'Jira as the agent’s work queue.', where: 'fire', topic: 'agentic-workspace' },
       { name: 'Picks up after a crash', line: 'An interrupted chat resumes where it stopped.', where: 'fire', topic: 'crash-resume' },
-      { name: 'Branches side by side', line: 'Work on several branches of one repository at once.', topic: 'branches' },
+      { name: 'Branches side by side', line: 'Work on several branches of one repository at once, each in a short folder of its own.', topic: 'branches' },
+      { name: 'Acceptance tests', line: 'Gherkin features per branch; run what changed or what is left, several at once; the agent fixes tests that cannot run.', where: 'fire', topic: 'acceptance-tests' },
+      { name: 'OpenCode inside Fire Code', line: 'Fire Open Code: your own OpenCode with Light Code’s tools, skills and approvals.', where: 'fire', topic: 'fire-open-code' },
     ],
   },
   {
     title: 'Team and safety',
     lead: 'Shared where it helps, locked down where it matters.',
     items: [
-      { name: 'Share a setup', line: 'Export settings without secrets; each person enters their own.', topic: 'team-onboarding' },
+      { name: 'Share a setup', line: 'Export settings without secrets - the decision model and reranker with their providers too; each person enters their own keys.', topic: 'team-onboarding' },
       { name: 'Team library', line: 'Skills and tools through a bucket or a Bitbucket repository, with admins and reviews.', topic: 'team-repository' },
       { name: 'Usage dashboard', line: 'Which skills and tools are used, by whom, and the tokens spent.', topic: 'usage-dashboard' },
       { name: 'Approvals', line: 'Per category, exact-match always-allow, risky commands always asked.', topic: 'approvals' },

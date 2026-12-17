@@ -93,6 +93,10 @@ const state = {
   folded: new Set(readStored('acc-folded', [])),
   /** A Clear button waiting for its second press: 'all' or a feature path. */
   confirmClear: undefined,
+  /** The chat's agent fixing tests that could not run: which, which attempt, and what it is doing. */
+  fixing: undefined,
+  /** What the last fix came to, until dismissed. */
+  fixResult: undefined,
 }
 
 function readStored(name, fallback) {
@@ -237,6 +241,9 @@ function liveStatus(f) {
   if (f.status === 'partial') return f.result?.status === 'failed' ? 'failed' : 'passed'
   return f.status
 }
+/** Could not run for a technical reason (the engine says why) - the tests, not the behaviour, need fixing. */
+const cannotRun = (f) => Boolean(f.result?.technical) && ['failed', 'error'].includes(f.status)
+const fixRequest = (list) => list.map((f) => ({ path: f.path, reason: f.result.technical }))
 const isFailing = (f) => ['failed', 'error'].includes(f.status) || (f.status === 'partial' && f.result?.status === 'failed')
 const needsRun = (f) => f.status === 'stale' || f.status === 'notRun'
 const FILTERS = [
@@ -305,14 +312,27 @@ function renderHeader() {
   )
 
   const actions = []
-  if (running) {
-    actions.push(el('button', { class: 'btn danger', onclick: () => send('stop') }, svg('stop'), 'Stop'))
+  const broken = list.filter(cannotRun)
+  if (running || state.fixing) {
+    actions.push(el('button', { class: 'btn danger', title: running ? 'Stop the run' : 'Stop waiting for the agent’s fix', onclick: () => send('stop') }, svg('stop'), 'Stop'))
   } else if (list.length > 0) {
     const all = list.map((f) => ({ path: f.path }))
     const changed = toRun.map((f) => ({ path: f.path }))
     const blocked = v.probe && !v.probe.behave ? (v.probe.error ?? 'behave is not installed.') : undefined
     if (chat.isMain) {
-      actions.push(el('button', { class: 'btn primary', disabled: Boolean(blocked), title: blocked ?? 'Run every feature here; branch chats reuse these results', onclick: () => run(all) }, svg('run'), `Run all (${list.length})`))
+      // Some features already have a result for this code: the rest are what is left to do (asked for).
+      const someDone = toRun.length > 0 && toRun.length < list.length
+      if (someDone) {
+        actions.push(
+          el(
+            'button',
+            { class: 'btn primary', disabled: Boolean(blocked), title: blocked ?? 'Run only the features with no result for this code - never run, or code they run changed. Results already here are kept.', onclick: () => run(changed) },
+            svg('run'),
+            `Run what's left (${toRun.length})`,
+          ),
+        )
+      }
+      actions.push(el('button', { class: `btn${someDone ? '' : ' primary'}`, disabled: Boolean(blocked), title: blocked ?? 'Run every feature here; branch chats reuse these results', onclick: () => run(all) }, someDone ? null : svg('run'), `Run all (${list.length})`))
       if (failing.length) actions.push(el('button', { class: 'btn', disabled: Boolean(blocked), title: blocked, onclick: () => run(failing.map((f) => ({ path: f.path }))) }, `Run failing (${failing.length})`))
     } else {
       actions.push(
@@ -332,6 +352,21 @@ function renderHeader() {
       actions.push(el('button', { class: 'btn', disabled: Boolean(blocked), title: blocked ?? 'Run every feature in this branch', onclick: () => run(all) }, 'Run all'))
     }
   }
+  if (broken.length && !running && !state.fixing) {
+    actions.push(
+      el(
+        'button',
+        {
+          class: 'btn',
+          title: `${broken.length} feature(s) could not run for a technical reason (a missing step definition, an import or a hook failing). Ask this chat's agent to fix the tests - never the application - then they run again.`,
+          onclick: () => send('fix', { features: fixRequest(broken) }),
+        },
+        svg('spark'),
+        `Fix ${broken.length} that can't run`,
+      ),
+    )
+  }
+  if (list.length > 1 && v.settings) actions.push(atOnce(v.settings))
   if (list.length > 0 && !chat.isMain) {
     actions.push(
       el(
@@ -349,6 +384,30 @@ function renderHeader() {
   actions.push(el('button', { class: 'icon-btn', title: 'Look again (Fire Code also looks every 15 seconds)', 'aria-label': 'Refresh', onclick: () => send('refresh') }, svg('refresh')))
   actions.push(el('button', { class: 'icon-btn', title: 'Settings: Python, behave arguments, parallel runs', 'aria-label': 'Settings', onclick: openSettings }, svg('gear')))
   put($('#a-actions'), actions)
+}
+
+/** How many features run at once, changed right here: the setting that makes a bulk run finish sooner. */
+function atOnce(settings) {
+  const current = settings.parallel ?? 1
+  const choices = [...new Set([1, 2, 3, 4, 6, 8, 12, 16, current])].sort((a, b) => a - b)
+  const select = el(
+    'select',
+    {
+      'aria-label': 'Features run at once',
+      disabled: state.running ? true : undefined,
+      onchange: (e) => send('saveSettings', { settings: { ...settings, parallel: Number(e.target.value) } }),
+    },
+    choices.map((n) => el('option', { value: String(n), selected: n === current ? true : undefined }, String(n))),
+  )
+  return el(
+    'label',
+    {
+      class: 'at-once',
+      title: 'Features run at the same time, each in its own process, the longest first. More finishes sooner - if the tests share no database, files or ports. Tag a feature @serial and it runs on its own, after the others.',
+    },
+    'At once',
+    select,
+  )
 }
 
 function totalPill(filter, status, n, label) {
@@ -373,9 +432,28 @@ function run(items) {
   send('run', { items })
 }
 
+const FIX_STATE = {
+  preparing: 'getting the request ready',
+  waiting: 'waiting for the chat to finish what it is doing',
+  working: 'working in the chat - approve its changes there',
+  checking: 'checking what it changed',
+}
+
 function renderProgress() {
   const box = $('#a-progress')
   const r = state.running
+  const fix = state.fixing
+  if (!r && fix) {
+    box.hidden = false
+    put(
+      box,
+      stIcon('running', true),
+      el('strong', { text: `The agent is fixing ${fix.features.length} feature${fix.features.length === 1 ? '' : 's'} that could not run` }),
+      el('span', { class: 'muted', text: `attempt ${fix.attempt} of ${fix.max}` }),
+      el('span', { class: 'now', text: FIX_STATE[fix.state] ?? fix.state }),
+    )
+    return
+  }
   if (!r) {
     box.hidden = true
     return
@@ -412,6 +490,45 @@ function renderBanner() {
   box.hidden = content === undefined
   box.className = `a-banner${kind ? ` ${kind}` : ''}`
   if (content) put(box, content)
+  renderNotes()
+}
+
+/** Below the banner: what the agent's fix came to, and a run that did not finish (Fire Code closed in the middle). */
+function renderNotes() {
+  const box = $('#a-notes')
+  const notes = []
+  const result = state.fixResult
+  if (result) {
+    const outside = result.outside ?? []
+    notes.push(
+      el(
+        'div',
+        { class: `a-banner${result.ok ? '' : ' error'}` },
+        el(
+          'div',
+          { class: 'grow' },
+          el('strong', { text: result.ok ? `The agent fixed the tests${result.changed ? ` (${result.changed} file${result.changed === 1 ? '' : 's'})` : ''} - they run again. ` : 'The tests were not fixed. ' }),
+          outside.length
+            ? el('div', { class: 'fix-outside' }, el('strong', { text: 'It also changed files that are not tests - check them in the chat: ' }), outside.slice(0, 10).map((p) => el('code', { text: p })), outside.length > 10 ? ` and ${outside.length - 10} more` : '')
+            : null,
+          result.text ? el('details', {}, el('summary', { text: 'What the agent said' }), el('pre', { class: 'fix-text', text: result.text })) : null,
+        ),
+        el('button', { class: 'icon-btn', title: 'Hide', 'aria-label': 'Hide', onclick: () => ((state.fixResult = undefined), renderNotes()) }, svg('cross')),
+      ),
+    )
+  }
+  const left = state.view?.unfinished
+  if (left && !state.running && !state.fixing) {
+    notes.push(
+      el(
+        'div',
+        { class: 'a-banner' },
+        el('div', { class: 'grow' }, el('strong', { text: 'A run did not finish. ' }), `It started ${ago(left.startedAt)} with ${left.total} feature${left.total === 1 ? '' : 's'}; ${left.items.length} have no result from it yet. The rest keep their results.`),
+        el('button', { class: 'btn small primary', onclick: () => run(left.items) }, svg('run'), `Finish it (${left.items.length})`),
+      ),
+    )
+  }
+  put(box, notes)
 }
 
 // ─── The list ───────────────────────────────────────────────────────────────
@@ -596,6 +713,7 @@ function featureRow(f, depth) {
         f.category && !state.groupBy.includes('category') ? el('span', { class: 'cat-chip', title: `Category: ${f.category}`, text: f.category }) : null,
         f.group && !state.groupBy.includes('group') ? el('span', { class: 'cat-chip mine', title: `My group: ${f.group}`, text: f.group }) : null,
         sourceChip(f),
+        cannotRun(f) ? el('span', { class: 'source technical', title: `Could not run: ${f.result.technical}`, text: 'can’t run' }) : null,
       ),
       el(
         'div',
@@ -694,6 +812,26 @@ function renderDetail() {
     : null
 
   const callouts = []
+  if (cannotRun(f)) {
+    callouts.push(
+      el(
+        'div',
+        { class: 'callout failed' },
+        el('div', { class: 'title' }, stIcon('error', true), 'The test could not run - a problem with the test, not the behaviour it checks'),
+        el('div', { class: 'hint', text: f.result.technical }),
+        el(
+          'div',
+          { style: 'margin-top: 8px' },
+          el(
+            'button',
+            { class: 'btn small', disabled: Boolean(state.running || state.fixing), title: 'Ask this chat’s agent to fix the test (never the application), then run it again', onclick: () => send('fix', { features: fixRequest([f]) }) },
+            svg('spark'),
+            'Ask the agent to fix it',
+          ),
+        ),
+      ),
+    )
+  }
   if (f.status === 'stale') {
     callouts.push(
       el(
@@ -1210,7 +1348,7 @@ function renderSheet() {
       el(
         'div',
         { class: 'row-2' },
-        field('Features at once', number('parallel', 1, 16), 'More than 1 only if the tests share no database, files or ports.'),
+        field('Features at once', number('parallel', 1, 16), 'More than 1 only if the tests share no database, files or ports. The longest run first; a feature tagged @serial runs alone.'),
         field('Time limit (minutes)', number('timeoutMinutes', 1, 240), 'Per feature; the whole process tree is stopped.'),
       ),
       el(
@@ -1219,6 +1357,13 @@ function renderSheet() {
         el('input', { type: 'checkbox', checked: d.coverage ? true : undefined, onchange: (e) => (d.coverage = e.target.checked) }),
         el('span', { text: 'Record what code each feature runs (coverage) - exact re-runs in branches; runs are slower' }),
       ),
+      el(
+        'label',
+        { class: 'field inline' },
+        el('input', { type: 'checkbox', checked: d.askAgentToFix ? true : undefined, onchange: (e) => (d.askAgentToFix = e.target.checked) }),
+        el('span', { text: 'When a feature cannot run for a technical reason (a missing step definition, an import or a hook failing), ask this chat’s agent to fix the tests - never the application - and run it again' }),
+      ),
+      field('Fixes per run', number('fixAttempts', 0, 5), 'How many times the agent is asked about the same features before Fire Code stops asking. Its changes still need your approval in the chat.'),
       field('Files every feature depends on', shared, 'One per line, relative to the codebase; * allowed. A change to one re-runs every feature.'),
       el(
         'div',
@@ -1382,6 +1527,7 @@ window.__sun = {
         state.view = message
         state.unavailable = undefined
         if (message.running !== undefined) state.running = message.running ?? undefined
+        if (message.fixing !== undefined) state.fixing = message.fixing ?? undefined
         // A feature whose result changed shows its new text (source and output are fetched again).
         if (before) {
           for (const f of message.features) {
@@ -1400,6 +1546,16 @@ window.__sun = {
           renderList()
           if (selectedFeature()) renderDetail()
         }
+        break
+      case 'fixing':
+        state.fixing = message.fixing ?? undefined
+        renderHeader()
+        renderProgress()
+        renderBanner()
+        break
+      case 'fixResult':
+        state.fixResult = message
+        renderBanner()
         break
       case 'source':
         state.sources[message.path] = message.text

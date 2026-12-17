@@ -112,6 +112,7 @@ export class StdioControl {
         from: typeof message['from'] === 'string' ? message['from'] : 'another codebase',
         message: message['message'],
         depth: typeof message['depth'] === 'number' ? message['depth'] : 1,
+        ...(message['origin'] === 'acceptance' ? { origin: 'acceptance' as const } : {}),
       }
       if (this.taskHandler !== undefined) this.taskHandler(task)
       else this.queuedTasks.push(task)

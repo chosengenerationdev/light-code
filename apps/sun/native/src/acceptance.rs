@@ -20,7 +20,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -61,11 +61,16 @@ pub struct Settings {
     /// Groups the user put features in by hand (asked for: "ways for user to manually group the features ... multiple
     /// level groupings too"): feature path -> group, levels joined by " / ". Shared by the codebase's chats.
     pub groups: BTreeMap<String, String>,
+    /// A feature that could not run for a technical reason (no step definition, an import or a hook failing, behave not
+    /// starting) is given to the chat's agent to fix - the tests, never the application - and run again (asked for).
+    pub ask_agent_to_fix: bool,
+    /// How many times in one run the agent is asked to fix the same features before Fire Code stops asking.
+    pub fix_attempts: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { python: String::new(), args: String::new(), parallel: 1, timeout_minutes: 30, coverage: true, shared: Vec::new(), groups: BTreeMap::new() }
+        Settings { python: String::new(), args: String::new(), parallel: 1, timeout_minutes: 30, coverage: true, shared: Vec::new(), groups: BTreeMap::new(), ask_agent_to_fix: true, fix_attempts: 2 }
     }
 }
 
@@ -84,6 +89,7 @@ impl Settings {
         }
         self.parallel = self.parallel.clamp(1, 16);
         self.timeout_minutes = self.timeout_minutes.clamp(1, 240);
+        self.fix_attempts = self.fix_attempts.min(5);
         self.shared = self.shared.iter().map(|s| s.trim().replace('\\', "/")).filter(|s| !s.is_empty()).take(50).collect();
         if let Some(bad) = self.shared.iter().find(|s| s.starts_with('/') || s.contains(':') || s.split('/').any(|p| p == "..")) {
             return Err(format!("\"{bad}\" must be a path inside the codebase, like data/*.csv."));
@@ -182,6 +188,9 @@ pub struct Record {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log: Option<String>,
+    /// Why the feature could not really run - a technical problem with the tests, not a behaviour that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technical: Option<String>,
 }
 
 fn norm_status(status: &str) -> String {
@@ -288,6 +297,46 @@ pub fn feature_status(scenarios: &[ScenarioResult]) -> String {
     } else {
         "skipped".into()
     }
+}
+
+/// Error text that says the test could not run as written, not that the behaviour it checks is wrong.
+const TECHNICAL_MARKERS: [&str; 9] = ["ModuleNotFoundError", "ImportError", "SyntaxError", "IndentationError", "NameError", "AmbiguousStep", "StepNotImplementedError", "ConfigError", "ParserError"];
+
+/// Why a feature's run is a technical failure of the tests rather than a failing behaviour, or None. A failed
+/// assertion is never technical; a timeout or a stop is not either (the cause could be the application).
+pub fn technical_reason(scenarios: &[ScenarioResult], error: Option<&str>, log: &str) -> Option<String> {
+    let first_line = |text: &str| text.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").chars().take(300).collect::<String>();
+    if let Some(error) = error {
+        if error.starts_with("Stopped") {
+            return None;
+        }
+        if scenarios.is_empty() {
+            return Some(format!("behave did not run it: {}", first_line(error)));
+        }
+    }
+    if let Some(line) = log.lines().find(|l| l.contains("HOOK-ERROR")) {
+        return Some(format!("A hook in environment.py failed: {}", line.trim().chars().take(300).collect::<String>()));
+    }
+    let steps = || scenarios.iter().flat_map(|s| s.steps.iter());
+    if let Some(step) = steps().find(|s| s.status == "undefined") {
+        return Some(format!("A step has no definition: \"{} {}\" (line {})", step.keyword, step.name, step.line));
+    }
+    let errors = steps().filter_map(|s| s.error.as_deref()).chain(scenarios.iter().filter_map(|s| s.error.as_deref()));
+    for text in errors {
+        if text.contains("AssertionError") {
+            continue;
+        }
+        if let Some(marker) = TECHNICAL_MARKERS.iter().find(|m| text.contains(*m)) {
+            let line = text.lines().map(str::trim).find(|l| l.contains(marker)).unwrap_or(marker);
+            return Some(line.chars().take(300).collect());
+        }
+    }
+    // behave 1.3 gives a step that raised anything but an assertion the status "error" and puts the exception only in
+    // its text output, not in the JSON (found running it).
+    if let Some(line) = log.lines().map(str::trim).find(|l| TECHNICAL_MARKERS.iter().any(|m| l.starts_with(m) || l.contains(&format!("{m}:")))) {
+        return Some(line.chars().take(300).collect());
+    }
+    None
 }
 
 // ─── The store ──────────────────────────────────────────────────────────────
@@ -1240,13 +1289,15 @@ pub fn compute_view(input: &ViewInput) -> Value {
             "changes": changes, "depends": depends,
             "result": shown.as_ref().map(|r| json!({
                 "ranAt": r.ran_at, "durationMs": r.duration_ms, "branch": r.branch, "commit": r.commit, "chat": r.chat, "main": r.main,
-                "mapping": r.mapping, "error": r.error, "log": r.log, "partial": r.partial, "status": r.status,
+                "mapping": r.mapping, "error": r.error, "log": r.log, "partial": r.partial, "status": r.status, "technical": r.technical,
                 "here": r.branch == input.chat.branch && !r.main,
             })),
         }));
     }
+    let unfinished = input.store.lock().ok().and_then(|s| unfinished(&s, &input.chat.key)).map(|(left, started, total)| json!({ "items": left, "startedAt": started, "total": total }));
     json!({
         "type": "view",
+        "unfinished": unfinished,
         "chat": input.chat,
         "features": features,
         "totals": totals,
@@ -1328,6 +1379,8 @@ pub struct RunItem {
 }
 
 pub struct RunRequest {
+    /// The environment's coverage can use Python 3.12's low-overhead monitoring (`COVERAGE_CORE=sysmon`).
+    pub fast_coverage: bool,
     pub chat: ChatInfo,
     pub items: Vec<RunItem>,
     pub settings: Settings,
@@ -1343,6 +1396,8 @@ pub trait Progress: Send + Sync {
 }
 
 pub struct Outcome {
+    /// Features that could not run for a technical reason, with it.
+    pub technical: Vec<(String, String)>,
     pub passed: usize,
     pub failed: usize,
     pub other: usize,
@@ -1367,7 +1422,7 @@ fn safe_name(text: &str) -> String {
 
 /// One feature (or one scenario of it) run with behave; its result recorded in the store.
 #[allow(clippy::too_many_arguments)]
-fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, hashes: &Mutex<Hashes>, cancel: &AtomicBool, loading: &Mutex<HashMap<PathBuf, BTreeMap<String, BTreeSet<u64>>>>) -> String {
+fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, hashes: &Mutex<Hashes>, cancel: &AtomicBool, loading: &Mutex<HashMap<PathBuf, BTreeMap<String, BTreeSet<u64>>>>) -> (String, Option<String>) {
     let folder = &req.chat.folder;
     let _ = fs::create_dir_all(work);
     let started = Instant::now();
@@ -1385,6 +1440,9 @@ fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, 
         // Our own settings file, so a project's .coveragerc (parallel mode, other sources) cannot change where data goes.
         let _ = fs::write(&rc, "[run]\nbranch = False\n");
         command.arg("-m").arg("coverage").arg("run").arg(format!("--rcfile={}", rc.display())).arg(format!("--data-file={}", cov_data.display())).arg(format!("--source={}", folder.display()));
+        if req.fast_coverage {
+            command.env("COVERAGE_CORE", "sysmon");
+        }
     }
     command.arg("-m").arg("behave").arg(&target).args(["-f", "json", "-o"]).arg(&result_file).args(["-f", "plain", "--no-color"]).args(split_args(&req.settings.args));
     let log = fs::File::create(&log_file);
@@ -1441,8 +1499,9 @@ fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, 
     }
     if stopped {
         let _ = fs::remove_dir_all(work);
-        return "stopped".into();
+        return ("stopped".into(), None);
     }
+    let technical = technical_reason(&scenarios, error.as_deref(), &tail(&log_file, 200_000));
 
     // What it depended on: what coverage saw run, and what the steps say.
     let mut files: BTreeSet<String> = BTreeSet::new();
@@ -1504,8 +1563,9 @@ fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, 
         partial: item.line.is_some(),
         error: error.clone(),
         log: kept_log.then_some(log_name),
+        technical: technical.clone(),
     };
-    let Ok(mut store) = store.lock() else { return "error".into() };
+    let Ok(mut store) = store.lock() else { return ("error".into(), technical) };
     if item.line.is_some() {
         // One scenario: merged into the whole result of the same code when there is one.
         if let Some(mut whole) = store.records(&item.path).iter().find(|r| r.fingerprint == print && !r.partial).cloned() {
@@ -1518,6 +1578,7 @@ fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, 
             whole.ran_at = ran_at;
             whole.error = record.error.clone().or(whole.error);
             whole.log = record.log.clone().or(whole.log);
+            whole.technical = technical.clone();
             record = whole;
         }
     }
@@ -1525,7 +1586,7 @@ fn run_one(req: &RunRequest, item: &RunItem, work: &Path, store: &Mutex<Store>, 
     let status = record.status.clone();
     store.add(&item.path, record);
     store.save();
-    status
+    (status, technical)
 }
 
 /// `coverage json` for a data file, read as files and lines.
@@ -1551,7 +1612,11 @@ fn dry_run_lines(req: &RunRequest, item: &RunItem, work: &Path) -> Option<BTreeM
     let (rc, data) = (work.join("coveragerc"), work.join("coverage.data"));
     let _ = fs::write(&rc, "[run]\nbranch = False\n");
     let folder = &req.chat.folder;
-    let ok = python_command(&req.python, folder, &req.env)
+    let mut command = python_command(&req.python, folder, &req.env);
+    if req.fast_coverage {
+        command.env("COVERAGE_CORE", "sysmon");
+    }
+    let ok = command
         .args(["-m", "coverage", "run"])
         .arg(format!("--rcfile={}", rc.display()))
         .arg(format!("--data-file={}", data.display()))
@@ -1570,29 +1635,97 @@ fn dry_run_lines(req: &RunRequest, item: &RunItem, work: &Path) -> Option<BTreeM
     coverage_report(req, &data, &rc, &work.join("coverage.json"))
 }
 
-/// Runs the items, `settings.parallel` at a time, each recorded as it finishes.
+/// The order a bulk run takes: the longest features first (by how long each took last time; a feature never timed
+/// first of all, as it may be the longest), so that with several at once the run does not end waiting on one long
+/// feature started last. Features tagged `@serial` come after the rest and run alone.
+pub fn schedule(items: Vec<RunItem>, last_ms: &dyn Fn(&str) -> Option<u64>, serial: &dyn Fn(&str) -> bool) -> Vec<(RunItem, bool)> {
+    let mut keyed: Vec<(bool, u64, usize, RunItem)> = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let alone = serial(&item.path);
+            (alone, last_ms(&item.path).unwrap_or(u64::MAX), i, item)
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    keyed.into_iter().map(|(alone, _, _, item)| (item, alone)).collect()
+}
+
+/// Whether a feature file is tagged `@serial` (it shares something - a database, a port - with the others).
+pub fn is_serial(folder: &Path, path: &str) -> bool {
+    let parsed = gherkin::parse(&fs::read_to_string(folder.join(path)).unwrap_or_default());
+    parsed.tags.iter().any(|t| t.eq_ignore_ascii_case("@serial"))
+}
+
+/// Who may start next: how many are running, and whether a `@serial` feature holds the run to itself.
+#[derive(Default)]
+struct Gate {
+    running: usize,
+    alone: bool,
+}
+
+/// Runs the items, `settings.parallel` at a time (longest first, `@serial` features alone), each recorded as it finishes.
 pub fn run(req: RunRequest, store: Arc<Mutex<Store>>, hashes: Arc<Mutex<Hashes>>, cancel: Arc<AtomicBool>, progress: Arc<dyn Progress>) -> Outcome {
     let work_root = store.lock().map(|s| s.dir().join("work").join(format!("{}-{}", safe_name(&req.chat.key), now_ms()))).unwrap_or_default();
-    let queue = Arc::new(Mutex::new(req.items.iter().cloned().enumerate().collect::<VecDeque<_>>()));
-    let results = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let ordered = {
+        let last = |path: &str| store.lock().ok().and_then(|s| s.records(path).iter().find(|r| !r.partial).map(|r| r.duration_ms));
+        let serial = |path: &str| is_serial(&req.chat.folder, path);
+        schedule(req.items.clone(), &last, &serial)
+    };
+    let queue = Arc::new(Mutex::new(ordered.into_iter().enumerate().collect::<VecDeque<_>>()));
+    let gate = Arc::new((Mutex::new(Gate::default()), Condvar::new()));
+    let results = Arc::new(Mutex::new(Vec::<(String, String, Option<String>)>::new()));
     let loading = Arc::new(Mutex::new(HashMap::new()));
     let req = Arc::new(req);
     let workers = (req.settings.parallel as usize).clamp(1, req.items.len().max(1));
     let handles: Vec<_> = (0..workers)
         .map(|_| {
-            let (queue, results, req, store, hashes, cancel, progress, work_root, loading) =
-                (queue.clone(), results.clone(), req.clone(), store.clone(), hashes.clone(), cancel.clone(), progress.clone(), work_root.clone(), loading.clone());
+            let (queue, gate, results, req, store, hashes, cancel, progress, work_root, loading) =
+                (queue.clone(), gate.clone(), results.clone(), req.clone(), store.clone(), hashes.clone(), cancel.clone(), progress.clone(), work_root.clone(), loading.clone());
             std::thread::spawn(move || loop {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let next = queue.lock().ok().and_then(|mut q| q.pop_front());
-                let Some((i, item)) = next else { break };
+                // Take the next feature when it may start: never beside a serial one, and a serial one only when nothing runs.
+                let next = {
+                    let (lock, ready) = &*gate;
+                    let Ok(mut g) = lock.lock() else { break };
+                    loop {
+                        if cancel.load(Ordering::Relaxed) {
+                            break None;
+                        }
+                        let Ok(mut q) = queue.lock() else { break None };
+                        let Some((_, (_, alone))) = q.front() else { break None };
+                        let alone = *alone;
+                        if !g.alone && (!alone || g.running == 0) {
+                            let taken = q.pop_front();
+                            g.running += 1;
+                            g.alone = alone;
+                            break taken;
+                        }
+                        drop(q);
+                        g = match ready.wait_timeout(g, Duration::from_millis(500)) {
+                            Ok((g, _)) => g,
+                            Err(_) => return,
+                        };
+                    }
+                };
+                let Some((i, (item, _))) = next else { break };
                 progress.started(&item.path);
-                let status = run_one(&req, &item, &work_root.join(i.to_string()), &store, &hashes, &cancel, &loading);
+                let (status, technical) = run_one(&req, &item, &work_root.join(i.to_string()), &store, &hashes, &cancel, &loading);
+                {
+                    let (lock, ready) = &*gate;
+                    if let Ok(mut g) = lock.lock() {
+                        g.running = g.running.saturating_sub(1);
+                        if g.running == 0 {
+                            g.alone = false;
+                        }
+                    }
+                    ready.notify_all();
+                }
                 progress.finished(&item.path, &status);
                 if let Ok(mut r) = results.lock() {
-                    r.push((item.path.clone(), status));
+                    r.push((item.path.clone(), status, technical));
                 }
             })
         })
@@ -1602,13 +1735,139 @@ pub fn run(req: RunRequest, store: Arc<Mutex<Store>>, hashes: Arc<Mutex<Hashes>>
     }
     let _ = fs::remove_dir_all(&work_root);
     let results = results.lock().map(|r| r.clone()).unwrap_or_default();
+    let failed = |s: &str| s == "failed" || s == "error";
     Outcome {
-        passed: results.iter().filter(|(_, s)| s == "passed").count(),
-        failed: results.iter().filter(|(_, s)| s == "failed" || s == "error").count(),
-        other: results.iter().filter(|(_, s)| !matches!(s.as_str(), "passed" | "failed" | "error")).count(),
+        technical: results.iter().filter_map(|(p, _, t)| t.clone().map(|t| (p.clone(), t))).collect(),
+        passed: results.iter().filter(|(_, s, _)| s == "passed").count(),
+        failed: results.iter().filter(|(_, s, _)| failed(s)).count(),
+        other: results.iter().filter(|(_, s, _)| !matches!(s.as_str(), "passed" | "failed" | "error")).count(),
         stopped: cancel.load(Ordering::Relaxed),
-        failed_names: results.iter().filter(|(_, s)| s == "failed" || s == "error").map(|(p, _)| p.clone()).collect(),
+        failed_names: results.iter().filter(|(_, s, _)| failed(s)).map(|(p, _, _)| p.clone()).collect(),
     }
+}
+
+// ─── A bulk run that did not finish ──────────────────────────────────────────
+
+/// The features a run was asked for, kept until it ends: when Fire Code closes in the middle (or the machine does),
+/// the window offers to run just the ones that have no result since it started (asked for).
+pub fn save_plan(store_dir: &Path, chat: &str, items: &[RunItem], started: u64) {
+    let _ = fs::create_dir_all(store_dir);
+    let plan = json!({ "chat": chat, "startedAt": started, "items": items });
+    let _ = fs::write(store_dir.join(format!("plan-{}.json", safe_name(chat))), plan.to_string());
+}
+
+pub fn clear_plan(store_dir: &Path, chat: &str) {
+    let _ = fs::remove_file(store_dir.join(format!("plan-{}.json", safe_name(chat))));
+}
+
+/// The chat's unfinished run, if it left features without a result: those features, and when it started.
+pub fn unfinished(store: &Store, chat: &str) -> Option<(Vec<RunItem>, u64, usize)> {
+    let text = fs::read_to_string(store.dir().join(format!("plan-{}.json", safe_name(chat)))).ok()?;
+    let plan: Value = serde_json::from_str(&text).ok()?;
+    let started = plan["startedAt"].as_u64()?;
+    let items: Vec<RunItem> = serde_json::from_value(plan["items"].clone()).ok()?;
+    let total = items.len();
+    let left: Vec<RunItem> = items.into_iter().filter(|i| !store.records(&i.path).iter().any(|r| r.ran_at >= started)).collect();
+    (!left.is_empty()).then_some((left, started, total))
+}
+
+// ─── Asking the chat's agent to fix the tests ───────────────────────────────
+
+/// Uncommitted and new files in a folder, each with its content hash: what the agent changes shows as a difference.
+pub fn dirty_files(folder: &Path) -> BTreeMap<String, String> {
+    let mut paths: BTreeSet<String> = BTreeSet::new();
+    paths.extend(git_lines(folder, &["diff", "--name-only", "-z", "HEAD"]).unwrap_or_default());
+    paths.extend(git_lines(folder, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default());
+    paths
+        .into_iter()
+        .map(|p| {
+            let hash = fs::read(folder.join(&p)).map(|b| content_hash(&b)).unwrap_or_else(|_| MISSING.into());
+            (p, hash)
+        })
+        .collect()
+}
+
+/// Files that differ between two `dirty_files` readings.
+pub fn changed_between(before: &BTreeMap<String, String>, after: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for (p, h) in after {
+        if before.get(p) != Some(h) {
+            out.insert(p.clone());
+        }
+    }
+    for p in before.keys() {
+        if !after.contains_key(p) {
+            out.insert(p.clone());
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Whether a changed file is part of the tests: under a features folder (steps, environment.py, data beside them),
+/// behave's configuration or the test requirements at the top, a conftest, or a folder named features/tests/test.
+pub fn is_test_file(folder: &Path, path: &str, features: &[String]) -> bool {
+    let path = path.replace('\\', "/");
+    let name = path.rsplit('/').next().unwrap_or(&path);
+    if (!path.contains('/') && CONFIG_FILES.contains(&name)) || name == "conftest.py" {
+        return true;
+    }
+    if path.split('/').any(|part| matches!(part, "features" | "tests" | "test")) {
+        return true;
+    }
+    let steps = steps_dir_name(folder);
+    features.iter().any(|f| {
+        let base = base_dir(folder, f);
+        rel(folder, &base).is_some_and(|b| {
+            // A features folder at the top of the codebase: only its steps and environment.py, not the whole codebase.
+            let inside = if b.is_empty() { String::new() } else { format!("{b}/") };
+            (!b.is_empty() && path.starts_with(&inside)) || path == format!("{inside}environment.py") || path.starts_with(&format!("{inside}{steps}/"))
+        })
+    })
+}
+
+/// The last lines of a run's output, for the agent: where behave said what went wrong.
+pub fn log_tail(store_dir: &Path, name: &str, lines: usize) -> String {
+    let text = read_log(store_dir, name).unwrap_or_default();
+    let kept: Vec<&str> = text.lines().rev().filter(|l| !l.trim().is_empty()).take(lines).collect();
+    let joined = kept.into_iter().rev().collect::<Vec<_>>().join("\n");
+    let chars: Vec<char> = joined.chars().collect();
+    if chars.len() > 3000 {
+        chars[chars.len() - 3000..].iter().collect()
+    } else {
+        joined
+    }
+}
+
+/// What the chat's agent is asked: fix the tests so they run, never the application's code.
+pub fn fix_request(features: &[(String, String, String)], attempt: u32, max: u32, python: &Path) -> String {
+    let mut lines = vec![
+        format!("These acceptance-test features could not run for a technical reason - not because the behaviour they test is wrong (attempt {attempt} of {max}). Please fix the tests so that they run."),
+        String::new(),
+        "Fix only the test side: step definitions, environment.py and its hooks, fixtures and test data, the behave configuration, \
+         test dependencies. Do NOT change the application's code to make a test pass, and do not change what a scenario checks. \
+         If the only fix is in the application's code, or the cause is outside this folder (a service that is not running, a \
+         missing credential or setting), change nothing and say exactly what is needed."
+            .to_string(),
+        String::new(),
+    ];
+    for (i, (path, reason, tail)) in features.iter().enumerate() {
+        if i >= 15 {
+            lines.push(format!("- and {} more: {}", features.len() - 15, features[15..].iter().map(|(p, _, _)| p.as_str()).collect::<Vec<_>>().join(", ")));
+            break;
+        }
+        lines.push(format!("- {path}: {reason}"));
+        if !tail.trim().is_empty() {
+            lines.push(format!("  Last output:\n```\n{tail}\n```"));
+        }
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "You may run one feature to check a fix: {} -m behave <feature file>. Do not run them all - Fire Code runs these \
+         features again by itself when you finish. Then call attempt_completion saying what you changed and why, or what \
+         is needed that you could not do.",
+        python.display()
+    ));
+    lines.join("\n")
 }
 
 pub fn read_log(store_dir: &Path, name: &str) -> Option<String> {
@@ -1804,7 +2063,90 @@ def any_(context): pass
             partial: false,
             error: None,
             log: None,
+            technical: None,
         }
+    }
+
+    fn step(status: &str, error: Option<&str>) -> StepResult {
+        StepResult { line: 3, keyword: "Given".into(), name: "a user".into(), status: status.into(), duration_ms: 1, error: error.map(String::from), background: false }
+    }
+    fn scenario(steps: Vec<StepResult>) -> ScenarioResult {
+        ScenarioResult { line: 2, name: "s".into(), status: "failed".into(), duration_ms: 1, steps, error: None }
+    }
+
+    #[test]
+    fn a_failed_assertion_is_never_technical_and_a_broken_test_is() {
+        let assertion = [scenario(vec![step("failed", Some("Traceback ...\nAssertionError: expected 3, got 2"))])];
+        assert_eq!(technical_reason(&assertion, None, ""), None);
+        let import = [scenario(vec![step("failed", Some("Traceback ...\nModuleNotFoundError: No module named 'helpers'"))])];
+        assert!(technical_reason(&import, None, "").unwrap().contains("No module named 'helpers'"));
+        let undefined = [scenario(vec![step("undefined", None)])];
+        assert!(technical_reason(&undefined, None, "").unwrap().contains("no definition"));
+        let hook = [scenario(vec![step("skipped", None)])];
+        assert!(technical_reason(&hook, None, "HOOK-ERROR in before_all: KeyError: 'DB_URL'").unwrap().contains("environment.py"));
+        assert!(technical_reason(&[], Some("behave gave no results. Its last output:\nConfigError: No steps directory"), "").unwrap().contains("ConfigError"));
+        // A timeout or a stop could be the application: not given to the agent.
+        assert_eq!(technical_reason(&[], Some("Stopped after 30 minutes (the limit in the settings)."), ""), None);
+        // behave 1.3: the exception is only in the text output.
+        let errored = [scenario(vec![step("failed", None)])];
+        assert!(technical_reason(&errored, None, "    import helpers\nModuleNotFoundError: No module named 'helpers'\n").unwrap().contains("No module named 'helpers'"));
+        assert_eq!(technical_reason(&errored, None, "AssertionError: 6 != 5\n"), None);
+    }
+
+    #[test]
+    fn a_run_that_did_not_finish_leaves_the_features_with_no_result_from_it() {
+        let dir = temp("acc-plan");
+        let mut store = Store::load(&dir);
+        let item = |p: &str| RunItem { path: p.into(), line: None };
+        save_plan(&dir, "p~2", &[item("a.feature"), item("b.feature"), item("c.feature")], 1000);
+        store.add("a.feature", record("main", true, &[("a.feature", "1")], 2000));
+        store.add("b.feature", record("main", true, &[("b.feature", "1")], 500));
+        let (left, started, total) = unfinished(&store, "p~2").unwrap();
+        assert_eq!((started, total), (1000, 3));
+        assert_eq!(left.iter().map(|i| i.path.as_str()).collect::<Vec<_>>(), vec!["b.feature", "c.feature"]);
+        clear_plan(&dir, "p~2");
+        assert!(unfinished(&store, "p~2").is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_agent_changed_is_sorted_into_tests_and_everything_else() {
+        let dir = temp("acc-testfiles");
+        fs::create_dir_all(dir.join("features/steps")).unwrap();
+        fs::write(dir.join("features/a.feature"), "Feature: A\n").unwrap();
+        let features = vec!["features/a.feature".to_string()];
+        for test in ["features/steps/a_steps.py", "features/environment.py", "behave.ini", "requirements-dev.txt", "tests/helpers.py", "conftest.py"] {
+            assert!(is_test_file(&dir, test, &features), "{test}");
+        }
+        for app in ["app/fees.py", "src/payments/refund.py", "setup.py"] {
+            assert!(!is_test_file(&dir, app, &features), "{app}");
+        }
+        let before: BTreeMap<String, String> = [("features/steps/a_steps.py".to_string(), "1".to_string()), ("app/x.py".to_string(), "1".to_string())].into();
+        let after: BTreeMap<String, String> = [("features/steps/a_steps.py".to_string(), "2".to_string()), ("app/y.py".to_string(), "1".to_string())].into();
+        assert_eq!(changed_between(&before, &after), vec!["app/x.py", "app/y.py", "features/steps/a_steps.py"]);
+        let text = fix_request(&[("features/a.feature".into(), "A step has no definition".into(), "Traceback...".into())], 1, 2, Path::new("python"));
+        assert!(text.contains("Do NOT change the application's code"));
+        assert!(text.contains("features/a.feature: A step has no definition"));
+        assert!(text.contains("attempt 1 of 2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bulk_run_starts_the_longest_first_and_keeps_serial_features_for_last() {
+        let item = |p: &str| RunItem { path: p.into(), line: None };
+        let last = |p: &str| match p {
+            "short.feature" => Some(5),
+            "long.feature" => Some(500),
+            "medium.feature" => Some(50),
+            _ => None,
+        };
+        let serial = |p: &str| p == "db.feature";
+        let order: Vec<(String, bool)> =
+            schedule(vec![item("short.feature"), item("db.feature"), item("medium.feature"), item("new.feature"), item("long.feature")], &last, &serial).into_iter().map(|(i, a)| (i.path, a)).collect();
+        assert_eq!(
+            order,
+            vec![("new.feature".into(), false), ("long.feature".into(), false), ("medium.feature".into(), false), ("short.feature".into(), false), ("db.feature".into(), true)]
+        );
     }
 
     #[test]
@@ -1916,7 +2258,7 @@ def any_(context): pass
         let settings = Settings::default();
         let run_all = |chat: &ChatInfo, items: Vec<RunItem>| {
             run(
-                RunRequest { chat: chat.clone(), items, settings: settings.clone(), python: python.clone(), env: Env { vars: Vec::new(), path: None }, coverage: true },
+                RunRequest { fast_coverage: false, chat: chat.clone(), items, settings: settings.clone(), python: python.clone(), env: Env { vars: Vec::new(), path: None }, coverage: true },
                 store.clone(),
                 hashes.clone(),
                 Arc::new(AtomicBool::new(false)),
@@ -1992,6 +2334,84 @@ def any_(context): pass
         // Same code as main again, so main's whole result holds; the scenario run is recorded too.
         assert_eq!(status(&view, "features/refunds.feature"), "passed");
         let _ = Command::new("git").args(["worktree", "remove", "--force", "../branch"]).current_dir(&repo).status();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Real behave, several features at once: a broken test is told apart from a failing behaviour, `@serial` runs
+    /// alone, and coverage still maps with Python 3.12's monitoring. `LC_ACC_PYTHON=<python with behave and coverage>
+    /// cargo test real_behave_technical -- --ignored`.
+    #[test]
+    #[ignore]
+    fn real_behave_technical_failures_and_parallel_runs() {
+        let python = PathBuf::from(std::env::var("LC_ACC_PYTHON").expect("LC_ACC_PYTHON"));
+        let root = temp("e2e-tech");
+        let repo = root.join("repo");
+        fs::create_dir_all(repo.join("features/steps")).unwrap();
+        fs::create_dir_all(repo.join("shop")).unwrap();
+        fs::write(repo.join("shop/__init__.py"), "").unwrap();
+        fs::write(repo.join("shop/money.py"), "def add(a, b):\n    return a + b\n").unwrap();
+        fs::write(
+            repo.join("features/steps/steps.py"),
+            "import time\nfrom behave import given, then\nfrom shop.money import add\n\n@given('the numbers {a:d} and {b:d}')\ndef step_numbers(context, a, b):\n    context.total = add(a, b)\n\n@then('the total is {n:d}')\ndef step_total(context, n):\n    assert context.total == n, f'{context.total} != {n}'\n\n@given('a helper library')\ndef step_helper(context):\n    import helpers_that_are_missing  # noqa\n\n@given('a slow start')\ndef step_slow(context):\n    time.sleep(1.5)\n",
+        )
+        .unwrap();
+        let feature = |name: &str, tags: &str, steps: &str| fs::write(repo.join(format!("features/{name}.feature")), format!("{tags}Feature: {name}\n\n  Scenario: s\n{steps}")).unwrap();
+        feature("adds", "", "    Given the numbers 2 and 3\n    Then the total is 5\n");
+        feature("wrong", "", "    Given the numbers 2 and 3\n    Then the total is 6\n");
+        feature("import", "", "    Given a helper library\n");
+        feature("undefined", "", "    Given a step nobody wrote\n");
+        feature("serial", "@serial\n", "    Given a slow start\n    Given the numbers 1 and 1\n    Then the total is 2\n");
+        feature("slow", "", "    Given a slow start\n    Given the numbers 1 and 1\n    Then the total is 2\n");
+        let git = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&repo).status().unwrap().success());
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x"]);
+        let store = Arc::new(Mutex::new(Store::load(&root.join("acceptance"))));
+        struct Watch(Mutex<(usize, usize, bool)>);
+        impl Progress for Watch {
+            fn started(&self, path: &str) {
+                let mut w = self.0.lock().unwrap();
+                w.0 += 1;
+                w.1 = w.1.max(w.0);
+                // While the serial feature runs, nothing else may.
+                if path.ends_with("serial.feature") && w.0 > 1 {
+                    w.2 = true;
+                }
+            }
+            fn finished(&self, _: &str, _: &str) {
+                self.0.lock().unwrap().0 -= 1;
+            }
+        }
+        let watch = Arc::new(Watch(Mutex::new((0, 0, false))));
+        let chat = read_chat("p", "p", "Chat 1", &repo, &repo);
+        let settings = Settings { parallel: 3, ..Settings::default() };
+        let version = probe(&python, &repo, &Env { vars: Vec::new(), path: None }).version;
+        let fast = version.starts_with("3.1") && version.split('.').nth(1).and_then(|m| m.parse::<u32>().ok()).is_some_and(|m| m >= 12);
+        let items: Vec<RunItem> = feature_files(&repo).into_iter().map(|path| RunItem { path, line: None }).collect();
+        let started = Instant::now();
+        let outcome = run(
+            RunRequest { fast_coverage: fast, chat: chat.clone(), items, settings, python: python.clone(), env: Env { vars: Vec::new(), path: None }, coverage: true },
+            store.clone(),
+            Arc::new(Mutex::new(Hashes::default())),
+            Arc::new(AtomicBool::new(false)),
+            watch.clone(),
+        );
+        eprintln!("6 features, 3 at once, sysmon {fast}: {:?}", started.elapsed());
+        let mut technical: Vec<String> = outcome.technical.iter().map(|(p, _)| p.clone()).collect();
+        technical.sort();
+        assert_eq!(technical, vec!["features/import.feature", "features/undefined.feature"], "{:?}", outcome.technical);
+        assert!(outcome.technical.iter().any(|(_, r)| r.contains("helpers_that_are_missing")), "{:?}", outcome.technical);
+        assert_eq!(outcome.passed, 3);
+        assert_eq!(outcome.failed, 3, "wrong fails as behaviour; import and undefined as tests");
+        let (_, most, overlapped) = *watch.0.lock().unwrap();
+        assert!(most > 1, "features ran at once");
+        assert!(!overlapped, "the @serial feature ran alone");
+        let store = store.lock().unwrap();
+        let adds = &store.records("features/adds.feature")[0];
+        assert_eq!(adds.mapping, "coverage");
+        assert!(adds.files.contains_key("shop/money.py"), "{:?}", adds.files.keys());
+        assert!(store.records("features/wrong.feature")[0].technical.is_none());
+        drop(store);
         let _ = fs::remove_dir_all(&root);
     }
 

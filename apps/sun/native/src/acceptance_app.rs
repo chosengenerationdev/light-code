@@ -2,11 +2,11 @@
 //! runs in the background with progress, a notification when a run ends while you look elsewhere, and a summary
 //! per chat for the tab bar. The engine itself is `acceptance.rs`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use wry::WebView;
@@ -25,7 +25,28 @@ pub enum Event {
     Prefill { key: String, text: String },
     /// An answer worked out off the window's thread, for that chat's window.
     Reply { key: String, message: Value },
+    /// The request for the agent is ready to send: what was uncommitted before it starts, and the message.
+    FixReady { key: String, id: String, before: BTreeMap<String, String>, message: String },
+    /// The agent finished: what it changed outside the tests, and what it said.
+    FixChecked { key: String, id: String, outside: Vec<String>, changed: usize, text: String },
 }
+
+/// The chat's agent fixing tests that could not run, then the same features run again.
+struct Fix {
+    id: String,
+    /// Feature path and why it could not run.
+    features: Vec<(String, String)>,
+    attempt: u32,
+    max: u32,
+    /// preparing, waiting (for the chat to be free), working, checking.
+    state: &'static str,
+    before: BTreeMap<String, String>,
+    message: String,
+    since: Instant,
+}
+
+/// How long a fix waits for the chat to finish what it is doing before giving up.
+const FIX_WAIT: Duration = Duration::from_secs(30 * 60);
 
 struct Run {
     cancel: Arc<AtomicBool>,
@@ -34,6 +55,8 @@ struct Run {
     done: Vec<(String, String)>,
     started: u64,
     began: Instant,
+    /// 0 for a run you started; n for the run after the agent's n-th fix.
+    fix_attempt: u32,
 }
 
 #[derive(Default)]
@@ -52,6 +75,9 @@ pub struct Engine {
     pub focused: Option<String>,
     /// What each chat's last view said, for the tab bar.
     summaries: HashMap<String, Value>,
+    /// Fixes under way, by chat.
+    fixes: HashMap<String, Fix>,
+    next_fix: u64,
 }
 
 impl Engine {
@@ -70,6 +96,21 @@ impl Engine {
             }
         }
         Value::Object(map)
+    }
+
+    /// Whether the agent is fixing tests in this chat: its session must open with no page (`eager_session`).
+    pub fn fixing(&self, key: &str) -> bool {
+        self.fixes.contains_key(key)
+    }
+
+    fn fix_json(&self, key: &str) -> Value {
+        match self.fixes.get(key) {
+            None => Value::Null,
+            Some(fix) => json!({
+                "features": fix.features.iter().map(|(p, r)| json!({ "path": p, "reason": r })).collect::<Vec<_>>(),
+                "attempt": fix.attempt, "max": fix.max, "state": fix.state, "seconds": fix.since.elapsed().as_secs(),
+            }),
+        }
     }
 
     fn running(&self, key: &str) -> Value {
@@ -170,6 +211,13 @@ impl App {
     }
 
     pub fn acceptance_run(&mut self, key: &str, items: Vec<RunItem>) -> Result<(), String> {
+        if self.acceptance.fixes.contains_key(key) {
+            return Err("The agent is fixing tests in this chat; they run again when it finishes. Stop that first to run others.".into());
+        }
+        self.acceptance_run_after(key, items, 0)
+    }
+
+    fn acceptance_run_after(&mut self, key: &str, items: Vec<RunItem>, fix_attempt: u32) -> Result<(), String> {
         if self.acceptance.runs.contains_key(key) {
             return Err("Tests are already running in this chat - Stop them first, or wait.".into());
         }
@@ -191,10 +239,11 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         self.acceptance.runs.insert(
             key.to_string(),
-            Run { cancel: cancel.clone(), items: clean.iter().map(|i| i.path.clone()).collect(), current: Vec::new(), done: Vec::new(), started: acc::now_ms(), began: Instant::now() },
+            Run { cancel: cancel.clone(), items: clean.iter().map(|i| i.path.clone()).collect(), current: Vec::new(), done: Vec::new(), started: acc::now_ms(), began: Instant::now(), fix_attempt },
         );
         let (hashes, probes, proxy, env, key) = (self.acceptance.hashes.clone(), self.acceptance.probes.clone(), self.proxy.clone(), self.acceptance_env(), key.to_string());
         std::thread::spawn(move || {
+            acc::save_plan(&dir, &key, &clean, acc::now_ms());
             let chat = acc::read_chat(&key, &codebase, &name, &folder, &main_folder);
             let settings = acc::load_settings(&dir);
             let configured = acc::configured_venv(&config_file, &main_folder);
@@ -222,7 +271,10 @@ impl App {
                 }
             }
             let coverage = settings.coverage && probe.coverage;
-            let request = acc::RunRequest { chat, items: clean, settings, python, env, coverage };
+            // Python 3.12 and later: coverage's low-overhead monitoring, ignored by a coverage older than 7.4.
+            let version: Vec<u32> = probe.version.split('.').filter_map(|p| p.parse().ok()).collect();
+            let fast_coverage = coverage && version.len() >= 2 && (version[0], version[1]) >= (3, 12);
+            let request = acc::RunRequest { fast_coverage, chat, items: clean, settings, python, env, coverage };
             let outcome = acc::run(request, store, hashes, cancel, Arc::new(Report { key: key.clone(), proxy: proxy.clone() }));
             let _ = proxy.send_event(UserEvent::Acceptance(Box::new(Event::Done { key, outcome: Some(outcome), error: None })));
         });
@@ -238,6 +290,7 @@ impl App {
                 self.acceptance.summaries.insert(key.clone(), json!({ "totals": totals, "features": features }));
                 let mut message = message;
                 message["running"] = self.acceptance.running(&key);
+                message["fixing"] = self.acceptance.fix_json(&key);
                 self.acceptance.out.push((key.clone(), message));
                 if self.acceptance.again.remove(&key) {
                     self.acceptance_refresh(&key);
@@ -264,11 +317,51 @@ impl App {
                     self.acceptance.out.push((key.clone(), json!({ "type": "notice", "level": "error", "text": error })));
                 }
                 self.acceptance.out.push((key.clone(), json!({ "type": "running", "running": Value::Null })));
-                self.acceptance_refresh(&key);
+                let dir = self.acceptance_dir(&key);
                 if let (Some(outcome), Some(run)) = (outcome, run) {
+                    // Ended here, stopped or not: nothing is left over to finish later.
+                    acc::clear_plan(&dir, &key);
                     self.acceptance_announce(&key, &outcome, run.began.elapsed().as_secs());
+                    if !outcome.stopped && !outcome.technical.is_empty() {
+                        let settings = acc::load_settings(&dir);
+                        if settings.ask_agent_to_fix && run.fix_attempt < settings.fix_attempts {
+                            self.acceptance_begin_fix(&key, outcome.technical, run.fix_attempt + 1, settings.fix_attempts);
+                        } else if run.fix_attempt > 0 {
+                            let names = outcome.technical.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", ");
+                            self.acceptance.out.push((key.clone(), json!({ "type": "notice", "level": "error", "text": format!("Still could not run after {} fix(es) by the agent: {names}. Look at them in the chat, or fix them by hand.", run.fix_attempt) })));
+                        }
+                    }
                 }
+                self.acceptance_refresh(&key);
                 send(webview, json!({ "type": "acceptance", "summaries": self.acceptance.summaries() }));
+            }
+            Event::FixReady { key, id, before, message } => {
+                let Some(fix) = self.acceptance.fixes.get_mut(&key) else { return };
+                if fix.id != id {
+                    return;
+                }
+                fix.before = before;
+                fix.message = message;
+                fix.state = "waiting";
+                fix.since = Instant::now();
+                self.acceptance_send_fix(&key, webview);
+                self.acceptance_fix_progress(&key);
+            }
+            Event::FixChecked { key, id, outside, changed, text } => {
+                let Some(fix) = self.acceptance.fixes.remove(&key) else { return };
+                if fix.id != id {
+                    self.acceptance.fixes.insert(key, fix);
+                    return;
+                }
+                self.acceptance.out.push((key.clone(), json!({ "type": "fixResult", "ok": true, "text": text, "outside": outside, "changed": changed, "attempt": fix.attempt })));
+                self.acceptance_fix_progress(&key);
+                let items: Vec<RunItem> = fix.features.iter().map(|(p, _)| RunItem { path: p.clone(), line: None }).collect();
+                if let Err(text) = self.acceptance_run_after(&key, items, fix.attempt) {
+                    self.acceptance.out.push((key.clone(), json!({ "type": "notice", "level": "error", "text": text })));
+                } else {
+                    let running = self.acceptance.running(&key);
+                    self.acceptance.out.push((key.clone(), json!({ "type": "running", "running": running })));
+                }
             }
             Event::Open { key } => self.open_acceptance(&key),
             Event::Reply { key, message } => self.acceptance.out.push((key, message)),
@@ -306,7 +399,12 @@ impl App {
     }
 
     /// Open windows look again every 15 seconds while nothing runs there: an edit by the agent shows as "needs a run".
-    pub fn acceptance_tick(&mut self) {
+    pub fn acceptance_tick(&mut self, webview: &WebView) {
+        // A fix waiting for its chat to be free is sent once it is (every 3 seconds).
+        let waiting: Vec<String> = self.acceptance.fixes.iter().filter(|(_, f)| f.state == "waiting").map(|(k, _)| k.clone()).collect();
+        for key in waiting {
+            self.acceptance_send_fix(&key, webview);
+        }
         if self.ticks % 5 != 2 {
             return;
         }
@@ -314,6 +412,126 @@ impl App {
         for key in keys {
             self.acceptance_refresh(&key);
         }
+    }
+
+    /// The chat's agent is asked to fix the tests that could not run; when it finishes they run again.
+    fn acceptance_begin_fix(&mut self, key: &str, features: Vec<(String, String)>, attempt: u32, max: u32) {
+        let Ok((codebase, name, folder, main_folder, config_file)) = self.acceptance_target(key) else { return };
+        self.acceptance.next_fix += 1;
+        let id = format!("acc-{}", self.acceptance.next_fix);
+        self.acceptance.fixes.insert(
+            key.to_string(),
+            Fix { id: id.clone(), features: features.clone(), attempt, max, state: "preparing", before: BTreeMap::new(), message: String::new(), since: Instant::now() },
+        );
+        self.acceptance_fix_progress(key);
+        let store = self.acceptance_store(key);
+        let dir = self.acceptance_dir(key);
+        let (proxy, key) = (self.proxy.clone(), key.to_string());
+        std::thread::spawn(move || {
+            let before = acc::dirty_files(&folder);
+            let chat = acc::read_chat(&key, &codebase, &name, &folder, &main_folder);
+            let configured = acc::configured_venv(&config_file, &main_folder);
+            let python = acc::python_for(&acc::load_settings(&dir), &chat, configured.as_deref());
+            let detailed: Vec<(String, String, String)> = features
+                .iter()
+                .map(|(path, reason)| {
+                    let log = store.lock().ok().and_then(|s| s.records(path).first().and_then(|r| r.log.clone()));
+                    let tail = log.map(|name| acc::log_tail(&dir, &name, 25)).unwrap_or_default();
+                    (path.clone(), reason.clone(), tail)
+                })
+                .collect();
+            let message = acc::fix_request(&detailed, attempt, max, &python);
+            let _ = proxy.send_event(UserEvent::Acceptance(Box::new(Event::FixReady { key, id, before, message })));
+        });
+    }
+
+    /// Sends the fix to the chat once its agent is free; starts the chat's agent when it is asleep.
+    fn acceptance_send_fix(&mut self, key: &str, webview: &WebView) {
+        let Some(fix) = self.acceptance.fixes.get(key) else { return };
+        if fix.state != "waiting" {
+            return;
+        }
+        if fix.since.elapsed() > FIX_WAIT {
+            self.acceptance.fixes.remove(key);
+            self.acceptance.out.push((key.to_string(), json!({ "type": "fixResult", "ok": false, "text": "The chat stayed busy for 30 minutes, so the agent was not asked to fix the tests. Run them again when it is free." })));
+            self.acceptance_fix_progress(key);
+            return;
+        }
+        let up = self.runtime.get(key).is_some_and(|rt| rt.process.is_some());
+        if !up {
+            self.start(key, webview);
+            return;
+        }
+        let Some(rt) = self.runtime.get(key) else { return };
+        if rt.url.is_none() || rt.agent != "idle" {
+            return;
+        }
+        let task = json!({ "type": "agentTask", "id": fix.id, "from": "Acceptance tests", "origin": "acceptance", "message": fix.message, "depth": 1 });
+        let sent = rt.process.as_ref().is_some_and(|p| p.send_line(&task));
+        if sent {
+            if let Some(fix) = self.acceptance.fixes.get_mut(key) {
+                fix.state = "working";
+                fix.since = Instant::now();
+            }
+            self.acceptance_fix_progress(key);
+            let chat = self.state.chat_title(key).unwrap_or_else(|| "the chat".into());
+            send(webview, json!({ "type": "notice", "level": "info", "text": format!("Acceptance tests: the agent in \"{chat}\" is fixing tests that could not run.") }));
+        }
+    }
+
+    /// The agent's answer to a fix (an `agentDone` whose id is one of ours). True when it was one.
+    pub fn acceptance_fix_done(&mut self, from: &str, payload: &Value) -> bool {
+        let Some(id) = payload.get("id").and_then(Value::as_str) else { return false };
+        if !id.starts_with("acc-") {
+            return false;
+        }
+        let Some(fix) = self.acceptance.fixes.get_mut(from) else { return true };
+        if fix.id != id || fix.state != "working" {
+            return true;
+        }
+        let ok = payload.get("ok") == Some(&Value::Bool(true));
+        let waiting = payload.get("waiting") == Some(&Value::Bool(true));
+        let text = payload.get("text").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>();
+        // Refused because the chat had started a reply after all: waited for again.
+        if !ok && text.contains("was busy with another turn") {
+            fix.state = "waiting";
+            fix.since = Instant::now();
+            self.acceptance_fix_progress(from);
+            return true;
+        }
+        if !ok || waiting {
+            let attempt = fix.attempt;
+            self.acceptance.fixes.remove(from);
+            let said = if waiting { format!("The agent is waiting for you in the chat:\n{text}") } else { text };
+            self.acceptance.out.push((from.to_string(), json!({ "type": "fixResult", "ok": false, "text": said, "attempt": attempt })));
+            self.acceptance_fix_progress(from);
+            return true;
+        }
+        fix.state = "checking";
+        let (id, before, features) = (fix.id.clone(), fix.before.clone(), fix.features.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>());
+        self.acceptance_fix_progress(from);
+        let Some(folder) = self.state.chat_folder(from).map(PathBuf::from) else { return true };
+        let (proxy, key) = (self.proxy.clone(), from.to_string());
+        std::thread::spawn(move || {
+            let changed = acc::changed_between(&before, &acc::dirty_files(&folder));
+            let outside: Vec<String> = changed.iter().filter(|p| !acc::is_test_file(&folder, p, &features)).cloned().collect();
+            let _ = proxy.send_event(UserEvent::Acceptance(Box::new(Event::FixChecked { key, id, outside, changed: changed.len(), text })));
+        });
+        true
+    }
+
+    /// The chat's host stopped while its agent was fixing tests: no answer will come.
+    pub fn acceptance_host_exited(&mut self, key: &str) {
+        if self.acceptance.fixes.get(key).is_some_and(|f| f.state == "working") {
+            self.acceptance.fixes.remove(key);
+            self.acceptance.out.push((key.to_string(), json!({ "type": "fixResult", "ok": false, "text": "The chat's agent stopped before it finished fixing the tests." })));
+            self.acceptance_fix_progress(key);
+        }
+    }
+
+    fn acceptance_fix_progress(&mut self, key: &str) {
+        let fixing = self.acceptance.fix_json(key);
+        self.acceptance.out.push((key.to_string(), json!({ "type": "fixing", "fixing": fixing })));
     }
 
     pub fn acceptance_closed(&mut self, key: &str) {
@@ -348,7 +566,37 @@ impl App {
                 if let Some(run) = self.acceptance.runs.get(key) {
                     run.cancel.store(true, Ordering::Relaxed);
                 }
+                if let Some(fix) = self.acceptance.fixes.remove(key) {
+                    self.acceptance_fix_progress(key);
+                    if fix.state == "working" {
+                        return Some(json!({ "type": "notice", "level": "info", "text": "Fire Code stopped waiting for the fix. The agent may still be working in the chat - stop it there if you want." }));
+                    }
+                }
                 Some(json!({ "type": "notice", "level": "info", "text": "Stopping…" }))
+            }
+            // "Ask the agent to fix": features that could not run, given to the chat's agent by hand.
+            "fix" => {
+                if self.acceptance.runs.contains_key(key) || self.acceptance.fixes.contains_key(key) {
+                    return Some(json!({ "type": "notice", "level": "error", "text": "Wait for the run, or the fix, to finish first." }));
+                }
+                let folder = self.state.chat_folder(key).map(PathBuf::from)?;
+                let features: Vec<(String, String)> = request["features"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(200)
+                    .filter_map(|f| {
+                        let path = f["path"].as_str()?.to_string();
+                        feature_in(&folder, &path)?;
+                        Some((path, f["reason"].as_str().unwrap_or("it could not run").chars().take(300).collect()))
+                    })
+                    .collect();
+                if features.is_empty() {
+                    return Some(json!({ "type": "notice", "level": "error", "text": "No feature that could not run was named." }));
+                }
+                let max = acc::load_settings(&self.acceptance_dir(key)).fix_attempts.max(1);
+                self.acceptance_begin_fix(key, features, 1, max);
+                None
             }
             "source" => {
                 let path = request["path"].as_str().unwrap_or("");

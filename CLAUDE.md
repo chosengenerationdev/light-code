@@ -4919,6 +4919,22 @@ acceptance.rs` (engine), `acceptance_app.rs` (window, runs, events), `gherkin.rs
   change does not stale another feature, a failure is read to the step and message, a scenario run merges.
   **Not verified in a running Fire Code window** - the window was checked in jsdom and headless Edge screenshots.
 
+**Bulk runs, resuming, and the agent fixing tests** (Fire Code 0.148.0; asked: 118 features take too long; after a
+restart run only what is left; tests failing for a technical reason fixed by the codebase's agent, "not the actual
+code"). The time is Python's, so Rust schedules rather than replaces: `schedule` starts the longest first (last
+duration; unknown first) and `@serial` features last and alone (`Gate` + Condvar); "At once" sits in the header;
+`COVERAGE_CORE=sysmon` on Python 3.12+ (coverage < 7.4 ignores it). Results were already saved per feature, so **Run
+what's left** is notRun + stale; `plan-<chat>.json` (written at a run's start, removed when it ends either way) gives
+**Finish it** for a run Fire Code never saw end. `technical_reason`: behave not starting, HOOK-ERROR, an undefined step,
+or an error naming ModuleNotFoundError/ImportError/SyntaxError/NameError/AmbiguousStep...; never an AssertionError,
+a timeout or a stop. **behave 1.3 puts a non-assertion exception only in the text output** (status "error", no
+error_message in the JSON) - found by `real_behave_technical_failures_and_parallel_runs`, so the log is read too. The
+fix goes to the window's own chat over the existing `agentTask`/`agentDone` line (`origin: 'acceptance'` frames the
+message; ids `acc-*` are routed to `acceptance_fix_done` before codebase agents), sent only when the chat is idle (the
+host's "busy" refusal waits again), the chat started with an eager session if asleep; its edits go through the chat's
+approvals as usual. Before and after, `dirty_files` hashes git's changed files, and anything not `is_test_file` is named
+in the window. Then the features run again, up to `fixAttempts` (2).
+
 **Agentic: master kept up to date** (asked: "agent should make sure master is up to date ... regular fetch").
 `agentic::sync_master`: `fetch --prune origin` on the poll's rhythm (at most every 2 minutes), then `merge
 --ff-only origin/<base>` only when the codebase folder is on the base branch, has no commits of its own, no

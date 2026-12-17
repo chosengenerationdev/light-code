@@ -45,7 +45,10 @@ Every codebase you work on, in one Windows window — each with its own
 - **Acceptance tests per chat**: a window listing every Gherkin feature file with its behave results - features,
   collapsible scenarios and steps, each with its status, the failing step's error, and the feature file with
   highlighting. Main runs every feature; a branch chat reuses main's results and re-runs only the features whose code
-  it changed (mapped with coverage), so you see which features a change broke and exactly where.
+  it changed (mapped with coverage), so you see which features a change broke and exactly where. A bulk run
+  finishes sooner: several features at once (longest first, `@serial` ones alone), **Run what's left** after a
+  restart, and tests that cannot run for a technical reason go to the chat's agent to fix - the tests, never the
+  application - and run again.
 - **Agents asking each other**: one codebase's agent can ask another's for help, in a tab of its own.
 - **Moving to a new computer**: Settings → Setup exports every codebase and its chats, and imports them there.
 - **Picks up after a crash**: a chat that was mid-reply when its agent stopped carries on by itself when it

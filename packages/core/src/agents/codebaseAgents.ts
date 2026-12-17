@@ -24,6 +24,8 @@ export interface CodebaseAgentTask {
   message: string
   /** How many asks deep this is: 1 for a request a user's own agent made. */
   depth: number
+  /** Who asks: another codebase's agent, or Fire Code's acceptance tests asking for tests that could not run to be fixed. */
+  origin?: 'acceptance' | undefined
 }
 
 export interface CodebaseAgentReply {
@@ -110,6 +112,17 @@ export function createAskCodebaseAgentTool(options: {
 
 /** What the other codebase's agent is told: the request, who asked, and how its answer gets back. */
 export function composeTaskMessage(task: CodebaseAgentTask): string {
+  if (task.origin === 'acceptance') {
+    return [
+      "**Fire Code's acceptance tests ask for a fix.** The user can see this chat and approves your changes as usual.",
+      '',
+      task.message,
+      '',
+      '---',
+      'When you are done, call attempt_completion: its result is shown in the acceptance tests window, and Fire Code then',
+      'runs those features again. If you need the user\'s decision, ask with ask_followup_question.',
+    ].join('\n')
+  }
   return [
     `**A request from the agent working in codebase "${task.from}".** It is waiting for your answer; the user can see this chat.`,
     '',
