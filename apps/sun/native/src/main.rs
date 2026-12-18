@@ -716,6 +716,12 @@ fn main() {
     };
     // Before anything can start, so the first agent already has what the script sets.
     app.update_report_roots();
+    // Debug builds only: a window named here opens at start (`feed:<name>` for an alert feed's), so a check can look at
+    // it in a real WebView2 without clicking. Never in a release build.
+    #[cfg(debug_assertions)]
+    if let Some(name) = std::env::var_os("FIRE_CODE_OPEN_WINDOW").and_then(|v| v.into_string().ok()) {
+        app.monitoring.grid_open.push(name);
+    }
     app.run_startup_script();
 
     // Keys from the VS Code extension, over a pipe only this Windows user can open.
