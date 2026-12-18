@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.155.0 (Fire Open Code 0.3.31)
+
+- **Screenshots for tutorials.** Two new tools. `screen_capture` takes a screenshot of a window (by its title), the whole screen or a region and saves it as a PNG; for a window it also records every named control - buttons, tabs, fields - and where it is, read from Windows UI Automation. `annotate_image` marks a screenshot up: a red (or any colour) box around a button, numbered steps, arrows, text callouts, darkening everything else, blurring private details, cropping - each marker placed on a control by its name, so it lands exactly. Badges and callouts go where they cover the fewest other controls. Windows only; each capture asks first; never in scheduled runs.
+
 ## 0.154.0 (Fire Open Code 0.3.30)
 
 - **How full the search connections are**: Settings → Search → **Storage** shows, for each OpenSearch connection, the disk its nodes have - used and available, coloured green, amber (75%) or red (90%) - what its indexes take and the biggest of them, and how much the local Qdrant's folder takes with the room left on its drive. Read only; Refresh asks again.

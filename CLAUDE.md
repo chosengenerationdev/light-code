@@ -5297,6 +5297,34 @@ self-contained; `requestStorageUsage` → `storageUsage`, `postStorageUsage` in 
 - Tests: `rag/opensearch/storage.test.ts`, `StorageUsageSection.test.tsx`, `apps/host/src/storageUsage.test.ts` (a stand-in
   cluster, one refusing; only GETs). **Not verified against a live cluster.**
 
+## 12bz. Screenshots for tutorials (VS Code 0.274.0, host 0.254.0, Fire Code 0.155.0, Fire Open Code 0.3.31, fire-fs 1.9.0, JetBrains 0.4.84)
+
+Asked for: "tools to take screenshots and to add markers on the screen grab ... for preparing tutorials ... a red outline
+rectangle around the button". `packages/core/src/tools/screenshots.ts`, `apps/sun/native/src/screen.rs`.
+- **`fire-fs screen`** (`screen.rs`, in the slim helper too): `windows` lists visible, uncloaked top-level windows;
+  `capture` writes a PNG of a window (`PrintWindow` with `PW_RENDERFULLCONTENT` - WebView2 included, works when covered -
+  cropped to DWM's extended frame bounds), the virtual screen or a region (`BitBlt` with `CAPTUREBLT`). Per-monitor DPI
+  aware, so pixels and positions agree. For a window, **UI Automation** (`windows` crate `Win32_UI_Accessibility`,
+  `FindAllBuildCache` over the descendants: name or help text, localized role, bounding box, automation id; off-screen
+  and nameless left out, 1500 kept) gives each named control's box in picture pixels. Chromium builds its accessibility
+  tree on first request, so a near-empty answer is asked again (up to three times, 600 ms apart). Its own PNG writer
+  (flate2, per-row None/Sub/Up filter chosen by sum of absolute values, own CRC). `pick_window`: an exact title first,
+  else the only one containing it; several refused with their titles. It never clicks or types.
+- **`screen_capture`** (`edit` group: writes a file; preview names what is captured and where it is saved;
+  `NEVER_AVAILABLE_TO_SCHEDULES`; offered only when the Windows helper reports `screen`, never with `--server`) saves
+  the PNG and `<png>.elements.json` (`CaptureRecord`), and lists the controls, the ones a tutorial points at first.
+  `look: true` returns the picture too.
+- **`annotate_image`** (`edit`): box, circle, arrow, number, label, highlight, blur; `target` by name (`findTarget`: exact,
+  then the only one containing it; `role:name`; a button preferred to the text inside it; the same box counted once;
+  ambiguity refused with candidates), else x/y/width/height. Drawn as SVG over the embedded picture
+  (`annotationSvg`); numbers and callouts placed where they overlap the fewest other controls and earlier markers
+  (`choose`); `crop` around a control. PNG through the page's `rasterize` with **`scale: 1`** (new optional field;
+  charts keep 2). Never writes over the screenshot.
+- Tests: `screen.rs` (PNG round trip, window choice), `screenshots.test.ts`, and opt-in `screenshotsReal.test.ts`
+  (`LC_SCREEN_HELPER`, `LC_SCREEN_WINDOW`, `LC_SCREEN_OUT`, `LC_SCREEN_TARGETS`) - run against a real Fire Code alert window:
+  91 named controls read, boxes exactly on the buttons. The help topic is `tutorials` (an id of `screenshots` stems to
+  "screenshot" and pulled the vision-model questions).
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

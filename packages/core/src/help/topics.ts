@@ -1775,6 +1775,44 @@ delete those from Settings → Skills or Python.
 `,
   },
   {
+    id: 'tutorials',
+    title: 'Tutorials: capture a window and mark it up with boxes, numbers and arrows',
+    keywords: [
+      'take a screenshot', 'take screenshots', 'screenshot of the', 'screenshot for', 'screen shot', 'screen grab', 'screen capture', 'capture the screen', 'capture a window',
+      'tutorial', 'tutorials', 'how-to guide', 'user guide', 'step by step guide', 'annotate', 'annotate image', 'mark up',
+      'markup', 'marker', 'markers', 'red box', 'red rectangle', 'outline', 'rectangle around', 'highlight a button',
+      'circle a button', 'arrow', 'numbered steps', 'callout', 'blur', 'hide personal details', 'crop', 'screen_capture', 'annotate_image',
+    ],
+    body: `
+Two tools for making tutorials and guides - for Fire Code, Light Code or any other program on the screen. Windows only;
+everywhere the Rust helper is (Fire Code, the Windows VS Code extension and the Windows Node host), never on a shared server.
+
+**\`screen_capture\`** takes a screenshot and saves it as a PNG: one **window** (by its title or part of it - "Fire Code",
+"Visual Studio Code"; only that window is in the picture, even when something covers part of it), the whole **screen**, or
+a **region**. \`action: "windows"\` lists the windows to choose from; \`delaySeconds\` (up to 30) gives you time to open a
+menu or hover first. For a window it also records **every named control** - buttons, tabs, fields, links, menu items -
+and where each is in the picture, read from Windows UI Automation, in \`<picture>.elements.json\` beside it. It only
+reads the screen: it clicks and types nothing. Each capture asks for approval, saying what will be captured and where it
+is saved - whatever is on screen there is in the picture.
+
+**\`annotate_image\`** marks up a screenshot and saves a new PNG or SVG; the screenshot itself is kept as taken. Markers:
+- **box** - a coloured outline rectangle around something (red unless you say otherwise) - "click here";
+- **circle** - an outline ellipse; **arrow** - an arrow pointing at it, with optional text;
+- **number** - a numbered step badge (1, 2, 3 in order) beside it; **label** - a text callout beside it;
+- **highlight** - darken everything else; **blur** - hide names, numbers or anything private.
+Each marker points at a control **by its name** from the capture (\`target: "Acknowledge"\`, or \`"button:Snooze"\` when two
+share a name), which places it exactly; a name that matches several controls is refused with the candidates rather than
+guessed. For anything without a name, give x, y, width and height in picture pixels. Badges and callouts are placed where
+they cover the fewest other controls. \`crop\` keeps just the part that matters (around a control, with padding).
+Colours: red, orange, yellow, green, blue, purple, pink, black, white or #rrggbb. A PNG is drawn by the open chat window;
+with none open, save as .svg.
+
+**Making a tutorial**: ask, for example, "make a tutorial for snoozing an alert in Fire Code: screenshot the alert window,
+put a red box around Snooze with a number 1, then ...". The assistant captures each step, marks it up and can write the
+steps into a Markdown file or a Confluence page with the pictures. Neither tool is available to scheduled runs.
+`,
+  },
+  {
     id: 'rust-tools',
     title: 'The fast Rust tools, and where they are available',
     keywords: [
@@ -1802,6 +1840,7 @@ the Windows VS Code package and the Windows Node host package carry a slim one w
 - \`dataframe\` - SQL over CSV, Excel and the clipboard: joins, grouping, window functions, pivot; forgiving
   with messy data (see the dataframe topic).
 - \`query_sqlite\` - read a SQLite database without creating it or locking it.
+- \`screen_capture\` - a screenshot of a window, the screen or a region, with where each named control is (Windows UI Automation); see the Tutorials topic.
 - \`python_library\` - call a Python library's functions many times in parallel processes (pricing DLLs).
 - \`transfer_files\` / \`archive_files\` - copy or move, and zip/unzip, showing the plan before anything changes.
 

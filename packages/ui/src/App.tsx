@@ -871,7 +871,7 @@ export function App(props: AppProps): ReactElement {
         setDocsHealth(message.health)
       } else if (message.type === 'rasterizeSvg') {
         const { requestId } = message
-        void svgToPng(message.svg, message.width, message.height)
+        void svgToPng(message.svg, message.width, message.height, message.scale)
           .then(blobToBase64)
           .then(
             (base64) => props.transport.post({ type: 'rasterizedSvg', requestId, base64 } satisfies UiToHostMessage),

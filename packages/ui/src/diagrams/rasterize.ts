@@ -4,9 +4,9 @@
  * At twice the drawn size, because a PNG is fixed and somebody will put it in a slide and enlarge it. From a `data:`
  * URI, which does not taint the canvas - a remote image would, and `toBlob` would then throw.
  */
-export async function svgToPng(svg: string, width: number, height: number): Promise<Blob> {
+export async function svgToPng(svg: string, width: number, height: number, wanted = 2): Promise<Blob> {
   // A very long diagram would pass what a canvas can hold, and come out blank.
-  const scale = Math.min(2, 16_000 / Math.max(width, height))
+  const scale = Math.min(wanted, 16_000 / Math.max(width, height))
   const image = new Image()
   await new Promise<void>((resolve, reject) => {
     image.onload = () => resolve()

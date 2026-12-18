@@ -42,6 +42,8 @@ import { ALWAYS_AVAILABLE_TO_SCHEDULES, type Schedule } from './types.js'
  * wrapping it, so the policy gate — and that list — never runs.
  */
 export const NEVER_AVAILABLE_TO_SCHEDULES: readonly string[] = [
+  // A picture of whatever is on the screen, with nobody there to see what that is.
+  'screen_capture',
   // Starting work on a Jira issue is the user's decision on a form; nobody is there at night to make it.
   'agentic_propose_work',
   // A sub-agent's changes are asked of the user one by one, in the chat; a schedule's gate is its allowlist, never them.

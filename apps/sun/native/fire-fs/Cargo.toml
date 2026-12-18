@@ -3,7 +3,7 @@ name = "fire-fs"
 # Its own version, deliberately not Fire Code's. Every Fire Code release bumps that number, and while the
 # helper was a second binary of the same package each bump rebuilt it - Polars and link-time optimisation
 # included - though nothing in it had changed. Raise this only when the helper itself changes.
-version = "1.8.0"
+version = "1.9.0"
 edition = "2021"
 rust-version = "1.86"
 description = "fire-fs: the parallel file, table and SQLite helper Light Code and Fire Code call"
@@ -60,9 +60,14 @@ windows-sys = { version = "0.60", features = [
   "Win32_System_Diagnostics_Debug",
   "Win32_System_LibraryLoader",
   "Win32_Networking_WinHttp",
+  # `fire-fs screen` (screen.rs): screenshots for tutorials.
+  "Win32_Graphics_Gdi",
+  "Win32_Graphics_Dwm",
+  "Win32_Storage_Xps",
+  "Win32_UI_HiDpi",
 ] }
 # Late-bound COM for Excel and Outlook (office_com.rs). Already in the lock through wry's WebView2.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility"] }
 
 # The same icon and manifest the helper always had (UTF-8 code page among them).
 [build-dependencies]

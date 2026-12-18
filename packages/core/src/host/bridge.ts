@@ -176,6 +176,7 @@ import { createRunSubAgentsTool, describeSubAgents, subAgentChoices, subAgentsEn
 import { createEvaluateInDebugSessionTool, createReadDebugSessionTool } from '../tools/debugSession.js'
 import { createExportConfigTool } from '../tools/exportConfig.js'
 import { createSavePictureTool } from '../tools/savePicture.js'
+import { createAnnotateImageTool, createScreenCaptureTool } from '../tools/screenshots.js'
 import { ConfluenceClient } from '../confluence/client.js'
 import {
   BitbucketClient,
@@ -790,6 +791,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           logger.info(`Rust helper ${services.fastFs ?? ''}: ${answer === undefined ? 'did not answer; its tools are off' : `version ${answer.version ?? 'unknown'}, ${String(answer.ops.size)} operations`}`)
           return fastFsOps
         })
+  /*
+   * Whether the helper that does this host's Windows work takes screenshots (`screen_capture`): an older Fire Code's
+   * helper lacks the operation, and a tool it would only fail is not offered.
+   */
+  let screenshotsReady = false
+  if (process.platform === 'win32' && services.sharedServer !== true) {
+    const helper = services.windowsHelper ?? services.fastFs
+    if (helper !== undefined) void fastFsCapabilities(helper).then((answer) => (screenshotsReady = answer?.ops.has('screen') === true))
+  }
   /*
    * The Auditor's record, for `read_audit_log` (`observers/tool.ts`). Up here, before anything can build a tool
    * registry; whether it is offered is settled by `applyObserverSettings` on the first settings load.
@@ -3193,7 +3203,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** PNGs being drawn by the page for `save_picture`. The first page to answer settles one. */
   const pendingRasters = new Map<string, (answer: { bytes: Uint8Array } | { error: string }) => void>()
 
-  async function rasterize(picture: { svg: string; width: number; height: number }): Promise<{ bytes: Uint8Array } | { error: string }> {
+  async function rasterize(picture: { svg: string; width: number; height: number; scale?: number }): Promise<{ bytes: Uint8Array } | { error: string }> {
     const requestId = `raster-${randomUUID()}`
     return await new Promise((resolve) => {
       const settle = (answer: { bytes: Uint8Array } | { error: string }): void => {
@@ -5099,6 +5109,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       { dispatchOnly: dispatcher },
     )
     combined.register(createSavePictureTool(), { dispatchOnly: dispatcher })
+    // Screenshots and markers for tutorials: annotating needs no helper (any PNG or JPEG), capturing does.
+    combined.register(createAnnotateImageTool(), { dispatchOnly: dispatcher })
+    if (screenshotsReady) combined.register(createScreenCaptureTool({ helper: windowsHelper }), { dispatchOnly: dispatcher })
 
     /*
      * With a documentation index, the integration tools leave the prompt too (tools/offload.ts): their

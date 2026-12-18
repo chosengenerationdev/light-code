@@ -122,7 +122,7 @@ export interface ToolExecutionContext {
    * Draws an SVG as a PNG, at twice its size. Done by the open chat page, the only part of this that can draw; absent
    * where no page exists. `savePicture.ts`.
    */
-  rasterize?: (picture: { svg: string; width: number; height: number }) => Promise<{ bytes: Uint8Array } | { error: string }>
+  rasterize?: (picture: { svg: string; width: number; height: number; scale?: number }) => Promise<{ bytes: Uint8Array } | { error: string }>
   /**
    * Absolute path to the `rg` executable, supplied by the host.
    *

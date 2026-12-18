@@ -2219,7 +2219,7 @@ export type HostToUiMessage =
   /** How a `saveFile` went: `path` when written, `error` when not, neither when the dialog was cancelled. */
   | { type: 'fileSaved'; requestId: string; path?: string; error?: string }
   /** `save_picture` needs a PNG: the page draws this SVG (made by core, every label escaped) and answers `rasterizedSvg`. */
-  | { type: 'rasterizeSvg'; requestId: string; svg: string; width: number; height: number }
+  | { type: 'rasterizeSvg'; requestId: string; svg: string; width: number; height: number; /** Pixels per unit: 2 (default) for charts and diagrams, 1 for a screenshot, which is already at full size. */ scale?: number }
   | { type: 'mcpSaveError'; message: string }
   /** `awaitingAnswer`: the turn ended with a question to the user (Fire Code marks the codebase as waiting). */
   | { type: 'done'; awaitingAnswer?: boolean }
