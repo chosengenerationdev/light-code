@@ -168,6 +168,7 @@ import { ASK_CLAUDE_TOOL } from '../tools/askExpert.js'
 import type { Tool, ToolGroup } from '../tools/types.js'
 import { applyModelChoice, ModelChoiceStore, modelChoicesFile } from '../providers/modelChoices.js'
 import { LocalQdrant, localQdrantHome } from '../platform/node/localQdrant.js'
+import { folderUsage } from '../platform/node/folderUsage.js'
 import { SubAgentRunLog } from '../agents/subAgentRuns.js'
 import { forSharing, forThisCodebase, SharedSetupStore } from '../agentic/sharedSetups.js'
 import { readOnlyIndexFolder, syncReadOnlyIndex, type ReadOnlySkillIndex, type ReadOnlySyncResult } from '../skills/readOnlyIndex.js'
@@ -18572,6 +18573,35 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     })
   }
 
+  /**
+   * Settings → Search → Storage (asked for: "how much space is used in the configured OpenSearch and used/available,
+   * and how much space the local Qdrant is using"). Every OpenSearch connection is asked at once, read only, ten
+   * seconds each; the local Qdrant's folder is measured on disk, whether or not it runs - nothing is started for this.
+   */
+  async function postStorageUsage(): Promise<void> {
+    const { config } = await configManager.load()
+    const entries = Object.entries(config.vectorStores ?? {}).filter(([, store]) => store.kind === 'opensearch' && store.local !== true)
+    const stores = await Promise.all(
+      entries.map(async ([id, store]) => {
+        const base = { id, label: store.label || id }
+        try {
+          const connection = await vectorStoreConnectionFor(store, id)
+          const usage = await new OpenSearchClient(httpClient, connection).storage(AbortSignal.timeout(10_000))
+          return { ...base, ...usage }
+        } catch (error) {
+          return { ...base, problems: [], error: error instanceof Error ? error.message : String(error) }
+        }
+      }),
+    )
+    let local: Extract<HostToUiMessage, { type: 'storageUsage' }>['localQdrant']
+    if (localQdrant !== undefined) {
+      const status = await localQdrant.status()
+      const usage = await folderUsage(status.runningStorageDir ?? status.storageDir)
+      local = { ...usage, running: status.running }
+    }
+    post({ type: 'storageUsage', stores, ...(local !== undefined ? { localQdrant: local } : {}), at: Date.now() })
+  }
+
   async function handleLocalQdrant(message: Extract<UiToHostMessage, { type: 'localQdrantAction' }>): Promise<void> {
     if (localQdrant === undefined) return postLocalQdrant('Fire Code is not installed on this computer, so there is no Qdrant to use.')
     try {
@@ -20745,6 +20775,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({ type: 'chatSkillToolPicks', value: chatPicks ?? 'off' })
     } else if (message.type === 'testDecisionModel') {
       reportFailure('testDecisionModel', testDecisionModel())
+    } else if (message.type === 'requestStorageUsage') {
+      reportFailure('postStorageUsage', postStorageUsage())
     } else if (message.type === 'requestLocalQdrant') {
       reportFailure('postLocalQdrant', postLocalQdrant())
     } else if (message.type === 'localQdrantAction') {

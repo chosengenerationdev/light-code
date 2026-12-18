@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.273.0
+
+- **How full the search connections are**: Settings → Search → **Storage** shows, for each OpenSearch connection, the disk its nodes have - used and available, coloured green, amber (75%) or red (90%) - what its indexes take and the biggest of them, and how much the local Qdrant's folder takes with the room left on its drive. Read only; Refresh asks again.
+
 ## 0.272.0
 
 - Two windows starting at once no longer both create Light Code's private Python environment: one creates it, the other waits and uses it.

@@ -5281,6 +5281,22 @@ right-click → create a skill **with the agent**.
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running
   Fire Code window.**
 
+## 12by. How full the search connections are (VS Code 0.273.0, host 0.253.0, Fire Code 0.154.0, Fire Open Code 0.3.30)
+
+Asked for: "an indicator to see how much space is used in configured OpenSearch and used/available, with special colour
+font", and "how much space the local Qdrant is using". Settings → Search → **Storage** (`StorageUsageSection.tsx`,
+self-contained; `requestStorageUsage` → `storageUsage`, `postStorageUsage` in the bridge).
+- **OpenSearch** (`OpenSearchClient.storage`, read only like the rest of that client): `_cluster/stats` (nodes' fs total
+  and available, index store size and count), else `_cat/allocation` summed per node (the UNASSIGNED row skipped), and
+  `_cat/indices` for the five biggest (hidden ones left out) and the total when stats were refused. What could not be
+  read is a `problems` line (`firstSentence`), never guessed. Every connection at once, 10 s each; local Qdrant entries
+  are not asked.
+- **Local Qdrant** (`platform/node/folderUsage.ts`): its folder (`runningStorageDir ?? storageDir`) walked by 8 walkers,
+  stopping at 200,000 entries (`partial`, "at least"), plus `fs.statfs` for the drive. Nothing is started to measure it.
+- Colour: `fullnessColour` - green below 75%, amber to 90%, red beyond (OpenSearch's own disk watermarks are 85/90/95%).
+- Tests: `rag/opensearch/storage.test.ts`, `StorageUsageSection.test.tsx`, `apps/host/src/storageUsage.test.ts` (a stand-in
+  cluster, one refusing; only GETs). **Not verified against a live cluster.**
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

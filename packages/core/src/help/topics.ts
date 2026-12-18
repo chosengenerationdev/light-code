@@ -694,8 +694,14 @@ configured per workspace when credentials may not.
       'codebase', 'team', 'dispatcher', 'tool definitions', 'context window', 'prompt size', 'not listed', 'offload',
       'index not updated', 'not indexed', 'reindex', 'index failed', 'new mcp tools not found', 'skill not found by search',
       'dimensional vectors', 'embedding width', '1536', '1024', 'dimensions mismatch', 'collection stores',
+      'opensearch space', 'space used in opensearch', 'space is used in opensearch', 'available in opensearch', 'space used', 'disk space', 'disk used', 'how full', 'storage used', 'used and available', 'cluster disk', 'index size', 'how big are the indexes', 'opensearch full',
     ],
     body: `
+**How full each OpenSearch cluster is**: Settings → Search → **Storage** shows, for every OpenSearch connection, the disk
+its nodes have - **used and available**, in green below 75%, amber to 90%, red beyond (where OpenSearch starts refusing
+to place data) - what its indexes take and the biggest of them, and the local Qdrant's folder size. Read only; Refresh
+asks again. A user without the right to read cluster statistics still sees the index sizes when the cluster allows that.
+
 **Settings → Search.** Opt-in and **off by default**, and it is the largest egress in the product:
 enabling it sends the contents of your workspace to the embedding endpoint you configure. It says
 so, and confirms the destination the first time.
@@ -780,11 +786,15 @@ editing, commands and MCP never touch it.
       'local qdrant', 'qdrant.exe', 'bundled qdrant', 'native qdrant', 'qdrant on this computer', 'qdrant folder',
       'where are vector files', 'vector files folder', 'qdrant storage', 'qdrant directory', 'index mail locally',
       'email indexing without a server', 'without a qdrant server', 'index mail without', 'qdrant not running', 'start qdrant', 'stop qdrant',
+      'qdrant space', 'qdrant size', 'how much space qdrant', 'qdrant disk', 'qdrant using',
     ],
     body: `
 **Fire Code carries Qdrant** (qdrant.exe), so vector search can run on this computer with nothing else installed.
 Light Code (VS Code, the Node host) uses Fire Code's copy when Fire Code is installed - only Fire Code's package is
 large. **Settings → Search → Local Qdrant (Fire Code)**, shown only where it is available:
+
+**How much it takes**: Settings → Search → **Storage** shows the size of its folder (every file in it, whether or not
+it runs) and the room left on that drive, coloured by how full the drive is.
 
 - **Folder for its vector files** (\`localQdrant.storageDir\`): blank is the default under your local app data. Browse
   or type a folder; a fast local disk is best. Changing it starts Qdrant on the new folder at its next use; the old

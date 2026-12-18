@@ -21,6 +21,7 @@ import { VisionModelSection } from './VisionModelSection.js'
 import { SpeechModelSection } from './SpeechModelSection.js'
 import { SubAgentsSection } from './SubAgentsSection.js'
 import { LocalQdrantSection } from './LocalQdrantSection.js'
+import { StorageUsageSection } from './StorageUsageSection.js'
 import { RerankerSection } from './RerankerSection.js'
 import { MemorySection } from './MemorySection.js'
 import { SuggestionModel } from './SuggestionModel.js'
@@ -494,6 +495,7 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
           <>
             {props.transport !== undefined && <DocsIndexStatus transport={props.transport} />}
             <SearchTab {...props.search} />
+            {props.transport !== undefined && <StorageUsageSection transport={props.transport} />}
             {props.transport !== undefined && <LocalQdrantSection transport={props.transport} />}
             {props.transport !== undefined && <RerankerSection transport={props.transport} />}
           </>

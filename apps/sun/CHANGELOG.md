@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.154.0 (Fire Open Code 0.3.30)
+
+- **How full the search connections are**: Settings → Search → **Storage** shows, for each OpenSearch connection, the disk its nodes have - used and available, coloured green, amber (75%) or red (90%) - what its indexes take and the biggest of them, and how much the local Qdrant's folder takes with the room left on its drive. Read only; Refresh asks again.
+
 ## 0.153.0 (Fire Open Code 0.3.29)
 
 - **When each alert came**: every card and tile shows its time (hover for the full date), and the open alert shows the date, time and how long ago.

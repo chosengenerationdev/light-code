@@ -59,6 +59,23 @@ export interface SearchResult {
  * Extends `VectorStoreError` so a caller that does not care which backend failed — the
  * indexer, `search_codebase`, the bridge — catches one type rather than a growing list.
  */
+/** An error's first sentence - the storage panel lists one per request, and the rest repeats the address. */
+function firstSentence(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error)
+  const end = text.search(/\.\s/)
+  return (end > 0 ? text.slice(0, end) : text).replace(/ by https?:\/\/\S+/, '')
+}
+
+/** A cluster's room: the nodes' disks summed, and what its indexes take. Absent parts could not be read. */
+export interface ClusterStorage {
+  disk?: { total: number; available: number; used: number }
+  nodes?: number
+  indexBytes?: number
+  indexCount?: number
+  biggest?: { name: string; bytes: number }[]
+  problems: string[]
+}
+
 export class OpenSearchError extends VectorStoreError {
   constructor(message: string, status?: number) {
     super(message, status)
@@ -181,6 +198,78 @@ export class OpenSearchClient implements VectorSearcher {
         return info
       })
       .filter((info): info is IndexInfo => info !== undefined && !info.name.startsWith('.'))
+  }
+
+  /**
+   * How much room the cluster has, for Settings → Search (asked for: "how much space is used in the configured OpenSearch,
+   * used and available"). Read only, like everything here. `_cluster/stats` first - one request, the nodes' disks and the
+   * indexes' size - then `_cat/allocation` and `_cat/indices`, which a user without cluster monitoring rights is more
+   * often allowed. What could not be read is said, never guessed.
+   */
+  async storage(signal?: AbortSignal): Promise<ClusterStorage> {
+    const opts = signal !== undefined ? { signal } : {}
+    const out: ClusterStorage = { problems: [] }
+    const num = (v: unknown): number | undefined => {
+      const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN
+      return Number.isFinite(n) ? n : undefined
+    }
+    try {
+      const stats = await this.request<{ nodes?: { fs?: Record<string, unknown>; count?: { total?: unknown } }; indices?: { count?: unknown; store?: { size_in_bytes?: unknown } } }>(
+        '/_cluster/stats?filter_path=nodes.fs,nodes.count.total,indices.count,indices.store.size_in_bytes',
+        opts,
+      )
+      const total = num(stats.nodes?.fs?.['total_in_bytes'])
+      const available = num(stats.nodes?.fs?.['available_in_bytes']) ?? num(stats.nodes?.fs?.['free_in_bytes'])
+      if (total !== undefined && available !== undefined) out.disk = { total, available, used: Math.max(0, total - available) }
+      const nodes = num(stats.nodes?.count?.total)
+      if (nodes !== undefined) out.nodes = nodes
+      const indexBytes = num(stats.indices?.store?.size_in_bytes)
+      if (indexBytes !== undefined) out.indexBytes = indexBytes
+      const indexCount = num(stats.indices?.count)
+      if (indexCount !== undefined) out.indexCount = indexCount
+    } catch (error) {
+      out.problems.push(`Cluster stats: ${firstSentence(error)}`)
+    }
+    if (out.disk === undefined) {
+      try {
+        const rows = await this.request<Record<string, unknown>[]>('/_cat/allocation?format=json&bytes=b&h=node,disk.used,disk.avail,disk.total', opts)
+        let total = 0
+        let available = 0
+        let used = 0
+        let nodes = 0
+        for (const row of Array.isArray(rows) ? rows : []) {
+          const t = num(row['disk.total'])
+          const a = num(row['disk.avail'])
+          if (t === undefined || a === undefined) continue
+          total += t
+          available += a
+          used += num(row['disk.used']) ?? t - a
+          nodes += 1
+        }
+        if (nodes > 0) {
+          out.disk = { total, available, used }
+          out.nodes ??= nodes
+          out.problems = []
+        }
+      } catch (error) {
+        out.problems.push(`Disk allocation: ${firstSentence(error)}`)
+      }
+    }
+    try {
+      const rows = await this.request<Record<string, unknown>[]>('/_cat/indices?format=json&bytes=b&h=index,store.size', opts)
+      const sized = (Array.isArray(rows) ? rows : [])
+        .map((row) => ({ name: typeof row['index'] === 'string' ? row['index'] : '', bytes: num(row['store.size']) ?? 0 }))
+        .filter((row) => row.name !== '' && !row.name.startsWith('.'))
+        .sort((x, y) => y.bytes - x.bytes)
+      out.biggest = sized.slice(0, 5)
+      if (out.indexBytes === undefined) {
+        out.indexBytes = sized.reduce((sum, row) => sum + row.bytes, 0)
+        out.indexCount = sized.length
+      }
+    } catch (error) {
+      if (out.indexBytes === undefined) out.problems.push(`Indexes: ${firstSentence(error)}`)
+    }
+    return out
   }
 
   /**

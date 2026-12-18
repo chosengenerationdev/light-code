@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.253.0
+
+- **How full the search connections are**: Settings → Search → **Storage** shows, for each OpenSearch connection, the disk its nodes have - used and available, coloured green, amber (75%) or red (90%) - what its indexes take and the biggest of them, and how much the local Qdrant's folder takes with the room left on its drive. Read only; Refresh asks again.
+- Fire Code's alert feeds: the monitoring host records and reads an alert history in a vector store (`alertHistory`), and shares feeds through the team monitoring history.
+
 ## 0.252.0
 
 - **The shared Python environment is created once when several hosts ask together** (Fire Code's one settings file for every codebase): a lock beside it, created by one host, the others waiting and then using it. Before, each ran `uv venv`, which replaces an existing environment, so they recreated it under one another.

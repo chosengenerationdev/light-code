@@ -994,6 +994,8 @@ export type UiToHostMessage =
   | { type: 'requestSubAgents' }
   /** Settings → Search → Local Qdrant (platform/node/localQdrant.ts). */
   | { type: 'requestLocalQdrant' }
+  /** Settings → Search → Storage: how full each OpenSearch connection is, and what the local Qdrant takes. */
+  | { type: 'requestStorageUsage' }
   | { type: 'localQdrantAction'; action: 'saveSettings' | 'start' | 'stop' | 'add' | 'useForMail'; storageDir?: string; idleMinutes?: number }
   | { type: 'saveSubAgents'; settings: SubAgentSettingsView }
   | { type: 'saveSpeechModel'; settings: SpeechModelSettings }
@@ -2313,6 +2315,23 @@ export type HostToUiMessage =
   | { type: 'visionModelTest'; result: VisionTestResult }
   | { type: 'speechModel'; settings: SpeechModelSettings; profiles: { id: string; label: string }[]; label?: string; error?: string }
   | { type: 'speechModelTest'; result: SpeechTestResult }
+  /** How much room each OpenSearch connection has and what its indexes take, and the local Qdrant's folder size. */
+  | {
+      type: 'storageUsage'
+      stores: {
+        id: string
+        label: string
+        disk?: { total: number; available: number; used: number }
+        nodes?: number
+        indexBytes?: number
+        indexCount?: number
+        biggest?: { name: string; bytes: number }[]
+        problems: string[]
+        error?: string
+      }[]
+      localQdrant?: { folder: string; exists: boolean; bytes: number; files: number; partial: boolean; running: boolean; drive?: { total: number; available: number } }
+      at: number
+    }
   /** Fire Code's Qdrant on this machine: absent (`available: false`), or where it keeps its files and whether it runs. */
   | {
       type: 'localQdrant'

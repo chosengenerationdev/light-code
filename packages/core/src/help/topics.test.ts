@@ -229,6 +229,8 @@ describe('finding the right topic', () => {
       ['outlook folders not detected with many chats open', 'office'],
       ['why do I have to reselect images for my model every time', 'providers'],
       ['where does the local qdrant keep its vector files', 'local-qdrant'],
+      ['how much space is the local qdrant using', 'local-qdrant'],
+      ['how much space is used in opensearch and how much is available', 'search'],
       ['what can light code do that roo code cannot', 'product-overview'],
       ['create a confluence page about fire code', 'product-overview'],
       ['make an onboarding page for light code on confluence', 'product-overview'],

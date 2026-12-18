@@ -115,6 +115,8 @@ export default tseslint.config(
       'apps/host/src/speechModel.test.ts',
       // The tool and skill index kept current: a stand-in Qdrant and embedding endpoint on loopback. Ingress only.
       'apps/host/src/docsIndexHealth.test.ts',
+      // The storage panel: a stand-in OpenSearch on loopback. Ingress only.
+      'apps/host/src/storageUsage.test.ts',
       'apps/host/src/profileModel.test.ts',
       'apps/host/src/typeAhead.test.ts',
       'apps/host/src/memory.test.ts',
@@ -183,6 +185,7 @@ export default tseslint.config(
       'apps/host/src/typeAhead.test.ts',
       // The tool and skill index kept current, and the model dropdown: running hosts read over fetch.
       'apps/host/src/docsIndexHealth.test.ts',
+      'apps/host/src/storageUsage.test.ts',
       'apps/host/src/profileModel.test.ts',
       'apps/host/src/memory.test.ts',
       'apps/host/src/personalDir.test.ts',
