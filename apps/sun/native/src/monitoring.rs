@@ -102,6 +102,15 @@ enum Pending {
     FeedExplain { feed: String, key: String, started: Instant },
     /// An alert's HTML repaired for display by the agent's model.
     FeedRepair { feed: String, key: String, started: Instant },
+    /// A feed's history: alerts just arrived recorded and asked about (`keys`: each alert's key and signature).
+    FeedHistory { feed: String, keys: Vec<(String, String)>, started: Instant },
+    /// The past alerts like one, for its window's History.
+    FeedPast { feed: String, key: String, started: Instant },
+    /// The team's shared feeds read, or one shared or taken back.
+    TeamFeeds { started: Instant },
+    TeamFeedWrite { started: Instant },
+    /// A feed's history losing the days past what it keeps; its answer changes nothing on screen.
+    HistoryPrune { started: Instant },
     SkillCheck { feed: String, names: Vec<String>, started: Instant },
     Groups { started: Instant },
     GroupWrite { started: Instant },
@@ -117,7 +126,9 @@ impl Pending {
             Pending::Claim { started, .. } | Pending::Write { started } | Pending::Latest { started } => (started, 60),
             Pending::Prune { started } => (started, 300),
             Pending::SkillChange { started, .. } | Pending::Sync { started, .. } => (started, 180),
-            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } => (started, 180),
+            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } | Pending::FeedHistory { started, .. } => (started, 180),
+            Pending::FeedPast { started, .. } | Pending::TeamFeeds { started } | Pending::TeamFeedWrite { started } => (started, 60),
+            Pending::HistoryPrune { started } => (started, 600),
             Pending::FeedTest { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
             Pending::Probe { started, .. } | Pending::FileHistory { started, .. } | Pending::Backfill { started, .. } | Pending::TeamGrid { started, .. } | Pending::PastGrid { started, .. } => (started, 60),
         };
@@ -141,8 +152,8 @@ pub struct Summary {
     last_success_at: Option<i64>,
     by: Option<String>,
     row_count: usize,
-    /// Every alert's id and level, so acknowledgements count at once without the rows.
-    alerts: Vec<(String, Level)>,
+    /// Every alert's id, level and row fingerprint, so acknowledgements count at once without the rows.
+    alerts: Vec<(String, Level, String)>,
 }
 
 impl Summary {
@@ -155,7 +166,7 @@ impl Summary {
             last_success_at: record.last_success_at,
             by: record.by.clone(),
             row_count: record.evaluation.as_ref().map(|e| e.rows.len()).unwrap_or(0),
-            alerts: record.evaluation.as_ref().map(|e| e.alerts.iter().map(|a| (a.id.clone(), a.level)).collect()).unwrap_or_default(),
+            alerts: record.evaluation.as_ref().map(|e| e.alerts.iter().map(|a| (a.id.clone(), a.level, a.fingerprint.clone())).collect()).unwrap_or_default(),
         }
     }
 }
@@ -296,8 +307,8 @@ impl Monitoring {
         let _ = self.store.save_states(&self.states);
     }
 
-    fn acked(&self, name: &str, id: &str, level: Level, now: i64) -> bool {
-        self.states.get(name).and_then(|s| s.acks.get(id)).map(|a| a.level >= level && a.until.map(|u| u > now).unwrap_or(true)).unwrap_or(false)
+    fn acked(&self, name: &str, id: &str, level: Level, fingerprint: &str, now: i64) -> bool {
+        self.states.get(name).and_then(|s| s.acks.get(id)).map(|a| a.holds(level, fingerprint, now)).unwrap_or(false)
     }
 
     /// The level now: the worst alert nobody has acknowledged - acknowledgements count at once.
@@ -306,11 +317,11 @@ impl Monitoring {
         if s.error.is_some() {
             return Level::Purple;
         }
-        s.alerts.iter().filter(|(id, level)| !self.acked(&f.name, id, *level, now)).map(|(_, l)| *l).max().unwrap_or(if s.row_count == 0 { m.when_empty } else { m.when_clear })
+        s.alerts.iter().filter(|(id, level, fp)| !self.acked(&f.name, id, *level, fp, now)).map(|(_, l, _)| *l).max().unwrap_or(if s.row_count == 0 { m.when_empty } else { m.when_clear })
     }
 
     fn open_alerts(&self, f: &Found, s: &Summary, now: i64) -> usize {
-        s.alerts.iter().filter(|(id, level)| !self.acked(&f.name, id, *level, now)).count()
+        s.alerts.iter().filter(|(id, level, fp)| !self.acked(&f.name, id, *level, fp, now)).count()
     }
 
     fn spark_push(&mut self, name: &str, at: i64, level: Level) {
@@ -719,6 +730,12 @@ impl App {
 
     /// The OpenSearch connections in the executor codebase's settings: id and label.
     fn team_stores(&self) -> Vec<(String, String)> {
+        self.search_stores().into_iter().filter(|(_, _, kind)| kind == "opensearch").map(|(id, label, _)| (id, label)).collect()
+    }
+
+    /// Every search connection in the executor codebase's settings - id, label, kind - for an alert feed's history
+    /// (any kind will do there; the local Qdrant Fire Code carries is the usual one).
+    fn search_stores(&self) -> Vec<(String, String, String)> {
         let Some(project) = self.executor_project() else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) else { return Vec::new() };
         let Ok(config) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
@@ -728,8 +745,12 @@ impl App {
             .map(|stores| {
                 stores
                     .iter()
-                    .filter(|(_, s)| s.get("kind").and_then(Value::as_str) == Some("opensearch"))
-                    .map(|(id, s)| (id.clone(), s.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id).to_string()))
+                    .map(|(id, s)| {
+                        let kind = s.get("kind").and_then(Value::as_str).unwrap_or("").to_string();
+                        let local = s.get("local").and_then(Value::as_bool) == Some(true);
+                        let label = s.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id).to_string();
+                        (id.clone(), if local { format!("{label} (local Qdrant)") } else { label }, kind)
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -1041,7 +1062,7 @@ impl App {
     pub fn answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some(pending) = self.monitoring.pending.remove(id) else { return };
         match pending {
-            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
+            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::FeedHistory { .. } | Pending::FeedPast { .. } | Pending::TeamFeeds { .. } | Pending::TeamFeedWrite { .. } | Pending::HistoryPrune { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
                 self.feed_answered(p, result, webview)
             }
             Pending::Check { name, started, at, .. } => self.finish_check(&name, at, started, result, webview),
@@ -2003,9 +2024,11 @@ impl App {
             "teamProblem": problem,
             "teamError": self.monitoring.team_error,
             "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+            "searchStores": self.search_stores().into_iter().map(|(id, label, kind)| json!({ "id": id, "label": label, "kind": kind })).collect::<Vec<_>>(),
             "levels": monitor::LEVELS.iter().map(|l| json!({ "level": l, "meaning": l.meaning() })).collect::<Vec<_>>(),
             "feeds": self.feeds_view(),
             "groups": self.groups_view(),
+            "teamFeeds": self.team_feeds_view(),
             "groupsError": self.monitoring.feeds.groups_error,
         })
     }
@@ -2039,7 +2062,7 @@ impl App {
         let mut record = self.monitoring.store.result(name);
         if let Some(e) = record.as_mut().and_then(|r| r.evaluation.as_mut()) {
             for alert in &mut e.alerts {
-                alert.acknowledged = self.monitoring.acked(name, &alert.id, alert.level, now);
+                alert.acknowledged = self.monitoring.acked(name, &alert.id, alert.level, &alert.fingerprint, now);
             }
         }
         let m = f.monitor.as_ref().ok();
@@ -2190,14 +2213,16 @@ impl App {
                 known(self, &n)?;
                 let alerts = self.monitoring.summaries.get(&n).map(|s| s.alerts.clone()).unwrap_or_default();
                 let wanted: Option<Vec<String>> = args.get("ids").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect());
-                let chosen: Vec<(String, Level)> = alerts.into_iter().filter(|(id, _)| wanted.as_ref().map(|w| w.contains(id)).unwrap_or(true)).collect();
+                // Only problems are acknowledged (asked for: "no need to make user acknowledge for good statuses or
+                // information statuses"): an information or all-clear alert asks nothing of anybody.
+                let chosen: Vec<(String, Level, String)> = alerts.into_iter().filter(|(id, level, _)| level.needs_attention() && wanted.as_ref().map(|w| w.contains(id)).unwrap_or(true)).collect();
                 // An end time makes it a snooze of those alerts (a row's, from the grid); none: while the alert lasts.
                 let until = if args.get("until").is_some() || args.get("minutes").is_some() { snooze_end(args, now)? } else { None };
                 let note = args.get("note").and_then(Value::as_str).map(|s| s.chars().take(300).collect::<String>());
                 let state = self.monitoring.states.entry(n.clone()).or_default();
-                for (id, level) in &chosen {
+                for (id, level, fingerprint) in &chosen {
                     if op == "ack" {
-                        state.acks.insert(id.clone(), Ack { level: *level, at: now, until, note: note.clone() });
+                        state.acks.insert(id.clone(), Ack { level: *level, at: now, until, note: note.clone(), fingerprint: Some(fingerprint.clone()) });
                     } else {
                         state.acks.remove(id);
                     }

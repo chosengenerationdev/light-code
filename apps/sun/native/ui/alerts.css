@@ -607,3 +607,21 @@
 .a-repair.done.warn { background: color-mix(in srgb, var(--lv-amber, #d97706) 14%, transparent); box-shadow: inset 3px 0 0 var(--lv-amber, #d97706); }
 .a-repair-input { flex: 1; min-width: 200px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
 .a-repair-error { flex-basis: 100%; color: var(--lv-red, #dc2626); }
+/* When each alert came, and what its feed's history says about it. */
+.a-time { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.a-detail-time { font-variant-numeric: tabular-nums; }
+.a-past { padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; color: var(--text-2); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
+.a-past.new { background: color-mix(in srgb, var(--lv-blue, #3b82f6) 16%, transparent); }
+.a-info-note { font-size: 12px; color: var(--text-2); align-self: center; }
+.a-history { margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); font-size: 12.5px; }
+.a-history.seen { box-shadow: inset 3px 0 0 var(--accent); }
+.a-history.error { box-shadow: inset 3px 0 0 var(--lv-purple, #8b5cf6); }
+.a-history-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.a-history-head svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+.a-history-head .spacer { flex: 1; }
+.a-past-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+.a-past-table th, .a-past-table td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+.a-past-table tr.same td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.a-more { display: block; width: 100%; margin: 8px 0; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; }
+.a-more:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.layout-tiles .a-more { grid-column: 1 / -1; }

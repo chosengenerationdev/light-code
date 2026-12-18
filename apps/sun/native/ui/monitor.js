@@ -248,7 +248,7 @@ function renderHeader() {
   $('#g-name').textContent = m.title
   $('#g-headline').textContent = m.headline
   const actions = $('#g-actions')
-  const open = state.past ? [] : (d.record?.evaluation?.alerts ?? []).filter((a) => !a.acknowledged)
+  const open = state.past ? [] : (d.record?.evaluation?.alerts ?? []).filter((a) => !a.acknowledged && needsAttention(a.level))
   /** An icon button: what it does on hover and to a screen reader, so the row fits a narrow window. */
   const icon = (name, tip, onclick, extra = {}, badge) =>
     el('button', { class: `hbtn${extra.on ? ' on' : ''}${extra.busy ? ' busy' : ''}`, title: tip, 'aria-label': tip, onclick, ...(extra.disabled ? { disabled: true } : {}) }, svg(name), badge !== undefined ? el('span', { class: 'hbtn-badge', text: String(badge) }) : null)
@@ -948,14 +948,14 @@ function renderDrawer() {
   const chosen = state.chatCodebase ?? codebases[0]?.id
   put(drawer,
     el('header', {}, el('h2', { text: title }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDrawer }, svg('close'))),
-    alerts.length ? el('h3', {}, 'Alerts', state.past ? null : el('button', { class: 'btn small h3-action', onclick: (e) => rowSnoozeMenu(e.currentTarget, i) }, svg('bell'), 'Snooze row')) : null,
+    alerts.length ? el('h3', {}, 'Alerts', state.past || !alerts.some((a) => needsAttention(a.level)) ? null : el('button', { class: 'btn small h3-action', onclick: (e) => rowSnoozeMenu(e.currentTarget, i) }, svg('bell'), 'Snooze row')) : null,
     ...alerts.map((a) =>
       el(
         'div',
         { class: `drawer-alert lv-${a.level}` },
         el('i', { class: 'dot' }),
         el('span', { text: `${a.message}${a.acknowledged ? (state.data.acks?.[a.id]?.until ? ` - snoozed until ${when(state.data.acks[a.id].until)}` : ' - acknowledged') : ''}` }),
-        state.past
+        state.past || !needsAttention(a.level)
           ? null
           : a.acknowledged
             ? el('button', { class: 'btn', onclick: () => send('unack', { ids: [a.id] }) }, 'Undo')
@@ -1295,6 +1295,11 @@ function snoozeMenu(anchor) {
   ])
 }
 
+/** A problem - failure, warning, cannot tell - rather than information or all clear (asked for: acknowledging is "only needed for problems"). */
+function needsAttention(level) {
+  return level === 'red' || level === 'amber' || level === 'purple'
+}
+
 /** A row's alerts, snoozed together: quiet until then - unless one gets worse, which counts again at once. */
 function rowSnoozeMenu(anchor, row) {
   const items = rowSnoozeItems(row)
@@ -1303,7 +1308,8 @@ function rowSnoozeMenu(anchor, row) {
 }
 
 function rowSnoozeItems(row) {
-  const ids = (alertIndex().byRow.get(row) ?? []).map((a) => a.id)
+  // Only problems are snoozed or acknowledged; an information or all-clear row asks nothing of anybody.
+  const ids = (alertIndex().byRow.get(row) ?? []).filter((a) => needsAttention(a.level)).map((a) => a.id)
   if (ids.length === 0) return []
   const at = (minutes) => () => send('ack', { ids, minutes, note: 'snoozed' })
   const tomorrow = new Date()

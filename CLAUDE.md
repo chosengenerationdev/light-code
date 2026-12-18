@@ -5249,6 +5249,33 @@ right-click → create a skill **with the agent**.
   The double-click is two clicks on the same group within 500 ms remembered in `dash.folderClick`, not `dblclick`:
   the dashboard is redrawn whenever a check finishes, which would swallow the second click of a real double-click.
 - **Setup export** carries feeds and local groups (`SetupFile.alert_feeds`); import adds only names not here.
+- **Scale, history, sharing, timestamps** (Fire Code 0.153.0, asked for: "even when there are 10000 alerts in one day";
+  "local history of alerts using local qdrant ... configurable"; sharing "on selection basis"; "no need to acknowledge
+  good or information statuses").
+  - **Scale**: `KEEP_ALERTS` 50,000, `TEXT_KEPT` 800 chars per alert (`full_text` reads the HTML file for the agent). The
+    feed file is written by a background thread (`spawn_writer`, newest copy per feed); `prune_html` at most every 10
+    minutes; `data_ref` borrows. The window gets **`feedPatch`** (changed alerts, removed keys, header) from every op and
+    poll - `merge_counting` returns added and removed - never the whole feed again; `alert_view` is lean (text cut to
+    300). States are worked out client-side (`stateOf`, refreshed every 30 s), so a patch never carries a stale state.
+    The list draws `BATCH` (300) rows and more on scroll (`drawRows`, `drawUntil` for a far selection); search is
+    debounced past 2,000 alerts. **Op names must start with `feed` or `group`** to reach `feed_op` (`feedsShare`).
+  - **Only problems wait**: `Level::needs_attention` (purple and up). `alert_state` returns `info` for the rest, before
+    ack/snooze; feed `ack`/`snooze` skip them; monitor grids offer Acknowledge and row snooze only for problems.
+  - **Row acks follow the row's content**: `Ack.fingerprint` = `row_fingerprint(row, rule_index)` (non-numeric cell
+    texts, numbers and number-only text left out); `Ack::holds(level, fingerprint, now)` - a different fingerprint is a
+    new alert. Absent fingerprint (older acks) or an empty one asked about holds as before.
+  - **History** (`packages/core/src/monitoring/alertHistory.ts`, executor `kind: 'alertHistory'` op record/similar/prune,
+    `Pending::FeedHistory`/`FeedPast`/`HistoryPrune`): `Feed.history {enabled, storeId, threshold 0.88, keepDays 365}`,
+    any search connection (`searchStores` in the monitors message; the local Qdrant first), collection
+    `fire-code-alerts-<feed>`, one point per (signature, UTC day), the signature (`alerts::signature`: source as written
+    bar case/spacing - **db1 and db2 differ** - plus title with digits as `#`) stored as `project` so the same-alert count
+    is an engine filter on every backend. Searched **before** the upsert, so the stored counts are earlier alerts only.
+    `Alert.past {same, more, first, last, similar}`. Needs `config.embedder`; a width change rebuilds the collection.
+    Verified against the bundled qdrant.exe (`alertHistoryQdrant.test.ts`, stand-in embedder).
+  - **Sharing feeds**: kind `feed` documents `feed:<name>` in the team history index (`saveFeed`/`feeds`/`removeFeed`,
+    `prune` never deletes them), `storeId` and `history.storeId` blanked. `feedsShare {names}` shares the ticked and takes
+    back **only what this computer shared** (a colleague's feed added here is not withdrawn); `feedsAddTeam {names,
+    storeId, historyStoreId}`. Dialog `teamFeedsDialog` (dashboard team button). Team feeds read with groups.
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

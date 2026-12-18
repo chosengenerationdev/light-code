@@ -3059,6 +3059,14 @@ input[type='password']:focus {
 .feed-mapping { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); }
 .feed-mapping-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 12.5px; }
 .feed-mapping-head .muted { color: var(--text-3); }
+.feed-history { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2, transparent); }
+.feed-history-head { display: flex; align-items: flex-start; gap: 12px; }
+.feed-history-head .meta { display: flex; flex-direction: column; gap: 3px; flex: 1; font-size: 12.5px; }
+.feed-history-head .muted { color: var(--text-3); }
+.team-feed-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.team-feed { display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.team-feed:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.team-feed .muted { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-mapping-head .link { margin-left: auto; background: none; border: 0; color: var(--accent); cursor: pointer; font: inherit; }
 .feed-map { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .feed-map th { text-align: left; font-weight: 600; color: var(--text-3); padding: 2px 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; }

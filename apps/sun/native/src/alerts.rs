@@ -19,9 +19,13 @@ use std::sync::OnceLock;
 
 use crate::monitor::{Level, Mode};
 
-/// Alerts kept per feed, newest kept; and how many days back they are kept at most.
-pub const KEEP_ALERTS: usize = 3000;
+/// Alerts kept per feed, newest kept; and how many days back they are kept at most. Sized for a busy feed (asked for:
+/// "even when there 10000 alerts in one day"): five days of that. What is kept in memory per alert is small - the
+/// message's text only as a search excerpt (`TEXT_KEPT`); the whole message stays in its own file.
+pub const KEEP_ALERTS: usize = 50_000;
 pub const KEEP_DAYS: i64 = 90;
+/// Characters of an alert's text kept with it for search and the list; the agent reads the whole message from its file.
+pub const TEXT_KEPT: usize = 800;
 
 /// Where alert HTML is read from by the `/alert-html` handler, which runs without the app. Set once at start.
 pub static ROOT: OnceLock<PathBuf> = OnceLock::new();
@@ -63,6 +67,43 @@ pub struct Feed {
     pub enabled: bool,
     /// What the message field holds: `html`, `text` (shown as text, line breaks kept) or `auto` (decided per alert).
     pub message_format: String,
+    /// Each alert recorded in a vector store, to say whether the same alert - or one like it - came before.
+    pub history: FeedHistory,
+    /// Published to the team (by selection: the user ticks which feeds), so colleagues can add it in a click.
+    pub shared: bool,
+}
+
+/// A feed's history of past alerts in a vector store (asked for: "maintain local history of alerts using local qdrant
+/// to find out if the same alert has occurred in the past", configurable). Off until switched on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FeedHistory {
+    pub enabled: bool,
+    /// A search connection in the settings monitoring runs with; the local Qdrant Fire Code carries is the usual one.
+    pub store_id: String,
+    /// How alike (0.5-1) an earlier alert must be to count as similar; the same alert is matched exactly.
+    pub threshold: f32,
+    /// Days of history kept in the store.
+    pub keep_days: u32,
+}
+
+impl Default for FeedHistory {
+    fn default() -> Self {
+        FeedHistory { enabled: false, store_id: String::new(), threshold: 0.88, keep_days: 365 }
+    }
+}
+
+/// What the history said about an alert when it arrived: how often the same alert came before, when first and last,
+/// and how many others were alike.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Past {
+    pub same: u32,
+    /// The count reached the search's limit: "at least".
+    pub more: bool,
+    pub first: Option<i64>,
+    pub last: Option<i64>,
+    pub similar: u32,
 }
 
 impl Default for Feed {
@@ -89,6 +130,8 @@ impl Default for Feed {
             first_hours: 24,
             enabled: true,
             message_format: "auto".into(),
+            history: FeedHistory::default(),
+            shared: false,
         }
     }
 }
@@ -114,6 +157,17 @@ impl Feed {
         }
         if self.every_secs < 15 || self.every_secs > 86_400 {
             return Some("Poll between every 15 seconds and once a day.".into());
+        }
+        if self.history.enabled {
+            if self.history.store_id.trim().is_empty() {
+                return Some("Choose the search connection the alert history is kept in (the local Qdrant is the usual one).".into());
+            }
+            if !(0.5..=1.0).contains(&self.history.threshold) {
+                return Some("Set how alike an earlier alert must be between 0.5 and 1.".into());
+            }
+            if self.history.keep_days == 0 || self.history.keep_days > 3650 {
+                return Some("Keep the history between 1 and 3650 days.".into());
+            }
         }
         None
     }
@@ -227,6 +281,8 @@ pub struct Alert {
     pub repaired: bool,
     /// Words of the recorded alert missing from the repair, when any - said beside it, since it is the model's text.
     pub repair_missing: Vec<String>,
+    /// The feed's history, when it keeps one: None until it has answered for this alert.
+    pub past: Option<Past>,
 }
 
 impl Default for Level {
@@ -241,6 +297,10 @@ pub fn alert_state(a: &Alert, now: i64, open_hours: u32) -> &'static str {
         "hidden"
     } else if a.dismissed {
         "dismissed"
+    } else if !a.level.needs_attention() {
+        // Information and all-clear (asked for: "no need to make user acknowledge for good statuses or information
+        // statuses, it's only needed for problems"): shown, never open, never waiting for anybody.
+        "info"
     } else if a.acked_at.is_some() && a.acked_until.map(|u| u > now).unwrap_or(true) {
         "acknowledged"
     } else if a.snoozed_until.map(|u| u > now).unwrap_or(false) {
@@ -261,6 +321,8 @@ pub struct FeedData {
     pub last_poll: Option<i64>,
     pub last_error: Option<String>,
     pub skipped: Vec<String>,
+    /// Why the feed's history could not be kept or read last time; None when it worked.
+    pub history_error: Option<String>,
     pub snooze_until: Option<i64>,
     pub paused: bool,
     /// The first poll has been made: alerts it found were not notified one by one.
@@ -342,8 +404,15 @@ pub fn html_text(html: &str) -> String {
 
 /// New alerts from a poll merged in: unknown ids added (already-known ones left as they are, with what the user did),
 /// the cursor moved to the newest, old ones dropped. Returns the keys added.
+#[cfg(test)]
 pub fn merge(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i64) -> Vec<String> {
+    merge_counting(feed, data, polled, now).0
+}
+
+/// `merge`, also saying which alerts left (past the limits) - the window is told what changed, never sent everything.
+pub fn merge_counting(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i64) -> (Vec<String>, Vec<String>) {
     let mut added = Vec::new();
+    let mut known: std::collections::HashSet<String> = data.alerts.iter().map(|a| a.key.clone()).collect();
     for raw in polled {
         let doc = raw.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         if doc.is_empty() {
@@ -352,7 +421,7 @@ pub fn merge(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i64) -> Ve
         let at = raw.get("at").and_then(Value::as_i64).unwrap_or(0);
         data.cursor = Some(data.cursor.unwrap_or(0).max(at));
         let key = alert_key(&feed.name, &doc);
-        if data.alerts.iter().any(|a| a.key == key) {
+        if !known.insert(key.clone()) {
             continue;
         }
         let severity = raw.get("severity").and_then(Value::as_str).unwrap_or("unknown").to_string();
@@ -373,7 +442,7 @@ pub fn merge(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i64) -> Ve
             skill: raw.get("skill").and_then(Value::as_str).map(String::from),
             fields,
             first_seen: now,
-            text: html_text(html).chars().take(4000).collect(),
+            text: html_text(html).chars().take(TEXT_KEPT).collect(),
             format: raw.get("format").and_then(Value::as_str).unwrap_or("").to_string(),
             ..Default::default()
         });
@@ -381,9 +450,56 @@ pub fn merge(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i64) -> Ve
     }
     data.alerts.sort_by(|a, b| b.at.cmp(&a.at));
     let oldest = (now - KEEP_DAYS * 86_400) * 1000;
-    data.alerts.retain(|a| a.at >= oldest);
-    data.alerts.truncate(KEEP_ALERTS);
-    added
+    let mut removed: Vec<String> = Vec::new();
+    data.alerts.retain(|a| {
+        let keep = a.at >= oldest;
+        if !keep {
+            removed.push(a.key.clone());
+        }
+        keep
+    });
+    if data.alerts.len() > KEEP_ALERTS {
+        removed.extend(data.alerts.drain(KEEP_ALERTS..).map(|a| a.key));
+    }
+    let gone: std::collections::HashSet<&String> = removed.iter().collect();
+    added.retain(|k| !gone.contains(k));
+    (added, removed)
+}
+
+/// An alert's whole message as text, from its file - the kept `text` is only an excerpt. For the agent.
+pub fn full_text(root: &Path, feed: &str, alert: &Alert) -> String {
+    std::fs::read_to_string(html_path(root, feed, &alert.key)).map(|h| html_text(&h)).unwrap_or_else(|_| alert.text.clone())
+}
+
+/// What an alert is, without what changes each time it fires (numbers, times, ids): its source and title. The same
+/// alert again has the same signature - "has this happened before" is asked of it exactly, not by likeness.
+pub fn signature(alert: &Alert) -> String {
+    let normal = |s: &str| -> String {
+        let mut out = String::new();
+        let mut last_space = false;
+        for c in s.to_lowercase().chars() {
+            let c = if c.is_ascii_digit() { '#' } else { c };
+            if c.is_whitespace() {
+                if !last_space && !out.is_empty() {
+                    out.push(' ');
+                }
+                last_space = true;
+            } else if out.ends_with('#') && c == '#' {
+                continue;
+            } else {
+                out.push(c);
+                last_space = false;
+            }
+        }
+        out.trim().to_string()
+    };
+    let title = if alert.title.trim().is_empty() { alert.text.chars().take(160).collect::<String>() } else { alert.title.clone() };
+    let mut digest = Sha256::new();
+    // The source is who sent it - db1 and db2 are two machines - so only its case and spacing are ignored.
+    digest.update(alert.source.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().as_bytes());
+    digest.update([0u8]);
+    digest.update(normal(&title).as_bytes());
+    digest.finalize().iter().take(10).map(|b| format!("{b:02x}")).collect()
 }
 
 // ─── Storage ────────────────────────────────────────────────────────────────
@@ -427,10 +543,10 @@ impl AlertStore {
     pub fn data(&self, feed: &str) -> FeedData {
         std::fs::read_to_string(self.data_file(feed)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
-    pub fn save_data(&self, feed: &str, data: &FeedData) -> Result<(), String> {
-        write_json(&self.data_file(feed), data)?;
-        self.prune_html(feed, data);
-        Ok(())
+    /// The feed's alerts written, without looking for message files to remove (a folder of tens of thousands is not
+    /// listed on every save; `prune_html` runs now and then).
+    pub fn write_data(&self, feed: &str, data: &FeedData) -> Result<(), String> {
+        write_json(&self.data_file(feed), data)
     }
     pub fn html_file(&self, feed: &str, key: &str) -> PathBuf {
         html_path(&self.root, feed, key)
@@ -443,7 +559,7 @@ impl AlertStore {
         let _ = std::fs::write(file, html);
     }
     /// HTML files whose alert is no longer kept.
-    fn prune_html(&self, feed: &str, data: &FeedData) {
+    pub fn prune_html(&self, feed: &str, data: &FeedData) {
         let dir = self.root.join("alerts").join("html").join(safe(feed));
         let Ok(entries) = std::fs::read_dir(&dir) else { return };
         let keep: std::collections::HashSet<String> = data.alerts.iter().flat_map(|a| [format!("{}.html", a.key), format!("{}.agent.html", a.key)]).collect();
@@ -950,6 +1066,41 @@ mod tests {
         assert_eq!(alert_state(&data.alerts[0], now + 20, f.open_hours), "open");
         data.last_error = Some("refused".into());
         assert_eq!(data.level(&f, now), Level::Purple);
+    }
+
+    #[test]
+    fn information_and_all_clear_are_never_waiting_for_anybody() {
+        let now = 10_000;
+        for level in [Level::Blue, Level::Green, Level::Grey] {
+            let a = Alert { key: "k".into(), level, at: now * 1000, ..Default::default() };
+            assert_eq!(alert_state(&a, now, 24), "info");
+        }
+        let problem = Alert { key: "p".into(), level: Level::Purple, at: now * 1000, ..Default::default() };
+        assert_eq!(alert_state(&problem, now, 24), "open");
+        let mut data = FeedData { last_poll: Some(now), ..Default::default() };
+        data.alerts = vec![Alert { key: "i".into(), level: Level::Blue, at: now * 1000, ..Default::default() }];
+        assert!(data.level(&feed(), now) < Level::Purple);
+    }
+
+    #[test]
+    fn a_poll_says_which_alerts_left() {
+        let f = feed();
+        let mut data = FeedData::default();
+        let now = 100 * 86_400;
+        let old = (now - (KEEP_DAYS + 1) * 86_400) * 1000;
+        merge(&f, &mut data, &[json!({"id": "old", "at": old, "severity": "critical"})], now - (KEEP_DAYS + 2) * 86_400);
+        let (added, removed) = merge_counting(&f, &mut data, &[json!({"id": "new", "at": now * 1000, "severity": "critical"})], now);
+        assert_eq!(added, vec![alert_key("ops", "new")]);
+        assert_eq!(removed, vec![alert_key("ops", "old")]);
+        assert_eq!(data.alerts.len(), 1);
+    }
+
+    #[test]
+    fn the_same_alert_again_has_the_same_signature_whatever_its_numbers() {
+        let mk = |source: &str, title: &str| Alert { source: source.into(), title: title.into(), ..Default::default() };
+        assert_eq!(signature(&mk("db1", "Disk 91% full at 03:14")), signature(&mk("DB1", "Disk  97% full at 04:02")));
+        assert_ne!(signature(&mk("db1", "Disk full")), signature(&mk("db2", "Disk full")));
+        assert_ne!(signature(&mk("db1", "Disk full")), signature(&mk("db1", "Memory full")));
     }
 
     #[test]

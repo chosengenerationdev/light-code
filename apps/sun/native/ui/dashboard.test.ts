@@ -478,6 +478,56 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(document.querySelector('.modal')).toBeNull()
   })
 
+  it('keeps a feed\'s history where the user chooses, the local Qdrant first', () => {
+    withFeeds([], { searchStores: [{ id: 'os', label: 'Team OpenSearch', kind: 'opensearch' }, { id: 'lq', label: 'Mine (local Qdrant)', kind: 'qdrant' }] })
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
+    const conn = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.modal select[aria-label="History connection"]')!
+    expect(conn().disabled).toBe(true)
+    document.querySelector<HTMLButtonElement>('.modal [role="switch"][aria-label="Keep a history of its alerts"]')?.click()
+    expect(conn().disabled).toBe(false)
+    expect(conn().value).toBe('lq')
+    const keep = document.querySelector<HTMLInputElement>('.modal input[aria-label="Keep for"]')!
+    keep.value = '90'
+    keep.dispatchEvent(new Event('input'))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Add the feed')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedSave', args: { feed: { history: { enabled: true, storeId: 'lq', keepDays: 90, threshold: 0.88 } } } })
+  })
+
+  it('shares the ticked feeds with the team and adds the ticked colleagues\' feeds with this computer\'s connection', () => {
+    withFeeds([], {
+      feeds: [feed('payments', 'red'), feed('orders', 'amber', { feed: { ...feed('orders', 'amber').feed, shared: true } })],
+      teamFeeds: [
+        { name: 'billing', title: 'Billing alerts', index: 'billing-*', by: 'ana', at: 1, history: true, here: false },
+        { name: 'orders', title: 'Orders', index: 'orders-*', by: 'me', at: 1, history: false, here: true },
+      ],
+      searchStores: [{ id: 'lq', label: 'Mine (local Qdrant)', kind: 'qdrant' }],
+    })
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Alert feeds and the team"]')?.click()
+    const boxes = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.modal .team-feed input')]
+    // Yours, ticked as shared now; the team's, only what is not here already.
+    expect(boxes().map((b) => [b.getAttribute('aria-label'), b.checked])).toEqual([
+      ['payments', false],
+      ['orders', true],
+      ['billing', false],
+    ])
+    const button = (text: string): HTMLButtonElement => [...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent?.startsWith(text))!
+    expect(button('Share the ticked').disabled).toBe(true)
+    boxes()[0]!.click()
+    boxes()[1]!.click()
+    button('Share the ticked').click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedsShare', args: { names: ['payments'] } })
+    boxes()[2]!.click()
+    const history = document.querySelector<HTMLSelectElement>('.modal select[aria-label="Keep their history in"]')!
+    history.value = 'lq'
+    history.dispatchEvent(new Event('change'))
+    button('Add').click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedsAddTeam', args: { names: ['billing'], storeId: 'os', historyStoreId: 'lq' } })
+    receive({ type: 'monitorReply', op: 'feedsAddTeam', ok: true, data: { added: ['billing'], skipped: [] } })
+    expect(document.querySelector('.modal')).toBeNull()
+  })
+
   it('pauses, snoozes and deletes a feed from its tile menu', () => {
     withFeeds()
     open()

@@ -47,6 +47,11 @@ pub enum Level {
 pub const LEVELS: [Level; 6] = [Level::Red, Level::Amber, Level::Purple, Level::Blue, Level::Green, Level::Grey];
 
 impl Level {
+    /// A problem someone should look at (failure, warning, cannot tell): only these are acknowledged or snoozed.
+    /// Information and all-clear are shown and ask nothing of anybody.
+    pub fn needs_attention(self) -> bool {
+        self >= Level::Purple
+    }
     pub fn parse(text: &str) -> Option<Level> {
         Some(match text.trim().to_ascii_lowercase().as_str() {
             "grey" | "gray" | "off" | "paused" | "none" => Level::Grey,
@@ -1016,6 +1021,44 @@ pub struct Ack {
     pub until: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// What the row said when it was acknowledged (`row_fingerprint`): new data in the same row is a new alert, not the
+    /// one acknowledged (reported: a snoozed row stayed snoozed when a new alert came). Absent on older acknowledgements,
+    /// which hold as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<String>,
+}
+
+impl Ack {
+    /// Whether this acknowledgement still holds for an alert at `level` whose row now reads `fingerprint`.
+    pub fn holds(&self, level: Level, fingerprint: &str, now: i64) -> bool {
+        self.level >= level && self.until.map(|u| u > now).unwrap_or(true) && self.fingerprint.as_deref().map(|f| fingerprint.is_empty() || f == fingerprint).unwrap_or(true)
+    }
+}
+
+/// What a row says, leaving out numbers - a duration or a percentage changing does not make it another alert; a new
+/// status, time, run id or message does. The rule's own key and level are part of it.
+pub fn row_fingerprint(row: &Row, rule_index: usize) -> String {
+    let mut digest = sha2::Sha256::new();
+    use sha2::Digest;
+    digest.update(rule_index.to_le_bytes());
+    let mut keys: Vec<&String> = row.keys().collect();
+    keys.sort();
+    for k in keys {
+        let v = &row[k];
+        if matches!(v, Value::Number(_) | Value::Bool(_) | Value::Null) {
+            continue;
+        }
+        let text = text_of(v);
+        // Text that is only a number ("97", "3.5") changes as freely as a number does.
+        if text.trim().parse::<f64>().is_ok() {
+            continue;
+        }
+        digest.update(k.as_bytes());
+        digest.update([0u8]);
+        digest.update(text.as_bytes());
+        digest.update([1u8]);
+    }
+    digest.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1032,6 +1075,9 @@ pub struct Alert {
     pub whole_row: bool,
     pub message: String,
     pub acknowledged: bool,
+    /// `row_fingerprint` of the row when this alert was raised.
+    #[serde(default)]
+    pub fingerprint: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1061,7 +1107,8 @@ pub fn evaluate(monitor: &Monitor, rows: Vec<Row>, acks: &HashMap<String, Ack>, 
                 continue;
             }
             let id = format!("{r}|{key}|{}", if rule.row { "" } else { rule.column.as_deref().unwrap_or("") });
-            let acknowledged = acks.get(&id).map(|a| a.level >= rule.level && a.until.map(|u| u > now).unwrap_or(true)).unwrap_or(false);
+            let fingerprint = row_fingerprint(row, r);
+            let acknowledged = acks.get(&id).map(|a| a.holds(rule.level, &fingerprint, now)).unwrap_or(false);
             let message = match &rule.message {
                 Some(template) => fill_template(template, row),
                 None => match &rule.column {
@@ -1069,7 +1116,7 @@ pub fn evaluate(monitor: &Monitor, rows: Vec<Row>, acks: &HashMap<String, Ack>, 
                     None => format!("{key}: {}", rule.level.meaning()),
                 },
             };
-            alerts.push(Alert { id, row: index, key: key.clone(), level: rule.level, column: rule.column.clone(), whole_row: rule.row, message, acknowledged });
+            alerts.push(Alert { id, row: index, key: key.clone(), level: rule.level, column: rule.column.clone(), whole_row: rule.row, message, acknowledged, fingerprint });
         }
     }
     let mut counts = BTreeMap::new();
@@ -1697,7 +1744,7 @@ impl CheckRecord {
                     rows.len() - 1
                 }
             };
-            alerts.push(Alert { id: a.id.clone(), row: at, key: a.key.clone(), level: a.level, column: a.column.clone(), whole_row: a.column.is_none(), message: a.message.clone(), acknowledged: false });
+            alerts.push(Alert { id: a.id.clone(), row: at, key: a.key.clone(), level: a.level, column: a.column.clone(), whole_row: a.column.is_none(), message: a.message.clone(), acknowledged: false, fingerprint: String::new() });
         }
         let mut counts = BTreeMap::new();
         for a in &alerts {
@@ -2187,6 +2234,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_row_acknowledged_stays_so_while_it_says_the_same_and_counts_again_when_new_data_comes() {
+        let row = |status: &str, run: &str, pct: f64| -> Row {
+            let mut r = Row::new();
+            r.insert("job".into(), Value::from("nightly"));
+            r.insert("status".into(), Value::from(status));
+            r.insert("run".into(), Value::from(run));
+            r.insert("pct".into(), Value::from(pct));
+            r.insert("pctText".into(), Value::from(format!("{pct}")));
+            r
+        };
+        let first = row_fingerprint(&row("FAILURE", "r1", 91.0), 0);
+        // Only numbers moved: the same alert.
+        assert_eq!(first, row_fingerprint(&row("FAILURE", "r1", 97.5), 0));
+        // A new run, a new status, or another rule: a new alert.
+        assert_ne!(first, row_fingerprint(&row("FAILURE", "r2", 91.0), 0));
+        assert_ne!(first, row_fingerprint(&row("TERMINATED", "r1", 91.0), 0));
+        assert_ne!(first, row_fingerprint(&row("FAILURE", "r1", 91.0), 1));
+        let ack = Ack { level: Level::Amber, at: 0, until: None, note: None, fingerprint: Some(first.clone()) };
+        assert!(ack.holds(Level::Amber, &first, 10));
+        assert!(!ack.holds(Level::Red, &first, 10));
+        assert!(!ack.holds(Level::Amber, &row_fingerprint(&row("FAILURE", "r2", 91.0), 0), 10));
+        // An acknowledgement made before fingerprints, or a check that names none, holds as before.
+        let older = Ack { fingerprint: None, ..ack.clone() };
+        assert!(older.holds(Level::Amber, "anything", 10));
+        assert!(ack.holds(Level::Amber, "", 10));
+        assert!(Level::Purple.needs_attention() && !Level::Blue.needs_attention() && !Level::Green.needs_attention());
+    }
+
+    #[test]
     fn reads_and_stamps_the_labels_of_a_save() {
         let file = "---\r\nname: disk\r\ndescription: d\r\nauthor: ana\r\nversion: 3\r\n---\r\n\r\n```monitor\r\n{}\r\n```\r\n";
         assert_eq!(labels(file), Labels { author: Some("ana".into()), version: Some(3), updated: None, updated_by: None });
@@ -2412,12 +2488,12 @@ mod tests {
         let m = jobs();
         let rows = || vec![row(json!({ "name": "B", "status": "FAILURE" }))];
         let mut acks = HashMap::new();
-        acks.insert("0|B|status".to_string(), Ack { level: Level::Red, at: 0, until: Some(100), note: None });
+        acks.insert("0|B|status".to_string(), Ack { level: Level::Red, at: 0, until: Some(100), note: None, fingerprint: None });
         let quiet = evaluate(&m, rows(), &acks, 50, 0);
         assert_eq!(quiet.level, Level::Green);
         assert!(quiet.alerts[0].acknowledged);
         assert_eq!(evaluate(&m, rows(), &acks, 150, 0).level, Level::Red);
-        acks.insert("0|B|status".to_string(), Ack { level: Level::Amber, at: 0, until: None, note: None });
+        acks.insert("0|B|status".to_string(), Ack { level: Level::Amber, at: 0, until: None, note: None, fingerprint: None });
         assert_eq!(evaluate(&m, rows(), &acks, 50, 0).level, Level::Red);
     }
 

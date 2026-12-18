@@ -2007,6 +2007,7 @@ edits made outside the agent (in VS Code, say) are saved with \`hub_sync\` "push
       'older than', 'delete old history', 'delete history older than', 'clean up history',
       'not on time', 'not triggered', 'late check', 'check is late', 'waiting', 'scheduler', 'scheduler stopped',
       'start the scheduler', 'stop the scheduler', 'is the scheduler running', 'refresh monitors', 'new checks',
+      'still snoozed', 'still looks snoozed', 'snoozed row', 'row still snoozed', 'snoozed row new alert', 'acknowledged row new alert', 'acknowledge information', 'info alerts',
       'deleted checks', 'who wrote the monitor', 'author of the monitor', 'last updated by', 'who changed the monitor',
       'monitor changes', 'changes to the monitor', 'audit of changes', 'updated_by', 'takeover', 'due since',
       'who changed this monitor', 'commits', 'bitbucket history', 'git history', 'personal check created as team',
@@ -2025,7 +2026,7 @@ your review. Hover a tile for what it watches and when it last checked; right-cl
 snooze or change how it notifies. **Click it for its grid**, in a window of its own: rows and cells coloured
 by its alert rules, a filter on every column (text, or \`>10\`, \`<5\`, \`=x\`), sort by a header, the alerts
 as chips above. **Double-click a row** for every field and, when the monitor names one, a breakdown fetched
-for that row. **Acknowledge** an alert and it stops counting until it gets worse.
+for that row. **Acknowledge** an alert (or snooze its row) and it stops counting until it gets worse - or until the row says something new: a new status, run or message in the same row is a new alert, so it shows again (only numbers changing, a percentage or a duration, keep it acknowledged). Only problems - amber, red and purple - are acknowledged or snoozed; information (blue) and all-clear (green) wait for nobody.
 
 **A monitor is a skill** with a \`monitor\` block - what to read, how often (\`every\`, \`activeHours\`,
 \`days\`), the columns and the alert rules - so it travels like any skill: a **personal** one stays in your
@@ -2220,6 +2221,7 @@ always asks you).
       'bundle monitors', 'share groups', 'shared groups', 'team groups', 'arrange dashboard', 'alerts by source',
       'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html', 'hide alerts', 'hidden alerts', 'unhide', 'make visible', 'alert tiles', 'tile cards', 'select several alerts', 'multi select', 'dark mode alert', 'alert colours',
       'content is blocked', 'contact the site owner', 'cannot read the alert', 'alert blank', 'alert table', 'html table', 'cell highlight', 'highlighted cell', 'cell colour', 'row colour', 'bgcolor', 'fix display', 'fix the alert', 'repair alert', 'alert does not display', 'displayed wrongly', 'group folder', 'groups as folders', 'open a group', 'double click group', 'group status',
+      'alert history', 'history of alerts', 'history of its alerts', 'alerts in the local qdrant', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'local qdrant alerts', 'alert history qdrant', 'share alert feed', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2270,6 +2272,27 @@ word must appear; \`source:db1\`, \`severity:p1\` or any field name for one fiel
 list by source, severity or day. Each alert can be **acknowledged** (for good or for a time), **snoozed** (an hour,
 tomorrow, a week, until a date), **dismissed** and restored - one, several ticked, or all from one source from its
 right-click menu. Keys: arrows or j/k, a acknowledge, d dismiss, e explain, / search.
+
+**When it came**: every card and tile shows the time the alert came (hover for the full date and time), and the open alert
+shows it in full with how long ago. **Only problems wait for you**: red, amber and purple alerts are open until handled;
+**information** (blue) and **all clear** (green) are listed under the **Information** tab and are never acknowledged or
+snoozed, so they never count as waiting.
+
+**Many alerts**: a feed keeps up to 50,000 alerts (90 days), and the window holds up with ten thousand a day - the list is
+drawn in batches as it is scrolled, a new poll sends only what changed, and searching waits for a pause in the typing.
+
+**Has it happened before?** Edit the feed → **Keep a history of its alerts**: each alert is recorded in a search
+connection - the **local Qdrant** Fire Code carries is offered first (Settings → Search → Local Qdrant to add it) - with
+an embedding model from Settings → Search. Only a short excerpt is kept, one entry per alert and day, for the days you
+choose (365 by default). Each alert then says how often **the same alert** (same source and title, numbers ignored) came
+before - "14× before" on its card, first and last time in the alert - and how many **alike** alerts did (how alike is the
+**Alike from** setting, 0.5-1). **Show past alerts like it** lists them by day. Off until switched on, per feed.
+
+**Sharing feeds with the team**: the dashboard's **team** button (beside Groups) → tick the feeds to share; the settings go
+to the team's monitoring history in OpenSearch - index, field mapping, severity words, skills, notification choices,
+whether it keeps a history - **never your connections**. Untick one to take it back. Colleagues tick the ones they want
+under **Shared by the team**, choose the OpenSearch connection the alerts are in (and where to keep the history), and
+**Add**. Only what you tick is shared - not your monitors, groups or other settings.
 
 **Help from the agent**: **Explain** asks the agent, using the skill that explains this kind of alert - the one the
 alert names, else the one set for its source, else the feed's. With none, it says plainly that **no skill is

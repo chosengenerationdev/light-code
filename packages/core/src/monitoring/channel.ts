@@ -63,6 +63,11 @@ export type MonitorRequest =
   | { kind: 'alertFeed'; id: string; op: 'poll' | 'test'; storeId: string; args: Record<string, unknown> }
   /** An alert's HTML repaired for display by the model (`explain.ts` `REPAIR_HTML_SYSTEM`); `data` is the HTML. */
   | { kind: 'repairHtml'; id: string; html: string; problem?: string }
+  /**
+   * A feed's history in a vector store (`alertHistory.ts`): `record` the days counted (and answer what came before each
+   * signature), `similar` the past alerts like one, `prune` days older than kept. `storeId` names a search connection.
+   */
+  | { kind: 'alertHistory'; id: string; op: 'record' | 'similar' | 'prune'; storeId: string; args: Record<string, unknown> }
   /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */
   | { kind: 'skillCheck'; id: string; names: string[] }
 

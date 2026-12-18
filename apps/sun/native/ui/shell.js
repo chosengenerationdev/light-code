@@ -81,6 +81,7 @@ const ICONS = {
   bolt: '<path d="M9 1.75 3.25 9h4.25L7 14.25 12.75 7H8.5z"/>',
   flask: '<path d="M6.25 1.75h3.5M6.75 1.75v4L3 12.6c-.5.9.15 1.65 1.1 1.65h7.8c.95 0 1.6-.75 1.1-1.65L9.25 5.75v-4"/><path d="M4.6 9.75h6.8"/>',
   up: '<path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/>',
+  team: '<circle cx="5.5" cy="5.5" r="2"/><circle cx="11" cy="6" r="1.75"/><path d="M1.75 13c0-2.25 1.75-3.75 3.75-3.75S9.25 10.75 9.25 13M9.5 9.5c.5-.25 1-.35 1.5-.35 1.75 0 3.25 1.3 3.25 3.35"/>',
   push: '<circle cx="8" cy="11" r="2.25"/><path d="M8 8.75V2.5M5.5 5 8 2.5 10.5 5"/>',
   pull: '<path d="M8 2.5v7M5 6.5l3 3 3-3M3 12.5h10"/>',
   alert: '<path d="M8 1.75 14.5 13.5h-13z"/><path d="M8 6.25v3.5M8 11.6v.01"/>',
@@ -4203,7 +4204,7 @@ function renderDashboard() {
       el('label', { class: 'dash-search' }, el('span', { html: svg('<circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" />') }), search),
       el('div', { class: 'segmented dash-tabs' }, tab('all', 'All', all.length + feeds.length), tab('team', 'Team', count((m) => m.team)), tab('personal', 'Personal', count((m) => !m.team)), tab('feeds', 'Alert feeds', feeds.length)),
       arrangeSelect(),
-      el('div', { class: 'dash-tools' }, el('button', { class: 'icon-btn', title: 'Add an alert feed - alerts another process records in an OpenSearch index', 'aria-label': 'Add an alert feed', onclick: () => feedDialog(), html: svg(ICONS.plus) }), el('button', { class: 'icon-btn', title: 'Groups - bundle monitors and alert feeds, kept here or shared with the team', 'aria-label': 'Groups', onclick: groupsDialog, html: svg(ICONS.folder) }), el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
+      el('div', { class: 'dash-tools' }, el('button', { class: 'icon-btn', title: 'Add an alert feed - alerts another process records in an OpenSearch index', 'aria-label': 'Add an alert feed', onclick: () => feedDialog(), html: svg(ICONS.plus) }), el('button', { class: 'icon-btn', title: 'Groups - bundle monitors and alert feeds, kept here or shared with the team', 'aria-label': 'Groups', onclick: groupsDialog, html: svg(ICONS.folder) }), el('button', { class: 'icon-btn', title: 'Alert feeds and the team - share the ones you choose, add the ones colleagues shared', 'aria-label': 'Alert feeds and the team', onclick: () => teamFeedsDialog(), html: svg(ICONS.team) }), el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
     ),
     el('div', { class: 'dash-levels' }, ...MON_LEVELS.map(levelChip)),
     reviewBanner(all),
@@ -4904,7 +4905,8 @@ function feedDialog(existing) {
   const stores = data.teamStores ?? []
   const draft = existing
     ? JSON.parse(JSON.stringify(existing))
-    : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto' }
+    : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto', history: { enabled: false, storeId: '', threshold: 0.88, keepDays: 365 } }
+  draft.history = { enabled: false, storeId: '', threshold: 0.88, keepDays: 365, ...(draft.history ?? {}) }
   const test = { pending: false, result: undefined, error: undefined }
   const pairs = (obj) =>
     Object.entries(obj ?? {})
@@ -4961,6 +4963,34 @@ function feedDialog(existing) {
         el('td', {}, el('b', { text: label }), required ? el('span', { class: 'req', text: ' *' }) : null, el('div', { class: 'muted', text: hint })),
         el('td', {}, control),
         el('td', { class: 'feed-example', text: value ?? (fields.length && draft[key] ? '(empty in the newest document)' : ''), title: value ?? '' }),
+      )
+    }
+    /**
+     * The feed's history (asked for: "maintain local history of alerts using local qdrant to find out if the same alert
+     * has occurred in the past", "make it configurable"): each alert recorded in a search connection - the local Qdrant
+     * Fire Code carries is offered first - to say how often the same alert came before, and which alike ones did.
+     */
+    const historySection = () => {
+      const h = draft.history
+      const searchStores = [...(data.searchStores ?? [])].sort((x, y) => Number(/local Qdrant/.test(y.label)) - Number(/local Qdrant/.test(x.label)))
+      if (h.enabled && !h.storeId && searchStores[0]) h.storeId = searchStores[0].id
+      const conn = el('select', { 'aria-label': 'History connection', disabled: !h.enabled, onchange: () => (h.storeId = conn.value) }, el('option', { value: '', text: searchStores.length ? 'Choose a search connection…' : 'No search connection - add one in Settings → Search (the local Qdrant is the easy one)' }), ...searchStores.map((s) => el('option', { value: s.id, text: `${s.label} · ${s.kind}` })))
+      conn.value = h.storeId ?? ''
+      const num = (key, label, step) => {
+        const node = el('input', { type: 'number', step, value: String(h[key]), disabled: !h.enabled, 'aria-label': label })
+        node.addEventListener('input', () => (h[key] = Number(node.value)))
+        return node
+      }
+      return el(
+        'div',
+        { class: 'feed-history' },
+        el(
+          'div',
+          { class: 'feed-history-head' },
+          el('span', { class: 'meta' }, el('b', { text: 'Keep a history of its alerts' }), el('span', { class: 'muted', text: 'Each alert is recorded in a search connection, so its window says whether the same alert came before - how often, first and last - and which alike alerts did. Needs an embedding model (Settings → Search); only a short excerpt of each alert is kept, one entry per alert and day.' })),
+          el('button', { class: `toggle${h.enabled ? ' on' : ''}`, role: 'switch', 'aria-checked': String(h.enabled), 'aria-label': 'Keep a history of its alerts', onclick: () => ((h.enabled = !h.enabled), modal.refresh()) }),
+        ),
+        el('div', { class: 'feed-grid' }, field('Kept in', 'a search connection of the settings monitoring runs with', conn), field('Alike from', '0.5-1: how close an earlier alert must be to count as alike', num('threshold', 'Alike from', '0.01')), field('Keep for', 'days', num('keepDays', 'Keep for', '1'))),
       )
     }
     modal.refresh = () => {
@@ -5084,6 +5114,7 @@ function feedDialog(existing) {
           field('Severity words', 'beside the usual ones (critical, warning, info…): word = red, amber, blue, green or purple', severity),
           field('Skill that explains its alerts', 'the agent reads it to explain an alert - with none, it says no skill is associated', skill),
           field('Skill per source', 'source = skill name; checked before the feed’s skill', sourceSkills),
+          historySection(),
         ),
         el(
           'footer',
@@ -5105,6 +5136,70 @@ function feedDialog(existing) {
   })
 }
 
+/**
+ * Alert feeds and the team (asked for: "a way to share this settings with team", "sharing should be on selection basis,
+ * not everything under monitoring"). Each feed is ticked to share it - the settings go to the team's monitoring history
+ * in OpenSearch without the connections, which are each person's own - and a colleague's shared feed is ticked to add
+ * it here with this computer's connection.
+ */
+function teamFeedsDialog() {
+  const pick = { share: new Set((model.monitoring?.feeds ?? []).filter((f) => f.feed?.shared).map((f) => f.name)), add: new Set(), storeId: '', historyStoreId: '' }
+  showModal('teamFeeds', (scrim, modal) => {
+    const card = el('div', { class: 'modal', style: 'width: min(640px, calc(100vw - 48px))' })
+    scrim.append(card)
+    modal.refresh = () => {
+      const data = model.monitoring ?? {}
+      const mine = (data.feeds ?? []).filter((f) => f.feed)
+      const theirs = (data.teamFeeds ?? []).filter((f) => !f.here)
+      const stores = data.teamStores ?? []
+      const searchStores = data.searchStores ?? []
+      if (!pick.storeId && stores[0]) pick.storeId = stores[0].id
+      const wantsHistory = theirs.some((f) => pick.add.has(f.name) && f.history)
+      const box = (set, name) => {
+        const node = el('input', { type: 'checkbox', 'aria-label': name })
+        node.checked = set.has(name)
+        node.addEventListener('change', () => ((node.checked ? set.add(name) : set.delete(name)), modal.refresh()))
+        return node
+      }
+      const store = el('select', { 'aria-label': 'Their alerts are in', onchange: () => (pick.storeId = store.value) }, ...(stores.length ? stores : [{ id: '', label: 'No OpenSearch connection in the monitoring settings' }]).map((s) => el('option', { value: s.id, text: s.label })))
+      store.value = pick.storeId
+      const history = el('select', { 'aria-label': 'Keep their history in', onchange: () => (pick.historyStoreId = history.value) }, el('option', { value: '', text: 'Keep no history here' }), ...searchStores.map((s) => el('option', { value: s.id, text: `${s.label} · ${s.kind}` })))
+      history.value = pick.historyStoreId
+      const changed = mine.some((f) => Boolean(f.feed.shared) !== pick.share.has(f.name))
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: 'Alert feeds and the team' }), el('p', { class: 'sub', text: 'Share the feeds you choose, so colleagues set them up with a tick. What is shared: the index, the field mapping, severity words, skills and notification choices - never your connections, which each person picks.' })),
+        el(
+          'div',
+          { class: 'body' },
+          data.teamReady ? null : el('p', { class: 'hint error', text: `Sharing needs the team’s monitoring history (Settings → Monitoring). ${data.teamProblem ?? ''}` }),
+          el('h3', { class: 'group', text: 'Yours' }),
+          mine.length
+            ? el('div', { class: 'team-feed-list' }, ...mine.map((f) => el('label', { class: 'team-feed' }, box(pick.share, f.name), el('b', { text: f.feed.title || f.name }), el('span', { class: 'muted', text: ` ${f.feed.index}${f.feed.shared ? ' · shared' : ''}` }))))
+            : el('p', { class: 'muted', text: 'No alert feeds here yet.' }),
+          el('h3', { class: 'group', text: 'Shared by the team' }),
+          theirs.length
+            ? el(
+                'div',
+                { class: 'team-feed-list' },
+                ...theirs.map((f) => el('label', { class: 'team-feed' }, box(pick.add, f.name), el('b', { text: f.title || f.name }), el('span', { class: 'muted', text: ` ${f.index ?? ''}${f.by ? ` · shared by ${f.by}` : ''}${f.history ? ' · keeps a history' : ''}` }))),
+              )
+            : el('p', { class: 'muted', text: data.teamReady ? 'Nothing shared by colleagues that is not here already.' : 'Shown once the team’s monitoring history is set up.' }),
+          theirs.length ? el('div', { class: 'feed-grid' }, el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: 'Their alerts are in' })), store), wantsHistory ? el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: 'Keep their history in' })), history) : null) : null,
+        ),
+        el(
+          'footer',
+          {},
+          el('span', { class: 'spacer' }),
+          el('button', { class: 'secondary', text: 'Close', onclick: closeModal }),
+          why(el('button', { class: 'secondary', text: `Add ${pick.add.size || ''} from the team`.replace('  ', ' '), disabled: pick.add.size === 0 || !pick.storeId, onclick: () => feedOp('feedsAddTeam', { names: [...pick.add], storeId: pick.storeId, historyStoreId: pick.historyStoreId }) }), pick.add.size === 0 ? 'Tick the colleagues’ feeds to add.' : !pick.storeId ? 'Choose the OpenSearch connection their alerts are in.' : undefined),
+          why(el('button', { class: 'primary', text: 'Share the ticked', disabled: !data.teamReady || !changed, onclick: () => feedOp('feedsShare', { names: [...pick.share] }) }), !data.teamReady ? 'Set up the team’s monitoring history first (Settings → Monitoring).' : !changed ? 'Tick or untick a feed of yours first.' : undefined),
+        ),
+      )
+    }
+    modal.refresh()
+  })
+}
+
 HANDLERS.editFeed = (m) => {
   openDashboard()
   const f = (model.monitoring?.feeds ?? []).find((x) => x.name === m.name)
@@ -5117,7 +5212,7 @@ HANDLERS.monitors = (m) => {
   model.monitoring = m
   renderMonitorButton()
   if (dash.open) renderDashboard()
-  if (openModal?.kind === 'monitorSettings' || openModal?.kind === 'settings') openModal.refresh()
+  if (openModal?.kind === 'monitorSettings' || openModal?.kind === 'settings' || openModal?.kind === 'teamFeeds') openModal.refresh()
 }
 /** The dashboard's refresh: Rust reads the folders, the host syncs the bucket and repository, and Rust reads again. */
 function refreshMonitors() {
@@ -5143,6 +5238,12 @@ HANDLERS.monitorReply = (m) => {
       notice('Saved. Fire Code reads the index now.')
       return
     }
+  }
+  if ((m.op === 'feedsShare' || m.op === 'feedsAddTeam') && m.ok) {
+    if (m.op === 'feedsShare') notice(`${m.data?.shared ?? 0} feed(s) shared with the team${m.data?.takenBack ? `, ${m.data.takenBack} taken back` : ''}.`)
+    else notice(`${m.data?.added?.length ?? 0} feed(s) added${m.data?.skipped?.length ? ` (${m.data.skipped.join(', ')} already here)` : ''}.`)
+    closeModal()
+    return
   }
   if (m.data?.refreshed || (m.op === 'refresh' && !m.ok)) {
     dash.refreshing = false

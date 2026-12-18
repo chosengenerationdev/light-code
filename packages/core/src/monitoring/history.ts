@@ -348,6 +348,39 @@ export class MonitorHistoryStore {
     if (status >= 300 && status !== 404) this.fail('removing a shared group', status, json)
   }
 
+  /**
+   * An alert feed's settings shared with the team (asked for: "share this settings with team ... on selection basis"):
+   * what it reads and how - index, field mapping, severities, skills, history settings - never the connection, which is
+   * each person's own; whoever adds it chooses theirs. Replaced on save; the last save says who.
+   */
+  async saveFeed(feed: Record<string, unknown> & { name: string }): Promise<Record<string, unknown>> {
+    await this.ensureIndex()
+    const saved = { ...feed, by: this.by, at: Math.floor(Date.now() / 1000) }
+    const { status, json } = await this.send('PUT', `/_doc/${encodeURIComponent(docId('feed', feed.name))}?refresh=true`, {
+      kind: 'feed',
+      monitor: feed.name,
+      by: this.by,
+      at: saved.at,
+      payload: { feed: saved },
+    })
+    if (status >= 300) this.fail(`sharing the alert feed ${feed.name}`, status, json)
+    return saved
+  }
+
+  /** Every alert feed shared with the team. */
+  async feeds(): Promise<Record<string, unknown>[]> {
+    await this.ensureIndex()
+    const json = await this.search({ size: 500, _source: ['payload'], query: { term: { kind: 'feed' } } })
+    const hits = ((json['hits'] as { hits?: unknown[] } | undefined)?.hits ?? []) as { _source: { payload?: { feed?: Record<string, unknown> } } }[]
+    return hits.map((h) => h._source.payload?.feed).filter((f): f is Record<string, unknown> => f !== undefined && typeof f['name'] === 'string')
+  }
+
+  /** Stops sharing a feed with the team. Colleagues who added it keep their copy. */
+  async removeFeed(name: string): Promise<void> {
+    const { status, json } = await this.send('DELETE', `/_doc/${encodeURIComponent(docId('feed', name))}?refresh=true`)
+    if (status >= 300 && status !== 404) this.fail('taking back a shared alert feed', status, json)
+  }
+
   /** A monitor's changes, newest first, by anyone. */
   async revisions(monitor: string, limit = 200): Promise<MonitorRevision[]> {
     const json = await this.search({
@@ -369,7 +402,7 @@ export class MonitorHistoryStore {
     const filter: unknown[] = [{ term: { by: this.by } }, { range: { at: { lt: before } } }]
     if (monitor !== undefined) filter.push({ term: { monitor } })
     // A shared group is the team's arrangement, not history: never pruned.
-    const query = { bool: { filter, must_not: [{ term: { kind: 'group' } }, ...(revisions ? [] : [{ term: { kind: 'revision' } }])] } }
+    const query = { bool: { filter, must_not: [{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, ...(revisions ? [] : [{ term: { kind: 'revision' } }])] } }
     const { status, json } = await this.send('POST', '/_delete_by_query?conflicts=proceed', { query })
     if (status >= 300) this.fail('cleaning up monitoring history', status, json)
     return Number(json['deleted'] ?? 0)

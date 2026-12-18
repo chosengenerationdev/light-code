@@ -24,6 +24,7 @@ const el = (tag, props = {}, ...children) => {
 const send = (cmd, args = {}) => window.ipc.postMessage(JSON.stringify({ cmd, ...args }))
 const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false))
 const ICON = {
+  clock: '<circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.25l2 1.25"/>',
   check: '<path d="m3.5 8.25 3 3 6-6.5"/>',
   moon: '<path d="M12.75 9.75A5.25 5.25 0 0 1 6.25 3.25a5.25 5.25 0 1 0 6.5 6.5z"/>',
   trash: '<path d="M3 4.25h10M6.25 4.25V2.75h3.5v1.5M4.5 4.25l.6 9h5.8l.6-9"/>',
@@ -55,11 +56,14 @@ const STATES = [
   ['acknowledged', 'Acknowledged'],
   ['snoozed', 'Snoozed'],
   ['older', 'Older'],
+  ['info', 'Information'],
   ['dismissed', 'Dismissed'],
   ['all', 'All'],
   ['hidden', 'Hidden'],
 ]
 const NO_SOURCE = '(no source)'
+/** The usual severity words' colours, for past alerts (which carry the word only). */
+const LEVEL_OF = { critical: 'red', error: 'red', high: 'red', fatal: 'red', warning: 'amber', warn: 'amber', medium: 'amber', info: 'blue', low: 'blue', information: 'blue', ok: 'green', resolved: 'green' }
 
 const feedName = decodeURIComponent(new URLSearchParams(location.search).get('f') ?? '')
 const state = {
@@ -78,6 +82,8 @@ const state = {
   /** Ticked for actions on several at once. */
   picked: new Set(),
   explanation: undefined,
+  /** The feed's history of alerts like the chosen one: { key, pending } or { key, list } or { key, error }. */
+  past: undefined,
   /** The agent repairing how an alert displays: { key, pending } or { key, error }; `asked`: the box for what looks wrong is open. */
   repair: undefined,
   /** Alerts repaired by the agent that the user switched back to as recorded. */
@@ -123,6 +129,38 @@ function ago(ms) {
   return `${Math.round(d / 86400)} d ago`
 }
 const stamp = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+/** The full time an alert came, to the second. */
+const fullStamp = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+/** When an alert came, short (asked for: a timestamp on each alert): the time today; the date and time before that. */
+function clock(ms) {
+  const d = new Date(ms)
+  const now = new Date()
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  if (d.toDateString() === now.toDateString()) return time
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+  if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' })
+}
+
+/** A problem - failure, warning, cannot tell. Only these are acknowledged or snoozed (asked for); information and all clear ask nothing. */
+const needsAttention = (level) => level === 'red' || level === 'amber' || level === 'purple'
+
+/** An alert's state now, as Fire Code decides it (`alerts.rs` `alert_state`) - worked out here as time passes, so a snooze ending or an alert growing older shows without the whole list being sent again. */
+function stateOf(a, now = Date.now() / 1000) {
+  if (a.hidden) return 'hidden'
+  if (a.dismissed) return 'dismissed'
+  if (!needsAttention(a.level)) return 'info'
+  if (a.ackedAt != null && (a.ackedUntil == null || a.ackedUntil > now)) return 'acknowledged'
+  if (a.snoozedUntil != null && a.snoozedUntil > now) return 'snoozed'
+  const hours = state.data?.feed?.openHours ?? 24
+  if (hours > 0 && now - a.at / 1000 > hours * 3600) return 'older'
+  return 'open'
+}
+function refreshStates() {
+  const now = Date.now() / 1000
+  for (const a of alerts()) a.state = stateOf(a, now)
+}
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
 
 // ─── Filtering ──────────────────────────────────────────────────────────────
@@ -137,8 +175,11 @@ const sourceOf = (a) => (a.source ? a.source : NO_SOURCE)
 function matchesSearch(a, query) {
   const words = query.toLowerCase().match(/-?"[^"]*"|\S+/g) ?? []
   if (words.length === 0) return true
-  const fields = Object.fromEntries(Object.entries(a.fields ?? {}).map(([k, v]) => [k.toLowerCase(), String(v).toLowerCase()]))
-  const hay = [a.title, a.text, a.source, a.severity, ...Object.keys(a.fields ?? {}), ...Object.values(a.fields ?? {})].join(' \u0001 ').toLowerCase()
+  // Worked out once per alert and kept with it: tens of thousands are searched at each keystroke.
+  a._fields ??= Object.fromEntries(Object.entries(a.fields ?? {}).map(([k, v]) => [k.toLowerCase(), String(v).toLowerCase()]))
+  a._hay ??= [a.title, a.text, a.source, a.severity, ...Object.keys(a.fields ?? {}), ...Object.values(a.fields ?? {})].join(' \u0001 ').toLowerCase()
+  const fields = a._fields
+  const hay = a._hay
   return words.every((raw) => {
     const negate = raw.startsWith('-') && raw.length > 1
     let word = negate ? raw.slice(1) : raw
@@ -296,23 +337,27 @@ function renderToolbar() {
 }
 
 function renderBulk() {
-  const keys = [...state.picked].filter((k) => alerts().some((a) => a.key === k))
+  const present = new Set(alerts().map((a) => a.key))
+  const keys = [...state.picked].filter((k) => present.has(k))
   state.picked = new Set(keys)
   const bar = $('#a-bulk')
   bar.hidden = keys.length === 0
   if (keys.length === 0) return
+  const picked = alerts().filter((a) => state.picked.has(a.key))
+  // Acknowledging and snoozing are for problems; information alerts among those picked are left as they are.
+  const problems = picked.filter((a) => needsAttention(a.level)).map((a) => a.key)
   const act = (cmd, extra = {}) => {
-    send(cmd, { keys, ...extra })
+    send(cmd, { keys: cmd === 'ack' || cmd === 'snooze' ? problems : keys, ...extra })
     state.picked.clear()
     if (cmd === 'hide') notice(`${keys.length} hidden. They are under Hidden, where they can be made visible again.`)
   }
-  const anyHidden = alerts().some((a) => keys.includes(a.key) && a.state === 'hidden')
-  const allHidden = alerts().filter((a) => keys.includes(a.key)).every((a) => a.state === 'hidden')
+  const anyHidden = picked.some((a) => a.state === 'hidden')
+  const allHidden = picked.every((a) => a.state === 'hidden')
   put(
     bar,
     el('b', { text: `${keys.length} selected` }),
-    allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
-    allHidden ? null : el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
+    allHidden || problems.length === 0 ? null : el('button', { class: 'a-btn', title: problems.length < keys.length ? `${problems.length} of them are problems; information alerts need no acknowledging` : undefined, onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
+    allHidden || problems.length === 0 ? null : el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
     allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('dismiss') }, svg('trash'), 'Dismiss'),
     allHidden ? null : el('button', { class: 'a-btn', title: 'Put them out of view - they stay under Hidden', onclick: () => act('hide') }, svg('hide'), 'Hide'),
     anyHidden ? el('button', { class: 'a-btn primary', onclick: () => act('unhide') }, svg('eye'), 'Make visible') : null,
@@ -324,8 +369,16 @@ function renderBulk() {
 }
 
 function badge(a) {
-  const words = { acknowledged: 'Acknowledged', snoozed: 'Snoozed', dismissed: 'Dismissed', older: 'Older', hidden: 'Hidden' }
+  const words = { acknowledged: 'Acknowledged', snoozed: 'Snoozed', dismissed: 'Dismissed', older: 'Older', hidden: 'Hidden', info: 'Info' }
   return words[a.state] ? el('span', { class: `a-state s-${a.state}`, text: words[a.state] }) : null
+}
+
+/** How often the same alert came before, from the feed's history - on the card, so a familiar alert is told at a glance. */
+function pastBadge(a) {
+  const p = a.past
+  if (!p) return null
+  if (p.same === 0) return el('span', { class: 'a-past new', text: 'First time', title: p.similar ? `Never before - ${p.similar} alike alert${p.similar === 1 ? '' : 's'} in the history` : 'Never seen before in this feed\u2019s history' })
+  return el('span', { class: 'a-past', text: `${p.more ? '' : ''}${p.same}${p.more ? '+' : ''}\u00d7 before`, title: `The same alert came ${p.same}${p.more ? ' or more' : ''} times before${p.last ? ` - last ${fullStamp(p.last)}` : ''}${p.first ? `, first ${fullStamp(p.first)}` : ''}` })
 }
 
 function card(a) {
@@ -355,7 +408,9 @@ function card(a) {
         { class: 'a-card-meta' },
         el('span', { class: `a-sev lv-${a.level}`, text: a.severity }),
         a.source && state.groupBy !== 'source' ? el('span', { class: 'a-src', text: a.source }) : null,
-        el('span', { class: 'a-when', text: ago(a.at), title: stamp(a.at) }),
+        el('span', { class: 'a-time', text: clock(a.at), title: fullStamp(a.at) }),
+        el('span', { class: 'a-when', text: ago(a.at), title: fullStamp(a.at) }),
+        pastBadge(a),
         badge(a),
       ),
     ),
@@ -373,7 +428,7 @@ function tile(a) {
       tabindex: '-1',
       'aria-selected': String(state.picked.has(a.key) || state.selected === a.key),
       'data-key': a.key,
-      title: `${a.title}\n${a.severity}${a.source ? ` · ${a.source}` : ''} · ${stamp(a.at)}\nClick to open · Ctrl+click or the box to select several`,
+      title: `${a.title}\n${a.severity}${a.source ? ` · ${a.source}` : ''} · ${fullStamp(a.at)}\nClick to open · Ctrl+click or the box to select several`,
       onclick: (e) => cardClick(e, a),
       oncontextmenu: (e) => {
         e.preventDefault()
@@ -384,10 +439,10 @@ function tile(a) {
     el('div', { class: 'a-tile-top' },
       el('input', { type: 'checkbox', class: 'a-pick', checked: state.picked.has(a.key), title: 'Select for actions on several', 'aria-label': `Select ${a.title || 'alert'}`, onclick: (e) => (e.stopPropagation(), togglePick(a.key)) }),
       el('span', { class: `a-sev lv-${a.level}`, text: a.severity }),
-      el('span', { class: 'a-when', text: ago(a.at), title: stamp(a.at) }),
+      el('span', { class: 'a-time', text: clock(a.at), title: `${fullStamp(a.at)} - ${ago(a.at)}` }),
     ),
     el('div', { class: 'a-tile-title', text: a.title || '(untitled)' }),
-    el('div', { class: 'a-tile-foot' }, a.source ? el('span', { class: 'a-src', text: a.source }) : el('span', { class: 'muted', text: 'no source' }), badge(a)),
+    el('div', { class: 'a-tile-foot' }, a.source ? el('span', { class: 'a-src', text: a.source }) : el('span', { class: 'muted', text: 'no source' }), pastBadge(a), badge(a)),
   )
 }
 
@@ -420,11 +475,21 @@ function applyLayout() {
   $('#a-app').classList.toggle('drawer-open', tiles && state.drawer)
 }
 
+/**
+ * The list is drawn in batches as it is scrolled (asked for: a view that holds up "even when there are 10000 alerts in one
+ * day"): what is shown is worked out whole - counts, groups, selection - but only the first few hundred cards are made,
+ * and more as the end comes into view. Drawn again (on a new alert, an acknowledgement) it draws as far as it had.
+ */
+const BATCH = 300
+const listDraw = { rows: [], drawn: 0 }
+
 function renderList() {
   applyLayout()
   const list = $('#a-list')
   const items = shown()
   if (items.length === 0) {
+    listDraw.rows = []
+    listDraw.drawn = 0
     const none = alerts().length === 0
     put(
       list,
@@ -437,51 +502,96 @@ function renderList() {
     )
     return
   }
-  const groups = groupsOf(items)
-  const nodes = []
-  for (const g of groups) {
+  const rows = []
+  for (const g of groupsOf(items)) {
     if (g.label !== '') {
       const folded = state.folded.has(`${state.groupBy}:${g.key}`)
-      const worst = LEVELS.find((l) => g.items.some((a) => a.level === l)) ?? 'grey'
-      const open = g.items.filter((a) => a.state === 'open').length
-      nodes.push(
-        el(
-          'button',
-          {
-            class: `a-group${folded ? ' folded' : ''}`,
-            title: folded ? 'Show' : 'Fold',
-            oncontextmenu: (e) => {
-              e.preventDefault()
-              groupMenu(g, e.clientX, e.clientY)
-            },
-            onclick: () => {
-              const id = `${state.groupBy}:${g.key}`
-              if (folded) state.folded.delete(id)
-              else state.folded.add(id)
-              localStorage.setItem(`alerts-folded:${feedName}`, JSON.stringify([...state.folded]))
-              renderList()
-            },
-          },
-          el('span', { class: 'a-caret', text: folded ? '▸' : '▾' }),
-          el('span', { class: `orb small lv-${worst}` }),
-          el('span', { class: 'a-group-name', text: g.label }),
-          el('span', { class: 'a-n', text: open ? `${open} open · ${g.items.length}` : String(g.items.length) }),
-        ),
-      )
+      rows.push({ group: g, folded })
       if (folded) continue
     }
-    nodes.push(...g.items.map(state.layout === 'tiles' ? tile : card))
+    for (const a of g.items) rows.push({ alert: a })
   }
-  put(list, ...nodes)
+  const keepScroll = list.scrollTop
+  listDraw.rows = rows
+  const want = Math.min(rows.length, Math.max(BATCH, listDraw.drawn))
+  listDraw.drawn = 0
+  put(list)
+  drawRows(want)
+  list.scrollTop = keepScroll
 }
 
+function groupHeading(g, folded) {
+  const worst = LEVELS.find((l) => g.items.some((a) => a.level === l)) ?? 'grey'
+  const open = g.items.filter((a) => a.state === 'open').length
+  return el(
+    'button',
+    {
+      class: `a-group${folded ? ' folded' : ''}`,
+      title: folded ? 'Show' : 'Fold',
+      oncontextmenu: (e) => {
+        e.preventDefault()
+        groupMenu(g, e.clientX, e.clientY)
+      },
+      onclick: () => {
+        const id = `${state.groupBy}:${g.key}`
+        if (folded) state.folded.delete(id)
+        else state.folded.add(id)
+        localStorage.setItem(`alerts-folded:${feedName}`, JSON.stringify([...state.folded]))
+        renderList()
+      },
+    },
+    el('span', { class: 'a-caret', text: folded ? '▸' : '▾' }),
+    el('span', { class: `orb small lv-${worst}` }),
+    el('span', { class: 'a-group-name', text: g.label }),
+    el('span', { class: 'a-n', text: open ? `${open} open · ${g.items.length}` : String(g.items.length) }),
+  )
+}
+
+/** Draws rows up to `upTo` (of everything shown), and a line saying how many are still below. */
+function drawRows(upTo) {
+  const list = $('#a-list')
+  list.querySelector('.a-more')?.remove()
+  const end = Math.min(upTo, listDraw.rows.length)
+  const nodes = []
+  for (let i = listDraw.drawn; i < end; i += 1) {
+    const row = listDraw.rows[i]
+    nodes.push(row.group ? groupHeading(row.group, row.folded) : state.layout === 'tiles' ? tile(row.alert) : card(row.alert))
+  }
+  list.append(...nodes)
+  listDraw.drawn = end
+  const left = listDraw.rows.length - end
+  if (left > 0) list.append(el('button', { class: 'a-more', text: `${left} more - scroll or click to show them`, onclick: () => drawRows(listDraw.drawn + BATCH * 3) }))
+}
+
+/** Makes sure an alert's card is drawn (one far down the list, chosen with the keys or from a notification). */
+function drawUntil(key) {
+  const at = listDraw.rows.findIndex((r) => r.alert?.key === key)
+  if (at >= listDraw.drawn) drawRows(at + BATCH)
+}
+
+$('#a-list').addEventListener('scroll', (e) => {
+  const list = e.currentTarget
+  if (listDraw.drawn < listDraw.rows.length && list.scrollTop + list.clientHeight > list.scrollHeight - 800) drawRows(listDraw.drawn + BATCH)
+})
+
 function select(key, scroll = true) {
+  const before = state.selected
   state.selected = key
   const a = alerts().find((x) => x.key === key)
   if (a && !a.seen) send('seen', { keys: [key] })
   if (state.explanation?.key !== key) state.explanation = undefined
   if (state.repair?.key !== key && !state.repair?.pending) state.repair = undefined
-  renderList()
+  if (state.past?.key !== key) state.past = undefined
+  // Only the two cards change: redrawing a long list on every arrow key would be felt.
+  applyLayout()
+  drawUntil(key)
+  for (const k of [before, key]) {
+    const node = k === undefined ? null : $(`#a-list [data-key="${k}"]`)
+    if (node) {
+      node.classList.toggle('on', k === key)
+      node.setAttribute('aria-selected', String(k === key || state.picked.has(k)))
+    }
+  }
   renderDetail()
   if (scroll) $(`[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' })
 }
@@ -580,7 +690,7 @@ function renderDetail() {
         { class: 'a-detail-meta' },
         el('span', { class: `a-sev big lv-${a.level}`, text: a.severity }),
         a.source ? el('button', { class: 'a-src link', text: a.source, title: 'Only alerts from this source', onclick: () => ((state.source = a.source), render()) }) : null,
-        el('span', { text: stamp(a.at), title: new Date(a.at).toISOString() }),
+        el('span', { class: 'a-detail-time', text: `${fullStamp(a.at)} · ${ago(a.at)}`, title: `Came at ${new Date(a.at).toISOString()} (UTC)` }),
         a.format ? el('span', { class: 'muted a-format', text: a.format === 'text' ? 'Plain text' : 'HTML', title: 'What the message was in the index' }) : null,
         badge(a),
         a.ackedUntil ? el('span', { class: 'muted', text: `until ${stamp(a.ackedUntil * 1000)}` }) : null,
@@ -589,10 +699,13 @@ function renderDetail() {
       el(
         'div',
         { class: 'a-detail-actions' },
-        a.state === 'acknowledged'
-          ? el('button', { class: 'a-btn', onclick: () => send('unack', { keys: [a.key] }) }, svg('undo'), 'Take back')
-          : el('button', { class: 'a-btn primary', onclick: () => send('ack', { keys: [a.key] }), oncontextmenu: (e) => (e.preventDefault(), ackMenu(e.currentTarget, a)) }, svg('check'), 'Acknowledge'),
-        el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => send('snooze', { keys: [a.key], ...args }), a.state === 'snoozed', () => send('unsnooze', { keys: [a.key] })) }, svg('moon'), 'Snooze'),
+        // Information and all clear need no acknowledging (asked for): only problems get these two.
+        !needsAttention(a.level)
+          ? el('span', { class: 'a-info-note', text: 'Information - nothing to acknowledge' })
+          : a.state === 'acknowledged'
+            ? el('button', { class: 'a-btn', onclick: () => send('unack', { keys: [a.key] }) }, svg('undo'), 'Take back')
+            : el('button', { class: 'a-btn primary', onclick: () => send('ack', { keys: [a.key] }), oncontextmenu: (e) => (e.preventDefault(), ackMenu(e.currentTarget, a)) }, svg('check'), 'Acknowledge'),
+        needsAttention(a.level) ? el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => send('snooze', { keys: [a.key], ...args }), a.state === 'snoozed', () => send('unsnooze', { keys: [a.key] })) }, svg('moon'), 'Snooze') : null,
         a.state === 'dismissed' || handled
           ? el('button', { class: 'a-btn', onclick: () => send('restore', { keys: [a.key] }) }, svg('undo'), 'Restore')
           : el('button', { class: 'a-btn', onclick: () => send('dismiss', { keys: [a.key] }) }, svg('trash'), 'Dismiss'),
@@ -608,6 +721,7 @@ function renderDetail() {
     ),
     explanation,
     fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
+    historySection(a),
     repairBar(a, asRepaired),
     el('div', { class: 'a-frame-wrap' }, frame),
   )
@@ -671,6 +785,52 @@ function repairBar(a, asRepaired) {
       ? el('button', { class: 'a-link', text: 'Show the agent\u2019s repair', onclick: () => (state.recorded.delete(a.key), renderDetail()) })
       : el('button', { class: 'a-btn small', title: 'The agent rewrites the alert\u2019s HTML so it displays - the words stay as recorded, and the recorded alert is kept', onclick: () => askRepair(a) }, svg('wrench'), 'Fix display with the agent'),
     error,
+  )
+}
+
+/**
+ * What the feed's history says about this alert (asked for: "find out if the same alert has occurred in the past"): the
+ * same alert before - how often, first and last - and the past alerts like it on request.
+ */
+function historySection(a) {
+  const feed = state.data.feed ?? {}
+  if (!feed.history?.enabled) return null
+  const p = a.past
+  const error = state.data.historyError
+  const summary = !p
+    ? error
+      ? `The history could not be read: ${error}`
+      : 'Not looked up yet - it is when the alert arrives.'
+    : p.same === 0
+      ? `First time this alert has come${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} came before` : ''}.`
+      : `The same alert came ${p.same}${p.more ? ' or more' : ''} time${p.same === 1 ? '' : 's'} before${p.last ? ` - last ${fullStamp(p.last)} (${ago(p.last)})` : ''}${p.first && p.first !== p.last ? `, first ${fullStamp(p.first)}` : ''}${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} too` : ''}.`
+  const past = state.past?.key === a.key ? state.past : undefined
+  return el(
+    'div',
+    { class: `a-history${p && p.same > 0 ? ' seen' : ''}${error && !p ? ' error' : ''}` },
+    el('div', { class: 'a-history-head' }, svg('clock'), el('b', { text: 'History' }), el('span', { text: summary }), el('span', { class: 'spacer' }), past?.list || past?.pending ? null : el('button', { class: 'a-link', text: 'Show past alerts like it', onclick: () => ((state.past = { key: a.key, pending: true }), renderDetail(), send('past', { key: a.key })) })),
+    past?.pending ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : null,
+    past?.error ? el('p', { class: 'a-repair-error', text: past.error }) : null,
+    past?.list
+      ? past.list.length === 0
+        ? el('p', { class: 'muted', text: 'Nothing like it in the history.' })
+        : el(
+            'table',
+            { class: 'a-past-table' },
+            el('tr', {}, el('th', { text: 'Day' }), el('th', { text: 'Times' }), el('th', { text: 'Last' }), el('th', { text: 'Alert' }), el('th', { text: '' })),
+            ...past.list.map((x) =>
+              el(
+                'tr',
+                { class: x.same ? 'same' : '' },
+                el('td', { text: new Date(`${x.day}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) }),
+                el('td', { text: String(x.count) }),
+                el('td', { text: new Date(x.last).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }),
+                el('td', {}, el('span', { class: `a-sev lv-${x.severity && LEVEL_OF[x.severity.toLowerCase()] ? LEVEL_OF[x.severity.toLowerCase()] : 'grey'}`, text: x.severity }), ' ', x.title, x.source ? el('span', { class: 'muted', text: ` · ${x.source}` }) : null),
+                el('td', { class: 'muted', text: x.same ? 'same alert' : `${Math.round(x.score * 100)}% alike` }),
+              ),
+            ),
+          )
+      : null,
   )
 }
 
@@ -836,10 +996,17 @@ function groupMenu(g, x, y) {
 
 // ─── Keys ───────────────────────────────────────────────────────────────────
 
+// Searching waits for a pause in the typing: every keystroke over tens of thousands of alerts would be felt.
+let searchTimer
 $('#a-search').addEventListener('input', (e) => {
   state.search = e.target.value
-  renderToolbar()
-  renderList()
+  clearTimeout(searchTimer)
+  const run = () => {
+    renderToolbar()
+    renderList()
+  }
+  if (alerts().length > 2000) searchTimer = setTimeout(run, 200)
+  else run()
 })
 document.addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
@@ -890,6 +1057,32 @@ document.addEventListener('keydown', (e) => {
   }
 })
 
+/**
+ * What changed, from Fire Code (`alerts_app.rs` `feed_patch`): these alerts as they are now - new ones and changed ones -
+ * and the keys of those no longer kept. The rest of the list stays as it is.
+ */
+function applyPatch(patch) {
+  const list = state.data.alerts
+  const at = new Map(list.map((a, i) => [a.key, i]))
+  let added = false
+  for (const a of patch.alerts ?? []) {
+    const i = at.get(a.key)
+    if (i === undefined) {
+      list.push(a)
+      added = true
+    } else list[i] = a
+  }
+  if (patch.removed?.length) {
+    const gone = new Set(patch.removed)
+    state.data.alerts = list.filter((a) => !gone.has(a.key))
+    for (const k of gone) state.picked.delete(k)
+  }
+  if (added) state.data.alerts.sort((x, y) => y.at - x.at)
+  for (const k of ['level', 'lastPoll', 'error', 'skipped', 'paused', 'snoozeUntil', 'now', 'historyError']) if (k in patch) state.data[k] = patch[k]
+  refreshStates()
+  if (state.selected !== undefined && !state.data.alerts.some((a) => a.key === state.selected)) state.selected = shown()[0]?.key
+}
+
 let noticeTimer
 function notice(text) {
   const n = $('#g-notice')
@@ -902,9 +1095,19 @@ function notice(text) {
 window.__sun = {
   receive(message) {
     switch (message.type) {
+      case 'feedPatch':
+        if (!state.data || state.data.missing) break
+        applyPatch(message)
+        render()
+        break
+      case 'pastAlerts':
+        state.past = message.ok ? { key: message.key, list: message.list } : { key: message.key, error: message.error }
+        if (state.selected === message.key) renderDetail()
+        break
       case 'feedData':
         if (message.appearance) applyAppearance(message.appearance)
         state.data = message
+        refreshStates()
         if (message.sheet?.source !== undefined) state.source = message.sheet.source
         if (state.selected === undefined) state.selected = shown()[0]?.key
         render()
@@ -935,6 +1138,13 @@ window.__sun = {
   },
 }
 
-setInterval(() => state.data && !state.data.missing && (renderHeader(), renderList()), 30_000)
+// Snoozes end and alerts grow older with time alone: states are worked out again here, not sent again.
+setInterval(() => {
+  if (!state.data || state.data.missing) return
+  refreshStates()
+  renderHeader()
+  renderToolbar()
+  renderList()
+}, 30_000)
 applyAppearance()
 send('ready')

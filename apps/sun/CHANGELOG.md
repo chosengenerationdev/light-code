@@ -1,5 +1,14 @@
 # @chosengeneration/fire-code
 
+## 0.153.0 (Fire Open Code 0.3.29)
+
+- **When each alert came**: every card and tile shows its time (hover for the full date), and the open alert shows the date, time and how long ago.
+- **Only problems wait for you.** Information (blue) and all-clear (green) alerts go under a new **Information** tab and are never acknowledged or snoozed; red, amber and purple are open until handled. The same in monitor grids: Acknowledge and row snooze are offered only for problems.
+- **A snoozed or acknowledged row shows again when it says something new.** Before, a row acknowledged once stayed acknowledged whatever came into it later. Now a new status, run or message in the row is a new alert; only numbers changing (a percentage, a duration) keep it acknowledged. Acknowledgements made before this hold as they did.
+- **Ten thousand alerts a day.** A feed keeps up to 50,000 alerts. The window draws the list in batches as it is scrolled, a poll sends only what changed instead of every alert, searching waits for a pause in the typing over large feeds, and the feed's file is written in the background.
+- **Has this alert happened before?** Edit a feed → **Keep a history of its alerts**: each alert is recorded in a search connection - the local Qdrant Fire Code carries is offered first - with the embedding model from Settings → Search, one short entry per alert and day, kept for the days you choose. Each alert then says how often the same alert (same source and title, numbers ignored) came before, first and last, and how many alike alerts did; **Show past alerts like it** lists them. Off until switched on.
+- **Share alert feeds with the team, by choice.** The dashboard's team button: tick the feeds to share - their index, field mapping, severity words, skills and notification choices go to the team's monitoring history, never your connections - and untick to take one back. Colleagues tick the shared ones they want and add them with their own connection. Nothing else under monitoring is shared.
+
 ## 0.152.0 (Fire Open Code 0.3.28)
 
 - **Alert messages show again.** The alert window asked for the message at a `sun://` address, which WebView2 refuses inside a frame ("This content is blocked. Contact the site owner"); it now asks the way Fire Code's other frames do.

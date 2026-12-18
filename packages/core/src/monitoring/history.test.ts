@@ -55,10 +55,10 @@ describe('the team monitoring index', () => {
 
     await store(http, 'ana').prune(2_000_000_000, 'disks')
     const prune = bodies.filter((b) => b.url.includes('_delete_by_query')).at(-1)?.body as { query: { bool: { must_not?: unknown[] } } }
-    expect(prune.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'revision' } }])
+    expect(prune.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, { term: { kind: 'revision' } }])
     // Deleting the monitor itself takes this person's record of it too - never the team's groups.
     await store(http, 'ana').prune(2_000_000_000, 'disks', true)
     const gone = bodies.filter((b) => b.url.includes('_delete_by_query')).at(-1)?.body as { query: { bool: { must_not?: unknown[] } } }
-    expect(gone.query.bool.must_not).toEqual([{ term: { kind: 'group' } }])
+    expect(gone.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }])
   })
 })

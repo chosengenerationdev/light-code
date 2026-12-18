@@ -192,6 +192,8 @@ import { declaredToolCalls } from '../python/declaredCredentials.js'
 import { MonitorHistoryStore, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
 import { alertFeedSpec, pollAlertFeed, testAlertFeed } from '../monitoring/alertFeed.js'
 import { explainMessages, htmlFromReply, repairHtmlMessages } from '../monitoring/explain.js'
+import { historyCollection, pastAlerts, pruneAlertHistory, recordAlertHistory } from '../monitoring/alertHistory.js'
+import type { HistoryDay } from '../monitoring/alertHistory.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
 import { isSafeSegment, isSafeTagName } from '../atlassian/bitbucket.js'
@@ -13411,6 +13413,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       case 'removeGroup':
         await store.removeGroup(String(args['id'] ?? ''))
         return { removed: true }
+      case 'saveFeed':
+        return store.saveFeed(args['feed'] as Record<string, unknown> & { name: string })
+      case 'feeds':
+        return store.feeds()
+      case 'removeFeed':
+        await store.removeFeed(String(args['name'] ?? ''))
+        return { removed: true }
       case 'test':
         await store.ensureIndex()
         return { index: store.index, by: store.by }
@@ -13447,6 +13456,29 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     if (text.trim().length === 0) throw new Error('The model replied with nothing.')
     return text.trim()
+  }
+
+  /**
+   * A feed's history of alerts in a vector store (`monitoring/alertHistory.ts`) - the store a search connection of these
+   * settings names (the local Qdrant is the usual one), embedded with the embedding model set in Settings → Search.
+   */
+  async function answerAlertHistory(op: 'record' | 'similar' | 'prune', storeId: string, args: Record<string, unknown>): Promise<unknown> {
+    const config = await loadSettings()
+    const store = config.vectorStores?.[storeId]
+    if (store === undefined) throw new Error(`The search connection "${storeId}" for this feed's history is not in the settings monitoring runs with. Choose one in the feed's settings.`)
+    const connection = await vectorStoreConnectionFor(store, storeId)
+    const writer = createVectorIndexWriter(httpClient, store, connection)
+    const collection = historyCollection(String(args['feed'] ?? 'feed'))
+    const keepDays = Math.min(Math.max(Number(args['keepDays'] ?? 365), 1), 3650)
+    if (op === 'prune') return { removed: await pruneAlertHistory(writer, collection, keepDays).catch(() => 0) }
+    const embedder = await resolveEmbedder(config)
+    if (embedder === undefined) throw new Error('Alert history needs an embedding model: choose one in Settings → Search (the same one indexing uses).')
+    await ensureCollectionRebuilding(writer, collection, embedder.dimensions, { onRebuild: () => logger.warn(`Alert history ${collection} was made with another embedding model and has been started again.`) })
+    const searcher = createVectorSearcher(httpClient, store, connection)
+    const threshold = Math.min(Math.max(Number(args['threshold'] ?? 0.88), 0.5), 1)
+    const options = { writer, searcher, embedder, collection, threshold, keepDays, signal: AbortSignal.timeout(120_000) }
+    if (op === 'record') return recordAlertHistory(options, (Array.isArray(args['entries']) ? args['entries'] : []) as HistoryDay[])
+    return pastAlerts(options, args['alert'] as HistoryDay)
   }
 
   /** An alert's HTML repaired for display, by the model monitoring explains with. Secrets are taken out first, as for an explanation. */
@@ -13507,6 +13539,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
         case 'repairHtml':
           return { ok: true, data: await repairAlertHtml(request.html, request.problem) }
+        case 'alertHistory':
+          return { ok: true, data: await answerAlertHistory(request.op, request.storeId, request.args) }
         case 'skillCheck': {
           await refreshSkills().catch(() => undefined)
           return { ok: true, data: request.names.filter((name) => skills.some((skill) => skill.name === name)) }

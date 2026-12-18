@@ -68,8 +68,8 @@ beforeEach(() => {
     data([
       alert('a1', 'red', 'db1', { skillName: 'alert-db', skillKnown: true }),
       alert('a2', 'amber', 'api', { format: 'text' }),
-      alert('a3', 'amber', 'db1', { state: 'acknowledged' }),
-      alert('a4', 'blue', ''),
+      alert('a3', 'amber', 'db1', { state: 'acknowledged', ackedAt: Math.floor(now / 1000) }),
+      alert('a4', 'purple', ''),
     ]),
   )
 })
@@ -121,6 +121,59 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('#a-detail')?.textContent).toContain('The model replied with nothing.')
   })
 
+  it('shows when each alert came, and asks nothing of an information alert', () => {
+    // The time it came is on the card, to the second when hovered.
+    const time = document.querySelector<HTMLElement>('.a-card[data-key="a1"] .a-time')
+    expect(time?.textContent).toMatch(/\d{1,2}:\d{2}/)
+    expect(document.querySelector('#a-detail .a-detail-time')?.textContent).toContain('ago')
+    receive(data([alert('ok1', 'green', 'db1', { state: 'open' }), alert('i1', 'blue', 'db1'), alert('p1', 'red', 'db1')]))
+    // Information and all clear are under Information, never open, with no Acknowledge or Snooze.
+    expect(cards()).toEqual(['p1'])
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-states button')].find((b) => b.textContent?.startsWith('Information'))?.click()
+    expect(cards().sort()).toEqual(['i1', 'ok1'])
+    document.querySelector<HTMLElement>('.a-card[data-key="i1"]')?.click()
+    const labels = [...document.querySelectorAll('#a-detail button')].map((b) => b.textContent)
+    expect(labels.some((l) => l?.includes('Acknowledge'))).toBe(false)
+    expect(labels.some((l) => l?.includes('Snooze'))).toBe(false)
+  })
+
+  it('takes in what changed rather than the whole list, and works out states as time passes', () => {
+    const before = cards()
+    receive({ type: 'feedPatch', alerts: [alert('a9', 'red', 'db1', { at: now })], removed: ['a2'], level: 'red', lastPoll: Math.floor(now / 1000) })
+    expect(cards()).toContain('a9')
+    expect(cards()).not.toContain('a2')
+    expect(cards().length).toBe(before.length)
+    // A snooze that has ended shows the alert open again without Fire Code sending anything.
+    receive({ type: 'feedPatch', alerts: [alert('a9', 'red', 'db1', { at: now, snoozedUntil: Math.floor(now / 1000) - 5, state: 'snoozed' })], removed: [] })
+    expect(cards()).toContain('a9')
+  })
+
+  it('draws a long list in batches and the rest as it is scrolled', () => {
+    const many = Array.from({ length: 1200 }, (_, i) => alert(`k${i}`, 'red', 'db1', { at: now - i * 1000 }))
+    receive(data(many))
+    // A heading and the first cards, up to one batch; the rest waits.
+    expect(document.querySelectorAll('.a-card').length).toBe(299)
+    expect(document.querySelector('.a-more')?.textContent).toContain('901 more')
+    document.querySelector<HTMLButtonElement>('.a-more')?.click()
+    document.querySelector<HTMLButtonElement>('.a-more')?.click()
+    expect(document.querySelectorAll('.a-card').length).toBe(1200)
+    expect(document.querySelector('.a-more')).toBeNull()
+    // The header still counts them all.
+    expect(document.querySelector('#a-count')?.textContent).toBe('1200 shown')
+  })
+
+  it('shows what the feed\'s history says, and the past alerts like this one on request', () => {
+    receive(data([alert('a1', 'red', 'db1', { past: { same: 14, more: false, first: now - 30 * 86_400_000, last: now - 86_400_000, similar: 2 } })], { feed: { name: 'ops', title: 'Ops alerts', index: 'ops-*', everySecs: 60, openHours: 24, history: { enabled: true } } }))
+    expect(document.querySelector('.a-card[data-key="a1"] .a-past')?.textContent).toBe('14\u00d7 before')
+    const history = document.querySelector('#a-detail .a-history')
+    expect(history?.textContent).toContain('The same alert came 14 times before')
+    expect(history?.textContent).toContain('2 alike alerts')
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes('Show past alerts'))?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'past', key: 'a1' })
+    receive({ type: 'pastAlerts', key: 'a1', ok: true, list: [{ signature: 's', day: '2026-12-17', count: 3, first: now, last: now, title: 'Disk full', source: 'db1', severity: 'critical', score: 1, same: true }] })
+    expect(document.querySelector('.a-past-table')?.textContent).toContain('same alert')
+  })
+
   it('filters by words, by name:value, by severity and by source', () => {
     const search = document.querySelector<HTMLInputElement>('#a-search')!
     search.value = 'api.local'
@@ -150,7 +203,7 @@ describe('an alert feed\'s window', () => {
     const by = document.querySelector<HTMLSelectElement>('#a-selects select[aria-label="Group by"]')!
     by.value = 'severity'
     by.dispatchEvent(new Event('change'))
-    expect(groups()).toEqual(['Critical', 'Warning', 'Info'])
+    expect(groups()).toEqual(['Critical', 'Warning', 'Unknown'])
   })
 
   it('opens only one source when Fire Code says so', () => {
