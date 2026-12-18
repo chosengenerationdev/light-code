@@ -380,6 +380,8 @@ describe('finding the right topic', () => {
       ['how do I add an alert feed', 'alert-feeds'],
       ['map the fields of my opensearch alert index', 'alert-feeds'],
       ['my alert message is plain text not html', 'alert-feeds'],
+      ['how do I see hidden alerts and make them visible again', 'alert-feeds'],
+      ['select several alerts and snooze them', 'alert-feeds'],
       ['filter alerts by source or severity', 'alert-feeds'],
       ['no skill associated with this alert', 'alert-feeds'],
       ['create a skill for an alert', 'alert-feeds'],

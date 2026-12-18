@@ -36,6 +36,11 @@ const ICON = {
   play: '<path d="M5 3.25v9.5L12.75 8z"/>',
   cog: '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"/>',
   more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+  hide: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><path d="M3 13 13 3"/>',
+  eye: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><circle cx="8" cy="8" r="1.75"/>',
+  list: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/>',
+  tiles: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
+  close: '<path d="m4 4 8 8M12 4l-8 8"/>',
 }
 const svg = (name) => {
   const span = document.createElement('span')
@@ -51,6 +56,7 @@ const STATES = [
   ['older', 'Older'],
   ['dismissed', 'Dismissed'],
   ['all', 'All'],
+  ['hidden', 'Hidden'],
 ]
 const NO_SOURCE = '(no source)'
 
@@ -63,6 +69,10 @@ const state = {
   /** '' = every source; NO_SOURCE = alerts without one. */
   source: '',
   groupBy: localStorage.getItem(`alerts-group:${feedName}`) ?? 'source',
+  /** 'list': a list beside the alert; 'tiles': compact cards in a grid, the alert opening in a panel over it. */
+  layout: localStorage.getItem('alerts-layout') === 'tiles' ? 'tiles' : 'list',
+  /** Tiles: the chosen alert's panel is open. */
+  drawer: false,
   selected: undefined,
   /** Ticked for actions on several at once. */
   picked: new Set(),
@@ -141,7 +151,8 @@ function matchesSearch(a, query) {
 }
 
 function matches(a, ignore) {
-  if (ignore !== 'status' && state.status !== 'all' && a.state !== state.status) return false
+  // Hidden ones are out of view everywhere but Hidden - "All" means all you have not hidden.
+  if (ignore !== 'status' && (state.status === 'all' ? a.state === 'hidden' : a.state !== state.status)) return false
   if (ignore !== 'level' && state.levels.size > 0 && !state.levels.has(a.level)) return false
   if (ignore !== 'source' && state.source && sourceOf(a) !== state.source) return false
   return matchesSearch(a, state.search)
@@ -216,8 +227,9 @@ function renderToolbar() {
   put(
     $('#a-states'),
     ...STATES.map(([id, label]) => {
-      const n = id === 'all' ? all.filter((a) => matches(a, 'status')).length : all.filter((a) => a.state === id && matches(a, 'status')).length
-      return el('button', { class: state.status === id ? 'on' : '', onclick: () => ((state.status = id), render()) }, `${label} `, el('span', { class: 'a-n', text: String(n) }))
+      const n = id === 'all' ? all.filter((a) => a.state !== 'hidden' && matches(a, 'status')).length : all.filter((a) => a.state === id && matches(a, 'status')).length
+      if (id === 'hidden' && n === 0 && state.status !== 'hidden') return null
+      return el('button', { class: `${state.status === id ? 'on' : ''}${id === 'hidden' ? ' a-hidden-tab' : ''}`, title: id === 'hidden' ? 'Alerts you hid - make them visible again here' : undefined, onclick: () => ((state.status = id), state.picked.clear(), render()) }, `${label} `, el('span', { class: 'a-n', text: String(n) }))
     }),
   )
   put(
@@ -265,8 +277,11 @@ function renderToolbar() {
   )
   groupSelect.value = state.groupBy
   const filtering = state.search || state.levels.size > 0 || state.source || state.status !== 'open'
+  const layoutBtn = (id, icon, title) =>
+    el('button', { class: state.layout === id ? 'on' : '', title, 'aria-label': title, 'aria-pressed': String(state.layout === id), onclick: () => setLayout(id) }, svg(icon))
   put(
     $('#a-selects'),
+    el('div', { class: 'a-layout', role: 'group', 'aria-label': 'Layout' }, layoutBtn('list', 'list', 'List beside the alert'), layoutBtn('tiles', 'tiles', 'Compact tiles in a grid')),
     sourceSelect,
     groupSelect,
     filtering ? el('button', { class: 'a-link', text: 'Clear filters', onclick: () => ((state.search = ''), ($('#a-search').value = ''), state.levels.clear(), (state.source = ''), (state.status = 'open'), render()) }) : null,
@@ -284,14 +299,19 @@ function renderBulk() {
   const act = (cmd, extra = {}) => {
     send(cmd, { keys, ...extra })
     state.picked.clear()
+    if (cmd === 'hide') notice(`${keys.length} hidden. They are under Hidden, where they can be made visible again.`)
   }
+  const anyHidden = alerts().some((a) => keys.includes(a.key) && a.state === 'hidden')
+  const allHidden = alerts().filter((a) => keys.includes(a.key)).every((a) => a.state === 'hidden')
   put(
     bar,
     el('b', { text: `${keys.length} selected` }),
-    el('button', { class: 'a-btn', onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
-    el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
-    el('button', { class: 'a-btn', onclick: () => act('dismiss') }, svg('trash'), 'Dismiss'),
-    el('button', { class: 'a-btn', onclick: () => act('restore') }, svg('undo'), 'Restore'),
+    allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
+    allHidden ? null : el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
+    allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('dismiss') }, svg('trash'), 'Dismiss'),
+    allHidden ? null : el('button', { class: 'a-btn', title: 'Put them out of view - they stay under Hidden', onclick: () => act('hide') }, svg('hide'), 'Hide'),
+    anyHidden ? el('button', { class: 'a-btn primary', onclick: () => act('unhide') }, svg('eye'), 'Make visible') : null,
+    allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('restore') }, svg('undo'), 'Restore'),
     el('span', { class: 'spacer' }),
     el('button', { class: 'a-link', text: 'Select every one shown', onclick: () => (shown().forEach((a) => state.picked.add(a.key)), renderList(), renderBulk()) }),
     el('button', { class: 'a-link', text: 'Clear', onclick: () => (state.picked.clear(), renderList(), renderBulk()) }),
@@ -299,7 +319,7 @@ function renderBulk() {
 }
 
 function badge(a) {
-  const words = { acknowledged: 'Acknowledged', snoozed: 'Snoozed', dismissed: 'Dismissed', older: 'Older' }
+  const words = { acknowledged: 'Acknowledged', snoozed: 'Snoozed', dismissed: 'Dismissed', older: 'Older', hidden: 'Hidden' }
   return words[a.state] ? el('span', { class: `a-state s-${a.state}`, text: words[a.state] }) : null
 }
 
@@ -311,18 +331,15 @@ function card(a) {
       role: 'option',
       'aria-selected': String(state.selected === a.key),
       'data-key': a.key,
-      onclick: (e) => {
-        if (e.ctrlKey || e.metaKey) togglePick(a.key)
-        else if (e.shiftKey && state.selected) pickRange(state.selected, a.key)
-        else select(a.key)
-      },
+      onclick: (e) => cardClick(e, a),
+      ondblclick: () => state.layout === 'tiles' && openDrawer(a.key),
       oncontextmenu: (e) => {
         e.preventDefault()
-        if (!state.picked.has(a.key)) select(a.key)
+        if (!state.picked.has(a.key)) select(a.key, false)
         alertMenu(a, e.clientX, e.clientY)
       },
     },
-    el('input', { type: 'checkbox', class: 'a-pick', checked: state.picked.has(a.key), title: 'Select for actions on several', onclick: (e) => (e.stopPropagation(), togglePick(a.key)) }),
+    el('input', { type: 'checkbox', class: 'a-pick', checked: state.picked.has(a.key), title: 'Select for actions on several', 'aria-label': `Select ${a.title || 'alert'}`, onclick: (e) => (e.stopPropagation(), togglePick(a.key)) }),
     el('span', { class: `orb small lv-${a.level}` }),
     el(
       'div',
@@ -341,7 +358,65 @@ function card(a) {
   return node
 }
 
+/** A compact card for the tile grid: colour, severity, time, title, source and state - nothing else. */
+function tile(a) {
+  return el(
+    'div',
+    {
+      class: `a-tile lv-${a.level}${state.selected === a.key ? ' on' : ''}${state.picked.has(a.key) ? ' picked' : ''}${a.seen ? '' : ' unseen'} s-${a.state}`,
+      role: 'option',
+      tabindex: '-1',
+      'aria-selected': String(state.picked.has(a.key) || state.selected === a.key),
+      'data-key': a.key,
+      title: `${a.title}\n${a.severity}${a.source ? ` · ${a.source}` : ''} · ${stamp(a.at)}\nClick to open · Ctrl+click or the box to select several`,
+      onclick: (e) => cardClick(e, a),
+      oncontextmenu: (e) => {
+        e.preventDefault()
+        if (!state.picked.has(a.key)) select(a.key, false)
+        alertMenu(a, e.clientX, e.clientY)
+      },
+    },
+    el('div', { class: 'a-tile-top' },
+      el('input', { type: 'checkbox', class: 'a-pick', checked: state.picked.has(a.key), title: 'Select for actions on several', 'aria-label': `Select ${a.title || 'alert'}`, onclick: (e) => (e.stopPropagation(), togglePick(a.key)) }),
+      el('span', { class: `a-sev lv-${a.level}`, text: a.severity }),
+      el('span', { class: 'a-when', text: ago(a.at), title: stamp(a.at) }),
+    ),
+    el('div', { class: 'a-tile-title', text: a.title || '(untitled)' }),
+    el('div', { class: 'a-tile-foot' }, a.source ? el('span', { class: 'a-src', text: a.source }) : el('span', { class: 'muted', text: 'no source' }), badge(a)),
+  )
+}
+
+/** Click on a card or tile: Ctrl toggles, Shift picks a range; with tiles, a plain click picks while picking, else opens. */
+function cardClick(e, a) {
+  if (e.ctrlKey || e.metaKey) return togglePick(a.key)
+  if (e.shiftKey && state.selected) return pickRange(state.selected, a.key)
+  if (state.layout === 'tiles' && state.picked.size > 0) return togglePick(a.key)
+  if (state.layout === 'tiles') return openDrawer(a.key)
+  select(a.key)
+}
+
+function openDrawer(key) {
+  state.drawer = true
+  select(key)
+}
+function closeDrawer() {
+  state.drawer = false
+  applyLayout()
+}
+function setLayout(layout) {
+  state.layout = layout
+  state.drawer = false
+  localStorage.setItem('alerts-layout', layout)
+  render()
+}
+function applyLayout() {
+  const tiles = state.layout === 'tiles'
+  $('#a-app').classList.toggle('layout-tiles', tiles)
+  $('#a-app').classList.toggle('drawer-open', tiles && state.drawer)
+}
+
 function renderList() {
+  applyLayout()
   const list = $('#a-list')
   const items = shown()
   if (items.length === 0) {
@@ -390,19 +465,19 @@ function renderList() {
       )
       if (folded) continue
     }
-    nodes.push(...g.items.map(card))
+    nodes.push(...g.items.map(state.layout === 'tiles' ? tile : card))
   }
   put(list, ...nodes)
 }
 
-function select(key) {
+function select(key, scroll = true) {
   state.selected = key
   const a = alerts().find((x) => x.key === key)
   if (a && !a.seen) send('seen', { keys: [key] })
   if (state.explanation?.key !== key) state.explanation = undefined
   renderList()
   renderDetail()
-  $(`.a-card[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' })
+  if (scroll) $(`[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 function togglePick(key) {
   if (state.picked.has(key)) state.picked.delete(key)
@@ -471,7 +546,9 @@ function renderDetail() {
       )
     : null
   const fields = Object.entries(a.fields ?? {})
-  const src = `sun://localhost/alert-html?f=${encodeURIComponent(feedName)}&k=${encodeURIComponent(a.key)}&dark=${isDark() ? 1 : 0}`
+  // The page takes Fire Code's mode and accent, and is drawn again when either changes (the address changes with them).
+  const accent = (validHex(appearance.accent) ? appearance.accent : '#f26b1d').slice(1)
+  const src = `sun://localhost/alert-html?f=${encodeURIComponent(feedName)}&k=${encodeURIComponent(a.key)}&dark=${isDark() ? 1 : 0}&a=${accent}`
   // The frame is kept while the same alert is on screen in the same theme: rebuilding it would reload the alert.
   const frame = shownFrame === src && box.querySelector('iframe') ? box.querySelector('iframe') : el('iframe', { class: 'a-frame', sandbox: '', src, title: 'The alert as recorded', referrerpolicy: 'no-referrer' })
   shownFrame = src
@@ -481,7 +558,13 @@ function renderDetail() {
     el(
       'div',
       { class: `a-detail-head lv-${a.level}` },
-      el('div', { class: 'a-detail-title' }, el('span', { class: `orb lv-${a.level}` }), el('h2', { text: a.title || '(untitled)' })),
+      el(
+        'div',
+        { class: 'a-detail-title' },
+        el('span', { class: `orb lv-${a.level}` }),
+        el('h2', { text: a.title || '(untitled)' }),
+        state.layout === 'tiles' ? el('button', { class: 'hbtn a-drawer-close', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDrawer }, svg('close')) : null,
+      ),
       el(
         'div',
         { class: 'a-detail-meta' },
@@ -503,6 +586,9 @@ function renderDetail() {
         a.state === 'dismissed' || handled
           ? el('button', { class: 'a-btn', onclick: () => send('restore', { keys: [a.key] }) }, svg('undo'), 'Restore')
           : el('button', { class: 'a-btn', onclick: () => send('dismiss', { keys: [a.key] }) }, svg('trash'), 'Dismiss'),
+        a.state === 'hidden'
+          ? el('button', { class: 'a-btn primary', onclick: () => send('unhide', { keys: [a.key] }) }, svg('eye'), 'Make visible')
+          : el('button', { class: 'a-btn', title: 'Put it out of view - it stays under Hidden', onclick: () => hideAlerts([a.key]) }, svg('hide'), 'Hide'),
         el('span', { class: 'spacer' }),
         el('button', { class: 'a-btn', title: a.skillName ? `Explain it with the skill ${a.skillName}` : 'No skill is associated - it says so', onclick: () => explain(a) }, svg('spark'), 'Explain'),
         el('button', { class: 'a-btn', title: 'Open a chat about this alert, filled in for you to send', onclick: () => send('chat', { key: a.key, codebase: state.codebase }) }, svg('chat'), 'Ask the agent'),
@@ -514,6 +600,13 @@ function renderDetail() {
     fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
     el('div', { class: 'a-frame-wrap' }, frame),
   )
+}
+
+function hideAlerts(keys) {
+  send('hide', { keys })
+  keys.forEach((k) => state.picked.delete(k))
+  if (keys.includes(state.selected)) state.drawer = false
+  notice(`${keys.length === 1 ? 'Hidden' : `${keys.length} hidden`}. Find ${keys.length === 1 ? 'it' : 'them'} under Hidden to make ${keys.length === 1 ? 'it' : 'them'} visible again.`)
 }
 
 function explain(a) {
@@ -619,6 +712,8 @@ function alertMenu(a, x, y) {
       { text: 'Snooze 1 hour', run: () => send('snooze', { keys, minutes: 60 }) },
       { text: 'Snooze until tomorrow 9:00', run: () => send('snooze', { keys, until: tomorrowAt(9) }) },
       a.state === 'dismissed' || a.state === 'acknowledged' || a.state === 'snoozed' ? { text: 'Restore', run: () => send('restore', { keys }) } : { text: 'Dismiss', run: () => send('dismiss', { keys }) },
+      a.state === 'hidden' ? { text: many ? `Make ${keys.length} visible` : 'Make visible', run: () => send('unhide', { keys }) } : { text: many ? `Hide ${keys.length}` : 'Hide', run: () => hideAlerts(keys) },
+      many ? null : { text: state.picked.has(a.key) ? 'Unselect' : 'Select (for actions on several)', run: () => togglePick(a.key) },
       '-',
       many ? null : { text: a.skillName ? `Explain with the skill ${a.skillName}` : 'Explain', run: () => (select(a.key), explain(a)) },
       many ? null : { text: 'Ask the agent about it…', run: () => send('chat', { key: a.key, codebase: state.codebase }) },
@@ -645,6 +740,7 @@ function groupMenu(g, x, y) {
       open.length ? { text: `Acknowledge ${open.length} open`, run: () => send('ack', { keys: open }) } : null,
       open.length ? { text: `Snooze ${open.length} open for 1 hour`, run: () => send('snooze', { keys: open, minutes: 60 }) } : null,
       { text: `Dismiss all ${all.length}`, run: () => send('dismiss', { keys: all }) },
+      state.status === 'hidden' ? { text: `Make all ${all.length} visible`, run: () => send('unhide', { keys: all }) } : { text: `Hide all ${all.length}`, run: () => hideAlerts(all) },
       state.groupBy === 'source' ? { text: 'Show only this source', run: () => ((state.source = g.key), render()) } : null,
       { text: 'Select them', run: () => (all.forEach((k) => state.picked.add(k)), renderList(), renderBulk()) },
     ],
@@ -676,6 +772,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     closeMenu()
+    if (state.drawer && state.picked.size === 0) return closeDrawer()
     state.picked.clear()
     renderList()
     renderBulk()
@@ -692,9 +789,20 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault()
     const prev = list[Math.max(0, index - 1)]
     if (prev) select(prev.key)
-  } else if (a && e.key === 'a') send('ack', { keys: [a.key] })
+  } else if (a && e.key === 'a' && !e.ctrlKey && !e.metaKey) send('ack', { keys: [a.key] })
   else if (a && e.key === 'd') send('dismiss', { keys: [a.key] })
   else if (a && e.key === 'e') explain(a)
+  else if (a && e.key === 'h') {
+    if (a.state === 'hidden') send('unhide', { keys: [a.key] })
+    else hideAlerts([a.key])
+  }
+  else if (a && e.key === 'Enter' && state.layout === 'tiles') openDrawer(a.key)
+  else if (e.key === 'a' && e.ctrlKey) {
+    e.preventDefault()
+    shown().forEach((x) => state.picked.add(x.key))
+    renderList()
+    renderBulk()
+  }
 })
 
 let noticeTimer

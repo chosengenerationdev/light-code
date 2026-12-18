@@ -1165,7 +1165,7 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             Some(html) => Response::builder()
                 .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
                 .header("Content-Security-Policy", alerts::ALERT_POLICY)
-                .body(Cow::Owned(alerts::alert_page(&html, param("dark") == "1").into_bytes()))
+                .body(Cow::Owned(alerts::alert_page(&html, param("dark") == "1", Some(param("a").as_str())).into_bytes()))
                 .unwrap(),
             None => Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&b""[..])).unwrap(),
         };

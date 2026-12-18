@@ -552,7 +552,7 @@ impl App {
                 self.monitoring.grid_open.push(window);
                 Ok(json!({}))
             }
-            "ack" | "unack" | "dismiss" | "restore" | "snooze" | "unsnooze" | "seen" => {
+            "ack" | "unack" | "dismiss" | "restore" | "snooze" | "unsnooze" | "seen" | "hide" | "unhide" => {
                 let name = feed_name()?;
                 let keys = keys_of(args);
                 if keys.is_empty() {
@@ -584,6 +584,8 @@ impl App {
                         }
                         "snooze" => a.snoozed_until = until,
                         "unsnooze" => a.snoozed_until = None,
+                        "hide" => a.hidden = true,
+                        "unhide" => a.hidden = false,
                         _ => a.seen = true,
                     }
                     changed += 1;
@@ -776,7 +778,7 @@ pub fn feed_command(app: &mut App, feed: &str, body: &str, webview: &WebView) ->
             Ok(data) => json!({ "type": "chatStarted", "codebase": data["codebase"], "skill": cmd == "createSkill" }),
             Err(error) => json!({ "type": "notice", "level": "error", "text": error }),
         }),
-        "ack" | "unack" | "dismiss" | "restore" | "snooze" | "unsnooze" | "seen" | "feedPoll" | "feedPause" | "feedResume" | "feedSnooze" => match app.feed_op(&cmd, &args, webview) {
+        "ack" | "unack" | "dismiss" | "restore" | "snooze" | "unsnooze" | "seen" | "hide" | "unhide" | "feedPoll" | "feedPause" | "feedResume" | "feedSnooze" => match app.feed_op(&cmd, &args, webview) {
             // The refreshed feed reaches the window through `grid_out`.
             Ok(_) => None,
             Err(error) => Some(json!({ "type": "notice", "level": "error", "text": error })),

@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.151.0 (Fire Open Code 0.3.27)
+
+- **Alerts as compact tiles.** The switch beside the filters shows the alerts as cards in a grid - colour, severity, time, title, source - with the alert opening in a panel over the grid (Esc closes it). The list beside the alert is still there.
+- **Select several and act on them together**: tick the box, Ctrl+click, Shift+click a range or Ctrl+A; in tiles, once one is picked a plain click picks more. Then acknowledge, snooze, dismiss or **hide** them in one go.
+- **Hide, and bring back.** Hidden alerts leave every view and count for nothing; the **Hidden** tab lists them, where **Make visible** brings back one, several or a whole group.
+- **Alert messages follow light and dark mode, and look the part.** The alert's own colours are kept - a red stays red - and only made lighter or darker where they would not read (dark grey text from a white email turns light grey in dark mode); a colour the author set on its own background, like a white label on a red badge, is left alone. Headings, tables, quotes and code take Fire Code's look and accent.
+
 ## 0.150.0 (Fire Open Code 0.3.26)
 
 - **One settings file for every codebase, checked once.** Settings → "One settings file for every codebase": choose one of your codebases' settings files and every chat in every codebase uses it. Fire Code then checks Python and uv, the shared environment, every MCP server and its tools, and skills **once, when it starts**, and every chat starts from what it found - so new chats, and chats waking from sleep, start quickly. The row says what was found (MCP servers ready, any that failed and why); **Prepare again** re-checks after a change. Off by default: each codebase keeps its own file as before.

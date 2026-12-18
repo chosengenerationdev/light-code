@@ -2218,7 +2218,7 @@ always asks you).
       'acknowledge alert', 'snooze alert', 'alert skill', 'no skill associated', 'create skill for alert', 'skill for an alert',
       'explain an alert', 'ask the agent about an alert', 'group monitors', 'monitor groups', 'monitoring groups', 
       'bundle monitors', 'share groups', 'shared groups', 'team groups', 'arrange dashboard', 'alerts by source',
-      'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html',
+      'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html', 'hide alerts', 'hidden alerts', 'unhide', 'make visible', 'alert tiles', 'tile cards', 'select several alerts', 'multi select', 'dark mode alert', 'alert colours',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2243,8 +2243,16 @@ notified one by one.
 per source (click a chip for only that source). Right-click: read now, pause, snooze notifications, edit, delete. The
 arrange menu shows **Team and personal**, **By group**, or **Alerts by source** (a tile per source of each feed).
 
-**The alert window** (click the tile): a list beside the alert itself. The HTML is shown as written, with its styles,
-in a sandbox - no scripts, nothing fetched from the internet, links open in your browser. Filter by **words** (every
+**The alert window** (click the tile): a list beside the alert itself, or **tiles** - compact cards in a grid (the switch
+beside the filters; the alert opens in a panel over the grid, Esc closes it). The HTML is shown as written, with its
+styles - a \`<span style="color:red">\` stays red - in a sandbox: no scripts, nothing fetched from the internet. It
+follows Fire Code's **light or dark** mode and accent: colours that would not read are made lighter or darker, keeping
+their hue (dark grey text written for a white mail turns light grey in dark mode), and a colour the author paired with
+its own background, like a white label on a red badge, is left as it is.
+**Selecting several**: tick the box on a card or tile, Ctrl+click, Shift+click for a range, or Ctrl+A for all shown; in
+tiles, once one is picked a plain click picks more. The bar then acknowledges, snoozes, dismisses or **hides** them.
+**Hidden** alerts leave every view and count nothing; the **Hidden** tab lists them, where **Make visible** brings them
+back (one, several, or a whole group). Filter by **words** (every
 word must appear; \`source:db1\`, \`severity:p1\` or any field name for one field; \`-word\` leaves out), by **severity**
 (chips, several at once), by **source**, and by state: Open, Acknowledged, Snoozed, Older, Dismissed, All. Group the
 list by source, severity or day. Each alert can be **acknowledged** (for good or for a time), **snoozed** (an hour,

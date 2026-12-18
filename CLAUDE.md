@@ -5204,6 +5204,16 @@ right-click → create a skill **with the agent**.
   and uses `EXPLAIN_FEED_SYSTEM`. **Create a skill… with the agent** (right-click, or the detail pane) opens a chat with
   a prefilled message asking the agent to `write_skill` under `skill_name_for` (`alert-<source>`), asking the user with
   `ask_user_form`, and links that name to the source (`sourceSkills`) so the next alert from it is explained with it.
+- **Tiles, several at once, Hide** (asked for next): the window's layout switch (`alerts-layout`) shows compact tiles
+  in a grid with the alert in a drawer over it; picking is the box, Ctrl/Shift+click, Ctrl+A, or - in tiles, once one is
+  picked - a plain click. `Alert.hidden` (ops `hide`/`unhide`) is its own state, first in `alert_state`: out of every
+  view (All included), counting and notifying nothing, listed under the Hidden tab with Make visible.
+- **The alert page follows the window's mode** (asked: "only sub tags like span with style color - will we respect
+  that? … respect light or dark … beautiful"): `alert_page(html, dark, accent)` uses the window's surface, typography
+  and accent, and `adapt_colours` rewrites only colours - in `style` attributes, `<style>` rules and the old
+  `bgcolor`/`color` attributes - moving lightness, never hue, where it would not read (dark text or light backgrounds in
+  dark mode; near-white text or near-black backgrounds in light). A declaration block whose background stays keeps its
+  text colour (the author's pair). Checked by screenshots of a sample in both modes (`preview_pages`, ignored test).
 - **Groups** (`alerts.rs` `Group`: id, name, colour, members `m:<monitor>` / `f:<feed>`, shared, by, at). Local groups
   live in `alert-feeds.json`; a **shared** group is a `kind: group` document `group:<id>` in the team history index
   (`MonitorHistoryStore.saveGroup/groups/removeGroup`, replaced on save, last save wins and records who), read every 5

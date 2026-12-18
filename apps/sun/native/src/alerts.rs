@@ -219,6 +219,9 @@ pub struct Alert {
     pub text: String,
     /// What the message was in the index: `html` or `text` (empty for alerts read before Fire Code 0.150.0).
     pub format: String,
+    /// Put out of view by the user (asked for: hide several, see the hidden ones, make them visible again). A hidden
+    /// alert colours nothing and notifies nothing, like a dismissed one, and is listed only under Hidden.
+    pub hidden: bool,
 }
 
 impl Default for Level {
@@ -229,7 +232,9 @@ impl Default for Level {
 
 /// What state an alert is in now, as the window filters and the tile counts it.
 pub fn alert_state(a: &Alert, now: i64, open_hours: u32) -> &'static str {
-    if a.dismissed {
+    if a.hidden {
+        "hidden"
+    } else if a.dismissed {
         "dismissed"
     } else if a.acked_at.is_some() && a.acked_until.map(|u| u > now).unwrap_or(true) {
         "acknowledged"
@@ -457,14 +462,234 @@ pub fn html_path(root: &Path, feed: &str, key: &str) -> PathBuf {
 
 /// The page shown around an alert's own HTML: a light frame that reads well, the alert's HTML inside unchanged.
 /// Served with `ALERT_POLICY`: no script runs and nothing is fetched (images must be inline `data:`).
-pub fn alert_page(html: &str, dark: bool) -> String {
-    let (bg, fg) = if dark { ("#1e1f22", "#e6e6e6") } else { ("#ffffff", "#1f2328") };
+pub fn alert_page(html: &str, dark: bool, accent: Option<&str>) -> String {
+    let accent = accent.filter(|a| a.len() == 6 && a.chars().all(|c| c.is_ascii_hexdigit())).map(|a| format!("#{a}")).unwrap_or_else(|| "#f26b1d".into());
+    // The window's own surface and text colours (monitor.css), so the alert sits in Fire Code rather than on a white card.
+    let (bg, fg, muted, line, tint, code_bg, scheme) = if dark {
+        ("#1d1d20", "#e7e7ea", "#a1a1aa", "rgba(255,255,255,.12)", "rgba(255,255,255,.045)", "rgba(255,255,255,.07)", "dark")
+    } else {
+        ("#ffffff", "#1f2328", "#5f6368", "rgba(0,0,0,.12)", "rgba(0,0,0,.028)", "rgba(0,0,0,.05)", "light")
+    };
+    let link = if dark { lighten_for_dark(&accent) } else { accent.clone() };
+    let body = adapt_colours(html, dark);
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><style>html,body{{margin:0;background:{bg};color:{fg};}}\
-         body{{font:14px/1.5 'Segoe UI',system-ui,sans-serif;padding:18px 22px;word-wrap:break-word;}}\
-         table{{border-collapse:collapse;max-width:100%;}}td,th{{border:1px solid rgba(127,127,127,.35);padding:4px 8px;}}\
-         img{{max-width:100%;}}pre{{white-space:pre-wrap;}}</style></head><body>{html}</body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"{scheme}\"><style>\
+         :root{{color-scheme:{scheme};}}\
+         html,body{{margin:0;background:{bg};color:{fg};}}\
+         body{{font:14px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;padding:20px 26px 32px;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased;}}\
+         body>:first-child{{margin-top:0;}}\
+         h1,h2,h3,h4{{line-height:1.3;margin:1.2em 0 .5em;font-weight:650;}}h1{{font-size:1.45em;}}h2{{font-size:1.25em;}}h3{{font-size:1.1em;}}\
+         p{{margin:.55em 0;}}a{{color:{link};text-decoration:none;border-bottom:1px solid color-mix(in srgb,{link} 40%,transparent);}}\
+         ul,ol{{padding-left:1.4em;}}li{{margin:.2em 0;}}\
+         table{{border-collapse:separate;border-spacing:0;max-width:100%;margin:.8em 0;border:1px solid {line};border-radius:8px;overflow:hidden;font-size:13px;}}\
+         th,td{{padding:6px 10px;border-bottom:1px solid {line};text-align:left;vertical-align:top;}}\
+         tr:last-child>td{{border-bottom:0;}}th{{font-weight:600;background:{tint};}}tbody tr:nth-child(even)>td{{background:{tint};}}\
+         pre,code{{font-family:'Cascadia Mono',Consolas,monospace;font-size:12.5px;}}\
+         code{{background:{code_bg};padding:1px 5px;border-radius:4px;}}\
+         pre{{background:{code_bg};padding:10px 12px;border-radius:8px;white-space:pre-wrap;}}pre code{{background:none;padding:0;}}\
+         blockquote{{margin:.8em 0;padding:.2em 0 .2em 12px;border-left:3px solid {accent};color:{muted};}}\
+         hr{{border:0;border-top:1px solid {line};margin:1.2em 0;}}img{{max-width:100%;height:auto;border-radius:6px;}}\
+         small,.muted{{color:{muted};}}\
+         </style></head><body>{body}</body></html>"
     )
+}
+
+// ─── An alert's own colours, kept readable in the window's mode ────────────
+//
+// Alerts are written by another process, often for a white mail client: `<span style="color:#333">` is invisible on
+// Fire Code's dark surface, and a dark-themed one is unreadable in light mode. The author's colours are kept - a red
+// stays red - and only their lightness is moved when it would not read: dark text and light backgrounds in dark mode,
+// near-white text and near-black backgrounds in light mode. Where a style sets its own background and that background
+// is left alone, its text colour is left alone too: the author chose that pair (a white label on a red badge).
+
+/// A CSS colour as sRGB 0-1 and alpha: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` and the common names.
+pub fn parse_colour(text: &str) -> Option<(f32, f32, f32, f32)> {
+    let t = text.trim().to_ascii_lowercase();
+    if let Some(hex) = t.strip_prefix('#') {
+        let n = |s: &str| u8::from_str_radix(s, 16).ok().map(|v| v as f32 / 255.0);
+        return match hex.len() {
+            3 | 4 => {
+                let d: Vec<f32> = hex.chars().map(|c| n(&format!("{c}{c}"))).collect::<Option<_>>()?;
+                Some((d[0], d[1], d[2], *d.get(3).unwrap_or(&1.0)))
+            }
+            6 | 8 => Some((n(&hex[0..2])?, n(&hex[2..4])?, n(&hex[4..6])?, if hex.len() == 8 { n(&hex[6..8])? } else { 1.0 })),
+            _ => None,
+        };
+    }
+    if t.starts_with("rgb") {
+        let inner = t.split_once('(')?.1.trim_end_matches(')');
+        let parts: Vec<&str> = inner.split(|c| c == ',' || c == '/' || c == ' ').filter(|s| !s.is_empty()).collect();
+        if parts.len() < 3 {
+            return None;
+        }
+        let channel = |s: &str| -> Option<f32> { if let Some(p) = s.strip_suffix('%') { p.parse::<f32>().ok().map(|v| v / 100.0) } else { s.parse::<f32>().ok().map(|v| v / 255.0) } };
+        let alpha = parts.get(3).and_then(|s| if let Some(p) = s.strip_suffix('%') { p.parse::<f32>().ok().map(|v| v / 100.0) } else { s.parse::<f32>().ok() }).unwrap_or(1.0);
+        return Some((channel(parts[0])?.clamp(0.0, 1.0), channel(parts[1])?.clamp(0.0, 1.0), channel(parts[2])?.clamp(0.0, 1.0), alpha));
+    }
+    let hex = match t.as_str() {
+        "black" => "000000", "white" => "ffffff", "red" => "ff0000", "green" => "008000", "blue" => "0000ff", "yellow" => "ffff00",
+        "orange" => "ffa500", "gray" | "grey" => "808080", "silver" => "c0c0c0", "maroon" => "800000", "navy" => "000080",
+        "purple" => "800080", "teal" => "008080", "olive" => "808000", "lime" => "00ff00", "aqua" | "cyan" => "00ffff",
+        "fuchsia" | "magenta" => "ff00ff", "darkred" => "8b0000", "darkgreen" => "006400", "darkblue" => "00008b",
+        "darkgray" | "darkgrey" => "a9a9a9", "lightgray" | "lightgrey" => "d3d3d3", "gainsboro" => "dcdcdc", "whitesmoke" => "f5f5f5",
+        "dimgray" | "dimgrey" => "696969", "crimson" => "dc143c", "firebrick" => "b22222", "gold" => "ffd700", "goldenrod" => "daa520",
+        "darkorange" => "ff8c00", "orangered" => "ff4500", "tomato" => "ff6347", "seagreen" => "2e8b57", "forestgreen" => "228b22",
+        "steelblue" => "4682b4", "royalblue" => "4169e1", "slategray" | "slategrey" => "708090", "lightyellow" => "ffffe0",
+        "lightgreen" => "90ee90", "lightblue" => "add8e6", "pink" => "ffc0cb", "brown" => "a52a2a", "beige" => "f5f5dc",
+        "ivory" => "fffff0", "darkslategray" | "darkslategrey" => "2f4f4f", "midnightblue" => "191970", "indigo" => "4b0082",
+        "lightcoral" => "f08080", "salmon" => "fa8072", "khaki" => "f0e68c", "lavender" => "e6e6fa", "honeydew" => "f0fff0",
+        "mistyrose" => "ffe4e1", "aliceblue" => "f0f8ff", "linen" => "faf0e6", "snow" => "fffafa", "mintcream" => "f5fffa",
+        _ => return None,
+    };
+    parse_colour(&format!("#{hex}"))
+}
+
+fn luminance(r: f32, g: f32, b: f32) -> f32 {
+    let lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+fn to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) / 2.0;
+    if (max - min).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    (h * 60.0, s, l)
+}
+
+fn from_hsl(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    (r + m, g + m, b + m)
+}
+
+fn css(r: f32, g: f32, b: f32, a: f32) -> String {
+    let v = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if a < 0.999 {
+        format!("rgba({},{},{},{:.2})", v(r), v(g), v(b), a)
+    } else {
+        format!("#{:02x}{:02x}{:02x}", v(r), v(g), v(b))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Text,
+    Background,
+}
+
+/// The colour to use instead, when the author's would not read in this mode; None keeps it.
+fn adapt_colour(value: &str, role: Role, dark: bool) -> Option<String> {
+    let (r, g, b, a) = parse_colour(value)?;
+    if a < 0.05 {
+        return None;
+    }
+    let lum = luminance(r, g, b);
+    let (h, s, l) = to_hsl(r, g, b);
+    let new_l = match (role, dark) {
+        (Role::Text, true) if lum < 0.4 => (1.0 - l).clamp(0.68, 0.9),
+        (Role::Background, true) if lum > 0.3 => (1.0 - l).clamp(0.1, 0.24),
+        (Role::Text, false) if lum > 0.72 => (1.0 - l).clamp(0.12, 0.38),
+        (Role::Background, false) if lum < 0.06 => (1.0 - l).clamp(0.9, 0.97),
+        _ => return None,
+    };
+    // Greys stay grey; a colour keeps its hue and a little less saturation once dark, so a tint does not glare.
+    let s = if role == Role::Background && dark { s * 0.6 } else { s };
+    let (r, g, b) = from_hsl(h, s, new_l);
+    Some(css(r, g, b, a))
+}
+
+fn lighten_for_dark(hex: &str) -> String {
+    adapt_colour(hex, Role::Text, true).unwrap_or_else(|| hex.to_string())
+}
+
+/// One declaration block (`color: #333; background: #fff`), its colours adapted.
+fn adapt_block(block: &str, dark: bool) -> String {
+    static TOKEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let token = TOKEN.get_or_init(|| regex::Regex::new(r"(?i)#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b[a-z]+\b").expect("colour pattern"));
+    let decls: Vec<&str> = block.split(';').collect();
+    let role_of = |prop: &str| {
+        let p = prop.trim().to_ascii_lowercase();
+        if p.starts_with("background") {
+            Some(Role::Background)
+        } else if p == "color" || (p.starts_with("border") && (p.ends_with("color") || !p.contains('-') || p.matches('-').count() == 1)) {
+            Some(Role::Text)
+        } else {
+            None
+        }
+    };
+    let rewrite = |value: &str, role: Role| -> (String, bool) {
+        let mut changed = false;
+        let out = token.replace_all(value, |c: &regex::Captures| match adapt_colour(&c[0], role, dark) {
+            Some(v) => {
+                changed = true;
+                v
+            }
+            None => c[0].to_string(),
+        });
+        (out.into_owned(), changed)
+    };
+    // A background the author set and that stays: their text colour beside it stays too.
+    let kept_background = decls.iter().any(|d| {
+        d.split_once(':').map(|(p, v)| role_of(p) == Some(Role::Background) && token.find_iter(v).any(|m| parse_colour(m.as_str()).is_some()) && !rewrite(v, Role::Background).1).unwrap_or(false)
+    });
+    decls
+        .iter()
+        .map(|d| match d.split_once(':') {
+            Some((p, v)) => match role_of(p) {
+                Some(Role::Text) if kept_background => d.to_string(),
+                Some(role) => format!("{p}:{}", rewrite(v, role).0),
+                None => d.to_string(),
+            },
+            None => d.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// The alert's HTML with its colours kept readable in this mode: `style` attributes, `<style>` blocks, and the old
+/// `bgcolor` / `color` attributes. Everything else is untouched.
+pub fn adapt_colours(html: &str, dark: bool) -> String {
+    static PATTERNS: std::sync::OnceLock<[regex::Regex; 4]> = std::sync::OnceLock::new();
+    let [style_attr, style_el, rule, attr] = PATTERNS.get_or_init(|| {
+        [
+            regex::Regex::new(r#"(?i)(\sstyle\s*=\s*)("([^"]*)"|'([^']*)')"#).expect("style attribute"),
+            regex::Regex::new(r"(?is)(<style[^>]*>)(.*?)(</style>)").expect("style element"),
+            regex::Regex::new(r"\{([^{}]*)\}").expect("css rule"),
+            regex::Regex::new(r#"(?i)(\s)(bgcolor|color)(\s*=\s*)("([^"]*)"|'([^']*)'|([#\w]+))"#).expect("colour attribute"),
+        ]
+    });
+    let out = style_attr.replace_all(html, |c: &regex::Captures| {
+        let (quote, inner) = if let Some(m) = c.get(3) { ('"', m.as_str()) } else { ('\'', c.get(4).map(|m| m.as_str()).unwrap_or("")) };
+        format!("{}{quote}{}{quote}", &c[1], adapt_block(inner, dark))
+    });
+    let out = style_el.replace_all(&out, |c: &regex::Captures| {
+        let inner = rule.replace_all(&c[2], |r: &regex::Captures| format!("{{{}}}", adapt_block(&r[1], dark)));
+        format!("{}{}{}", &c[1], inner, &c[3])
+    });
+    attr.replace_all(&out, |c: &regex::Captures| {
+        let value = c.get(5).or(c.get(6)).or(c.get(7)).map(|m| m.as_str()).unwrap_or("");
+        let role = if c[2].eq_ignore_ascii_case("bgcolor") { Role::Background } else { Role::Text };
+        match adapt_colour(value, role, dark) {
+            Some(v) => format!("{}{}{}\"{v}\"", &c[1], &c[2], &c[3]),
+            None => c[0].to_string(),
+        }
+    })
+    .into_owned()
 }
 
 /// What an alert's HTML may do in its frame: inline styles and `data:` pictures; no script, no fetching, no forms.
@@ -531,6 +756,10 @@ mod tests {
         data.alerts[1].snoozed_until = Some(now + 60);
         assert_eq!(data.level(&f, now), Level::Green);
         assert_eq!(alert_state(&data.alerts[1], now + 120, f.open_hours), "open");
+        let mut hidden = data.alerts[1].clone();
+        hidden.hidden = true;
+        hidden.acked_at = Some(now);
+        assert_eq!(alert_state(&hidden, now + 120, f.open_hours), "hidden");
         data.alerts[0].acked_until = Some(now + 10);
         assert_eq!(alert_state(&data.alerts[0], now + 20, f.open_hours), "open");
         data.last_error = Some("refused".into());
@@ -563,5 +792,65 @@ mod tests {
         assert!(Feed { index: "Alerts".into(), ..feed() }.problem().is_some());
         assert!(Feed { name: "a b".into(), ..feed() }.problem().is_some());
         assert!(Feed { every_secs: 5, ..feed() }.problem().is_some());
+    }
+
+    fn colour_in(html: &str, prop: &str) -> (f32, f32, f32, f32) {
+        let start = html.find(prop).expect("property") + prop.len();
+        let rest = html[start..].trim_start_matches([':', ' ', '"', '=']);
+        let end = rest.find([';', '"', '\'', '>']).unwrap_or(rest.len());
+        parse_colour(&rest[..end]).expect("a colour")
+    }
+
+    #[test]
+    fn an_alerts_colours_stay_readable_in_dark_mode_and_keep_their_hue() {
+        // Dark grey text written for white mail: lightened, still grey.
+        let grey = adapt_colours(r##"<span style="color:#333333">disk</span>"##, true);
+        let (r, g, b, _) = colour_in(&grey, "color");
+        assert!(luminance(r, g, b) > 0.4 && (r - g).abs() < 0.01, "{grey}");
+        // Dark red stays red, only lighter.
+        let red = adapt_colours(r#"<span style='color: darkred'>FAILED</span>"#, true);
+        let (r, g, b, _) = colour_in(&red, "color");
+        assert!(r > 0.8 && g < 0.6 && b < 0.6 && luminance(r, g, b) > 0.25, "{red}");
+        // Bright colours that already read on dark are left exactly as written.
+        assert_eq!(adapt_colours(r##"<span style="color:#ff9900">x</span>"##, true), r##"<span style="color:#ff9900">x</span>"##);
+        // A white page background becomes dark; the old attributes too.
+        let page = adapt_colours(r##"<body bgcolor="#ffffff"><font color="black">hi</font></body>"##, true);
+        assert!(luminance(colour_in(&page, "bgcolor").0, colour_in(&page, "bgcolor").1, colour_in(&page, "bgcolor").2) < 0.05, "{page}");
+        let (r, g, b, _) = colour_in(&page, "<font color");
+        assert!(luminance(r, g, b) > 0.4, "{page}");
+        // A <style> block is adapted rule by rule.
+        let sheet = adapt_colours("<style>.x{color:#222}td{background-color:#fafafa}</style>", true);
+        assert!(!sheet.contains("#222") && !sheet.contains("#fafafa"), "{sheet}");
+    }
+
+    #[test]
+    fn a_badge_the_author_coloured_is_left_alone_and_light_mode_fixes_white_text() {
+        let badge = r##"<span style="background:#d32f2f;color:#ffffff;padding:2px">CRITICAL</span>"##;
+        assert_eq!(adapt_colours(badge, true), badge);
+        assert_eq!(adapt_colours(badge, false), badge);
+        let white = adapt_colours(r#"<span style="color:white">from a dark template</span>"#, false);
+        let (r, g, b, _) = colour_in(&white, "color");
+        assert!(luminance(r, g, b) < 0.2, "{white}");
+        // Nothing but colours changes: other declarations, text and attributes are kept byte for byte.
+        let plain = r#"<p style="font-weight:bold;margin:0">color: black is fine in prose</p>"#;
+        assert_eq!(adapt_colours(plain, true), plain);
+    }
+
+    #[test]
+    fn the_page_takes_the_mode_and_accent() {
+        let dark = alert_page("<p>x</p>", true, Some("2563eb"));
+        assert!(dark.contains("color-scheme:dark") && dark.contains("#1d1d20"));
+        let light = alert_page("<p>x</p>", false, Some("not-a-colour"));
+        assert!(light.contains("color-scheme:light") && light.contains("#f26b1d") && !light.contains("not-a-colour"));
+    }
+
+    /// Writes a sample alert in both modes for a look in a browser: `LC_ALERT_PREVIEW=<folder> cargo test -- --ignored preview`.
+    #[test]
+    #[ignore]
+    fn preview_pages() {
+        let Ok(dir) = std::env::var("LC_ALERT_PREVIEW") else { return };
+        let sample = r##"<h2>Nightly settlement batch failed</h2><p>Job <b>PAY_SETTLE_EOD</b> ended with <span style="color:#c00000;font-weight:bold">FAILURE</span> on <span style="color:#333">host pay-batch-02</span>. <span style="background:#d32f2f;color:#fff;padding:1px 6px;border-radius:3px">P1</span></p><table><tr><th>Step</th><th>Status</th><th>Duration</th></tr><tr><td>extract</td><td><span style="color:green">OK</span></td><td>4m 12s</td></tr><tr><td>transform</td><td><span style="color:green">OK</span></td><td>11m 03s</td></tr><tr><td>load</td><td><font color="red">FAILED</font></td><td>0m 41s</td></tr></table><blockquote>ORA-00060: deadlock detected while waiting for resource</blockquote><p style="color:#666">Raised by the batch monitor · <a href="https://example.invalid/run/123">run 123</a></p><pre><code>rc=8 step=load rows=1048576</code></pre>"##;
+        std::fs::write(format!("{dir}/dark.html"), alert_page(sample, true, Some("f26b1d"))).unwrap();
+        std::fs::write(format!("{dir}/light.html"), alert_page(sample, false, Some("f26b1d"))).unwrap();
     }
 }
