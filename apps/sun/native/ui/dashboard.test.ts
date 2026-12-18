@@ -373,10 +373,33 @@ describe('alert feeds and groups on the dashboard', () => {
     const arrange = document.querySelector<HTMLSelectElement>('.dash-arrange')
     arrange!.value = 'groups'
     arrange!.dispatchEvent(new Event('change'))
+    // Groups are folders: one per group, with its members' states on it, and nothing inside shown until it is opened.
+    const folder = document.querySelector<HTMLElement>('.folder-tile[data-group="g1"]')
+    expect(folder?.textContent).toContain('Payments')
+    expect(folder?.textContent).toContain('3 open alerts')
+    expect([...(folder?.querySelectorAll('.folder-chip') ?? [])].map((c) => [c.className.match(/lv-(\w+)/)?.[1], c.textContent])).toEqual([
+      ['red', '1'],
+      ['amber', '1'],
+    ])
+    expect(folder?.classList.contains('lv-red')).toBe(true)
+    expect(document.querySelector('.group-section')).toBeNull()
+    // One click selects nothing; two on the same folder open it, even when the dashboard is drawn again in between.
+    folder?.click()
+    expect(document.querySelector('.group-section')).toBeNull()
+    withFeeds([{ id: 'g1', name: 'Payments', color: '#3b82f6', members: ['f:payments', 'm:disks'], shared: true, by: 'ana', at: 1 }])
+    document.querySelector<HTMLElement>('.folder-tile[data-group="g1"]')?.click()
     const section = document.querySelector<HTMLElement>('.group-section')
     expect(section?.textContent).toContain('Payments')
     expect(section?.textContent).toContain('shared with the team · last saved by ana')
     expect(section?.querySelectorAll('.tile').length).toBe(2)
+    // Back to the folders.
+    section?.querySelector<HTMLButtonElement>('.group-back')?.click()
+    expect(document.querySelector('.folder-tile[data-group="g1"]')).not.toBeNull()
+    document.querySelector<HTMLElement>('.folder-tile[data-group="g1"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(document.querySelector('.group-section')).not.toBeNull()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(document.querySelector('.group-section')).toBeNull()
+    expect(document.querySelector('.folder-tile')).not.toBeNull()
     const byChoice = document.querySelector<HTMLSelectElement>('.dash-arrange')
     byChoice!.value = 'sources'
     byChoice!.dispatchEvent(new Event('change'))

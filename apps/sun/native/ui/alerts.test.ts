@@ -87,6 +87,40 @@ describe('an alert feed\'s window', () => {
     expect(document.body.textContent).not.toContain('null')
   })
 
+  it('shows the alert in a frame whose address is relative to the page', () => {
+    // WebView2 serves Fire Code's pages from http://sun.localhost/; a frame given sun://… is refused ("This content is
+    // blocked. Contact the site owner"), which is how the alert's message went unseen.
+    const src = document.querySelector<HTMLIFrameElement>('#a-detail iframe')?.getAttribute('src') ?? ''
+    expect(src).toMatch(/^alert-html\?f=[^&]*&k=a1&/)
+    expect(src).toContain('dark=1')
+  })
+
+  it('has the agent repair an alert that does not display, labels the repair, and shows the recorded one on request', () => {
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes(label))
+    button('Fix display with the agent')?.click()
+    const input = document.querySelector<HTMLInputElement>('.a-repair-input')
+    expect(input).not.toBeNull()
+    input!.value = 'the table shows as text'
+    button('Repair')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'repair', key: 'a1', problem: 'the table shows as text' })
+    expect(document.querySelector('.a-repair.busy')).not.toBeNull()
+    // Fire Code kept the repair and found a word of the recorded alert missing from it.
+    receive({ type: 'repaired', key: 'a1', ok: true, missing: ['db1.local'] })
+    receive(data([alert('a1', 'red', 'db1', { repaired: true, repairMissing: ['db1.local'] })]))
+    const frame = () => document.querySelector<HTMLIFrameElement>('#a-detail iframe')?.getAttribute('src') ?? ''
+    expect(frame()).toContain('&v=agent')
+    expect(document.querySelector('.a-repair.done.warn')?.textContent).toContain('Not in the repair: db1.local')
+    button('Show as recorded')?.click()
+    expect(frame()).not.toContain('v=agent')
+    button('Show the agent')?.click()
+    expect(frame()).toContain('&v=agent')
+    button('Forget the repair')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'unrepair', key: 'a1' })
+    // A failure is said under the message.
+    receive({ type: 'repaired', key: 'a1', ok: false, error: 'The model replied with nothing.' })
+    expect(document.querySelector('#a-detail')?.textContent).toContain('The model replied with nothing.')
+  })
+
   it('filters by words, by name:value, by severity and by source', () => {
     const search = document.querySelector<HTMLInputElement>('#a-search')!
     search.value = 'api.local'

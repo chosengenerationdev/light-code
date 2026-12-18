@@ -45,3 +45,39 @@ export function explainMessages(context: Record<string, unknown>): ChatMessage[]
   ]
 }
 
+
+/**
+ * An alert whose HTML does not display properly, repaired by the model (asked for: "if there is any problem in
+ * displaying the alert, possible for local agent fix and display it properly?"). The repair is shown in place of the
+ * recorded HTML, labelled as the agent's, and Fire Code checks that it still says the same words - so the instructions
+ * are about form only.
+ */
+export const REPAIR_HTML_SYSTEM = [
+  'You repair the HTML of an alert so that it displays properly in a page. Another program wrote it; it may be broken,',
+  'escaped twice, cut off, a table written as text, or styled for an email client.',
+  'Rules:',
+  '- Keep every word, number, name and value exactly as it is. Do not add, remove, summarise, translate or reorder content.',
+  '- Keep the colours and highlights the author gave (text colours, cell and row backgrounds), as inline style attributes.',
+  '- Fix the structure: close tags, rebuild tables from text that is plainly a table, undo double escaping (&amp;lt;),',
+  '  turn line breaks in plain text into <br> or paragraphs.',
+  '- Use only plain HTML with inline styles: no <script>, no event attributes, no external images, fonts or links to load.',
+  '- Reply with the repaired HTML fragment only - no explanation, no Markdown fences.',
+].join('\n')
+
+export function repairHtmlMessages(html: string, problem: string | undefined): ChatMessage[] {
+  const said = problem !== undefined && problem.trim().length > 0 ? `\n\nWhat the person sees wrong: ${problem.trim().slice(0, 1000)}` : ''
+  return [
+    { role: 'system', content: REPAIR_HTML_SYSTEM },
+    { role: 'user', content: `The alert's HTML, as recorded:${said}\n\n${html.slice(0, 60_000)}` },
+  ]
+}
+
+/** The HTML in a model's reply: without a Markdown fence or words around it, when it added them anyway. */
+export function htmlFromReply(reply: string): string {
+  const text = reply.trim()
+  const fenced = /```(?:html)?\s*\n([\s\S]*?)\n?```/i.exec(text)
+  if (fenced !== null) return fenced[1]!.trim()
+  const start = text.indexOf('<')
+  const end = text.lastIndexOf('>')
+  return start >= 0 && end > start ? text.slice(start, end + 1).trim() : text
+}

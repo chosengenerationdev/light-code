@@ -2114,7 +2114,13 @@ window.addEventListener(
     if (event.key === 'Escape') {
       if ($('.menu') !== null) return closeMenu()
       if (openModal !== undefined) return closeModal()
+      if (dash.open && dash.openGroup !== undefined && dash.arrange === 'groups') return ((dash.openGroup = undefined), renderDashboard())
       if (dash.open) return closeDashboard()
+    }
+    if (event.key === 'Backspace' && dash.open && dash.openGroup !== undefined && openModal === undefined && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '')) {
+      event.preventDefault()
+      dash.openGroup = undefined
+      return renderDashboard()
     }
     if (!event.ctrlKey || event.altKey) return
     const key = event.key.toLowerCase()
@@ -3243,7 +3249,7 @@ function globalConfigRow() {
         : p.error
           ? p.error
           : report
-            ? `Prepared ${monAgo(Math.round(report.at / 1000))} in ${report.seconds} s: ${report.python} ${report.mcpReady.length} MCP server(s) ready${report.mcpFailed.length ? `, ${report.mcpFailed.length} not (${report.mcpFailed.map((f) => `${f.name}: ${f.reason}`).join('; ')})` : ''}. New and woken chats use this instead of checking again.`
+            ? `Prepared ${monAgo(Math.round(report.at / 1000))} in ${report.seconds} s: ${report.python} ${report.mcpReady.length} MCP server(s) ready${report.mcpFailed.length ? `, ${report.mcpFailed.length} not (${report.mcpFailed.map((f) => `${f.name}: ${f.reason}`).join('; ')})` : ''}${report.unfinished?.length ? `. Not finished in time, so each chat finishes it itself: ${report.unfinished.join(', ')}` : ''}. New and woken chats use this instead of checking again.`
             : 'Chosen. It is prepared when Fire Code starts.'
   return el(
     'div',
@@ -4623,41 +4629,120 @@ function confirmDeleteFeed(f) {
   })
 }
 
-/** Sections, one per group, with every monitor and feed in it; then what is in no group. */
+/** The group shown when "By group" opens one (asked for: groups "treated like folders", opened with a double-click). */
+const LOOSE_GROUP = '~loose'
+
+/**
+ * How a group stands, for its folder: the worst colour, how many of its monitors and feeds are at each colour, and
+ * how many alerts its feeds have open.
+ */
+function groupStatus(members, byMember) {
+  const items = members.map((member) => byMember.get(member)).filter(Boolean)
+  const counts = {}
+  for (const x of items) counts[x.level] = (counts[x.level] ?? 0) + 1
+  const worst = MON_LEVELS.find((l) => counts[l]) ?? 'grey'
+  const openAlerts = items.reduce((n, x) => n + (x.openAlerts ?? 0), 0)
+  return { items, counts, worst, openAlerts }
+}
+
+/** A group as a folder tile: its colour, its name, a bar and chips of its members' states. Double-click or Enter opens it. */
+function folderTile(g, status) {
+  const { items, counts, worst, openAlerts } = status
+  const open = () => ((dash.openGroup = g.id), renderDashboard())
+  const levels = MON_LEVELS.filter((l) => counts[l])
+  const node = el(
+    'button',
+    {
+      class: `tile folder-tile lv-${worst}`,
+      'data-group': g.id,
+      style: g.color ? `--group: ${g.color}` : '',
+      title: `${g.name} - double-click to open`,
+      'aria-label': `${g.name}: ${items.length} items, ${levels.map((l) => `${counts[l]} ${MON_LABEL[l]}`).join(', ') || 'empty'}. Double-click to open.`,
+      // Two clicks on the same folder within half a second, remembered by group rather than by element: the dashboard
+      // is redrawn whenever a check finishes, which would otherwise swallow the second click of a double-click.
+      onclick: () => {
+        const now = Date.now()
+        if (dash.folderClick?.id === g.id && now - dash.folderClick.at < 500) {
+          dash.folderClick = undefined
+          open()
+        } else dash.folderClick = { id: g.id, at: now }
+      },
+      onkeydown: (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          open()
+        }
+      },
+    },
+    el('span', { class: 'tile-glow', 'aria-hidden': 'true' }),
+    el(
+      'span',
+      { class: 'tile-top' },
+      el('span', { class: 'folder-icon', html: svg(ICONS.folder) }),
+      g.shared ? el('span', { class: 'tile-flag', text: 'Team' }) : null,
+      openAlerts ? el('span', { class: 'tile-count', title: `${openAlerts} open alerts`, text: String(openAlerts) }) : el('span', { class: `orb lv-${worst}` }),
+    ),
+    el('span', { class: 'tile-title', text: g.name }),
+    el('span', { class: 'tile-headline', text: items.length === 0 ? 'Empty' : `${items.length} ${items.length === 1 ? 'item' : 'items'}${openAlerts ? ` · ${openAlerts} open ${openAlerts === 1 ? 'alert' : 'alerts'}` : ''}` }),
+    items.length
+      ? el('span', { class: 'folder-bar', 'aria-hidden': 'true' }, ...levels.map((l) => el('i', { class: `lv-${l}`, style: `flex: ${counts[l]}` })))
+      : null,
+    levels.length ? el('span', { class: 'folder-chips' }, ...levels.map((l) => el('span', { class: `folder-chip lv-${l}`, title: MON_LABEL[l] }, el('i', { class: 'mon-dot' }), String(counts[l])))) : null,
+  )
+  node.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    closeMenu()
+    const menu = el(
+      'div',
+      { class: 'menu', role: 'menu' },
+      menuItem('folder', 'Open', open),
+      g.id !== LOOSE_GROUP ? menuItem('rename', 'Edit the group…', () => groupDialog(g)) : null,
+    )
+    placeMenu(menu, e.clientX, e.clientY)
+  })
+  return node
+}
+
+/**
+ * "By group": every group as a folder (and one for what is in no group); a folder opened shows its monitors and feeds,
+ * with the way back above them.
+ */
 function groupedSections(monitors, feeds, groups) {
   const byMember = new Map([...monitors.map((m) => [`m:${m.name}`, m]), ...feeds.map((f) => [`f:${f.name}`, f])])
-  const tileFor = (member) => {
-    const x = byMember.get(member)
-    return x ? (member.startsWith('f:') ? feedTile(x) : tile(x)) : null
-  }
   const placed = new Set(groups.flatMap((g) => g.members))
-  const sections = groups.map((g) => {
-    const tiles = g.members.map(tileFor).filter(Boolean)
-    const levels = g.members.map((member) => byMember.get(member)?.level).filter(Boolean)
-    const worst = MON_LEVELS.find((l) => levels.includes(l)) ?? 'grey'
-    const style = g.color ? `--group: ${g.color}` : ''
+  const looseMembers = [...monitors.filter((m) => !placed.has(`m:${m.name}`)).map((m) => `m:${m.name}`), ...feeds.filter((f) => !placed.has(`f:${f.name}`)).map((f) => `f:${f.name}`)]
+  const folders = [...groups]
+  if (looseMembers.length) folders.push({ id: LOOSE_GROUP, name: 'Not in a group', members: looseMembers })
+  const opened = folders.find((g) => g.id === dash.openGroup)
+  if (dash.openGroup !== undefined && opened === undefined) dash.openGroup = undefined
+  if (opened) {
+    const status = groupStatus(opened.members, byMember)
+    const tiles = status.items.map((x) => (byMember.get(`f:${x.name}`) === x ? feedTile(x) : tile(x)))
+    const back = () => ((dash.openGroup = undefined), renderDashboard())
     return el(
       'section',
-      { class: 'dash-section group-section', style },
+      { class: 'dash-section group-section group-open', style: opened.color ? `--group: ${opened.color}` : '' },
       el(
-        'h3',
-        { class: 'group-head' },
-        el('span', { class: `orb small lv-${worst}` }),
-        g.name,
-        el('span', { class: 'dash-section-n', text: String(tiles.length) }),
-        el('span', { class: 'dash-section-hint', text: g.shared ? `shared with the team${g.by ? ` · last saved by ${g.by}` : ''}` : 'on this computer' }),
-        el('button', { class: 'icon-btn small', title: 'Edit the group', 'aria-label': 'Edit the group', onclick: () => groupDialog(g), html: svg(ICONS.rename) }),
+        'div',
+        { class: 'group-crumbs' },
+        el('button', { class: 'secondary small group-back', title: 'Back to the groups (Backspace)', onclick: back }, '‹ Groups'),
+        el('span', { class: 'group-crumb-sep', text: '/' }),
+        el('span', { class: 'folder-icon', html: svg(ICONS.folder) }),
+        el('h3', { class: 'group-head' }, opened.name),
+        el('span', { class: `orb small lv-${status.worst}` }),
+        el('span', { class: 'folder-chips' }, ...MON_LEVELS.filter((l) => status.counts[l]).map((l) => el('span', { class: `folder-chip lv-${l}`, title: MON_LABEL[l] }, el('i', { class: 'mon-dot' }), `${status.counts[l]} ${MON_LABEL[l]}`))),
+        el('span', { class: 'dash-section-hint', text: opened.id === LOOSE_GROUP ? '' : opened.shared ? `shared with the team${opened.by ? ` · last saved by ${opened.by}` : ''}` : 'on this computer' }),
+        opened.id !== LOOSE_GROUP ? el('button', { class: 'icon-btn small', title: 'Edit the group', 'aria-label': 'Edit the group', onclick: () => groupDialog(opened), html: svg(ICONS.rename) }) : null,
       ),
-      tiles.length ? el('div', { class: 'tiles' }, ...tiles) : el('p', { class: 'hint', text: 'Empty - right-click a tile and choose this group.' }),
+      tiles.length ? el('div', { class: 'tiles' }, ...tiles) : el('p', { class: 'hint', text: 'Nothing here matches. Right-click a tile elsewhere and choose this group to add it.' }),
     )
-  })
-  const loose = [...monitors.filter((m) => !placed.has(`m:${m.name}`)).map(tile), ...feeds.filter((f) => !placed.has(`f:${f.name}`)).map(feedTile)]
+  }
+  // Folders the search or filters leave empty are still shown when they have members at all, so a group never vanishes.
   return el(
     'div',
     {},
     groups.length === 0 ? el('div', { class: 'dash-banner lv-blue' }, el('span', { class: 'orb lv-blue' }), el('span', { text: 'No groups yet. Right-click any tile → New group…, or use the Groups button above.' })) : null,
-    ...sections,
-    loose.length ? el('section', { class: 'dash-section' }, el('h3', {}, 'Not in a group', el('span', { class: 'dash-section-n', text: String(loose.length) })), el('div', { class: 'tiles' }, ...loose)) : null,
+    el('section', { class: 'dash-section' }, el('h3', {}, 'Groups', el('span', { class: 'dash-section-n', text: String(folders.length) }), el('span', { class: 'dash-section-hint', text: 'double-click a folder to open it' })), el('div', { class: 'tiles folders' }, ...folders.map((g) => folderTile(g, groupStatus(g.members, byMember))))),
   )
 }
 

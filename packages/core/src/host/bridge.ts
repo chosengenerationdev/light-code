@@ -191,7 +191,7 @@ import { monitorToolRefusal } from '../monitoring/channel.js'
 import { declaredToolCalls } from '../python/declaredCredentials.js'
 import { MonitorHistoryStore, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
 import { alertFeedSpec, pollAlertFeed, testAlertFeed } from '../monitoring/alertFeed.js'
-import { explainMessages } from '../monitoring/explain.js'
+import { explainMessages, htmlFromReply, repairHtmlMessages } from '../monitoring/explain.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
 import { isSafeSegment, isSafeTagName } from '../atlassian/bitbucket.js'
@@ -13449,6 +13449,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return text.trim()
   }
 
+  /** An alert's HTML repaired for display, by the model monitoring explains with. Secrets are taken out first, as for an explanation. */
+  async function repairAlertHtml(html: string, problem: string | undefined): Promise<string> {
+    const config = await loadSettings()
+    const profile = resolveActiveProfile(config)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    let text = ''
+    for await (const chunk of provider.streamChat(repairHtmlMessages(redact(html, cachedSecretValues), problem))) {
+      if (chunk.type === 'text') text += chunk.text
+      if (chunk.type === 'error') throw new Error(chunk.error)
+    }
+    const repaired = htmlFromReply(text)
+    if (repaired.trim().length === 0) throw new Error('The model replied with nothing.')
+    return repaired
+  }
+
   // Fire Code's monitoring executor: its checks' tools, the team's history, and explanations - as Fire Code asks.
   services.monitorExecutor?.serve(async (request) => {
     try {
@@ -13490,6 +13505,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           const after = typeof request.args['after'] === 'number' ? request.args['after'] : undefined
           return { ok: true, data: await pollAlertFeed(client, spec, after, Number(request.args['size'] ?? 200), AbortSignal.timeout(60_000)) }
         }
+        case 'repairHtml':
+          return { ok: true, data: await repairAlertHtml(request.html, request.problem) }
         case 'skillCheck': {
           await refreshSkills().catch(() => undefined)
           return { ok: true, data: request.names.filter((name) => skills.some((skill) => skill.name === name)) }
@@ -21702,15 +21719,26 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           const seconds = (Date.now() - startedAt) / 1000
           if (seconds >= 2) logger.info(`[startup] ${label} ready after ${seconds.toFixed(1)}s`)
         })
+      /*
+       * Fire Code's preparing host only works out what chats share - skills, Python, MCP tools - so it does not sign in
+       * to the gateway or look for the expert: neither is shared, and either could hold the report back for minutes
+       * (reported: "stuck while preparing, super slow").
+       */
+      const preparing = services.onPrepared !== undefined
+      const unfinished = new Set<string>()
       const parts: Promise<unknown>[] = [
         timed('Stored credentials', knownSecretValues()),
         timed('Skills', refreshSkills()),
         timed('Python tools', configurePython(config)),
-        timed('Git', gitAvailable()),
-        timed('Expert', resolveExpert(config)),
+        ...(preparing ? [] : [timed('Git', gitAvailable()), timed('Expert', resolveExpert(config))]),
         timed('MCP servers', mcpStarted, false),
-      ]
-      if ((config.profiles ?? []).length > 0) {
+      ].map((part, index) => {
+        if (!preparing) return part
+        const name = ['Stored credentials', 'Skills', 'Python tools', 'MCP servers'][index] ?? 'part'
+        unfinished.add(name)
+        return part.finally(() => unfinished.delete(name))
+      })
+      if (!preparing && (config.profiles ?? []).length > 0) {
         const profile = resolveActiveProfile(config)
         parts.push(
           timed(
@@ -21722,7 +21750,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ),
         )
       }
-      const results = await Promise.allSettled(parts)
+      // Preparing waits at most two minutes for these; whatever is still running then each chat finishes itself.
+      const settled = Promise.allSettled(parts)
+      const results = preparing ? await Promise.race([settled, new Promise<PromiseSettledResult<unknown>[]>((resolve) => setTimeout(() => resolve([]), 120_000))]) : await settled
       for (const result of results) {
         if (result.status === 'rejected') logger.info(`Preparing the session: ${describeFailure(result.reason, true)}`)
       }
@@ -21732,7 +21762,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        */
       if (services.onPrepared !== undefined) {
         const servers = await mcp.waitForAll(60_000)
+        if (unfinished.size > 0) logger.warn(`[prepare] stopped waiting for: ${[...unfinished].join(', ')}`)
         services.onPrepared({
+          ...(unfinished.size > 0 ? { unfinished: [...unfinished] } : {}),
           seconds: Math.round((Date.now() - startedAt) / 100) / 10,
           python: python.status().detail,
           mcpReady: servers.ready,

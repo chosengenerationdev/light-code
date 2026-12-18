@@ -3069,3 +3069,38 @@ input[type='password']:focus {
 .feed-map tr.missing td:first-child b { color: var(--lv-red); }
 .feed-map select, .feed-map input { width: 100%; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
 .feed-example { color: var(--text-2); font-family: var(--font-mono, Consolas, monospace); font-size: 11.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "By group": groups as folders (asked for: opened with a double-click, each with its members' states). */
+.folder-tile .folder-icon { display: inline-flex; width: 26px; height: 26px; color: var(--group, var(--lv)); }
+.folder-tile .folder-icon svg { width: 26px; height: 26px; fill: color-mix(in srgb, var(--group, var(--lv)) 22%, transparent); stroke: currentColor; }
+.folder-tile .tile-top { gap: 6px; }
+.folder-tile .tile-top .tile-flag { margin-left: auto; }
+.folder-tile::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--group, transparent);
+}
+.folder-bar { display: flex; gap: 2px; height: 6px; margin-top: 10px; border-radius: 3px; overflow: hidden; }
+.folder-bar i { background: var(--lv); min-width: 4px; }
+.folder-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.folder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--lv) 14%, var(--surface-2));
+}
+.folder-chip .mon-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--lv); }
+.group-crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.group-crumbs .group-head { margin: 0; text-transform: none; letter-spacing: 0; font-size: 16px; }
+.group-crumbs .folder-icon { display: inline-flex; width: 18px; height: 18px; color: var(--group, var(--text-2)); }
+.group-crumbs .folder-icon svg { width: 18px; height: 18px; fill: color-mix(in srgb, var(--group, var(--text-2)) 22%, transparent); stroke: currentColor; }
+.group-crumb-sep { color: var(--text-3); }
+.group-crumbs .icon-btn { margin-left: auto; }

@@ -82,20 +82,83 @@ export interface EnsureVenvOptions {
    * one of them.
    */
   env: NodeJS.ProcessEnv
+  /** Creates the environment; `uv venv` unless a test supplies its own. */
+  create?: (options: EnsureVenvOptions) => Promise<void>
 }
 
-/** Creates the shared virtualenv if it is not already there. */
+/**
+ * Creates the shared virtualenv if it is not already there.
+ *
+ * Several processes can ask at once - in Fire Code with one settings file for every codebase, the preparing host and
+ * every chat started at launch share one environment (reported: "stuck while preparing, super slow"). Each used to see
+ * no python.exe and run `uv venv` itself, and `uv venv` replaces an environment that exists: they recreated it under
+ * one another while others were starting Python from it. Now one creates it under a lock file beside it, created
+ * with `wx` (one winner), and the rest wait for the lock to go, then find it made. A lock whose process is gone, or
+ * older than uv is given, is taken over.
+ */
 export async function ensureVenv(options: EnsureVenvOptions): Promise<string> {
   const python = venvPythonPath(options.venvDir)
-  try {
-    await fs.stat(python)
-    return python
-  } catch {
-    // Not created yet.
-  }
-
+  if (await exists(python)) return python
   await fs.mkdir(path.dirname(options.venvDir), { recursive: true })
-  await new Promise<void>((resolve, reject) => {
+  const lock = `${options.venvDir}.creating`
+  const deadline = Date.now() + VENV_LOCK_WAIT_MS
+  for (;;) {
+    try {
+      await fs.writeFile(lock, JSON.stringify({ pid: process.pid, at: Date.now() }), { flag: 'wx' })
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if (await staleVenvLock(lock)) {
+        await fs.rm(lock, { force: true })
+        continue
+      }
+      if (Date.now() > deadline) throw new UvError(`Could not create the Python environment: another process has been creating ${options.venvDir} for over ${Math.round(VENV_LOCK_WAIT_MS / 60_000)} minutes.`)
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
+  }
+  try {
+    // Made by the process that held the lock while this one waited.
+    if (await exists(python)) return python
+    await (options.create ?? runUvVenv)(options)
+    return python
+  } finally {
+    await fs.rm(lock, { force: true })
+  }
+}
+
+/** How long a process waits for another to finish creating the environment; uv itself is given two minutes. */
+const VENV_LOCK_WAIT_MS = 180_000
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.stat(file)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** A lock left by a process that is gone, or held longer than creating an environment can take. */
+async function staleVenvLock(lock: string): Promise<boolean> {
+  try {
+    const [text, stat] = await Promise.all([fs.readFile(lock, 'utf8'), fs.stat(lock)])
+    if (Date.now() - stat.mtimeMs > 150_000) return true
+    const pid = (JSON.parse(text) as { pid?: unknown }).pid
+    if (typeof pid !== 'number') return false
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === 'ESRCH'
+    }
+  } catch {
+    // Being written or removed right now: not stale, look again.
+    return false
+  }
+}
+
+function runUvVenv(options: EnsureVenvOptions): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     execFile(
       options.uv.path,
       ['venv', options.venvDir],
@@ -106,7 +169,6 @@ export async function ensureVenv(options: EnsureVenvOptions): Promise<string> {
       },
     )
   })
-  return python
 }
 
 /**

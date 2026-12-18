@@ -1,5 +1,13 @@
 # @chosengeneration/fire-code
 
+## 0.152.0 (Fire Open Code 0.3.28)
+
+- **Alert messages show again.** The alert window asked for the message at a `sun://` address, which WebView2 refuses inside a frame ("This content is blocked. Contact the site owner"); it now asks the way Fire Code's other frames do.
+- **Tables and cell highlights in alerts.** A coloured cell or row - `bgcolor` or a background style - keeps the colour the author gave it in light and dark mode, with text that reads on it; only white or grey "paper" follows the mode. The page's own row shading and header shading never cover a cell the author coloured, white text in a coloured header row stays white, and a wide table scrolls sideways.
+- **Fix display with the agent.** Under an alert that does not display properly (and on its right-click menu): say what looks wrong if you like, and the monitoring agent's model rewrites its HTML so it shows. Fire Code checks the repair still has every word and number of the recorded alert and names any it lacks; it is labelled as the agent's, **Show as recorded** switches back, and the recorded alert is never changed.
+- **Groups as folders.** "By group" on the monitoring dashboard shows each group as a folder with its colour, its worst state, a bar and counts of its monitors and feeds by state, and its open alerts. Double-click (or Enter) opens it; **‹ Groups**, Esc or Backspace goes back. What is in no group has a folder too.
+- **One settings file: preparing no longer crawls.** The preparer and every chat starting at the same moment each created the shared Python environment, and creating it replaces one that exists - so they kept recreating it under each other. Now one creates it and the rest wait for it. Preparing also no longer signs in to the model gateway or looks for the expert (neither is shared), stops waiting for any part after two minutes, and says which part it stopped waiting for.
+
 ## 0.151.0 (Fire Open Code 0.3.27)
 
 - **Alerts as compact tiles.** The switch beside the filters shows the alerts as cards in a grid - colour, severity, time, title, source - with the alert opening in a panel over the grid (Esc closes it). The list beside the alert is still there.

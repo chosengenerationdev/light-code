@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.252.0
+
+- **The shared Python environment is created once when several hosts ask together** (Fire Code's one settings file for every codebase): a lock beside it, created by one host, the others waiting and then using it. Before, each ran `uv venv`, which replaces an existing environment, so they recreated it under one another.
+- `--prepare` skips the gateway sign-in and the expert check, waits at most two minutes for the rest, and reports what it stopped waiting for.
+- The monitoring host repairs an alert's HTML for display when Fire Code asks (`repairHtml`), with secrets taken out first.
+
 ## 0.251.0
 
 - **`--prepare <file>` and `--shared-cache-dir <dir>`**, used by Fire Code's new "One settings file for every codebase": a host that does what a chat does when it starts (skills, Python, every MCP server), writes what it found to the file and exits, and a folder every codebase's chats share for the Python environment and the remembered MCP tool lists.

@@ -61,6 +61,8 @@ export type MonitorRequest =
    * records them in; `test` the feed's settings (count, newest three, the index's fields). Read only.
    */
   | { kind: 'alertFeed'; id: string; op: 'poll' | 'test'; storeId: string; args: Record<string, unknown> }
+  /** An alert's HTML repaired for display by the model (`explain.ts` `REPAIR_HTML_SYSTEM`); `data` is the HTML. */
+  | { kind: 'repairHtml'; id: string; html: string; problem?: string }
   /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */
   | { kind: 'skillCheck'; id: string; names: string[] }
 

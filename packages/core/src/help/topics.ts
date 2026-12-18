@@ -2219,6 +2219,7 @@ always asks you).
       'explain an alert', 'ask the agent about an alert', 'group monitors', 'monitor groups', 'monitoring groups', 
       'bundle monitors', 'share groups', 'shared groups', 'team groups', 'arrange dashboard', 'alerts by source',
       'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html', 'hide alerts', 'hidden alerts', 'unhide', 'make visible', 'alert tiles', 'tile cards', 'select several alerts', 'multi select', 'dark mode alert', 'alert colours',
+      'content is blocked', 'contact the site owner', 'cannot read the alert', 'alert blank', 'alert table', 'html table', 'cell highlight', 'highlighted cell', 'cell colour', 'row colour', 'bgcolor', 'fix display', 'fix the alert', 'repair alert', 'alert does not display', 'displayed wrongly', 'group folder', 'groups as folders', 'open a group', 'double click group', 'group status',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2242,13 +2243,24 @@ notified one by one.
 **On the dashboard**: a tile per feed with its worst open alert's colour, the open count, the newest alert and a chip
 per source (click a chip for only that source). Right-click: read now, pause, snooze notifications, edit, delete. The
 arrange menu shows **Team and personal**, **By group**, or **Alerts by source** (a tile per source of each feed).
+**By group** shows each group as a **folder**: its colour, its worst state glowing, a bar and chips counting its monitors
+and feeds by state, and its open alerts. **Double-click** a folder (or Enter) to open it and see what is inside; **‹ Groups**,
+Esc or Backspace goes back. What is in no group has a folder of its own.
 
 **The alert window** (click the tile): a list beside the alert itself, or **tiles** - compact cards in a grid (the switch
 beside the filters; the alert opens in a panel over the grid, Esc closes it). The HTML is shown as written, with its
 styles - a \`<span style="color:red">\` stays red - in a sandbox: no scripts, nothing fetched from the internet. It
 follows Fire Code's **light or dark** mode and accent: colours that would not read are made lighter or darker, keeping
 their hue (dark grey text written for a white mail turns light grey in dark mode), and a colour the author paired with
-its own background, like a white label on a red badge, is left as it is.
+its own background, like a white label on a red badge, is left as it is. **Tables** keep their layout and **cell
+highlights**: a coloured cell or row (\`bgcolor\` or a background style) stays the colour the author gave it in both modes,
+with text that reads on it; only white or grey "paper" follows the mode, and the page's own row shading never covers a
+cell the author coloured. A wide table scrolls sideways.
+**Not displaying properly?** Under the alert, **Fix display with the agent** (also on its right-click menu): say what looks
+wrong if you like, and the monitoring agent's model rewrites the alert's HTML so it shows - closing broken tags, making a
+table of text that is plainly one, undoing double escaping. The words stay as recorded: Fire Code checks the repair
+against the recorded alert and names any word or number missing from it. It is labelled **Shown as repaired by the
+agent**; **Show as recorded** switches back, **Forget the repair** removes it. The recorded alert is never changed.
 **Selecting several**: tick the box on a card or tile, Ctrl+click, Shift+click for a range, or Ctrl+A for all shown; in
 tiles, once one is picked a plain click picks more. The bar then acknowledges, snoozes, dismisses or **hides** them.
 **Hidden** alerts leave every view and count nothing; the **Hidden** tab lists them, where **Make visible** brings them
@@ -2547,7 +2559,7 @@ copied. Add the provider, then enter the key once under Providers → Edit.`,
       'export setup', 'import setup', 'new machine', 'another computer', 'other machine', 'move to a new laptop',
       'same setup', 'set up again', 'export codebases', 'import codebases', 'export chats', 'migrate fire code',
       'global config', 'one config', 'one settings file', 'same settings for all codebases', 'shared settings',
-      'chats start slowly', 'slow chat start', 'faster chat start', 'start chats quickly', 'checked once', 'prepare again',
+      'chats start slowly', 'slow chat start', 'faster chat start', 'start chats quickly', 'checked once', 'prepare again', 'preparing stuck', 'preparing slow', 'stuck while preparing',
     ],
     body: `
 **One settings file for every codebase** (Fire Code's Settings → "One settings file for every codebase"): choose one of
@@ -2556,7 +2568,10 @@ when it starts** - Python and uv, the shared virtual environment, every MCP serv
 chat starts from what was found instead of checking again, so new chats and chats waking from sleep start quickly.
 The row says what was found (seconds taken, MCP servers ready and any that failed with the reason); **Prepare again**
 re-runs it after you change MCP servers or Python. Choosing a file restarts idle chats with it; busy ones keep theirs
-until they are idle. Off (the default), each codebase uses its own file as before.
+until they are idle. Off (the default), each codebase uses its own file as before. Preparing does not sign in to the
+model gateway or look for the expert (neither is shared), stops waiting for any part after two minutes and says which,
+and the shared Python environment is created by one process at a time - chats starting together wait for it rather
+than each creating it again.
 
 **Moving to another computer**: Settings → Setup → **Export…** saves every codebase with its open chats by name (and,
 if ticked, each codebase's Light Code settings) to \`fire-code-setup.json\`. On the other computer, Settings → Setup →

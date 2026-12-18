@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.272.0
+
+- Two windows starting at once no longer both create Light Code's private Python environment: one creates it, the other waits and uses it.
+- The built-in help describes Fire Code's alert tables and cell highlights, the agent's repair of an alert's display, and groups as folders.
+
 ## 0.271.0
 
 - Light Code's built-in help describes Fire Code's new alert feeds, monitoring groups and one settings file for every codebase. Nothing else changes in VS Code.

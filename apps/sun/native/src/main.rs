@@ -1160,7 +1160,9 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         // An alert's own HTML, recorded by another process: shown in a sandboxed frame, no script, nothing fetched.
         let query = request.uri().query().unwrap_or("");
         let param = |name: &str| query.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).map(reports::percent_decode).unwrap_or_default();
-        let html = alerts::ROOT.get().and_then(|root| std::fs::read_to_string(alerts::html_path(root, &param("f"), &param("k"))).ok());
+        // `v=agent`: the agent's repair of it, when the alert has one (`alerts::repaired_path`).
+        let file = |root: &std::path::Path| if param("v") == "agent" { alerts::repaired_path(root, &param("f"), &param("k")) } else { alerts::html_path(root, &param("f"), &param("k")) };
+        let html = alerts::ROOT.get().and_then(|root| std::fs::read_to_string(file(root)).ok());
         return match html {
             Some(html) => Response::builder()
                 .header(header::CONTENT_TYPE, "text/html; charset=utf-8")

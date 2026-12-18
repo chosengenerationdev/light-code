@@ -185,6 +185,8 @@ export interface PreparedReport {
   mcpFailed: { name: string; reason: string }[]
   /** Skills found. */
   skills: number
+  /** Parts still not finished when preparing stopped waiting for them (each chat then finishes them itself). */
+  unfinished?: string[]
 }
 
 export interface HostServices {

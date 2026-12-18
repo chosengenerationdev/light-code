@@ -176,6 +176,8 @@ export class StdioControl {
                 ? { kind, id, file: String(message['file'] ?? '') }
               : kind === 'alertFeed' && (message['op'] === 'poll' || message['op'] === 'test')
                 ? { kind, id, op: message['op'] === 'poll' ? 'poll' : 'test', storeId: String(message['storeId'] ?? ''), args }
+              : kind === 'repairHtml'
+                ? { kind, id, html: String(message['html'] ?? ''), ...(typeof message['problem'] === 'string' ? { problem: message['problem'] } : {}) }
               : kind === 'skillCheck'
                 ? { kind, id, names: Array.isArray(message['names']) ? (message['names'] as unknown[]).map(String) : [] }
               : kind === 'skill' && (message['op'] === 'write' || message['op'] === 'delete')

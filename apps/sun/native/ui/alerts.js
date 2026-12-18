@@ -37,6 +37,7 @@ const ICON = {
   cog: '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"/>',
   more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
   hide: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><path d="M3 13 13 3"/>',
+  wrench: '<path d="M10.5 2.5a3 3 0 0 0-2.9 3.8L2.75 11.15a1.2 1.2 0 0 0 1.7 1.7L9.3 8a3 3 0 0 0 3.8-2.9l-1.7 1.7-1.65-.45-.45-1.65z"/>',
   eye: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><circle cx="8" cy="8" r="1.75"/>',
   list: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/>',
   tiles: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
@@ -77,6 +78,10 @@ const state = {
   /** Ticked for actions on several at once. */
   picked: new Set(),
   explanation: undefined,
+  /** The agent repairing how an alert displays: { key, pending } or { key, error }; `asked`: the box for what looks wrong is open. */
+  repair: undefined,
+  /** Alerts repaired by the agent that the user switched back to as recorded. */
+  recorded: new Set(),
   codebase: localStorage.getItem('alerts-codebase') ?? undefined,
   folded: new Set(JSON.parse(localStorage.getItem(`alerts-folded:${feedName}`) ?? '[]')),
 }
@@ -475,6 +480,7 @@ function select(key, scroll = true) {
   const a = alerts().find((x) => x.key === key)
   if (a && !a.seen) send('seen', { keys: [key] })
   if (state.explanation?.key !== key) state.explanation = undefined
+  if (state.repair?.key !== key && !state.repair?.pending) state.repair = undefined
   renderList()
   renderDetail()
   if (scroll) $(`[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -548,7 +554,11 @@ function renderDetail() {
   const fields = Object.entries(a.fields ?? {})
   // The page takes Fire Code's mode and accent, and is drawn again when either changes (the address changes with them).
   const accent = (validHex(appearance.accent) ? appearance.accent : '#f26b1d').slice(1)
-  const src = `sun://localhost/alert-html?f=${encodeURIComponent(feedName)}&k=${encodeURIComponent(a.key)}&dark=${isDark() ? 1 : 0}&a=${accent}`
+  // Relative: WebView2 serves Fire Code's pages from http://sun.localhost/, so a sun:// address in a frame is refused
+  // ("This content is blocked").
+  // The agent's repair is shown when there is one, unless the user switched back to the alert as recorded.
+  const asRepaired = a.repaired === true && !state.recorded.has(a.key)
+  const src = `alert-html?f=${encodeURIComponent(feedName)}&k=${encodeURIComponent(a.key)}&dark=${isDark() ? 1 : 0}&a=${accent}${asRepaired ? '&v=agent' : ''}`
   // The frame is kept while the same alert is on screen in the same theme: rebuilding it would reload the alert.
   const frame = shownFrame === src && box.querySelector('iframe') ? box.querySelector('iframe') : el('iframe', { class: 'a-frame', sandbox: '', src, title: 'The alert as recorded', referrerpolicy: 'no-referrer' })
   shownFrame = src
@@ -598,8 +608,82 @@ function renderDetail() {
     ),
     explanation,
     fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
+    repairBar(a, asRepaired),
     el('div', { class: 'a-frame-wrap' }, frame),
   )
+}
+
+/**
+ * Over the alert's message: when it does not display properly, the agent can repair it (asked for: "possible for local
+ * agent fix and display it properly? may be we can have a button for it"). The repair is the model's text, so it is
+ * labelled as such, words of the recorded alert it lacks are named, and the recorded one is a click away.
+ */
+function repairBar(a, asRepaired) {
+  const r = state.repair?.key === a.key ? state.repair : undefined
+  if (r?.pending) return el('div', { class: 'a-repair busy' }, svg('wrench'), el('span', { text: 'The agent is repairing how this alert displays…' }), el('span', { class: 'a-dots' }, el('i'), el('i'), el('i')))
+  const error = r?.error ? el('span', { class: 'a-repair-error', text: r.error }) : null
+  if (r?.asked) {
+    const problem = el('input', { type: 'text', class: 'a-repair-input', placeholder: 'What looks wrong? (optional) e.g. the table is shown as text', 'aria-label': 'What looks wrong' })
+    const go = () => repair(a, problem.value)
+    problem.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') go()
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        state.repair = undefined
+        renderDetail()
+      }
+    })
+    setTimeout(() => problem.focus(), 0)
+    return el(
+      'div',
+      { class: 'a-repair asking' },
+      svg('wrench'),
+      problem,
+      el('button', { class: 'a-btn primary', onclick: go }, 'Repair'),
+      el('button', { class: 'a-btn', onclick: () => ((state.repair = undefined), renderDetail()) }, 'Cancel'),
+    )
+  }
+  if (a.repaired && asRepaired) {
+    const missing = a.repairMissing ?? []
+    return el(
+      'div',
+      { class: `a-repair done${missing.length ? ' warn' : ''}` },
+      svg('wrench'),
+      el(
+        'span',
+        {},
+        el('b', { text: 'Shown as repaired by the agent. ' }),
+        missing.length ? `Not in the repair: ${missing.join(', ')} - compare it with the recorded alert.` : 'Every word of the recorded alert is in it.',
+      ),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'a-link', text: 'Show as recorded', onclick: () => (state.recorded.add(a.key), renderDetail()) }),
+      el('button', { class: 'a-link', text: 'Repair again', onclick: () => askRepair(a) }),
+      el('button', { class: 'a-link', text: 'Forget the repair', onclick: () => send('unrepair', { key: a.key }) }),
+      error,
+    )
+  }
+  return el(
+    'div',
+    { class: 'a-repair' },
+    a.repaired ? el('span', { class: 'muted', text: 'Shown as recorded.' }) : el('span', { class: 'muted', text: 'Not displaying properly?' }),
+    el('span', { class: 'spacer' }),
+    a.repaired
+      ? el('button', { class: 'a-link', text: 'Show the agent\u2019s repair', onclick: () => (state.recorded.delete(a.key), renderDetail()) })
+      : el('button', { class: 'a-btn small', title: 'The agent rewrites the alert\u2019s HTML so it displays - the words stay as recorded, and the recorded alert is kept', onclick: () => askRepair(a) }, svg('wrench'), 'Fix display with the agent'),
+    error,
+  )
+}
+
+function askRepair(a) {
+  state.repair = { key: a.key, asked: true }
+  renderDetail()
+}
+
+function repair(a, problem) {
+  state.repair = { key: a.key, pending: true }
+  state.recorded.delete(a.key)
+  renderDetail()
+  send('repair', { key: a.key, problem: problem.trim() })
 }
 
 function hideAlerts(keys) {
@@ -721,6 +805,7 @@ function alertMenu(a, x, y) {
       many || (a.skillName && a.skillKnown !== false)
         ? null
         : { text: a.skillName ? `Write the skill ${a.skillName} with the agent…` : 'Create a skill for alerts like this with the agent…', run: () => send('createSkill', { key: a.key, codebase: state.codebase }) },
+      { text: a.repaired ? 'Repair how it displays again…' : 'Fix how it displays with the agent…', run: () => (state.layout === 'tiles' ? openDrawer(a.key) : select(a.key), askRepair(a)) },
       '-',
       { text: a.source ? `Only alerts from ${a.source}` : 'Only alerts without a source', run: () => ((state.source = sourceOf(a)), render()) },
       sameSource.length > 1 ? { text: `Acknowledge all ${sameSource.length} open from ${a.source || 'no source'}`, run: () => send('ack', { keys: sameSource }) } : null,
@@ -833,6 +918,11 @@ window.__sun = {
         break
       case 'explanation':
         state.explanation = message.pending ? { key: message.key, pending: true } : message
+        if (state.selected === message.key) renderDetail()
+        break
+      case 'repaired':
+        state.repair = message.ok ? undefined : { key: message.key, error: message.error }
+        if (message.ok) state.recorded.delete(message.key)
         if (state.selected === message.key) renderDetail()
         break
       case 'chatStarted':

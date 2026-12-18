@@ -222,6 +222,11 @@ pub struct Alert {
     /// Put out of view by the user (asked for: hide several, see the hidden ones, make them visible again). A hidden
     /// alert colours nothing and notifies nothing, like a dismissed one, and is listed only under Hidden.
     pub hidden: bool,
+    /// Shown from the agent's repair of its HTML (`<key>.agent.html`) rather than as recorded (asked for: an alert that
+    /// does not display properly, fixed by the agent). The recorded HTML is kept and can be shown again.
+    pub repaired: bool,
+    /// Words of the recorded alert missing from the repair, when any - said beside it, since it is the model's text.
+    pub repair_missing: Vec<String>,
 }
 
 impl Default for Level {
@@ -441,7 +446,7 @@ impl AlertStore {
     fn prune_html(&self, feed: &str, data: &FeedData) {
         let dir = self.root.join("alerts").join("html").join(safe(feed));
         let Ok(entries) = std::fs::read_dir(&dir) else { return };
-        let keep: std::collections::HashSet<String> = data.alerts.iter().map(|a| format!("{}.html", a.key)).collect();
+        let keep: std::collections::HashSet<String> = data.alerts.iter().flat_map(|a| [format!("{}.html", a.key), format!("{}.agent.html", a.key)]).collect();
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
             if !keep.contains(&name) {
@@ -460,6 +465,41 @@ pub fn html_path(root: &Path, feed: &str, key: &str) -> PathBuf {
     root.join("alerts").join("html").join(safe(feed)).join(format!("{}.html", safe(key)))
 }
 
+/// The agent's repair of an alert's HTML, beside the recorded one.
+pub fn repaired_path(root: &Path, feed: &str, key: &str) -> PathBuf {
+    root.join("alerts").join("html").join(safe(feed)).join(format!("{}.agent.html", safe(key)))
+}
+
+const MARKUP_WORDS: &[&str] = &[
+    "lt", "gt", "amp", "nbsp", "quot", "apos", "td", "tr", "th", "table", "tbody", "thead", "span", "div", "br", "style", "color", "bgcolor", "font", "li",
+    "ul", "ol", "strong", "em", "class", "href", "html", "body", "head", "pre", "code", "background", "background-color", "width", "border", "align",
+];
+
+/// Words and numbers of the recorded alert that the repair no longer has (at most twelve): a repair changes form, never
+/// content, and the model's word for that is not taken - this is checked.
+pub fn words_missing(recorded: &str, repaired: &str) -> Vec<String> {
+    let words = |html: &str| -> Vec<String> {
+        html_text(html)
+            .split(|c: char| !(c.is_alphanumeric() || c == '.' || c == ',' || c == '-' || c == '_'))
+            .map(|w| w.trim_matches(|c: char| c == '.' || c == ',' || c == '-').to_lowercase())
+            .filter(|w| w.chars().count() >= 2 || w.chars().any(|c| c.is_ascii_digit()))
+            // Markup that showed as text in a double-escaped alert, which a repair rightly turns back into markup.
+            .filter(|w| !MARKUP_WORDS.contains(&w.as_str()))
+            .collect()
+    };
+    let have: std::collections::HashSet<String> = words(repaired).into_iter().collect();
+    let mut missing: Vec<String> = Vec::new();
+    for w in words(recorded) {
+        if !have.contains(&w) && !missing.contains(&w) {
+            missing.push(w);
+            if missing.len() == 12 {
+                break;
+            }
+        }
+    }
+    missing
+}
+
 /// The page shown around an alert's own HTML: a light frame that reads well, the alert's HTML inside unchanged.
 /// Served with `ALERT_POLICY`: no script runs and nothing is fetched (images must be inline `data:`).
 pub fn alert_page(html: &str, dark: bool, accent: Option<&str>) -> String {
@@ -476,14 +516,19 @@ pub fn alert_page(html: &str, dark: bool, accent: Option<&str>) -> String {
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"{scheme}\"><style>\
          :root{{color-scheme:{scheme};}}\
          html,body{{margin:0;background:{bg};color:{fg};}}\
-         body{{font:14px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;padding:20px 26px 32px;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased;}}\
+         body{{font:14px/1.6 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;padding:20px 26px 32px;overflow-wrap:anywhere;overflow-x:auto;-webkit-font-smoothing:antialiased;}}\
+         td,th{{overflow-wrap:normal;}}\
          body>:first-child{{margin-top:0;}}\
          h1,h2,h3,h4{{line-height:1.3;margin:1.2em 0 .5em;font-weight:650;}}h1{{font-size:1.45em;}}h2{{font-size:1.25em;}}h3{{font-size:1.1em;}}\
          p{{margin:.55em 0;}}a{{color:{link};text-decoration:none;border-bottom:1px solid color-mix(in srgb,{link} 40%,transparent);}}\
          ul,ol{{padding-left:1.4em;}}li{{margin:.2em 0;}}\
-         table{{border-collapse:separate;border-spacing:0;max-width:100%;margin:.8em 0;border:1px solid {line};border-radius:8px;overflow:hidden;font-size:13px;}}\
+         table{{border-collapse:separate;border-spacing:0;margin:.8em 0;border:1px solid {line};border-radius:8px;font-size:13px;font-variant-numeric:tabular-nums;}}\
+         table table{{margin:0;border-radius:4px;}}td>:first-child,th>:first-child{{margin-top:0;}}td>:last-child,th>:last-child{{margin-bottom:0;}}\
          th,td{{padding:6px 10px;border-bottom:1px solid {line};text-align:left;vertical-align:top;}}\
-         tr:last-child>td{{border-bottom:0;}}th{{font-weight:600;background:{tint};}}tbody tr:nth-child(even)>td{{background:{tint};}}\
+         tr:last-child>td{{border-bottom:0;}}th{{font-weight:600;}}\
+         tr:not([bgcolor]):not([style*=\"background\" i])>th:not([bgcolor]):not([style*=\"background\" i]){{background:{tint};}}\
+         tbody tr:nth-child(even):not([bgcolor]):not([style*=\"background\" i]){{background:{tint};}}\
+         caption{{caption-side:top;text-align:left;font-weight:600;padding:0 0 6px;}}\
          pre,code{{font-family:'Cascadia Mono',Consolas,monospace;font-size:12.5px;}}\
          code{{background:{code_bg};padding:1px 5px;border-radius:4px;}}\
          pre{{background:{code_bg};padding:10px 12px;border-radius:8px;white-space:pre-wrap;}}pre code{{background:none;padding:0;}}\
@@ -617,8 +662,32 @@ fn lighten_for_dark(hex: &str) -> String {
     adapt_colour(hex, Role::Text, true).unwrap_or_else(|| hex.to_string())
 }
 
-/// One declaration block (`color: #333; background: #fff`), its colours adapted.
-fn adapt_block(block: &str, dark: bool) -> String {
+/// A background that marks something - a red cell, a yellow line, a green badge - rather than paper: coloured, not
+/// grey or white. Kept as the author wrote it in either mode (asked for: cell highlights shown properly), with a text
+/// colour that reads on it; paper is what moves with the mode.
+fn is_highlight(value: &str) -> bool {
+    match parse_colour(value) {
+        Some((r, g, b, a)) if a >= 0.05 => {
+            let (_, s, l) = to_hsl(r, g, b);
+            s >= 0.25 && (0.12..=0.94).contains(&l)
+        }
+        _ => false,
+    }
+}
+
+/// Text that reads on a highlight the author did not give a text colour.
+fn text_on(value: &str) -> &'static str {
+    match parse_colour(value) {
+        Some((r, g, b, _)) if luminance(r, g, b) > 0.3 => "#16181d",
+        _ => "#ffffff",
+    }
+}
+
+/// One declaration block (`color: #333; background: #fff`), its colours adapted. `marks`: the block belongs to
+/// something that highlights (a cell, a row, a span) rather than to the page, so a coloured background stays.
+/// `within`: inside an element whose background the author set and that is kept, so their text colours stay.
+/// Returns the block and whether it keeps a background of the author's.
+fn adapt_block(block: &str, dark: bool, marks: bool, within: bool) -> (String, bool) {
     static TOKEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let token = TOKEN.get_or_init(|| regex::Regex::new(r"(?i)#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b[a-z]+\b").expect("colour pattern"));
     let decls: Vec<&str> = block.split(';').collect();
@@ -632,7 +701,11 @@ fn adapt_block(block: &str, dark: bool) -> String {
             None
         }
     };
+    let highlight_in = |value: &str| -> Option<String> { if marks { token.find_iter(value).map(|m| m.as_str().to_string()).find(|c| is_highlight(c)) } else { None } };
     let rewrite = |value: &str, role: Role| -> (String, bool) {
+        if role == Role::Background && highlight_in(value).is_some() {
+            return (value.to_string(), false);
+        }
         let mut changed = false;
         let out = token.replace_all(value, |c: &regex::Captures| match adapt_colour(&c[0], role, dark) {
             Some(v) => {
@@ -647,49 +720,162 @@ fn adapt_block(block: &str, dark: bool) -> String {
     let kept_background = decls.iter().any(|d| {
         d.split_once(':').map(|(p, v)| role_of(p) == Some(Role::Background) && token.find_iter(v).any(|m| parse_colour(m.as_str()).is_some()) && !rewrite(v, Role::Background).1).unwrap_or(false)
     });
-    decls
+    let has_text_colour = decls.iter().any(|d| d.split_once(':').map(|(p, _)| p.trim().eq_ignore_ascii_case("color")).unwrap_or(false));
+    let highlight = decls.iter().find_map(|d| d.split_once(':').filter(|(p, _)| role_of(p) == Some(Role::Background)).and_then(|(_, v)| highlight_in(v)));
+    let mut out = decls
         .iter()
         .map(|d| match d.split_once(':') {
             Some((p, v)) => match role_of(p) {
-                Some(Role::Text) if kept_background => d.to_string(),
+                Some(Role::Text) if kept_background || within => d.to_string(),
                 Some(role) => format!("{p}:{}", rewrite(v, role).0),
                 None => d.to_string(),
             },
             None => d.to_string(),
         })
         .collect::<Vec<_>>()
-        .join(";")
+        .join(";");
+    // A highlight with no text colour of its own: one that reads on it, whatever the window's text colour is.
+    if let (Some(h), false) = (highlight, has_text_colour) {
+        let trimmed = out.trim_end();
+        let sep = if trimmed.is_empty() || trimmed.ends_with(';') { "" } else { ";" };
+        out = format!("{trimmed}{sep}color:{}", text_on(&h));
+    }
+    (out, kept_background)
 }
 
-/// The alert's HTML with its colours kept readable in this mode: `style` attributes, `<style>` blocks, and the old
-/// `bgcolor` / `color` attributes. Everything else is untouched.
-pub fn adapt_colours(html: &str, dark: bool) -> String {
-    static PATTERNS: std::sync::OnceLock<[regex::Regex; 4]> = std::sync::OnceLock::new();
-    let [style_attr, style_el, rule, attr] = PATTERNS.get_or_init(|| {
+/// Elements whose background marks something rather than being the page.
+fn marks(tag: &str) -> bool {
+    matches!(
+        tag.to_ascii_lowercase().as_str(),
+        "td" | "th" | "tr" | "span" | "mark" | "font" | "b" | "strong" | "i" | "em" | "u" | "li" | "a" | "code" | "label" | "small" | "big" | "sup" | "sub" | "abbr" | "s" | "del" | "ins" | "kbd" | "caption"
+    )
+}
+
+/// One start tag, its `style` and its `bgcolor` / `color` attributes adapted together, so a cell's kept highlight
+/// keeps its text colour beside it and gets one when it has none.
+fn adapt_tag(tag: &str, name: &str, dark: bool, within: bool) -> (String, bool) {
+    static PATTERNS: std::sync::OnceLock<[regex::Regex; 2]> = std::sync::OnceLock::new();
+    let [style_attr, attr] = PATTERNS.get_or_init(|| {
         [
             regex::Regex::new(r#"(?i)(\sstyle\s*=\s*)("([^"]*)"|'([^']*)')"#).expect("style attribute"),
-            regex::Regex::new(r"(?is)(<style[^>]*>)(.*?)(</style>)").expect("style element"),
-            regex::Regex::new(r"\{([^{}]*)\}").expect("css rule"),
             regex::Regex::new(r#"(?i)(\s)(bgcolor|color)(\s*=\s*)("([^"]*)"|'([^']*)'|([#\w]+))"#).expect("colour attribute"),
         ]
     });
-    let out = style_attr.replace_all(html, |c: &regex::Captures| {
-        let (quote, inner) = if let Some(m) = c.get(3) { ('"', m.as_str()) } else { ('\'', c.get(4).map(|m| m.as_str()).unwrap_or("")) };
-        format!("{}{quote}{}{quote}", &c[1], adapt_block(inner, dark))
-    });
-    let out = style_el.replace_all(&out, |c: &regex::Captures| {
-        let inner = rule.replace_all(&c[2], |r: &regex::Captures| format!("{{{}}}", adapt_block(&r[1], dark)));
-        format!("{}{}{}", &c[1], inner, &c[3])
-    });
-    attr.replace_all(&out, |c: &regex::Captures| {
-        let value = c.get(5).or(c.get(6)).or(c.get(7)).map(|m| m.as_str()).unwrap_or("");
-        let role = if c[2].eq_ignore_ascii_case("bgcolor") { Role::Background } else { Role::Text };
-        match adapt_colour(value, role, dark) {
+    let marking = marks(name);
+    let value_of = |c: &regex::Captures| c.get(5).or(c.get(6)).or(c.get(7)).map(|m| m.as_str().to_string()).unwrap_or_default();
+    let bgcolor = attr.captures_iter(tag).find(|c| c[2].eq_ignore_ascii_case("bgcolor")).map(|c| value_of(&c));
+    let kept_bgcolor = bgcolor.as_deref().filter(|v| marking && is_highlight(v)).map(str::to_string);
+    let has_color_attr = attr.captures_iter(tag).any(|c| c[2].eq_ignore_ascii_case("color"));
+    let out = attr.replace_all(tag, |c: &regex::Captures| {
+        let value = value_of(c);
+        let is_bg = c[2].eq_ignore_ascii_case("bgcolor");
+        if kept_bgcolor.is_some() || (!is_bg && within) {
+            return c[0].to_string();
+        }
+        match adapt_colour(&value, if is_bg { Role::Background } else { Role::Text }, dark) {
             Some(v) => format!("{}{}{}\"{v}\"", &c[1], &c[2], &c[3]),
             None => c[0].to_string(),
         }
-    })
-    .into_owned()
+    });
+    let mut had_style = false;
+    let mut kept = kept_bgcolor.is_some();
+    let out = style_attr.replace_all(&out, |c: &regex::Captures| {
+        had_style = true;
+        let (quote, inner) = if let Some(m) = c.get(3) { ('"', m.as_str()) } else { ('\'', c.get(4).map(|m| m.as_str()).unwrap_or("")) };
+        let (mut block, kept_here) = adapt_block(inner, dark, marking, within || kept_bgcolor.is_some());
+        kept |= kept_here;
+        if let Some(bg) = kept_bgcolor.as_deref().filter(|_| !has_color_attr && !inner.to_ascii_lowercase().split(';').any(|d| d.split_once(':').map(|(p, _)| p.trim() == "color").unwrap_or(false))) {
+            if !block.to_ascii_lowercase().contains("color:") || block.to_ascii_lowercase().split(';').all(|d| d.split_once(':').map(|(p, _)| p.trim() != "color").unwrap_or(true)) {
+                let sep = if block.trim().is_empty() || block.trim_end().ends_with(';') { "" } else { ";" };
+                block = format!("{}{sep}color:{}", block.trim_end(), text_on(bg));
+            }
+        }
+        format!("{}{quote}{block}{quote}", &c[1])
+    });
+    let mut out = out.into_owned();
+    // A kept bgcolor and no style attribute: the text colour goes in one.
+    if let (Some(bg), false, false) = (kept_bgcolor.as_deref(), had_style, has_color_attr) {
+        let at = if out.ends_with("/>") { out.len() - 2 } else { out.len() - 1 };
+        out.insert_str(at, &format!(" style=\"color:{}\"", text_on(bg)));
+    }
+    (out, kept)
+}
+
+/// The alert's HTML with its colours kept readable in this mode: `style` attributes, `<style>` blocks, and the old
+/// `bgcolor` / `color` attributes. Highlights - coloured backgrounds on cells, rows and inline text - are kept as
+/// written; paper and text move with the mode. Everything else is untouched.
+pub fn adapt_colours(html: &str, dark: bool) -> String {
+    static PATTERNS: std::sync::OnceLock<[regex::Regex; 3]> = std::sync::OnceLock::new();
+    let [tag, style_el, rule] = PATTERNS.get_or_init(|| {
+        [
+            regex::Regex::new(r#"<(/?)([a-zA-Z][\w-]*)(?:[^>"']|"[^"]*"|'[^']*')*>"#).expect("tag"),
+            regex::Regex::new(r"(?is)(<style[^>]*>)(.*?)(</style>)").expect("style element"),
+            regex::Regex::new(r"([^{}]*)\{([^{}]*)\}").expect("css rule"),
+        ]
+    });
+    // Rules first, on their own: a <style> block's text is not tags.
+    let out = style_el.replace_all(html, |c: &regex::Captures| {
+        let inner = rule.replace_all(&c[2], |r: &regex::Captures| {
+            static PAPER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+            let paper = PAPER.get_or_init(|| regex::Regex::new(r"(?i)(^|[\s,>+~])(html|body|table|div|section|center|main|article|\*)\b|^\s*\*").expect("paper selector"));
+            let selector = &r[1];
+            format!("{selector}{{{}}}", adapt_block(&r[2], dark, !paper.is_match(selector), false).0)
+        });
+        format!("{}{}{}", &c[1], inner, &c[3])
+    });
+    // Then every start tag outside <style>, attributes and inline style together.
+    let mut result = String::with_capacity(out.len());
+    let mut last = 0;
+    let lower = out.to_ascii_lowercase();
+    // The open elements, and whether each keeps a background of the author's: text inside one keeps its colours (white
+    // <font> in a navy header row reads on the row, not on the window).
+    let mut open: Vec<(String, bool)> = Vec::new();
+    for c in tag.captures_iter(&out) {
+        let m = c.get(0).expect("whole tag");
+        if m.start() < last {
+            continue;
+        }
+        result.push_str(&out[last..m.start()]);
+        last = m.end();
+        let name = c[2].to_ascii_lowercase();
+        if &c[1] == "/" {
+            if let Some(at) = open.iter().rposition(|(n, _)| *n == name) {
+                open.truncate(at);
+            }
+            result.push_str(m.as_str());
+            continue;
+        }
+        let within = open.iter().any(|(_, kept)| *kept);
+        let (adapted, kept) = adapt_tag(m.as_str(), &name, dark, within);
+        result.push_str(&adapted);
+        let void = matches!(name.as_str(), "br" | "hr" | "img" | "input" | "meta" | "link" | "col" | "wbr" | "area" | "base" | "source") || m.as_str().ends_with("/>");
+        if !void {
+            // An implied end: a new cell or row closes the last one, as the parser does.
+            if matches!(name.as_str(), "td" | "th") {
+                if let Some(at) = open.iter().rposition(|(n, _)| n == "td" || n == "th" || n == "tr" || n == "table") {
+                    if open[at].0 == "td" || open[at].0 == "th" {
+                        open.truncate(at);
+                    }
+                }
+            } else if name == "tr" {
+                if let Some(at) = open.iter().rposition(|(n, _)| n == "tr" || n == "table") {
+                    if open[at].0 == "tr" {
+                        open.truncate(at);
+                    }
+                }
+            }
+            open.push((name.clone(), kept));
+        }
+        // Skip a <style> element's body: its rules were adapted above.
+        if name == "style" {
+            if let Some(close) = lower[last..].find("</style") {
+                result.push_str(&out[last..last + close]);
+                last += close;
+            }
+        }
+    }
+    result.push_str(&out[last..]);
+    result
 }
 
 /// What an alert's HTML may do in its frame: inline styles and `data:` pictures; no script, no fetching, no forms.
@@ -846,10 +1032,62 @@ mod tests {
 
     /// Writes a sample alert in both modes for a look in a browser: `LC_ALERT_PREVIEW=<folder> cargo test -- --ignored preview`.
     #[test]
+    fn table_cell_highlights_are_kept_in_both_modes_with_text_that_reads_on_them() {
+        for dark in [true, false] {
+            // A red cell from the old attribute: kept as written, and given dark-on-light or light-on-dark text.
+            let cell = adapt_colours(r##"<table><tr><td bgcolor="#ff0000">FAILED</td><td bgcolor="#ffffff">ok</td></tr></table>"##, dark);
+            assert!(cell.contains(r##"<td bgcolor="#ff0000" style="color:#16181d">"##) || cell.contains(r##"<td bgcolor="#ff0000" style="color:#ffffff">"##), "{cell}");
+            // White paper is not a highlight: it moves with the mode (dark) or stays (light).
+            assert_eq!(cell.contains(r##"bgcolor="#ffffff""##), !dark, "{cell}");
+            // A yellow highlight from a style, with no text colour: kept, and dark text added.
+            let yellow = adapt_colours(r#"<td style="background-color: #ffff00">late</td>"#, dark);
+            assert!(yellow.contains("background-color: #ffff00") && yellow.contains("color:#16181d"), "{yellow}");
+            // The author's own text colour beside a highlight is left alone.
+            let pair = adapt_colours(r##"<span style="background:#c62828;color:#fff">P1</span>"##, dark);
+            assert_eq!(pair, r##"<span style="background:#c62828;color:#fff">P1</span>"##);
+            // A highlighted row keeps its colour and its text colour beside it.
+            let row = adapt_colours(r##"<tr bgcolor="#c8e6c9" style="font-weight:bold"><td>done</td></tr>"##, dark);
+            assert!(row.contains(r##"bgcolor="#c8e6c9""##) && row.contains("font-weight:bold;color:#16181d"), "{row}");
+            // A <style> rule for a cell class is a highlight; one for the page is paper.
+            let rules = adapt_colours("<style>.bad{background:#ffcdd2} body{background:#ffffff}</style><td class=bad>x</td>", dark);
+            assert!(rules.contains(".bad{background:#ffcdd2;color:#16181d}"), "{rules}");
+            assert_eq!(rules.contains("body{background:#ffffff}"), !dark, "{rules}");
+        }
+    }
+
+    #[test]
+    fn a_repair_is_checked_for_the_words_of_the_recorded_alert() {
+        // Double-escaped markup turned back into a table: the words and numbers are all there, the markup words do not count.
+        let recorded = "&lt;table&gt;&lt;tr&gt;&lt;td&gt;GB-001&lt;/td&gt;&lt;td&gt;1,150.00&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt; Payment failed";
+        let repaired = "<table><tr><td>GB-001</td><td>1,150.00</td></tr></table><p>Payment failed</p>";
+        assert!(words_missing(recorded, repaired).is_empty(), "{:?}", words_missing(recorded, repaired));
+        // A value the model dropped or changed is named.
+        assert_eq!(words_missing("<p>Account GB-001 short by 1,150.00</p>", "<p>Account GB-001 short</p>"), vec!["by".to_string(), "1,150.00".to_string()]);
+    }
+
+    #[test]
+    fn text_inside_a_kept_highlight_keeps_the_authors_colour() {
+        // White on a navy header row: in light mode white text is otherwise darkened, which here would vanish.
+        let header = adapt_colours(r##"<table><tr bgcolor="#1f4e79"><th><font color="#ffffff">Account</font></th></tr><tr><td><font color="#ffffff">x</font></td></tr></table>"##, false);
+        assert!(header.contains(r##"<th><font color="#ffffff">Account"##), "{header}");
+        // Outside the row, the same white text on the window is darkened as before.
+        assert!(!header.contains(r##"<td><font color="#ffffff">x"##), "{header}");
+    }
+
+    #[test]
+    fn the_pages_own_table_shading_never_covers_an_authors_cell_or_row_colour() {
+        let page = alert_page("<table><tr><th>a</th></tr><tr bgcolor=\"#ff0000\"><td>b</td></tr></table>", true, None);
+        // Stripes and header shading are only for rows and cells the author left uncoloured.
+        assert!(page.contains("tbody tr:nth-child(even):not([bgcolor]):not([style*=\"background\" i])"), "{page}");
+        assert!(page.contains(">th:not([bgcolor])"), "{page}");
+        assert!(!page.contains(">td{background"), "{page}");
+    }
+
+    #[test]
     #[ignore]
     fn preview_pages() {
         let Ok(dir) = std::env::var("LC_ALERT_PREVIEW") else { return };
-        let sample = r##"<h2>Nightly settlement batch failed</h2><p>Job <b>PAY_SETTLE_EOD</b> ended with <span style="color:#c00000;font-weight:bold">FAILURE</span> on <span style="color:#333">host pay-batch-02</span>. <span style="background:#d32f2f;color:#fff;padding:1px 6px;border-radius:3px">P1</span></p><table><tr><th>Step</th><th>Status</th><th>Duration</th></tr><tr><td>extract</td><td><span style="color:green">OK</span></td><td>4m 12s</td></tr><tr><td>transform</td><td><span style="color:green">OK</span></td><td>11m 03s</td></tr><tr><td>load</td><td><font color="red">FAILED</font></td><td>0m 41s</td></tr></table><blockquote>ORA-00060: deadlock detected while waiting for resource</blockquote><p style="color:#666">Raised by the batch monitor · <a href="https://example.invalid/run/123">run 123</a></p><pre><code>rc=8 step=load rows=1048576</code></pre>"##;
+        let sample = r##"<h2>Nightly settlement batch failed</h2><p>Job <b>PAY_SETTLE_EOD</b> ended with <span style="color:#c00000;font-weight:bold">FAILURE</span> on <span style="color:#333">host pay-batch-02</span>. <span style="background:#d32f2f;color:#fff;padding:1px 6px;border-radius:3px">P1</span></p><table><tr><th>Step</th><th>Status</th><th>Duration</th></tr><tr><td>extract</td><td><span style="color:green">OK</span></td><td>4m 12s</td></tr><tr><td>transform</td><td><span style="color:green">OK</span></td><td>11m 03s</td></tr><tr><td>load</td><td><font color="red">FAILED</font></td><td>0m 41s</td></tr></table><table border="1" cellpadding="4"><tr bgcolor="#1f4e79"><th><font color="#ffffff">Account</font></th><th><font color="#ffffff">Expected</font></th><th><font color="#ffffff">Actual</font></th></tr><tr><td>GB-001</td><td>1,200.00</td><td bgcolor="#ffc7ce">1,150.00</td></tr><tr><td>GB-002</td><td>980.50</td><td style="background-color:#c6efce">980.50</td></tr><tr bgcolor="#ffeb9c"><td>GB-003</td><td>15.00</td><td>pending</td></tr></table><blockquote>ORA-00060: deadlock detected while waiting for resource</blockquote><p style="color:#666">Raised by the batch monitor · <a href="https://example.invalid/run/123">run 123</a></p><pre><code>rc=8 step=load rows=1048576</code></pre>"##;
         std::fs::write(format!("{dir}/dark.html"), alert_page(sample, true, Some("f26b1d"))).unwrap();
         std::fs::write(format!("{dir}/light.html"), alert_page(sample, false, Some("f26b1d"))).unwrap();
     }

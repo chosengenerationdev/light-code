@@ -5180,6 +5180,13 @@ right-click → create a skill **with the agent**.
   **Per-codebase things are unchanged**: approvals, codebase instructions, checkpoints and history stay per codebase.
   `apps/host/src/prepare.test.ts` runs a preparing host with a real MCP server and a broken one. Note: `noToken`
   disables the eager session (identity is no longer the single local user) - a test needing one must leave it out.
+  **Reported "stuck while preparing, super slow"** (VS Code 0.272.0, host 0.252.0, Fire Code 0.152.0): the preparer and
+  every chat started at launch (plus idle chats restarted when the file is chosen) all saw no python.exe in the shared
+  venv and each ran `uv venv`, which **replaces** an existing environment - they recreated it under one another while
+  others started Python from it. `ensureVenv` (`python/uv.ts`) now creates under a `<venv>.creating` lock (`wx`; taken
+  over when its pid is gone or past 150 s; waiters give up after 3 min), re-checking once it holds it
+  (`venvLock.test.ts`). The preparer skips the gateway sign-in, git and the expert (nothing shared), caps the warm-up at
+  2 minutes and reports `unfinished` parts. **Any new "create if missing" in a shared folder needs the same lock.**
 - **Alert feeds** (`packages/core/src/monitoring/alertFeed.ts`, Rust `alerts.rs` pure + `alerts_app.rs` runtime,
   window `ui/alerts.{html,css,js}`). **Read only** through `OpenSearchClient.search` on the executor host (Fire Code has
   no network, invariant 2): `monitorRequest {kind: 'alertFeed', op: poll|test}`. Every field is named by the user
@@ -5192,8 +5199,10 @@ right-click → create a skill **with the agent**.
   table chooses from them. **Message format** (`Feed.message_format` / `messageFormat`: auto, html, text): plain text is
   escaped into a pre-wrap div by `messageHtml` before storage, so the served page is always HTML; `auto` uses
   `looksLikeHtml` (known tags only - `a < b` or `<PAY_1>` are text); each alert keeps `format` and the window shows it.
-  The page is served at `sun://localhost/alert-html` under `ALERT_POLICY` (sandbox, no
-  script, `img-src data:`, no network) in a sandboxed frame. Severity words → levels (`severity_level` + the feed's
+  The page is served at `/alert-html` under `ALERT_POLICY` (sandbox, no
+  script, `img-src data:`, no network) in a sandboxed frame. **A frame's address must be relative** (`alert-html?…`):
+  WebView2 serves Fire Code's pages from `http://sun.localhost/`, and a frame given `sun://…` is refused with "This
+  content is blocked. Contact the site owner" (reported: no alert message could be read in 0.150-0.151). Severity words → levels (`severity_level` + the feed's
   `severityMap`; unknown is purple). An alert is open / acknowledged (optionally until) / snoozed / older (past
   `openHours`) / dismissed; acknowledging lasts until the alert is gone (alerts do not "get worse"). Notifications use
   the monitoring modes and quiet hours (`announce_feed`), with Open / Acknowledge / Snooze 1 hour buttons. Title-bar
@@ -5214,11 +5223,31 @@ right-click → create a skill **with the agent**.
   `bgcolor`/`color` attributes - moving lightness, never hue, where it would not read (dark text or light backgrounds in
   dark mode; near-white text or near-black backgrounds in light). A declaration block whose background stays keeps its
   text colour (the author's pair). Checked by screenshots of a sample in both modes (`preview_pages`, ignored test).
+  **Tables and highlights** (asked: "make sure to show cell highlights properly"): `adapt_colours` walks every tag with
+  a stack of open elements (implied `td`/`tr` ends handled). On cell, row and inline elements (`marks()`), a coloured
+  background (`is_highlight`: saturation ≥ 0.25, lightness 0.12-0.94) is **kept as written in both modes**, and gets a
+  text colour that reads on it (`text_on`) when it has none; text inside an element whose background is kept keeps the
+  author's colour (white `<font>` in a navy header row). Paper - white or grey, or `body`/`table`/`div` rules - moves
+  with the mode. **`bgcolor` is a presentational hint and loses to any stylesheet rule**, so the page's own row stripes
+  and `th` shading use `:not([bgcolor]):not([style*="background" i])`; a wide table scrolls (`overflow-x` on body).
+- **Fix display with the agent** (asked: "if there is any problem in displaying the alert, possible for local agent fix
+  and display it properly? may be we can have a button for it"): op `repair` → executor `{kind: 'repairHtml', html,
+  problem}` → `repairAlertHtml` (the monitoring model, `REPAIR_HTML_SYSTEM`, secrets redacted, `htmlFromReply`) →
+  `Pending::FeedRepair` → `<key>.agent.html` beside the recorded one, served with `&v=agent`. `Alert.repaired` and
+  `repair_missing` (`words_missing`: words and numbers of the recorded text absent from the repair, markup words
+  ignored) - the pane labels it **Shown as repaired by the agent**, names what is missing, offers **Show as recorded**
+  (window-only, `state.recorded`) and **Forget the repair** (`unrepair`). The recorded HTML is never changed; the
+  repair is pruned with its alert.
 - **Groups** (`alerts.rs` `Group`: id, name, colour, members `m:<monitor>` / `f:<feed>`, shared, by, at). Local groups
   live in `alert-feeds.json`; a **shared** group is a `kind: group` document `group:<id>` in the team history index
   (`MonitorHistoryStore.saveGroup/groups/removeGroup`, replaced on save, last save wins and records who), read every 5
   minutes; `prune` never deletes `kind: group`. Sharing needs `team_ready()`. Dashboard: arrange **Team and personal /
-  By group / Alerts by source** (`dash.arrange`, localStorage), right-click any tile → Group.
+  By group / Alerts by source** (`dash.arrange`, localStorage), right-click any tile → Group. **By group is folders**
+  (asked for: "treated like folders, when double click on group, it should show underlying alerts ... grouped status
+  indicator on group folder"): `folderTile` (colour strip, worst level's glow, a bar and chips by level, open alerts),
+  plus a "Not in a group" folder (`LOOSE_GROUP`); `dash.openGroup` shows one with **‹ Groups**, Esc or Backspace back.
+  The double-click is two clicks on the same group within 500 ms remembered in `dash.folderClick`, not `dblclick`:
+  the dashboard is redrawn whenever a check finishes, which would swallow the second click of a real double-click.
 - **Setup export** carries feeds and local groups (`SetupFile.alert_feeds`); import adds only names not here.
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click

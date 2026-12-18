@@ -100,6 +100,8 @@ enum Pending {
     FeedPoll { feed: String, started: Instant },
     FeedTest { started: Instant },
     FeedExplain { feed: String, key: String, started: Instant },
+    /// An alert's HTML repaired for display by the agent's model.
+    FeedRepair { feed: String, key: String, started: Instant },
     SkillCheck { feed: String, names: Vec<String>, started: Instant },
     Groups { started: Instant },
     GroupWrite { started: Instant },
@@ -115,7 +117,7 @@ impl Pending {
             Pending::Claim { started, .. } | Pending::Write { started } | Pending::Latest { started } => (started, 60),
             Pending::Prune { started } => (started, 300),
             Pending::SkillChange { started, .. } | Pending::Sync { started, .. } => (started, 180),
-            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } => (started, 180),
+            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } => (started, 180),
             Pending::FeedTest { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
             Pending::Probe { started, .. } | Pending::FileHistory { started, .. } | Pending::Backfill { started, .. } | Pending::TeamGrid { started, .. } | Pending::PastGrid { started, .. } => (started, 60),
         };
@@ -1039,7 +1041,7 @@ impl App {
     pub fn answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some(pending) = self.monitoring.pending.remove(id) else { return };
         match pending {
-            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
+            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
                 self.feed_answered(p, result, webview)
             }
             Pending::Check { name, started, at, .. } => self.finish_check(&name, at, started, result, webview),

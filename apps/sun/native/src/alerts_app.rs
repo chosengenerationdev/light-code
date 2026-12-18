@@ -166,6 +166,35 @@ impl App {
                 };
                 self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
             }
+            Pending::FeedRepair { feed, key, .. } => {
+                let window = format!("{FEED_PREFIX}{feed}");
+                let root = self.monitoring.feeds.store.root.clone();
+                match result.and_then(|v| v.as_str().map(String::from).ok_or_else(|| "The agent gave back no HTML.".to_string())) {
+                    Ok(html) => {
+                        let recorded = std::fs::read_to_string(alerts::html_path(&root, &feed, &key)).unwrap_or_default();
+                        let missing = alerts::words_missing(&recorded, &html);
+                        let file = alerts::repaired_path(&root, &feed, &key);
+                        if let Some(parent) = file.parent() {
+                            let _ = std::fs::create_dir_all(parent);
+                        }
+                        match std::fs::write(&file, &html) {
+                            Ok(()) => {
+                                let data = self.monitoring.feeds.data(&feed);
+                                if let Some(a) = data.alerts.iter_mut().find(|a| a.key == key) {
+                                    a.repaired = true;
+                                    a.repair_missing = missing.clone();
+                                }
+                                self.monitoring.feeds.save(&feed);
+                                self.monitoring.grid_out.push((window.clone(), json!({ "type": "repaired", "key": key, "ok": true, "missing": missing })));
+                                let message = self.feed_message(&feed);
+                                self.monitoring.grid_out.push((window, message));
+                            }
+                            Err(e) => self.monitoring.grid_out.push((window, json!({ "type": "repaired", "key": key, "ok": false, "error": format!("Could not keep the repair: {e}") }))),
+                        }
+                    }
+                    Err(error) => self.monitoring.grid_out.push((window, json!({ "type": "repaired", "key": key, "ok": false, "error": error }))),
+                }
+            }
             Pending::SkillCheck { names, feed, .. } => {
                 if let Ok(Value::Array(found)) = &result {
                     for name in names {
@@ -611,6 +640,31 @@ impl App {
                 self.exec_request(json!({ "kind": "explain", "context": context }), Pending::FeedExplain { feed: name, key: key.clone(), started: Instant::now() })?;
                 Ok(json!({ "pending": true }))
             }
+            "repair" => {
+                let name = feed_name()?;
+                let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
+                if !self.monitoring.feeds.data(&name).alerts.iter().any(|a| a.key == key) {
+                    return Err("That alert is no longer kept.".into());
+                }
+                let recorded = std::fs::read_to_string(alerts::html_path(&self.monitoring.feeds.store.root, &name, &key)).map_err(|_| "This alert has no recorded message to repair.".to_string())?;
+                let problem = args.get("problem").and_then(Value::as_str).unwrap_or("").chars().take(1000).collect::<String>();
+                self.exec_request(json!({ "kind": "repairHtml", "html": recorded, "problem": problem }), Pending::FeedRepair { feed: name, key: key.clone(), started: Instant::now() })?;
+                Ok(json!({ "pending": true }))
+            }
+            "unrepair" => {
+                let name = feed_name()?;
+                let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
+                let _ = std::fs::remove_file(alerts::repaired_path(&self.monitoring.feeds.store.root, &name, &key));
+                let data = self.monitoring.feeds.data(&name);
+                if let Some(a) = data.alerts.iter_mut().find(|a| a.key == key) {
+                    a.repaired = false;
+                    a.repair_missing.clear();
+                }
+                self.monitoring.feeds.save(&name);
+                let message = self.feed_message(&name);
+                self.monitoring.grid_out.push((format!("{FEED_PREFIX}{name}"), message));
+                Ok(json!({ "changed": 1 }))
+            }
             "chat" | "createSkill" => {
                 let name = feed_name()?;
                 let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
@@ -773,6 +827,14 @@ pub fn feed_command(app: &mut App, feed: &str, body: &str, webview: &WebView) ->
         "explain" => match app.feed_op("explain", &args, webview) {
             Ok(_) => None,
             Err(error) => Some(json!({ "type": "explanation", "key": args["key"], "ok": false, "error": error })),
+        },
+        "repair" => match app.feed_op("repair", &args, webview) {
+            Ok(_) => None,
+            Err(error) => Some(json!({ "type": "repaired", "key": args["key"], "ok": false, "error": error })),
+        },
+        "unrepair" => match app.feed_op("unrepair", &args, webview) {
+            Ok(_) => None,
+            Err(error) => Some(json!({ "type": "notice", "level": "error", "text": error })),
         },
         "chat" | "createSkill" => Some(match app.feed_op(&cmd, &args, webview) {
             Ok(data) => json!({ "type": "chatStarted", "codebase": data["codebase"], "skill": cmd == "createSkill" }),
