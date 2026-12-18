@@ -1,0 +1,742 @@
+// Fire Code - one alert feed's alerts, in a window of their own.
+//
+// The alerts another process records in an OpenSearch index, read by Fire Code (alerts.rs, alerts_app.rs): a list to
+// search and filter (text, severity, source, state) and group (source, severity, day), the selected alert's own HTML in
+// a sandboxed frame (`/alert-html`: no script runs, nothing is fetched), and what can be done with it - acknowledge,
+// snooze, dismiss, have it explained by its skill, ask the agent in a chat, or write a skill for alerts like it with the
+// agent. Plain DOM like the shell; talks to Rust through `window.ipc.postMessage`, answered through `window.__sun`.
+'use strict'
+
+const $ = (selector) => document.querySelector(selector)
+const el = (tag, props = {}, ...children) => {
+  const node = document.createElement(tag)
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue
+    if (key === 'class') node.className = value
+    else if (key === 'text') node.textContent = value
+    else if (key.startsWith('on')) node.addEventListener(key.slice(2), value)
+    else if (key === 'style') node.style.cssText = value
+    else node.setAttribute(key, value === true ? '' : value)
+  }
+  for (const child of children.flat()) if (child !== undefined && child !== null && child !== false) node.append(child)
+  return node
+}
+const send = (cmd, args = {}) => window.ipc.postMessage(JSON.stringify({ cmd, ...args }))
+const put = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false))
+const ICON = {
+  check: '<path d="m3.5 8.25 3 3 6-6.5"/>',
+  moon: '<path d="M12.75 9.75A5.25 5.25 0 0 1 6.25 3.25a5.25 5.25 0 1 0 6.5 6.5z"/>',
+  trash: '<path d="M3 4.25h10M6.25 4.25V2.75h3.5v1.5M4.5 4.25l.6 9h5.8l.6-9"/>',
+  undo: '<path d="M4.25 6.5h6a3 3 0 0 1 0 6h-3"/><path d="m6.5 4.25-2.25 2.25 2.25 2.25"/>',
+  spark: '<path d="M8 2.25v2.5M8 11.25v2.5M2.25 8h2.5M11.25 8h2.5M4 4l1.75 1.75M10.25 10.25 12 12M4 12l1.75-1.75M10.25 5.75 12 4"/>',
+  chat: '<path d="M2.75 3.25h10.5v7.5H7l-3 2.5v-2.5H2.75z"/>',
+  book: '<path d="M3 2.75h7.5a1.5 1.5 0 0 1 1.5 1.5v9H4.5A1.5 1.5 0 0 1 3 11.75z"/><path d="M3 11.75a1.5 1.5 0 0 1 1.5-1.5H12"/>',
+  refresh: '<path d="M12.75 7.5A4.75 4.75 0 1 0 11.4 11"/><path d="M12.75 3.5v4h-4"/>',
+  pause: '<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  play: '<path d="M5 3.25v9.5L12.75 8z"/>',
+  cog: '<circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.6 3.6l1.05 1.05M11.35 11.35l1.05 1.05M3.6 12.4l1.05-1.05M11.35 4.65l1.05-1.05"/>',
+  more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+}
+const svg = (name) => {
+  const span = document.createElement('span')
+  span.innerHTML = `<svg viewBox="0 0 16 16">${ICON[name]}</svg>`
+  return span.firstChild
+}
+const LEVELS = ['red', 'amber', 'purple', 'blue', 'green', 'grey']
+const LEVEL_NAMES = { red: 'Critical', amber: 'Warning', purple: 'Unknown', blue: 'Info', green: 'OK', grey: 'Off' }
+const STATES = [
+  ['open', 'Open'],
+  ['acknowledged', 'Acknowledged'],
+  ['snoozed', 'Snoozed'],
+  ['older', 'Older'],
+  ['dismissed', 'Dismissed'],
+  ['all', 'All'],
+]
+const NO_SOURCE = '(no source)'
+
+const feedName = decodeURIComponent(new URLSearchParams(location.search).get('f') ?? '')
+const state = {
+  data: undefined,
+  search: '',
+  status: 'open',
+  levels: new Set(),
+  /** '' = every source; NO_SOURCE = alerts without one. */
+  source: '',
+  groupBy: localStorage.getItem(`alerts-group:${feedName}`) ?? 'source',
+  selected: undefined,
+  /** Ticked for actions on several at once. */
+  picked: new Set(),
+  explanation: undefined,
+  codebase: localStorage.getItem('alerts-codebase') ?? undefined,
+  folded: new Set(JSON.parse(localStorage.getItem(`alerts-folded:${feedName}`) ?? '[]')),
+}
+
+// ─── Appearance (as monitor.js) ─────────────────────────────────────────────
+
+const darkQuery = matchMedia('(prefers-color-scheme: dark)')
+const validHex = (v) => /^#[0-9a-f]{6}$/i.test(v ?? '')
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
+const mix = (hex, target, amount) => {
+  const t = target === 'white' ? 255 : 0
+  return '#' + rgb(hex).map((c) => Math.round(c + (t - c) * amount).toString(16).padStart(2, '0')).join('')
+}
+let appearance = { theme: 'system', accent: '#f26b1d' }
+const isDark = () => appearance.theme === 'dark' || (appearance.theme !== 'light' && darkQuery.matches)
+function applyAppearance(next) {
+  if (next !== undefined) appearance = { ...appearance, ...next }
+  const accent = validHex(appearance.accent) ? appearance.accent : '#f26b1d'
+  const dark = isDark()
+  const root = document.documentElement
+  root.classList.toggle('dark', dark)
+  const base = dark ? mix(accent, 'white', 0.18) : accent
+  const [r, g, b] = rgb(base)
+  root.style.setProperty('--accent', base)
+  root.style.setProperty('--accent-strong', dark ? mix(accent, 'white', 0.3) : mix(accent, 'black', 0.1))
+  root.style.setProperty('--accent-soft', `rgba(${r}, ${g}, ${b}, ${dark ? 0.16 : 0.13})`)
+  if (state.data) renderDetail()
+}
+darkQuery.addEventListener('change', () => applyAppearance())
+
+// ─── Time ───────────────────────────────────────────────────────────────────
+
+function ago(ms) {
+  if (ms == null) return 'never'
+  const d = Math.round((Date.now() - ms) / 1000)
+  if (d < 45) return 'just now'
+  if (d < 3600) return `${Math.round(d / 60)} min ago`
+  if (d < 86400) return `${Math.round(d / 3600)} h ago`
+  return `${Math.round(d / 86400)} d ago`
+}
+const stamp = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const day = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
+
+// ─── Filtering ──────────────────────────────────────────────────────────────
+
+const alerts = () => state.data?.alerts ?? []
+const sourceOf = (a) => (a.source ? a.source : NO_SOURCE)
+
+/**
+ * The search box: every word must appear somewhere in the alert (title, text, source, severity, fields). `name:value`
+ * looks in that field only (source:, severity:, title: or any field of the alert); a leading `-` leaves matches out.
+ */
+function matchesSearch(a, query) {
+  const words = query.toLowerCase().match(/-?"[^"]*"|\S+/g) ?? []
+  if (words.length === 0) return true
+  const fields = Object.fromEntries(Object.entries(a.fields ?? {}).map(([k, v]) => [k.toLowerCase(), String(v).toLowerCase()]))
+  const hay = [a.title, a.text, a.source, a.severity, ...Object.keys(a.fields ?? {}), ...Object.values(a.fields ?? {})].join(' \u0001 ').toLowerCase()
+  return words.every((raw) => {
+    const negate = raw.startsWith('-') && raw.length > 1
+    let word = negate ? raw.slice(1) : raw
+    word = word.replace(/^"|"$/g, '')
+    let hit
+    const colon = word.indexOf(':')
+    if (colon > 0) {
+      const name = word.slice(0, colon)
+      const value = word.slice(colon + 1)
+      const named = { source: a.source, severity: a.severity, title: a.title, level: a.level }[name] ?? fields[name]
+      hit = named !== undefined ? String(named).toLowerCase().includes(value) : hay.includes(word)
+    } else hit = hay.includes(word)
+    return negate ? !hit : hit
+  })
+}
+
+function matches(a, ignore) {
+  if (ignore !== 'status' && state.status !== 'all' && a.state !== state.status) return false
+  if (ignore !== 'level' && state.levels.size > 0 && !state.levels.has(a.level)) return false
+  if (ignore !== 'source' && state.source && sourceOf(a) !== state.source) return false
+  return matchesSearch(a, state.search)
+}
+const shown = () => alerts().filter((a) => matches(a))
+
+function groupsOf(list) {
+  if (state.groupBy === 'none') return [{ key: '', label: '', items: list }]
+  const keyOf = { source: sourceOf, severity: (a) => a.level, day: (a) => day(a.at) }[state.groupBy] ?? sourceOf
+  const map = new Map()
+  for (const a of list) {
+    const k = keyOf(a)
+    if (!map.has(k)) map.set(k, [])
+    map.get(k).push(a)
+  }
+  const worst = (items) => Math.min(...items.map((a) => LEVELS.indexOf(a.level)))
+  const groups = [...map.entries()].map(([key, items]) => ({ key, label: state.groupBy === 'severity' ? LEVEL_NAMES[key] ?? key : key, items }))
+  if (state.groupBy === 'day') return groups.sort((x, y) => y.items[0].at - x.items[0].at)
+  if (state.groupBy === 'severity') return groups.sort((x, y) => LEVELS.indexOf(x.key) - LEVELS.indexOf(y.key))
+  return groups.sort((x, y) => worst(x.items) - worst(y.items) || y.items.length - x.items.length || x.label.localeCompare(y.label))
+}
+
+// ─── Rendering ──────────────────────────────────────────────────────────────
+
+function render() {
+  if (!state.data) return
+  if (state.data.missing) {
+    put($('#a-app'), el('div', { class: 'a-missing' }, el('h1', { text: 'This alert feed no longer exists.' }), el('p', { text: 'It was deleted from the monitoring dashboard.' })))
+    return
+  }
+  renderHeader()
+  renderToolbar()
+  renderList()
+  renderDetail()
+}
+
+function hbtn(icon, title, onclick, extra = {}) {
+  return el('button', { class: `hbtn${extra.on ? ' on' : ''}${extra.busy ? ' busy' : ''}`, title, 'aria-label': title, onclick, disabled: extra.disabled }, svg(icon))
+}
+
+function renderHeader() {
+  const d = state.data
+  const all = alerts()
+  const open = all.filter((a) => a.state === 'open').length
+  document.title = `${d.title} - alerts`
+  $('#a-orb').className = `orb lv-${d.paused ? 'grey' : d.level}`
+  $('#a-name').textContent = d.title
+  const bits = [
+    `${open} open of ${all.length}`,
+    d.feed.index,
+    d.paused ? 'paused' : `read ${ago(d.lastPoll == null ? null : d.lastPoll * 1000)}, every ${d.feed.everySecs >= 60 ? `${Math.round(d.feed.everySecs / 60)} min` : `${d.feed.everySecs} s`}`,
+    d.snoozeUntil ? `notifications snoozed until ${stamp(d.snoozeUntil * 1000)}` : null,
+    d.groups?.length ? `in ${d.groups.join(', ')}` : null,
+  ]
+  $('#a-sub').textContent = bits.filter(Boolean).join(' · ')
+  put(
+    $('#a-actions'),
+    hbtn('refresh', 'Read the index now', () => send('feedPoll')),
+    hbtn('moon', d.snoozeUntil ? 'Notifications snoozed - change or end it' : 'Snooze this feed’s notifications', (e) => snoozeMenu(e.currentTarget, (args) => send('feedSnooze', args), Boolean(d.snoozeUntil)), { on: Boolean(d.snoozeUntil) }),
+    d.paused ? hbtn('play', 'Resume reading the index', () => send('feedResume')) : hbtn('pause', 'Pause reading the index', () => send('feedPause')),
+    hbtn('cog', 'Feed settings (in Fire Code’s window)', () => send('settings')),
+  )
+  put(
+    $('#a-banner'),
+    d.error ? el('div', { class: 'a-banner lv-purple' }, el('span', { class: 'orb lv-purple' }), el('span', { text: `The index could not be read: ${d.error}` })) : null,
+    d.skipped?.length ? el('div', { class: 'a-banner lv-amber' }, el('span', { class: 'orb lv-amber' }), el('span', { text: `Some documents were left out: ${d.skipped.join('; ')}` })) : null,
+  )
+}
+
+function renderToolbar() {
+  const all = alerts()
+  put(
+    $('#a-states'),
+    ...STATES.map(([id, label]) => {
+      const n = id === 'all' ? all.filter((a) => matches(a, 'status')).length : all.filter((a) => a.state === id && matches(a, 'status')).length
+      return el('button', { class: state.status === id ? 'on' : '', onclick: () => ((state.status = id), render()) }, `${label} `, el('span', { class: 'a-n', text: String(n) }))
+    }),
+  )
+  put(
+    $('#a-levels'),
+    ...LEVELS.map((level) => {
+      const n = all.filter((a) => a.level === level && matches(a, 'level')).length
+      if (n === 0 && !state.levels.has(level)) return null
+      const on = state.levels.has(level)
+      return el(
+        'button',
+        { class: `chip lv-${level}${on ? ' on' : ''}`, title: `Only ${LEVEL_NAMES[level].toLowerCase()} alerts (click again to clear; several can be on)`, onclick: () => (on ? state.levels.delete(level) : state.levels.add(level), render()) },
+        el('span', { class: 'dot' }),
+        `${LEVEL_NAMES[level]} ${n}`,
+      )
+    }),
+  )
+  // Sources, with how many match everything else - so the list says where the noise is.
+  const counts = new Map()
+  for (const a of all) if (matches(a, 'source')) counts.set(sourceOf(a), (counts.get(sourceOf(a)) ?? 0) + 1)
+  if (state.source && !counts.has(state.source)) counts.set(state.source, 0)
+  const sourceSelect = el(
+    'select',
+    { 'aria-label': 'Source', title: 'Only alerts from one source', onchange: () => ((state.source = sourceSelect.value), render()) },
+    el('option', { value: '', text: `Every source (${counts.size})` }),
+    ...[...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([source, n]) => el('option', { value: source, text: `${source} - ${n}` })),
+  )
+  sourceSelect.value = state.source
+  const groupSelect = el(
+    'select',
+    {
+      'aria-label': 'Group by',
+      title: 'Group the list',
+      onchange: () => {
+        state.groupBy = groupSelect.value
+        localStorage.setItem(`alerts-group:${feedName}`, state.groupBy)
+        render()
+      },
+    },
+    ...[
+      ['source', 'Group by source'],
+      ['severity', 'Group by severity'],
+      ['day', 'Group by day'],
+      ['none', 'No groups'],
+    ].map(([v, t]) => el('option', { value: v, text: t })),
+  )
+  groupSelect.value = state.groupBy
+  const filtering = state.search || state.levels.size > 0 || state.source || state.status !== 'open'
+  put(
+    $('#a-selects'),
+    sourceSelect,
+    groupSelect,
+    filtering ? el('button', { class: 'a-link', text: 'Clear filters', onclick: () => ((state.search = ''), ($('#a-search').value = ''), state.levels.clear(), (state.source = ''), (state.status = 'open'), render()) }) : null,
+  )
+  $('#a-count').textContent = `${shown().length} shown`
+  renderBulk()
+}
+
+function renderBulk() {
+  const keys = [...state.picked].filter((k) => alerts().some((a) => a.key === k))
+  state.picked = new Set(keys)
+  const bar = $('#a-bulk')
+  bar.hidden = keys.length === 0
+  if (keys.length === 0) return
+  const act = (cmd, extra = {}) => {
+    send(cmd, { keys, ...extra })
+    state.picked.clear()
+  }
+  put(
+    bar,
+    el('b', { text: `${keys.length} selected` }),
+    el('button', { class: 'a-btn', onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
+    el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
+    el('button', { class: 'a-btn', onclick: () => act('dismiss') }, svg('trash'), 'Dismiss'),
+    el('button', { class: 'a-btn', onclick: () => act('restore') }, svg('undo'), 'Restore'),
+    el('span', { class: 'spacer' }),
+    el('button', { class: 'a-link', text: 'Select every one shown', onclick: () => (shown().forEach((a) => state.picked.add(a.key)), renderList(), renderBulk()) }),
+    el('button', { class: 'a-link', text: 'Clear', onclick: () => (state.picked.clear(), renderList(), renderBulk()) }),
+  )
+}
+
+function badge(a) {
+  const words = { acknowledged: 'Acknowledged', snoozed: 'Snoozed', dismissed: 'Dismissed', older: 'Older' }
+  return words[a.state] ? el('span', { class: `a-state s-${a.state}`, text: words[a.state] }) : null
+}
+
+function card(a) {
+  const node = el(
+    'div',
+    {
+      class: `a-card lv-${a.level}${state.selected === a.key ? ' on' : ''}${a.seen ? '' : ' unseen'} s-${a.state}`,
+      role: 'option',
+      'aria-selected': String(state.selected === a.key),
+      'data-key': a.key,
+      onclick: (e) => {
+        if (e.ctrlKey || e.metaKey) togglePick(a.key)
+        else if (e.shiftKey && state.selected) pickRange(state.selected, a.key)
+        else select(a.key)
+      },
+      oncontextmenu: (e) => {
+        e.preventDefault()
+        if (!state.picked.has(a.key)) select(a.key)
+        alertMenu(a, e.clientX, e.clientY)
+      },
+    },
+    el('input', { type: 'checkbox', class: 'a-pick', checked: state.picked.has(a.key), title: 'Select for actions on several', onclick: (e) => (e.stopPropagation(), togglePick(a.key)) }),
+    el('span', { class: `orb small lv-${a.level}` }),
+    el(
+      'div',
+      { class: 'a-card-main' },
+      el('div', { class: 'a-card-title', text: a.title || '(untitled)' }),
+      el(
+        'div',
+        { class: 'a-card-meta' },
+        el('span', { class: `a-sev lv-${a.level}`, text: a.severity }),
+        a.source && state.groupBy !== 'source' ? el('span', { class: 'a-src', text: a.source }) : null,
+        el('span', { class: 'a-when', text: ago(a.at), title: stamp(a.at) }),
+        badge(a),
+      ),
+    ),
+  )
+  return node
+}
+
+function renderList() {
+  const list = $('#a-list')
+  const items = shown()
+  if (items.length === 0) {
+    const none = alerts().length === 0
+    put(
+      list,
+      el(
+        'div',
+        { class: 'a-empty' },
+        el('div', { class: 'a-empty-orb' }, el('span', { class: `orb lv-${none ? 'grey' : 'green'}` })),
+        el('p', { text: none ? (state.data.lastPoll ? 'No alerts recorded in this index yet.' : 'Reading the index…') : state.status === 'open' ? 'Nothing open. All handled.' : 'Nothing matches.' }),
+      ),
+    )
+    return
+  }
+  const groups = groupsOf(items)
+  const nodes = []
+  for (const g of groups) {
+    if (g.label !== '') {
+      const folded = state.folded.has(`${state.groupBy}:${g.key}`)
+      const worst = LEVELS.find((l) => g.items.some((a) => a.level === l)) ?? 'grey'
+      const open = g.items.filter((a) => a.state === 'open').length
+      nodes.push(
+        el(
+          'button',
+          {
+            class: `a-group${folded ? ' folded' : ''}`,
+            title: folded ? 'Show' : 'Fold',
+            oncontextmenu: (e) => {
+              e.preventDefault()
+              groupMenu(g, e.clientX, e.clientY)
+            },
+            onclick: () => {
+              const id = `${state.groupBy}:${g.key}`
+              if (folded) state.folded.delete(id)
+              else state.folded.add(id)
+              localStorage.setItem(`alerts-folded:${feedName}`, JSON.stringify([...state.folded]))
+              renderList()
+            },
+          },
+          el('span', { class: 'a-caret', text: folded ? '▸' : '▾' }),
+          el('span', { class: `orb small lv-${worst}` }),
+          el('span', { class: 'a-group-name', text: g.label }),
+          el('span', { class: 'a-n', text: open ? `${open} open · ${g.items.length}` : String(g.items.length) }),
+        ),
+      )
+      if (folded) continue
+    }
+    nodes.push(...g.items.map(card))
+  }
+  put(list, ...nodes)
+}
+
+function select(key) {
+  state.selected = key
+  const a = alerts().find((x) => x.key === key)
+  if (a && !a.seen) send('seen', { keys: [key] })
+  if (state.explanation?.key !== key) state.explanation = undefined
+  renderList()
+  renderDetail()
+  $(`.a-card[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' })
+}
+function togglePick(key) {
+  if (state.picked.has(key)) state.picked.delete(key)
+  else state.picked.add(key)
+  renderList()
+  renderBulk()
+}
+function pickRange(from, to) {
+  const keys = shown().map((a) => a.key)
+  const [i, j] = [keys.indexOf(from), keys.indexOf(to)].sort((x, y) => x - y)
+  if (i < 0) return select(to)
+  for (const k of keys.slice(i, j + 1)) state.picked.add(k)
+  renderList()
+  renderBulk()
+}
+
+/** The explanation: Markdown made into DOM (never HTML from the model). */
+function markdown(text) {
+  const out = []
+  let list
+  const inline = (line) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+    return parts.filter((p) => p !== '').map((p) => (p.startsWith('**') ? el('b', { text: p.slice(2, -2) }) : p.startsWith('`') ? el('code', { text: p.slice(1, -1) }) : document.createTextNode(p)))
+  }
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trimEnd()
+    const item = line.match(/^\s*(?:[-*]|\d+[.)])\s+(.*)$/)
+    if (item) {
+      if (!list) out.push((list = el('ul')))
+      list.append(el('li', {}, ...inline(item[1])))
+      continue
+    }
+    list = undefined
+    if (line.trim() === '') continue
+    const heading = line.match(/^#+\s+(.*)$/)
+    out.push(heading ? el('p', {}, el('b', { text: heading[1] })) : el('p', {}, ...inline(line)))
+  }
+  return out
+}
+
+let shownFrame = ''
+function renderDetail() {
+  const box = $('#a-detail')
+  const a = alerts().find((x) => x.key === state.selected)
+  if (!a) {
+    shownFrame = ''
+    put(box, el('div', { class: 'a-detail-empty' }, el('p', { text: alerts().length ? 'Choose an alert to see it.' : '' }), el('p', { class: 'hint', text: 'Right-click an alert for everything you can do with it · / to search · ↑↓ to move · A acknowledge · D dismiss · E explain' })))
+    return
+  }
+  const codebases = state.data.codebases ?? []
+  if (!codebases.some((c) => c.id === state.codebase)) state.codebase = codebases[0]?.id
+  const codebase = el('select', { 'aria-label': 'Codebase for the chat', title: 'The codebase the chat opens in', onchange: () => ((state.codebase = codebase.value), localStorage.setItem('alerts-codebase', codebase.value)) }, ...codebases.map((c) => el('option', { value: c.id, text: c.name })))
+  if (state.codebase) codebase.value = state.codebase
+  const skillLine = a.skillName
+    ? a.skillKnown === false
+      ? el('div', { class: 'a-skill missing' }, svg('book'), el('span', {}, 'Linked to the skill ', el('b', { text: a.skillName }), ', which does not exist yet. '), el('button', { class: 'a-link', text: 'Write it with the agent…', onclick: () => send('createSkill', { key: a.key, codebase: state.codebase }) }))
+      : el('div', { class: 'a-skill' }, svg('book'), el('span', {}, 'Explained by the skill ', el('b', { text: a.skillName })))
+    : el('div', { class: 'a-skill none' }, svg('book'), el('span', { text: 'No skill is associated with this alert. ' }), el('button', { class: 'a-link', text: 'Create a skill for alerts like this with the agent…', onclick: () => send('createSkill', { key: a.key, codebase: state.codebase }) }))
+  const ex = state.explanation?.key === a.key ? state.explanation : undefined
+  const explanation = ex
+    ? el(
+        'div',
+        { class: `a-explain${ex.ok === false ? ' error' : ''}` },
+        el('div', { class: 'a-explain-head' }, svg('spark'), el('b', { text: ex.pending ? 'Explaining…' : ex.noSkill ? 'No skill' : 'Explanation' }), el('span', { class: 'spacer' }), ex.pending ? null : el('button', { class: 'a-link', text: 'Hide', onclick: () => ((state.explanation = undefined), renderDetail()) })),
+        ex.pending ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : ex.ok === false ? el('p', { text: ex.error }) : el('div', { class: 'a-md' }, ...markdown(ex.text ?? '')),
+      )
+    : null
+  const fields = Object.entries(a.fields ?? {})
+  const src = `sun://localhost/alert-html?f=${encodeURIComponent(feedName)}&k=${encodeURIComponent(a.key)}&dark=${isDark() ? 1 : 0}`
+  // The frame is kept while the same alert is on screen in the same theme: rebuilding it would reload the alert.
+  const frame = shownFrame === src && box.querySelector('iframe') ? box.querySelector('iframe') : el('iframe', { class: 'a-frame', sandbox: '', src, title: 'The alert as recorded', referrerpolicy: 'no-referrer' })
+  shownFrame = src
+  const handled = a.state === 'acknowledged' || a.state === 'dismissed' || a.state === 'snoozed'
+  put(
+    box,
+    el(
+      'div',
+      { class: `a-detail-head lv-${a.level}` },
+      el('div', { class: 'a-detail-title' }, el('span', { class: `orb lv-${a.level}` }), el('h2', { text: a.title || '(untitled)' })),
+      el(
+        'div',
+        { class: 'a-detail-meta' },
+        el('span', { class: `a-sev big lv-${a.level}`, text: a.severity }),
+        a.source ? el('button', { class: 'a-src link', text: a.source, title: 'Only alerts from this source', onclick: () => ((state.source = a.source), render()) }) : null,
+        el('span', { text: stamp(a.at), title: new Date(a.at).toISOString() }),
+        a.format ? el('span', { class: 'muted a-format', text: a.format === 'text' ? 'Plain text' : 'HTML', title: 'What the message was in the index' }) : null,
+        badge(a),
+        a.ackedUntil ? el('span', { class: 'muted', text: `until ${stamp(a.ackedUntil * 1000)}` }) : null,
+        a.snoozedUntil && a.state === 'snoozed' ? el('span', { class: 'muted', text: `until ${stamp(a.snoozedUntil * 1000)}` }) : null,
+      ),
+      el(
+        'div',
+        { class: 'a-detail-actions' },
+        a.state === 'acknowledged'
+          ? el('button', { class: 'a-btn', onclick: () => send('unack', { keys: [a.key] }) }, svg('undo'), 'Take back')
+          : el('button', { class: 'a-btn primary', onclick: () => send('ack', { keys: [a.key] }), oncontextmenu: (e) => (e.preventDefault(), ackMenu(e.currentTarget, a)) }, svg('check'), 'Acknowledge'),
+        el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => send('snooze', { keys: [a.key], ...args }), a.state === 'snoozed', () => send('unsnooze', { keys: [a.key] })) }, svg('moon'), 'Snooze'),
+        a.state === 'dismissed' || handled
+          ? el('button', { class: 'a-btn', onclick: () => send('restore', { keys: [a.key] }) }, svg('undo'), 'Restore')
+          : el('button', { class: 'a-btn', onclick: () => send('dismiss', { keys: [a.key] }) }, svg('trash'), 'Dismiss'),
+        el('span', { class: 'spacer' }),
+        el('button', { class: 'a-btn', title: a.skillName ? `Explain it with the skill ${a.skillName}` : 'No skill is associated - it says so', onclick: () => explain(a) }, svg('spark'), 'Explain'),
+        el('button', { class: 'a-btn', title: 'Open a chat about this alert, filled in for you to send', onclick: () => send('chat', { key: a.key, codebase: state.codebase }) }, svg('chat'), 'Ask the agent'),
+        codebases.length > 1 ? codebase : null,
+      ),
+      skillLine,
+    ),
+    explanation,
+    fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
+    el('div', { class: 'a-frame-wrap' }, frame),
+  )
+}
+
+function explain(a) {
+  state.explanation = { key: a.key, pending: true }
+  renderDetail()
+  send('explain', { key: a.key })
+}
+
+// ─── Menus ──────────────────────────────────────────────────────────────────
+
+let openMenu
+function closeMenu() {
+  openMenu?.remove()
+  openMenu = undefined
+}
+function showMenu(items, x, y) {
+  closeMenu()
+  const menu = el('div', { class: 'menu', role: 'menu' }, ...items.map((item) => (item === '-' ? el('hr') : item === null ? null : item.label ? el('div', { class: 'a-menu-label', text: item.label }) : el('button', { onclick: () => (closeMenu(), item.run()), class: item.danger ? 'danger' : '' }, item.text))))
+  document.body.append(menu)
+  const box = menu.getBoundingClientRect()
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - box.width - 8))}px`
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - box.height - 8))}px`
+  openMenu = menu
+}
+document.addEventListener('pointerdown', (e) => openMenu && !openMenu.contains(e.target) && closeMenu(), true)
+addEventListener('blur', closeMenu)
+
+const at = (node) => {
+  const r = node.getBoundingClientRect()
+  return [r.left, r.bottom + 4]
+}
+
+function tomorrowAt(hour) {
+  const d = new Date()
+  d.setDate(d.getDate() + 1)
+  d.setHours(hour, 0, 0, 0)
+  return Math.floor(d.getTime() / 1000)
+}
+
+function snoozeMenu(anchor, apply, active, end) {
+  const [x, y] = at(anchor)
+  showMenu(
+    [
+      { text: 'For 1 hour', run: () => apply({ minutes: 60 }) },
+      { text: 'For 4 hours', run: () => apply({ minutes: 240 }) },
+      { text: 'Until tomorrow 9:00', run: () => apply({ until: tomorrowAt(9) }) },
+      { text: 'For a week', run: () => apply({ minutes: 7 * 1440 }) },
+      { text: 'Until…', run: () => untilPicker(anchor, apply) },
+      active ? '-' : null,
+      active ? { text: 'End the snooze', run: () => (end ? end() : apply({ minutes: 0 })) } : null,
+    ],
+    x,
+    y,
+  )
+}
+
+function untilPicker(anchor, apply) {
+  const [x, y] = at(anchor)
+  closeMenu()
+  const input = el('input', { type: 'datetime-local', 'aria-label': 'Snooze until' })
+  const d = new Date(Date.now() + 3600_000)
+  input.value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+  const menu = el(
+    'div',
+    { class: 'menu a-until' },
+    el('div', { class: 'a-menu-label', text: 'Snooze until' }),
+    input,
+    el('button', { class: 'a-btn primary', text: 'Snooze', onclick: () => {
+      const until = Math.floor(new Date(input.value).getTime() / 1000)
+      closeMenu()
+      if (Number.isFinite(until)) apply({ until })
+    } }),
+  )
+  document.body.append(menu)
+  menu.style.left = `${Math.min(x, innerWidth - 260)}px`
+  menu.style.top = `${Math.min(y, innerHeight - 140)}px`
+  openMenu = menu
+  input.focus()
+}
+
+function ackMenu(anchor, a) {
+  const [x, y] = at(anchor)
+  showMenu(
+    [
+      { text: 'Acknowledge', run: () => send('ack', { keys: [a.key] }) },
+      { text: 'Acknowledge for 1 hour', run: () => send('ack', { keys: [a.key], minutes: 60 }) },
+      { text: 'Acknowledge for a day', run: () => send('ack', { keys: [a.key], minutes: 1440 }) },
+    ],
+    x,
+    y,
+  )
+}
+
+function alertMenu(a, x, y) {
+  const keys = state.picked.size > 1 && state.picked.has(a.key) ? [...state.picked] : [a.key]
+  const many = keys.length > 1
+  const sameSource = alerts().filter((x2) => sourceOf(x2) === sourceOf(a) && x2.state === 'open').map((x2) => x2.key)
+  showMenu(
+    [
+      many ? { label: `${keys.length} alerts` } : null,
+      a.state === 'acknowledged' && !many ? { text: 'Take back the acknowledgement', run: () => send('unack', { keys }) } : { text: 'Acknowledge', run: () => send('ack', { keys }) },
+      { text: 'Acknowledge for 1 hour', run: () => send('ack', { keys, minutes: 60 }) },
+      { text: 'Snooze 1 hour', run: () => send('snooze', { keys, minutes: 60 }) },
+      { text: 'Snooze until tomorrow 9:00', run: () => send('snooze', { keys, until: tomorrowAt(9) }) },
+      a.state === 'dismissed' || a.state === 'acknowledged' || a.state === 'snoozed' ? { text: 'Restore', run: () => send('restore', { keys }) } : { text: 'Dismiss', run: () => send('dismiss', { keys }) },
+      '-',
+      many ? null : { text: a.skillName ? `Explain with the skill ${a.skillName}` : 'Explain', run: () => (select(a.key), explain(a)) },
+      many ? null : { text: 'Ask the agent about it…', run: () => send('chat', { key: a.key, codebase: state.codebase }) },
+      // Where no skill explains it (or the one named is not written yet), the agent writes one - asked for.
+      many || (a.skillName && a.skillKnown !== false)
+        ? null
+        : { text: a.skillName ? `Write the skill ${a.skillName} with the agent…` : 'Create a skill for alerts like this with the agent…', run: () => send('createSkill', { key: a.key, codebase: state.codebase }) },
+      '-',
+      { text: a.source ? `Only alerts from ${a.source}` : 'Only alerts without a source', run: () => ((state.source = sourceOf(a)), render()) },
+      sameSource.length > 1 ? { text: `Acknowledge all ${sameSource.length} open from ${a.source || 'no source'}`, run: () => send('ack', { keys: sameSource }) } : null,
+      { text: 'Copy the title', run: () => navigator.clipboard?.writeText(a.title) },
+    ],
+    x,
+    y,
+  )
+}
+
+function groupMenu(g, x, y) {
+  const open = g.items.filter((a) => a.state === 'open').map((a) => a.key)
+  const all = g.items.map((a) => a.key)
+  showMenu(
+    [
+      { label: g.label },
+      open.length ? { text: `Acknowledge ${open.length} open`, run: () => send('ack', { keys: open }) } : null,
+      open.length ? { text: `Snooze ${open.length} open for 1 hour`, run: () => send('snooze', { keys: open, minutes: 60 }) } : null,
+      { text: `Dismiss all ${all.length}`, run: () => send('dismiss', { keys: all }) },
+      state.groupBy === 'source' ? { text: 'Show only this source', run: () => ((state.source = g.key), render()) } : null,
+      { text: 'Select them', run: () => (all.forEach((k) => state.picked.add(k)), renderList(), renderBulk()) },
+    ],
+    x,
+    y,
+  )
+}
+
+// ─── Keys ───────────────────────────────────────────────────────────────────
+
+$('#a-search').addEventListener('input', (e) => {
+  state.search = e.target.value
+  renderToolbar()
+  renderList()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+    if (e.key === 'Escape' && e.target.id === 'a-search') {
+      e.target.value = ''
+      state.search = ''
+      render()
+    }
+    return
+  }
+  if (e.key === '/') {
+    e.preventDefault()
+    $('#a-search').focus()
+    return
+  }
+  if (e.key === 'Escape') {
+    closeMenu()
+    state.picked.clear()
+    renderList()
+    renderBulk()
+    return
+  }
+  const list = shown()
+  const index = list.findIndex((a) => a.key === state.selected)
+  const a = list[index]
+  if (e.key === 'ArrowDown' || e.key === 'j') {
+    e.preventDefault()
+    const next = list[Math.min(list.length - 1, index + 1)]
+    if (next) select(next.key)
+  } else if (e.key === 'ArrowUp' || e.key === 'k') {
+    e.preventDefault()
+    const prev = list[Math.max(0, index - 1)]
+    if (prev) select(prev.key)
+  } else if (a && e.key === 'a') send('ack', { keys: [a.key] })
+  else if (a && e.key === 'd') send('dismiss', { keys: [a.key] })
+  else if (a && e.key === 'e') explain(a)
+})
+
+let noticeTimer
+function notice(text) {
+  const n = $('#g-notice')
+  n.textContent = text
+  n.hidden = false
+  clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => (n.hidden = true), 6000)
+}
+
+window.__sun = {
+  receive(message) {
+    switch (message.type) {
+      case 'feedData':
+        if (message.appearance) applyAppearance(message.appearance)
+        state.data = message
+        if (message.sheet?.source !== undefined) state.source = message.sheet.source
+        if (state.selected === undefined) state.selected = shown()[0]?.key
+        render()
+        break
+      case 'filterSource':
+        state.source = message.source
+        render()
+        break
+      case 'appearance':
+        applyAppearance(message)
+        break
+      case 'explanation':
+        state.explanation = message.pending ? { key: message.key, pending: true } : message
+        if (state.selected === message.key) renderDetail()
+        break
+      case 'chatStarted':
+        notice(message.skill ? `The agent is ready to write the skill in ${message.codebase} - send the message in Fire Code's window.` : `The chat is open in ${message.codebase} - send the message in Fire Code's window.`)
+        break
+      case 'notice':
+        notice(message.text)
+        break
+    }
+  },
+}
+
+setInterval(() => state.data && !state.data.missing && (renderHeader(), renderList()), 30_000)
+applyAppearance()
+send('ready')

@@ -256,6 +256,11 @@ pub struct Settings {
     /// (`take_fire_code_chats`) - so a codebase taken before that existed gets them, and a tab closed here later stays closed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fire_code_chats: Vec<String>,
+    /// One settings file for every chat of every codebase (Settings → General), chosen from the files codebases already
+    /// use. Unset: each codebase uses its own, as before. Set: Fire Code works out uv, the Python environment and every
+    /// MCP server's tools once when it starts (`App::prepare`), and every chat reads that instead of finding out again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_config: Option<String>,
 }
 
 impl Default for Settings {
@@ -280,6 +285,7 @@ impl Default for Settings {
             opencode_program: None,
             window: None,
             fire_code_chats: Vec::new(),
+            global_config: None,
         }
     }
 }
@@ -385,6 +391,10 @@ impl Paths {
     pub fn instructions_file(&self, key: &str) -> PathBuf {
         self.codebase_dir(key).join("instructions").join("codebase-instructions.md")
     }
+    /// What every codebase's chats share when they all run on one settings file (`Settings::global_config`).
+    pub fn shared_cache(&self) -> PathBuf {
+        self.root.join("shared-cache")
+    }
     pub fn webview_dir(&self) -> PathBuf {
         self.root.join("webview")
     }
@@ -402,6 +412,19 @@ impl State {
             (Some(id), Some(root)) => Paths { root }.codebase_dir(&id),
             _ => paths.codebase_dir(key),
         }
+    }
+    /// The settings file a chat of this codebase runs on: the one for every codebase when it is chosen and still there,
+    /// else the codebase's own.
+    pub fn config_file(&self, key: &str) -> String {
+        if let Some(global) = self.global_config() {
+            return global;
+        }
+        self.project(key).map(|p| p.config_file.clone()).unwrap_or_default()
+    }
+    /// The one settings file for every codebase, when chosen and the file exists (a deleted file falls back to each
+    /// codebase's own rather than starting every agent on nothing).
+    pub fn global_config(&self) -> Option<String> {
+        self.settings.global_config.clone().filter(|file| !file.trim().is_empty() && Path::new(file).is_file())
     }
     pub fn instructions_file(&self, paths: &Paths, key: &str) -> PathBuf {
         self.codebase_dir(paths, key).join("instructions").join("codebase-instructions.md")

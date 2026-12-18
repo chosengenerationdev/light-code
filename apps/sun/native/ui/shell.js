@@ -311,6 +311,10 @@ const HANDLERS = {
     model.git = m.git ?? {}
     if (JSON.stringify(model.git) !== before && !busyEditing()) renderList()
   },
+  prepareStatus(m) {
+    model.prepare = m
+    if (openModal?.kind === 'settings') openModal.refresh()
+  },
   scriptStatus(m) {
     model.scriptStatus = m
     if (openModal?.kind === 'environment') openModal.refresh()
@@ -366,7 +370,7 @@ const HANDLERS = {
   },
   setupImported(m) {
     if (openModal?.kind === 'setupImport') closeModal()
-    const added = `Imported ${m.added} codebase${m.added === 1 ? '' : 's'}.`
+    const added = [`Imported ${m.added} codebase${m.added === 1 ? '' : 's'}.`, ...(m.notes ?? [])].join(' ')
     if ((m.problems ?? []).length === 0) notice(added)
     else notice(`${added} Not imported: ${m.problems.join(' · ')}`, m.added === 0 ? 'error' : 'info')
   },
@@ -2783,7 +2787,7 @@ function openConfigChooser(project) {
     scrim.append(card)
     const render = () => {
       card.replaceChildren(
-        el('header', {}, el('h2', { text: `Settings source — ${project.name}` }), el('p', { class: 'sub', text: `Now: ${project.configMode === 'new' ? 'its own settings' : `${project.configMode === 'link' ? 'linked to' : 'copied from'} ${project.configSource}`}` })),
+        el('header', {}, el('h2', { text: `Settings source — ${project.name}` }), el('p', { class: 'sub', text: `Now: ${project.configMode === 'new' ? 'its own settings' : `${project.configMode === 'link' ? 'linked to' : 'copied from'} ${project.configSource}`}` }), project.configInUse && project.configFile && project.configInUse.toLowerCase() !== project.configFile.toLowerCase() ? el('p', { class: 'sub', text: `Its chats run on ${project.configInUse}, the settings file for every codebase (Settings). What you choose here applies when that is switched off.` }) : null),
         el('div', { class: 'body' }, ...configChooser(state, render), state.mode === 'copy' ? el('div', { class: 'note', html: `${svg(ICONS.info)}<span>Copying replaces this codebase's own settings file. The current one is kept beside it as a backup.</span>` }) : null),
         el(
           'footer',
@@ -2928,6 +2932,7 @@ function openSettings() {
               ),
             ),
           ),
+          globalConfigRow(),
           el(
             'div',
             { class: 'row' },
@@ -3204,6 +3209,63 @@ function openSetupImport(file, items) {
 }
 
 /** One line for the Settings row: what Fire Code adds to every agent's environment. */
+/**
+ * One settings file for every codebase (prepare.rs). Offered from the files codebases already use: every chat then runs
+ * on it, and Fire Code works out uv, the Python environment and every MCP server's tools once at launch, so chats start
+ * without waiting for them.
+ */
+function globalConfigRow() {
+  const p = model.prepare ?? {}
+  const files = []
+  for (const project of model.projects ?? []) {
+    const file = project.configFile
+    if (!file) continue
+    const known = files.find((f) => f.file.toLowerCase() === file.toLowerCase())
+    if (known) known.names.push(project.name)
+    else files.push({ file, names: [project.name] })
+  }
+  const chosen = p.globalConfig ?? model.settings.globalConfig ?? ''
+  if (chosen && !files.some((f) => f.file.toLowerCase() === chosen.toLowerCase())) files.push({ file: chosen, names: [] })
+  const select = el(
+    'select',
+    { 'aria-label': 'One settings file for every codebase', onchange: () => send('globalConfig', { file: select.value || null }) },
+    el('option', { value: '', text: 'Off - each codebase uses its own' }),
+    ...files.map((f) => el('option', { value: f.file, text: `${f.names.length > 0 ? f.names.join(', ') : 'Chosen file'} - ${f.file}` })),
+  )
+  select.value = files.find((f) => f.file.toLowerCase() === chosen.toLowerCase())?.file ?? ''
+  const report = p.report
+  const status = !chosen
+    ? 'Each codebase runs on its own settings file, and each chat checks uv, Python and the MCP servers when it starts.'
+    : p.missing
+      ? 'That file no longer exists: each codebase uses its own until you choose another.'
+      : p.running
+        ? 'Preparing - working out uv, the Python environment and every MCP server’s tools once, for every chat…'
+        : p.error
+          ? p.error
+          : report
+            ? `Prepared ${monAgo(Math.round(report.at / 1000))} in ${report.seconds} s: ${report.python} ${report.mcpReady.length} MCP server(s) ready${report.mcpFailed.length ? `, ${report.mcpFailed.length} not (${report.mcpFailed.map((f) => `${f.name}: ${f.reason}`).join('; ')})` : ''}. New and woken chats use this instead of checking again.`
+            : 'Chosen. It is prepared when Fire Code starts.'
+  return el(
+    'div',
+    { class: 'row stacked' },
+    el(
+      'span',
+      { class: 'meta' },
+      el('b', { text: 'One settings file for every codebase' }),
+      el('span', { text: 'Every chat in every codebase runs on the file chosen here. Fire Code then checks uv, the Python environment and every MCP server once when it starts, so chats start at once instead of each checking again. Per-project values in that file still apply to their own codebase.' }),
+    ),
+    el(
+      'div',
+      { class: 'inline' },
+      select,
+      chosen && !p.missing
+        ? why(el('button', { class: 'secondary', text: p.running ? 'Preparing…' : 'Prepare again', onclick: () => send('globalConfig', { again: true }) }), p.running ? 'Preparing now.' : undefined)
+        : null,
+    ),
+    el('span', { class: `hint${p.error || p.missing ? ' error' : ''}`, text: status }),
+  )
+}
+
 function environmentSummary(s) {
   const folders = (s.pathPrefix ?? []).length
   const vars = (s.env ?? []).length
@@ -3790,7 +3852,7 @@ const MON_MODES = [
   ['urgent', 'Stays', 'Stays on screen until dismissed, with the reminder sound'],
   ['alarm', 'Alarm', 'Stays on screen with a looping alarm until dismissed'],
 ]
-const dash = { open: false, search: '', tab: 'all', level: undefined }
+const dash = { open: false, search: '', tab: 'all', level: undefined, arrange: localStorage.getItem('dash-arrange') ?? 'kind' }
 const monitorOp = (op, args = {}) => send('monitor', { op, args })
 
 function monAgo(seconds) {
@@ -3806,9 +3868,10 @@ function monitorSummary() {
   const list = model.monitoring?.monitors ?? []
   // Snoozed and paused monitors keep their own tile's colour, but do not colour the whole dashboard: a
   // snoozed red is somebody having said "I know".
-  const live = list.filter((m) => m.approved && !m.paused && !m.snoozeUntil)
-  const worst = MON_LEVELS.find((l) => live.some((m) => m.level === l)) ?? (list.length > 0 ? 'green' : 'grey')
-  const alerting = list.filter((m) => (m.level === 'red' || m.level === 'amber') && !m.snoozeUntil).length
+  const feeds = model.monitoring?.feeds ?? []
+  const live = [...list.filter((m) => m.approved && !m.paused && !m.snoozeUntil), ...feeds.filter((f) => !f.paused && !f.snoozeUntil)]
+  const worst = MON_LEVELS.find((l) => live.some((m) => m.level === l)) ?? (list.length + feeds.length > 0 ? 'green' : 'grey')
+  const alerting = [...list, ...feeds].filter((m) => (m.level === 'red' || m.level === 'amber') && !m.snoozeUntil && !m.paused).length
   const review = list.filter((m) => m.status === 'review').length
   return { worst, alerting, review }
 }
@@ -3889,6 +3952,7 @@ function historyStrip(m) {
 }
 
 function monitorMatches(m) {
+  if (dash.tab === 'feeds') return false
   if (dash.tab === 'team' && !m.team) return false
   if (dash.tab === 'personal' && m.team) return false
   if (dash.level !== undefined && m.level !== dash.level) return false
@@ -4009,6 +4073,8 @@ function tileMenu(m, x, y) {
     item('info', 'As Settings say', () => monitorOp('notify', { name: m.name, mode: 'default' }), { checked: !m.mode }),
     ...MON_MODES.map(([id, label, about]) => item('info', `${label} — ${about.toLowerCase()}`, () => monitorOp('notify', { name: m.name, mode: id }), { checked: m.mode === id })),
     el('hr'),
+    ...groupItems(`m:${m.name}`),
+    el('hr'),
     // In the monitor's own window, where the schedule it changes is in view.
     item('clock', 'Edit schedule…', () => monitorOp('open', { name: m.name, sheet: 'schedule' })),
     item('explorer', 'Show the skill file', () => monitorOp('openFile', { name: m.name })),
@@ -4070,8 +4136,10 @@ function renderDashboard() {
   const root = $('#monitoring')
   const data = model.monitoring ?? { monitors: [] }
   const all = data.monitors ?? []
+  const feeds = data.feeds ?? []
   const sorted = [...all].sort((a, b) => MON_LEVELS.indexOf(a.level) - MON_LEVELS.indexOf(b.level) || a.title.localeCompare(b.title))
   const shown = sorted.filter(monitorMatches)
+  const feedsShown = [...feeds].sort((a, b) => MON_LEVELS.indexOf(a.level) - MON_LEVELS.indexOf(b.level) || a.title.localeCompare(b.title)).filter(feedMatches)
   const count = (pred) => all.filter(pred).length
   const focused = document.activeElement?.id === 'dash-search'
   const search = el('input', { id: 'dash-search', type: 'search', placeholder: 'Search alerts', value: dash.search, spellcheck: 'false', 'aria-label': 'Search alerts' })
@@ -4081,7 +4149,7 @@ function renderDashboard() {
   })
   const tab = (id, label, n) => el('button', { class: dash.tab === id ? 'on' : '', onclick: () => ((dash.tab = id), renderDashboard()) }, label, el('span', { class: 'tab-n', text: String(n) }))
   const levelChip = (level) => {
-    const n = all.filter((m) => m.level === level && (dash.tab === 'all' || (dash.tab === 'team') === m.team)).length
+    const n = all.filter((m) => m.level === level && dash.tab !== 'feeds' && (dash.tab === 'all' || (dash.tab === 'team') === m.team)).length + ((dash.tab === 'all' || dash.tab === 'feeds') ? feeds.filter((f) => f.level === level).length : 0)
     if (n === 0 && dash.level !== level) return null
     return el('button', { class: `level-chip lv-${level}${dash.level === level ? ' on' : ''}`, title: MON_LABEL[level], onclick: () => ((dash.level = dash.level === level ? undefined : level), renderDashboard()) }, el('i', { class: 'mon-dot' }), `${MON_LABEL[level]} ${n}`)
   }
@@ -4090,7 +4158,7 @@ function renderDashboard() {
     list.length === 0 ? null : el('section', { class: 'dash-section' }, el('h3', {}, title, el('span', { class: 'dash-section-n', text: String(list.length) }), hint ? el('span', { class: 'dash-section-hint', text: hint }) : null), grid(list))
   const executor = data.executor ?? {}
   const body =
-    all.length === 0
+    all.length === 0 && feeds.length === 0
       ? el(
           'div',
           { class: 'dash-empty' },
@@ -4105,12 +4173,19 @@ function renderDashboard() {
             el('li', { text: '“Make a team monitor of the disk space on our build servers, red under 10% free.”' }),
           ),
           el('p', { class: 'hint', text: 'It reuses a tool you already have, or writes one; you approve the monitor before it runs.' }),
+          el('p', {}, 'Alerts another process records in an OpenSearch index can be shown here too: ', el('button', { class: 'secondary small', text: 'Add an alert feed…', onclick: () => feedDialog() })),
         )
-      : shown.length === 0
+      : shown.length === 0 && feedsShown.length === 0
         ? el('div', { class: 'dash-empty small' }, el('p', { text: 'Nothing matches.' }))
-        : dash.tab === 'all'
-          ? el('div', {}, section('Team alerts', shown.filter((m) => m.team), 'shared with the team · each person’s Fire Code runs them'), section('Personal', shown.filter((m) => !m.team), 'only on this computer'))
-          : grid(shown)
+        : dash.arrange === 'groups'
+          ? groupedSections(shown, feedsShown, data.groups ?? [])
+          : dash.arrange === 'sources'
+            ? sourceSections(feedsShown, shown)
+            : dash.tab === 'all'
+              ? el('div', {}, section('Team alerts', shown.filter((m) => m.team), 'shared with the team · each person’s Fire Code runs them'), section('Personal', shown.filter((m) => !m.team), 'only on this computer'), feedSection('Alert feeds', feedsShown, 'read from OpenSearch indexes another process records alerts in'))
+              : dash.tab === 'feeds'
+                ? el('div', { class: 'tiles' }, ...feedsShown.map(feedTile))
+                : grid(shown)
   // Through el(), which leaves out what is absent: replaceChildren given null writes the word "null".
   const parts = el(
     'div',
@@ -4120,8 +4195,9 @@ function renderDashboard() {
       { class: 'dash-head' },
       el('div', { class: 'dash-brand' }, el('span', { class: `orb big lv-${monitorSummary().worst}` }), el('div', {}, el('h1', { text: 'Monitoring' }), el('p', { class: 'sub', text: dashSubtitle(all) }))),
       el('label', { class: 'dash-search' }, el('span', { html: svg('<circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" />') }), search),
-      el('div', { class: 'segmented dash-tabs' }, tab('all', 'All', all.length), tab('team', 'Team', count((m) => m.team)), tab('personal', 'Personal', count((m) => !m.team))),
-      el('div', { class: 'dash-tools' }, el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
+      el('div', { class: 'segmented dash-tabs' }, tab('all', 'All', all.length + feeds.length), tab('team', 'Team', count((m) => m.team)), tab('personal', 'Personal', count((m) => !m.team)), tab('feeds', 'Alert feeds', feeds.length)),
+      arrangeSelect(),
+      el('div', { class: 'dash-tools' }, el('button', { class: 'icon-btn', title: 'Add an alert feed - alerts another process records in an OpenSearch index', 'aria-label': 'Add an alert feed', onclick: () => feedDialog(), html: svg(ICONS.plus) }), el('button', { class: 'icon-btn', title: 'Groups - bundle monitors and alert feeds, kept here or shared with the team', 'aria-label': 'Groups', onclick: groupsDialog, html: svg(ICONS.folder) }), el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
     ),
     el('div', { class: 'dash-levels' }, ...MON_LEVELS.map(levelChip)),
     reviewBanner(all),
@@ -4395,6 +4471,561 @@ function openMonitorSettings() {
   })
 }
 
+// ─── Alert feeds and groups (alerts.rs, alerts_app.rs) ───────────────────────
+
+const GROUP_COLOURS = ['#3b82f6', '#2fa66b', '#8e4ec6', '#f0a020', '#e5484d', '#0ea5a4', '#db2777', '#64748b']
+const feedOp = (op, args = {}) => monitorOp(op, args)
+
+function feedMatches(f) {
+  if (dash.tab === 'team' || dash.tab === 'personal') return false
+  if (dash.level !== undefined && f.level !== dash.level) return false
+  const needle = dash.search.trim().toLowerCase()
+  if (!needle) return true
+  return [f.title, f.name, f.feed?.index, f.newest?.title, f.newest?.source, ...(f.sources ?? []).map((s) => s.source), MON_LABEL[f.level]].some((t) => (t ?? '').toLowerCase().includes(needle))
+}
+
+function arrangeSelect() {
+  const select = el(
+    'select',
+    {
+      class: 'dash-arrange',
+      'aria-label': 'Arrange the dashboard',
+      title: 'Arrange the dashboard',
+      onchange: () => {
+        dash.arrange = select.value
+        localStorage.setItem('dash-arrange', dash.arrange)
+        renderDashboard()
+      },
+    },
+    el('option', { value: 'kind', text: 'Team and personal' }),
+    el('option', { value: 'groups', text: 'By group' }),
+    el('option', { value: 'sources', text: 'Alerts by source' }),
+  )
+  select.value = dash.arrange
+  return select
+}
+
+function feedSection(title, list, hint) {
+  if (list.length === 0) return null
+  return el('section', { class: 'dash-section' }, el('h3', {}, title, el('span', { class: 'dash-section-n', text: String(list.length) }), hint ? el('span', { class: 'dash-section-hint', text: hint }) : null), el('div', { class: 'tiles' }, ...list.map(feedTile)))
+}
+
+/** An alert feed's tile: its worst open alert's colour, the open count, the newest alert, and its sources. */
+function feedTile(f) {
+  const sources = (f.sources ?? []).filter((s) => s.total > 0)
+  const node = el(
+    'button',
+    {
+      class: `tile feed-tile lv-${f.level}${f.paused ? ' paused' : ''}${f.polling ? ' running' : ''}`,
+      'data-feed': f.name,
+      'aria-label': `${f.title}: ${MON_LABEL[f.level]}. ${f.openAlerts} open alerts.`,
+      onclick: () => feedOp('feedOpen', { name: f.name }),
+    },
+    el('span', { class: 'tile-glow', 'aria-hidden': 'true' }),
+    el(
+      'span',
+      { class: 'tile-top' },
+      el('span', { class: `orb lv-${f.level}` }),
+      el('span', { class: 'tile-kind', text: 'Alert feed' }),
+      f.error
+        ? el('span', { class: 'tile-flag', text: 'Cannot read', title: f.error })
+        : f.snoozeUntil
+          ? el('span', { class: 'tile-flag', text: 'Snoozed' })
+          : f.paused
+            ? el('span', { class: 'tile-flag', text: 'Paused' })
+            : f.openAlerts
+              ? el('span', { class: 'tile-count', text: String(f.openAlerts) })
+              : null,
+    ),
+    el('span', { class: 'tile-title', text: f.title }),
+    el('span', { class: 'tile-headline', text: f.error ? f.error : f.newest ? f.newest.title : f.lastPoll ? 'No alerts recorded yet.' : 'Reading the index…' }),
+    sources.length
+      ? el(
+          'span',
+          { class: 'feed-sources' },
+          ...sources.slice(0, 6).map((s) =>
+            el('span', {
+              class: `feed-source lv-${s.open ? s.level : 'grey'}`,
+              text: `${s.source || 'no source'}${s.open ? ` ${s.open}` : ''}`,
+              title: `${s.source || 'No source'}: ${s.open} open of ${s.total} - click for only these`,
+              onclick: (e) => (e.stopPropagation(), feedOp('feedOpen', { name: f.name, source: s.source })),
+            }),
+          ),
+          sources.length > 6 ? el('span', { class: 'feed-source more', text: `+${sources.length - 6}` }) : null,
+        )
+      : null,
+    el('span', { class: 'tile-foot' }, el('span', { class: 'tile-when', text: f.polling ? 'reading…' : f.lastPoll ? `read ${monAgo(f.lastPoll)}` : 'not read yet', title: f.feed?.index ?? '' })),
+  )
+  node.addEventListener('contextmenu', (e) => {
+    e.preventDefault()
+    feedMenu(f, e.clientX, e.clientY)
+  })
+  return node
+}
+
+function menuItem(icon, label, action, extra = {}) {
+  return why(el('button', { class: extra.danger ? 'danger' : '', onclick: () => (closeMenu(), action()) }, el('span', { html: svg(ICONS[icon] ?? ICONS.info) }), label, extra.checked ? el('span', { class: 'check', html: svg(ICONS.check) }) : null), extra.disabled)
+}
+
+function placeMenu(menu, x, y) {
+  document.body.append(menu)
+  const box = menu.getBoundingClientRect()
+  menu.style.left = `${Math.min(x, innerWidth - box.width - 8)}px`
+  menu.style.top = `${Math.min(y, innerHeight - box.height - 8)}px`
+  dismissOnOutside(menu)
+}
+
+/** Groups a monitor (`m:`) or feed (`f:`) can be put in, as menu items - with "New group…". */
+function groupItems(member) {
+  const groups = model.monitoring?.groups ?? []
+  const inAny = groups.some((g) => g.members.includes(member))
+  return [
+    el('div', { class: 'menu-label', text: 'Group' }),
+    ...groups.map((g) => menuItem('folder', `${g.name}${g.shared ? ' (team)' : ''}`, () => feedOp('groupAssign', { member, group: g.id }), { checked: g.members.includes(member) })),
+    menuItem('plus', 'New group…', () => groupDialog(undefined, [member])),
+    inAny ? menuItem('remove', 'Take it out of its group', () => feedOp('groupAssign', { member, group: null })) : null,
+  ]
+}
+
+function feedMenu(f, x, y) {
+  closeMenu()
+  $('#dash-tip').hidden = true
+  const menu = el(
+    'div',
+    { class: 'menu', role: 'menu' },
+    menuItem('play', 'Open its alerts', () => feedOp('feedOpen', { name: f.name })),
+    menuItem('restart', 'Read the index now', () => feedOp('feedPoll', { name: f.name })),
+    el('hr'),
+    f.paused ? menuItem('play', 'Resume reading', () => feedOp('feedResume', { name: f.name })) : menuItem('sleep', 'Pause reading', () => feedOp('feedPause', { name: f.name })),
+    menuItem('moon', 'Snooze notifications 1 hour', () => feedOp('feedSnooze', { name: f.name, minutes: 60 })),
+    menuItem('moon', 'Snooze until tomorrow', () => feedOp('feedSnooze', { name: f.name, minutes: 1440 })),
+    f.snoozeUntil ? menuItem('sun', 'End the snooze', () => feedOp('feedSnooze', { name: f.name, minutes: 0 })) : null,
+    el('hr'),
+    ...groupItems(`f:${f.name}`),
+    el('hr'),
+    menuItem('rename', 'Edit the feed…', () => feedDialog(f.feed)),
+    menuItem('remove', 'Delete the feed…', () => confirmDeleteFeed(f), { danger: true }),
+  )
+  placeMenu(menu, x, y)
+}
+
+function confirmDeleteFeed(f) {
+  showModal('feedDelete', (scrim) => {
+    scrim.append(
+      el(
+        'div',
+        { class: 'modal', style: 'width: min(460px, calc(100vw - 48px))' },
+        el('header', {}, el('h2', { text: `Delete the feed “${f.title}”?` })),
+        el('div', { class: 'body' }, el('p', { class: 'sub', text: 'Fire Code stops reading its index and forgets the alerts it kept and what you did with them. The index itself is not touched.' })),
+        el('footer', {}, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }), el('button', { class: 'danger', text: 'Delete', onclick: () => (feedOp('feedDelete', { name: f.name }), closeModal()) })),
+      ),
+    )
+  })
+}
+
+/** Sections, one per group, with every monitor and feed in it; then what is in no group. */
+function groupedSections(monitors, feeds, groups) {
+  const byMember = new Map([...monitors.map((m) => [`m:${m.name}`, m]), ...feeds.map((f) => [`f:${f.name}`, f])])
+  const tileFor = (member) => {
+    const x = byMember.get(member)
+    return x ? (member.startsWith('f:') ? feedTile(x) : tile(x)) : null
+  }
+  const placed = new Set(groups.flatMap((g) => g.members))
+  const sections = groups.map((g) => {
+    const tiles = g.members.map(tileFor).filter(Boolean)
+    const levels = g.members.map((member) => byMember.get(member)?.level).filter(Boolean)
+    const worst = MON_LEVELS.find((l) => levels.includes(l)) ?? 'grey'
+    const style = g.color ? `--group: ${g.color}` : ''
+    return el(
+      'section',
+      { class: 'dash-section group-section', style },
+      el(
+        'h3',
+        { class: 'group-head' },
+        el('span', { class: `orb small lv-${worst}` }),
+        g.name,
+        el('span', { class: 'dash-section-n', text: String(tiles.length) }),
+        el('span', { class: 'dash-section-hint', text: g.shared ? `shared with the team${g.by ? ` · last saved by ${g.by}` : ''}` : 'on this computer' }),
+        el('button', { class: 'icon-btn small', title: 'Edit the group', 'aria-label': 'Edit the group', onclick: () => groupDialog(g), html: svg(ICONS.rename) }),
+      ),
+      tiles.length ? el('div', { class: 'tiles' }, ...tiles) : el('p', { class: 'hint', text: 'Empty - right-click a tile and choose this group.' }),
+    )
+  })
+  const loose = [...monitors.filter((m) => !placed.has(`m:${m.name}`)).map(tile), ...feeds.filter((f) => !placed.has(`f:${f.name}`)).map(feedTile)]
+  return el(
+    'div',
+    {},
+    groups.length === 0 ? el('div', { class: 'dash-banner lv-blue' }, el('span', { class: 'orb lv-blue' }), el('span', { text: 'No groups yet. Right-click any tile → New group…, or use the Groups button above.' })) : null,
+    ...sections,
+    loose.length ? el('section', { class: 'dash-section' }, el('h3', {}, 'Not in a group', el('span', { class: 'dash-section-n', text: String(loose.length) })), el('div', { class: 'tiles' }, ...loose)) : null,
+  )
+}
+
+/** Alerts by source: a tile per source of each feed, coloured by its worst open alert. */
+function sourceSections(feeds, monitors) {
+  const rank = (s) => MON_LEVELS.indexOf(s.open ? s.level : 'green')
+  const sections = feeds.map((f) => {
+    const sources = (f.sources ?? []).filter((s) => s.total > 0).sort((a, b) => rank(a) - rank(b) || b.open - a.open)
+    return el(
+      'section',
+      { class: 'dash-section' },
+      el('h3', {}, f.title, el('span', { class: 'dash-section-n', text: String(sources.length) }), el('span', { class: 'dash-section-hint', text: `sources in ${f.feed?.index ?? ''}` })),
+      sources.length
+        ? el(
+            'div',
+            { class: 'tiles' },
+            ...sources.map((s) =>
+              el(
+                'button',
+                { class: `tile source-tile lv-${s.open ? s.level : 'green'}`, 'data-source': s.source, onclick: () => feedOp('feedOpen', { name: f.name, source: s.source }) },
+                el('span', { class: 'tile-glow', 'aria-hidden': 'true' }),
+                el('span', { class: 'tile-top' }, el('span', { class: `orb lv-${s.open ? s.level : 'green'}` }), el('span', { class: 'tile-kind', text: 'Source' }), s.open ? el('span', { class: 'tile-count', text: String(s.open) }) : null),
+                el('span', { class: 'tile-title', text: s.source || 'No source' }),
+                el('span', { class: 'tile-headline', text: s.open ? `${s.open} open of ${s.total}` : `${s.total} handled` }),
+              ),
+            ),
+          )
+        : el('p', { class: 'hint', text: 'No alerts yet.' }),
+    )
+  })
+  return el(
+    'div',
+    {},
+    feeds.length === 0 ? el('div', { class: 'dash-banner lv-blue' }, el('span', { class: 'orb lv-blue' }), el('span', { text: 'No alert feeds yet - add one with the Add alert feed button above.' })) : null,
+    ...sections,
+    monitors.length ? el('section', { class: 'dash-section' }, el('h3', {}, 'Monitors', el('span', { class: 'dash-section-n', text: String(monitors.length) })), el('div', { class: 'tiles' }, ...monitors.map(tile))) : null,
+  )
+}
+
+/** Every group, to rename, colour, share or delete - and a new one. */
+function groupsDialog() {
+  showModal('groups', (scrim, modal) => {
+    const card = el('div', { class: 'modal', style: 'width: min(620px, calc(100vw - 48px))' })
+    scrim.append(card)
+    modal.refresh = () => {
+      const data = model.monitoring ?? {}
+      const groups = data.groups ?? []
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: 'Groups' }), el('p', { class: 'sub', text: 'Bundle monitors and alert feeds under a name. A group shared with the team is kept in the team’s monitoring history in OpenSearch, so everyone sees the same groups.' })),
+        el(
+          'div',
+          { class: 'body' },
+          data.groupsError ? el('p', { class: 'hint error', text: data.groupsError }) : null,
+          groups.length === 0 ? el('p', { class: 'hint', text: 'None yet.' }) : null,
+          ...groups.map((g) =>
+            el(
+              'div',
+              { class: 'row' },
+              el('span', { class: 'meta' }, el('b', { style: g.color ? `color: ${g.color}` : '', text: g.name }), el('span', { text: `${g.members.length} in it · ${g.shared ? `shared with the team${g.by ? `, last saved by ${g.by}` : ''}` : 'on this computer'}` })),
+              el('div', { class: 'inline' }, el('button', { class: 'secondary', text: 'Edit…', onclick: () => groupDialog(g) }), el('button', { class: 'secondary', text: 'Delete', onclick: () => feedOp('groupDelete', { id: g.id }) })),
+            ),
+          ),
+        ),
+        el('footer', {}, el('button', { class: 'secondary', text: 'New group…', onclick: () => groupDialog() }), el('span', { class: 'spacer' }), el('button', { class: 'primary', text: 'Done', onclick: closeModal })),
+      )
+    }
+    modal.refresh()
+  })
+}
+
+/** One group: its name, colour, members (every monitor and feed, ticked) and whether the team shares it. */
+function groupDialog(group, members) {
+  const data = model.monitoring ?? {}
+  const draft = group ? { ...group, members: [...group.members] } : { id: '', name: '', color: GROUP_COLOURS[(data.groups ?? []).length % GROUP_COLOURS.length], members: members ?? [], shared: false }
+  showModal('group', (scrim, modal) => {
+    const card = el('div', { class: 'modal', style: 'width: min(620px, calc(100vw - 48px))' })
+    scrim.append(card)
+    const name = el('input', { type: 'text', value: draft.name, placeholder: 'Payments, Nightly batch, Infrastructure…', 'aria-label': 'Group name' })
+    name.addEventListener('input', () => (draft.name = name.value))
+    modal.keepOpen = () => true
+    modal.refresh = () => {
+      const now = model.monitoring ?? {}
+      const candidates = [...(now.monitors ?? []).map((m) => [`m:${m.name}`, m.title, 'Monitor', m.level]), ...(now.feeds ?? []).map((f) => [`f:${f.name}`, f.title, 'Alert feed', f.level])]
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: group ? `Group “${group.name}”` : 'New group' })),
+        el(
+          'div',
+          { class: 'body' },
+          el('div', { class: 'row stacked' }, el('span', { class: 'meta' }, el('b', { text: 'Name' })), name),
+          el('div', { class: 'row stacked' }, el('span', { class: 'meta' }, el('b', { text: 'Colour' })), el('div', { class: 'swatches' }, ...GROUP_COLOURS.map((hex) => el('button', { class: 'swatch' + (draft.color === hex ? ' on' : ''), style: `background: ${hex}`, 'aria-label': hex, onclick: () => ((draft.color = hex), modal.refresh()) })))),
+          el(
+            'div',
+            { class: 'row' },
+            el('span', { class: 'meta' }, el('b', { text: 'Share with the team' }), el('span', { text: now.teamReady ? 'Everyone on the team’s monitoring history sees this group and can change it; the last save wins and says who made it.' : `Needs the team’s monitoring history (Settings → Monitoring). ${now.teamProblem ?? ''}` })),
+            why(el('button', { class: `toggle${draft.shared ? ' on' : ''}`, role: 'switch', 'aria-checked': String(draft.shared), 'aria-label': 'Share with the team', disabled: !now.teamReady && !draft.shared, onclick: () => ((draft.shared = !draft.shared), modal.refresh()) }), now.teamReady || draft.shared ? undefined : 'Set up the team’s monitoring history first.'),
+          ),
+          el(
+            'div',
+            { class: 'row stacked' },
+            el('span', { class: 'meta' }, el('b', { text: 'In this group' }), el('span', { text: `${draft.members.length} chosen` })),
+            candidates.length === 0 ? el('p', { class: 'hint', text: 'No monitors or alert feeds yet.' }) : null,
+            el(
+              'div',
+              { class: 'group-members' },
+              ...candidates.map(([id, title, kind, level]) =>
+                el(
+                  'label',
+                  { class: 'group-member' },
+                  el('input', { type: 'checkbox', checked: draft.members.includes(id), onchange: (e) => ((draft.members = e.target.checked ? [...draft.members, id] : draft.members.filter((x) => x !== id)), modal.refresh()) }),
+                  el('span', { class: `orb small lv-${level}` }),
+                  el('span', { text: title }),
+                  el('span', { class: 'muted', text: kind }),
+                ),
+              ),
+            ),
+          ),
+        ),
+        el(
+          'footer',
+          {},
+          group ? el('button', { class: 'danger', text: 'Delete the group', onclick: () => (feedOp('groupDelete', { id: group.id }), closeModal()) }) : null,
+          el('span', { class: 'spacer' }),
+          el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }),
+          el('button', {
+            class: 'primary',
+            text: 'Save',
+            onclick: () => {
+              if (!draft.name.trim()) return notice('Name the group.', 'error')
+              feedOp('groupSave', { group: { ...draft, name: draft.name.trim() } })
+              closeModal()
+            },
+          }),
+        ),
+      )
+    }
+    modal.refresh()
+    setTimeout(() => name.focus(), 0)
+  })
+}
+
+/** The colour a severity word gets, as alerts.rs decides - for the test's preview only. */
+function severityGuess(word, map) {
+  const w = String(word ?? '').trim().toLowerCase()
+  if (map && map[w]) return map[w]
+  if (/^(critical|crit|fatal|emergency|emerg|high|sev-?1|p1|major|error|err|severe|down|red|failure|fail|alert)$/.test(w)) return 'red'
+  if (/^(warning|warn|medium|minor|sev-?[23]|p[23]|degraded|amber|yellow|orange)$/.test(w)) return 'amber'
+  if (/^(low|notice|info|informational|information|sev-?4|p[45]|debug|trace|blue)$/.test(w)) return 'blue'
+  if (/^(resolved|clear|cleared|recovered|up|normal|ok|green|success|good)$/.test(w)) return 'green'
+  return 'purple'
+}
+
+/**
+ * An alert feed's settings: where the alerts are (connection, index, which field is which), how often to read, how a
+ * severity word maps to a colour, who is told, and the skill that explains its alerts - per source as well. "Test"
+ * reads the index once and shows the newest three as alerts, and the index's field names to choose from.
+ */
+function feedDialog(existing) {
+  const data = model.monitoring ?? {}
+  const stores = data.teamStores ?? []
+  const draft = existing
+    ? JSON.parse(JSON.stringify(existing))
+    : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto' }
+  const test = { pending: false, result: undefined, error: undefined }
+  const pairs = (obj) =>
+    Object.entries(obj ?? {})
+      .map(([k, v]) => `${k} = ${v}`)
+      .join('\n')
+  const parsePairs = (text) =>
+    Object.fromEntries(
+      text
+        .split('\n')
+        .map((l) => l.split('=').map((p) => p.trim()))
+        .filter((p) => p.length === 2 && p[0] && p[1]),
+    )
+  showModal('feed', (scrim, modal) => {
+    const card = el('div', { class: 'modal feed-modal', style: 'width: min(780px, calc(100vw - 48px))' })
+    scrim.append(card)
+    modal.keepOpen = () => true
+    modal.onTest = (m) => {
+      test.pending = false
+      test.result = m.ok ? m.data : undefined
+      test.error = m.ok ? undefined : m.error
+      modal.refresh()
+    }
+    const input = (key, placeholder, extra = {}) => {
+      const node = el('input', { type: extra.type ?? 'text', value: draft[key] ?? '', placeholder, spellcheck: 'false', list: extra.list, disabled: extra.disabled, 'aria-label': extra.label ?? placeholder })
+      node.addEventListener('input', () => (draft[key] = extra.type === 'number' ? Number(node.value) : node.value))
+      return node
+    }
+    const field = (label, hint, control) => el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: label }), hint ? el('span', { class: 'muted', text: hint }) : null), control)
+    const levelOf = (word) => severityGuess(word, draft.severityMap)
+    /** One row of the mapping: a choice of the index's fields once read (with each one's type), else a name typed. */
+    const mapRow = (key, label, hint, required) => {
+      const fields = test.result?.fields ?? []
+      const types = test.result?.fieldTypes ?? {}
+      const example = test.result?.example ?? {}
+      let control
+      if (fields.length) {
+        const known = fields.includes(draft[key])
+        control = el(
+          'select',
+          { 'aria-label': `${label} field`, onchange: () => ((draft[key] = control.value), modal.refresh()) },
+          el('option', { value: '', text: required ? 'Choose a field…' : 'None' }),
+          !known && draft[key] ? el('option', { value: draft[key], text: `${draft[key]} (not in the index)` }) : null,
+          ...fields.map((f) => el('option', { value: f, text: types[f] ? `${f} · ${types[f]}` : f })),
+        )
+        control.value = draft[key] ?? ''
+      } else {
+        control = el('input', { type: 'text', value: draft[key] ?? '', placeholder: required ? 'field name' : 'optional', spellcheck: 'false', 'aria-label': `${label} field` })
+        control.addEventListener('input', () => (draft[key] = control.value))
+      }
+      const value = draft[key] ? example[draft[key]] : undefined
+      return el(
+        'tr',
+        { class: required && !draft[key] ? 'missing' : '' },
+        el('td', {}, el('b', { text: label }), required ? el('span', { class: 'req', text: ' *' }) : null, el('div', { class: 'muted', text: hint })),
+        el('td', {}, control),
+        el('td', { class: 'feed-example', text: value ?? (fields.length && draft[key] ? '(empty in the newest document)' : ''), title: value ?? '' }),
+      )
+    }
+    modal.refresh = () => {
+      const fields = test.result?.fields ?? []
+      const suggested = test.result?.suggested
+      const format = el(
+        'select',
+        { 'aria-label': 'The message is', onchange: () => ((draft.messageFormat = format.value), modal.refresh()) },
+        el('option', { value: 'auto', text: 'Detected for each alert - HTML when it has tags, else plain text' }),
+        el('option', { value: 'html', text: 'HTML - shown as written, styles kept (no scripts)' }),
+        el('option', { value: 'text', text: 'Plain text - shown as text, line breaks kept' }),
+      )
+      format.value = draft.messageFormat ?? 'auto'
+      const severity = el('textarea', { rows: '3', placeholder: 'sev1 = red\nP3 = amber', spellcheck: 'false', 'aria-label': 'Severity words' })
+      severity.value = pairs(draft.severityMap)
+      severity.addEventListener('input', () => (draft.severityMap = parsePairs(severity.value)))
+      const sourceSkills = el('textarea', { rows: '3', placeholder: 'payments-api = alert-payments\ndb1 = alert-databases', spellcheck: 'false', 'aria-label': 'Skill per source' })
+      sourceSkills.value = pairs(draft.sourceSkills)
+      sourceSkills.addEventListener('input', () => (draft.sourceSkills = parsePairs(sourceSkills.value)))
+      const skill = el('input', { type: 'text', value: draft.skill ?? '', placeholder: 'A skill name, e.g. alert-ops (optional)', spellcheck: 'false', 'aria-label': 'Skill that explains its alerts' })
+      skill.addEventListener('input', () => (draft.skill = skill.value.trim() || null))
+      const store = el('select', { 'aria-label': 'OpenSearch connection', onchange: () => (draft.storeId = store.value) }, ...(stores.length ? stores : [{ id: '', label: 'No OpenSearch connection in the monitoring settings' }]).map((s) => el('option', { value: s.id, text: s.label })))
+      store.value = draft.storeId
+      const every = el(
+        'select',
+        { 'aria-label': 'Read every', onchange: () => (draft.everySecs = Number(every.value)) },
+        ...[
+          [15, '15 seconds'],
+          [30, '30 seconds'],
+          [60, 'minute'],
+          [120, '2 minutes'],
+          [300, '5 minutes'],
+          [900, '15 minutes'],
+          [3600, 'hour'],
+        ].map(([v, t]) => el('option', { value: String(v), text: `Every ${t}` })),
+      )
+      every.value = String(draft.everySecs)
+      const from = el('select', { 'aria-label': 'Notify from', onchange: () => (draft.notifyFrom = from.value) }, ...['red', 'amber', 'purple', 'blue', 'green'].map((l) => el('option', { value: l, text: `${MON_LABEL[l]} and worse` })))
+      from.value = draft.notifyFrom
+      const mode = el('select', { 'aria-label': 'Notifications', onchange: () => (draft.mode = mode.value || null) }, el('option', { value: '', text: 'As Settings → Monitoring says for each level' }), ...MON_MODES.map(([id, label, about]) => el('option', { value: id, text: `${label} - ${about.toLowerCase()}` })))
+      mode.value = draft.mode ?? ''
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: existing ? `Alert feed “${existing.title || existing.name}”` : 'Add an alert feed' }), el('p', { class: 'sub', text: 'Alerts another process records in an OpenSearch index - each with its HTML, a severity and a source. Fire Code reads the index on a schedule (read only, through the monitoring executor) and shows new alerts here.' })),
+        el(
+          'div',
+          { class: 'body feed-body' },
+          el(
+            'div',
+            { class: 'feed-grid' },
+            field('Name', 'its id - letters, digits, dashes', input('name', 'payments-alerts', { disabled: Boolean(existing), label: 'Name' })),
+            field('Title', 'shown on the tile', input('title', 'Payments alerts', { label: 'Title' })),
+            field('OpenSearch connection', 'from the settings monitoring runs with', store),
+            field('Index', 'wildcards allowed', input('index', 'alerts-*', { label: 'Index' })),
+          ),
+          field('Only documents matching', 'optional - an OpenSearch query string', input('query', 'env:prod AND NOT team:test', { label: 'Only documents matching' })),
+          el(
+            'div',
+            { class: 'feed-mapping' },
+            el(
+              'div',
+              { class: 'feed-mapping-head' },
+              el('b', { text: 'Field mapping' }),
+              el('span', { class: 'muted', text: fields.length ? 'Which field of the index holds each part of an alert. Examples are from the newest document.' : 'Read the index to choose from its fields - or type the field names (dotted for nested: alert.severity).' }),
+              suggested && Object.keys(suggested).some((k) => suggested[k] !== draft[k])
+                ? el('button', { class: 'a-link link', text: 'Use the suggested fields', onclick: () => (Object.assign(draft, suggested), modal.refresh()) })
+                : null,
+            ),
+            el(
+              'table',
+              { class: 'feed-map' },
+              el('thead', {}, el('tr', {}, el('th', { text: 'Alert' }), el('th', { text: 'Index field' }), el('th', { text: 'Example' }))),
+              el(
+                'tbody',
+                {},
+                mapRow('timeField', 'Time', 'when it happened', true),
+                mapRow('severityField', 'Severity', 'its colour comes from this', true),
+                mapRow('htmlField', 'Message', 'the alert itself', true),
+                mapRow('sourceField', 'Source', 'to group and filter by', false),
+                mapRow('titleField', 'Title', 'else taken from the message', false),
+                mapRow('skillField', 'Skill', 'a field naming the skill that explains it', false),
+              ),
+            ),
+            field('The message is', '', format),
+          ),
+          el(
+            'div',
+            { class: 'feed-test' },
+            el('button', {
+              class: 'secondary',
+              text: test.pending ? 'Reading…' : fields.length ? 'Read the index again' : 'Read the index',
+              disabled: test.pending,
+              onclick: () => {
+                test.pending = true
+                test.error = undefined
+                modal.refresh()
+                feedOp('feedTest', { feed: draft })
+              },
+            }),
+            test.error ? el('span', { class: 'hint error', text: test.error }) : null,
+            test.result
+              ? el(
+                  'div',
+                  { class: 'feed-sample' },
+                  el('p', { text: `${test.result.total} document(s) match. The newest, as alerts:` }),
+                  ...(test.result.sample ?? []).map((a) =>
+                    el('div', { class: `feed-sample-row lv-${levelOf(a.severity)}` }, el('span', { class: `orb small lv-${levelOf(a.severity)}` }), el('b', { text: a.title }), el('span', { class: 'muted', text: ` ${a.severity}${a.source ? ` · ${a.source}` : ' · no source'} · ${a.format === 'text' ? 'plain text' : 'HTML'} · ${new Date(a.at).toLocaleString()}` })),
+                  ),
+                  test.result.skipped?.length ? el('p', { class: 'hint error', text: `Left out: ${test.result.skipped.join('; ')}` }) : null,
+                )
+              : null,
+          ),
+          el(
+            'div',
+            { class: 'feed-grid' },
+            field('Read', '', every),
+            field('Open for', 'hours an unhandled alert colours the tile (0: until handled)', input('openHours', '24', { type: 'number', label: 'Open for' })),
+            field('Notify', 'least severe that notifies', from),
+            field('First read', 'hours back - shown, not notified', input('firstHours', '24', { type: 'number', label: 'First read' })),
+          ),
+          field('Notifications', '', mode),
+          field('Severity words', 'beside the usual ones (critical, warning, info…): word = red, amber, blue, green or purple', severity),
+          field('Skill that explains its alerts', 'the agent reads it to explain an alert - with none, it says no skill is associated', skill),
+          field('Skill per source', 'source = skill name; checked before the feed’s skill', sourceSkills),
+        ),
+        el(
+          'footer',
+          {},
+          el('span', { class: 'spacer' }),
+          el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }),
+          el('button', {
+            class: 'primary',
+            text: existing ? 'Save' : 'Add the feed',
+            onclick: () => {
+              modal.saving = true
+              feedOp('feedSave', { feed: draft, create: !existing })
+            },
+          }),
+        ),
+      )
+    }
+    modal.refresh()
+  })
+}
+
+HANDLERS.editFeed = (m) => {
+  openDashboard()
+  const f = (model.monitoring?.feeds ?? []).find((x) => x.name === m.name)
+  if (f) feedDialog(f.feed)
+}
+
 const monToggle = (on, change) => el('button', { class: `toggle${on ? ' on' : ''}`, role: 'switch', 'aria-checked': String(on), onclick: () => change(!on) })
 
 HANDLERS.monitors = (m) => {
@@ -4417,6 +5048,17 @@ function refreshMonitors() {
 }
 
 HANDLERS.monitorReply = (m) => {
+  // feedTest answers twice: at once (pending), then with what the index said.
+  if (m.op === 'feedTest' && openModal?.kind === 'feed') return m.data?.pending ? undefined : openModal.onTest(m)
+  // A feed saved from its dialog closes it; refused, the dialog stays and the reason is shown.
+  if (m.op === 'feedSave' && openModal?.kind === 'feed' && openModal.saving) {
+    openModal.saving = false
+    if (m.ok) {
+      closeModal()
+      notice('Saved. Fire Code reads the index now.')
+      return
+    }
+  }
   if (m.data?.refreshed || (m.op === 'refresh' && !m.ok)) {
     dash.refreshing = false
     renderDashboard()

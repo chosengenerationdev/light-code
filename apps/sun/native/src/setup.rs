@@ -31,6 +31,10 @@ pub struct SetupFile {
     #[serde(default)]
     pub exported_at: u64,
     pub codebases: Vec<SetupCodebase>,
+    /// The monitoring dashboard's alert feeds and the groups kept on this computer (`alerts.rs` `FeedsFile`) - never
+    /// the alerts read, and never a group shared with the team (that one is in the team's history index already).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_feeds: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -112,7 +116,7 @@ pub fn export(
             acceptance: None,
         })
         .collect();
-    SetupFile { format: FORMAT.into(), version: VERSION, exported_at: now, codebases }
+    SetupFile { format: FORMAT.into(), version: VERSION, exported_at: now, codebases, alert_feeds: None }
 }
 
 /// Reads and checks a setup file. Every name is trimmed and bounded; a chat list that is empty gets
@@ -221,5 +225,16 @@ mod tests {
         assert!(c.accent.is_none() && c.settings.is_none());
         let empty = parse(r#"{"format":"fire-code-setup","version":1,"codebases":[{"name":"b","chats":[]}]}"#).unwrap();
         assert_eq!(empty.codebases[0].chats, vec!["Chat 1"]);
+    }
+
+    #[test]
+    fn alert_feeds_travel_in_the_file_and_an_older_file_has_none() {
+        let text = r#"{"format":"fire-code-setup","version":1,"codebases":[{"name":"a","path":"C:/a"}],"alertFeeds":{"feeds":[{"name":"ops","index":"ops-*","storeId":"os"}],"groups":[]}}"#;
+        let file = parse(text).unwrap();
+        let feeds: crate::alerts::FeedsFile = serde_json::from_value(file.alert_feeds.clone().unwrap()).unwrap();
+        assert_eq!(feeds.feeds[0].name, "ops");
+        assert_eq!(feeds.feeds[0].html_field, "html");
+        let older = parse(r#"{"format":"fire-code-setup","version":1,"codebases":[{"name":"a","path":"C:/a"}]}"#).unwrap();
+        assert!(older.alert_feeds.is_none());
     }
 }

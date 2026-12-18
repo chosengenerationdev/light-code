@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+
+/**
+ * An alert feed's window, as WebView2 runs it: alerts.html, alerts.js, then the `feedData` message Rust sends
+ * (alerts_app.rs `feed_message`) and what the window sends back.
+ */
+const ui = __dirname
+const sent: { cmd: string; key?: string; keys?: string[]; minutes?: number; codebase?: string }[] = []
+type AlertWindow = Window & { __sun: { receive: (message: unknown) => void } }
+const receive = (message: unknown): void => (window as unknown as AlertWindow).__sun.receive(message)
+
+const now = Date.now()
+const alert = (key: string, level: string, source: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  doc: key,
+  at: now - 60_000,
+  severity: level === 'red' ? 'critical' : 'warning',
+  level,
+  title: `${key} title`,
+  source,
+  skill: null,
+  fields: { host: `${source}.local` },
+  firstSeen: Math.floor(now / 1000),
+  seen: false,
+  ackedAt: null,
+  ackedUntil: null,
+  dismissed: false,
+  snoozedUntil: null,
+  text: `${key} body text`,
+  state: 'open',
+  skillName: null,
+  skillKnown: null,
+  ...extra,
+})
+
+const data = (alerts: unknown[], extra: Record<string, unknown> = {}) => ({
+  type: 'feedData',
+  feed: { name: 'ops', title: 'Ops alerts', index: 'ops-*', everySecs: 60 },
+  title: 'Ops alerts',
+  level: 'red',
+  alerts,
+  lastPoll: Math.floor(now / 1000),
+  error: null,
+  skipped: [],
+  paused: false,
+  snoozeUntil: null,
+  now: Math.floor(now / 1000),
+  groups: ['Infrastructure'],
+  codebases: [{ id: 'p1', name: 'One' }],
+  appearance: { theme: 'dark', accent: '#f26b1d' },
+  ...extra,
+})
+
+beforeEach(() => {
+  sent.length = 0
+  localStorage.clear()
+  const html = fs.readFileSync(path.join(ui, 'alerts.html'), 'utf8')
+  document.documentElement.innerHTML = html.replace(/<script src="alerts.js"><\/script>/, '').replace(/^[\s\S]*?<html[^>]*>/i, '').replace(/<\/html>\s*$/i, '')
+  const w = window as unknown as Record<string, unknown>
+  w['ipc'] = { postMessage: (text: string) => sent.push(JSON.parse(text) as { cmd: string }) }
+  w['matchMedia'] = () => ({ matches: false, addEventListener() {}, addListener() {} })
+  Element.prototype.scrollIntoView = () => {}
+  ;(0, eval)(fs.readFileSync(path.join(ui, 'alerts.js'), 'utf8'))
+  receive(
+    data([
+      alert('a1', 'red', 'db1', { skillName: 'alert-db', skillKnown: true }),
+      alert('a2', 'amber', 'api', { format: 'text' }),
+      alert('a3', 'amber', 'db1', { state: 'acknowledged' }),
+      alert('a4', 'blue', ''),
+    ]),
+  )
+})
+
+const cards = (): string[] => [...document.querySelectorAll<HTMLElement>('.a-card')].map((c) => c.dataset['key'] ?? '')
+const groups = (): string[] => [...document.querySelectorAll('.a-group-name')].map((g) => g.textContent ?? '')
+
+describe('an alert feed\'s window', () => {
+  it('lists the open alerts grouped by source, worst first, and says so in the header', () => {
+    expect(document.querySelector('#a-name')?.textContent).toBe('Ops alerts')
+    expect(document.querySelector('#a-sub')?.textContent).toContain('3 open of 4')
+    expect(document.querySelector('#a-sub')?.textContent).toContain('in Infrastructure')
+    expect(groups()[0]).toBe('db1')
+    expect(cards().sort()).toEqual(['a1', 'a2', 'a4'])
+    expect(document.body.textContent).not.toContain('null')
+  })
+
+  it('filters by words, by name:value, by severity and by source', () => {
+    const search = document.querySelector<HTMLInputElement>('#a-search')!
+    search.value = 'api.local'
+    search.dispatchEvent(new Event('input'))
+    expect(cards()).toEqual(['a2'])
+    search.value = 'source:db1'
+    search.dispatchEvent(new Event('input'))
+    expect(cards()).toEqual(['a1'])
+    search.value = '-source:db1'
+    search.dispatchEvent(new Event('input'))
+    expect(cards().sort()).toEqual(['a2', 'a4'])
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-levels .chip')].find((c) => c.classList.contains('lv-amber'))?.click()
+    expect(cards()).toEqual(['a2'])
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-selects .a-link')].find((b) => b.textContent === 'Clear filters')?.click()
+    const source = document.querySelector<HTMLSelectElement>('#a-selects select[aria-label="Source"]')!
+    source.value = 'db1'
+    source.dispatchEvent(new Event('change'))
+    expect(cards()).toEqual(['a1'])
+  })
+
+  it('shows acknowledged alerts on their own tab, and groups by severity when asked', () => {
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-states button')].find((b) => b.textContent?.startsWith('Acknowledged'))?.click()
+    expect(cards()).toEqual(['a3'])
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-states button')].find((b) => b.textContent?.startsWith('All'))?.click()
+    const by = document.querySelector<HTMLSelectElement>('#a-selects select[aria-label="Group by"]')!
+    by.value = 'severity'
+    by.dispatchEvent(new Event('change'))
+    expect(groups()).toEqual(['Critical', 'Warning', 'Info'])
+  })
+
+  it('opens only one source when Fire Code says so', () => {
+    receive({ type: 'filterSource', source: 'api' })
+    expect(cards()).toEqual(['a2'])
+  })
+
+  it('acknowledges, snoozes and dismisses the chosen alert', () => {
+    document.querySelector<HTMLElement>('.a-card[data-key="a2"]')?.click()
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes(label))
+    expect(document.querySelector('.a-format')?.textContent).toBe('Plain text')
+    button('Acknowledge')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'ack', keys: ['a2'] })
+    button('Dismiss')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'dismiss', keys: ['a2'] })
+    button('Snooze')?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('1 hour'))?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'snooze', keys: ['a2'], minutes: 60 })
+  })
+
+  it('explains an alert with its skill, and says no skill is associated when there is none', () => {
+    document.querySelector<HTMLElement>('.a-card[data-key="a1"]')?.click()
+    expect(document.querySelector('#a-detail')?.textContent).toContain('alert-db')
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes('Explain'))?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'explain', key: 'a1' })
+    receive({ type: 'explanation', key: 'a1', ok: true, text: '**Disk** is full.' })
+    expect(document.querySelector('#a-detail b')).not.toBeNull()
+    document.querySelector<HTMLElement>('.a-card[data-key="a2"]')?.click()
+    expect(document.querySelector('#a-detail')?.textContent).toContain('No skill is associated with this alert')
+  })
+
+  it('creates a skill for an alert with none, from its right-click menu, with the agent', () => {
+    document.querySelector('.a-card[data-key="a2"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    const create = [...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('Create a skill for alerts like this with the agent'))
+    expect(create).toBeDefined()
+    create?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'createSkill', key: 'a2' })
+    // One whose skill exists offers no such item.
+    document.querySelector('.a-card[data-key="a1"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    expect([...document.querySelectorAll('.menu button')].some((b) => b.textContent?.includes('Create a skill'))).toBe(false)
+  })
+})

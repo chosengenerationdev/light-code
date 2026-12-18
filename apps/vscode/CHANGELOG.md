@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.271.0
+
+- Light Code's built-in help describes Fire Code's new alert feeds, monitoring groups and one settings file for every codebase. Nothing else changes in VS Code.
+
 ## 0.270.0
 
 - **No PowerShell any more.** Excel, Outlook, the Teams Enter keypress and Kerberos/NTLM (`negotiate`) requests used to run in a hidden Windows PowerShell, which some security software flagged. They now run in Light Code's own Rust helper (`fire-fs.exe`, already in the Windows package), using Windows' COM and WinHTTP directly. Everything works as before; nothing to configure. PowerShell runs only when you choose it yourself - as the shell for commands, or a `.ps1` startup script in Fire Code.

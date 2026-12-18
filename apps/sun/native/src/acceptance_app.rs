@@ -153,7 +153,7 @@ impl App {
         }
         let folder = self.state.chat_folder(key).ok_or("That chat no longer exists.")?;
         let name = self.state.chat_title(key).unwrap_or_else(|| project.name.clone());
-        Ok((project.id.clone(), name, PathBuf::from(folder), PathBuf::from(&project.path), PathBuf::from(&project.config_file)))
+        Ok((project.id.clone(), name, PathBuf::from(folder), PathBuf::from(&project.path), PathBuf::from(self.state.config_file(key))))
     }
 
     fn acceptance_env(&self) -> acc::Env {

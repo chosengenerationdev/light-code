@@ -3,7 +3,7 @@ import { createOpenCodeRelay, relayedServer, type RelayBackend, type RelayedServ
 import { mcpHttpTarget, serveMcpOverHttp } from './opencodeMcpHttp.js'
 import { timingSafeEqual } from 'node:crypto'
 import { watchFile } from 'node:fs'
-import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel } from '@light-code/core'
+import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel, PreparedReport } from '@light-code/core'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
 import {
@@ -163,6 +163,10 @@ export interface ServerOptions {
   mirrorRoot?: string
   /** See `SessionOptions.codebaseDir`. Declared and forwarded since 0.243.0: before, Fire Code's `--codebase-dir` was dropped here. */
   codebaseDir?: string
+  /** See `SessionOptions.sharedCacheDir`. */
+  sharedCacheDir?: string
+  /** See `SessionOptions.onPrepared`. */
+  onPrepared?: (report: PreparedReport) => void
   /** See `SessionOptions.mcpBroker`. */
   mcpBroker?: { pipe: string; token: string }
   /** See `SessionOptions.mentionName`. */
@@ -581,6 +585,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.changeLedger !== undefined ? { changeLedger: options.changeLedger } : {}),
       ...(options.mirrorRoot !== undefined ? { mirrorRoot: options.mirrorRoot } : {}),
       ...(options.codebaseDir !== undefined ? { codebaseDir: options.codebaseDir } : {}),
+      ...(options.sharedCacheDir !== undefined ? { sharedCacheDir: options.sharedCacheDir } : {}),
+      ...(options.onPrepared !== undefined ? { onPrepared: options.onPrepared } : {}),
       ...(options.mcpBroker !== undefined ? { mcpBroker: options.mcpBroker } : {}),
       ...(options.mentionName !== undefined ? { mentionName: options.mentionName } : {}),
       ...(options.jupyterHub !== undefined ? { jupyterHub: options.jupyterHub } : {}),

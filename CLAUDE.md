@@ -5158,6 +5158,63 @@ the shape endpoint security flags (the directory lookup already moved for that r
   front). **Not verified**: Outlook (not running here), macros (VBA trust off), open/create (they show Excel), a real
   Teams send, negotiate against a real Kerberos server.
 
+## 12bx. One settings file for every codebase; alert feeds from OpenSearch; groups (VS Code 0.271.0, host 0.251.0, Fire Code 0.150.0, Fire Open Code 0.3.26)
+
+Asked for together. (1) "you are checking uv env, mcp server and tools per chat ... provide an option in fire code to
+choose one of existing configs as global config ... do this check only once when fire code starts". (2) An alert
+monitoring option: an OpenSearch index another process fills with alerts (HTML, severity, then a **source**), polled
+by Fire Code and shown "in a beautiful way", with groups for monitors (shareable with the team), filters (text,
+severity, source), every existing snooze/acknowledge/dismiss, the agent's help, "no skill associated" said plainly, and
+right-click → create a skill **with the agent**.
+
+- **One settings file** (`Settings.global_config`, Fire Code's Settings row; `prepare.rs`). `State::config_file(key)` is
+  the one answer to "which settings file does this chat use": the global file when set, else the codebase's own - every
+  former read of `project.config_file` goes through it (start, spare chat, CLI, acceptance, agentic, monitoring, the
+  executor). With it set, every host also gets `--shared-cache-dir <data>/shared-cache` (`HostServices.sharedCacheDir`),
+  which replaces `codebaseDir` for the created venv and the MCP tool list (`mcp-tools.json`), so all codebases share
+  one environment and one remembered tool list. At launch (after the startup script) Fire Code starts one host with
+  `--prepare <file>` (id `~prepare`, eager session, no schedules, no keeper): the normal warm-up, then
+  `McpRegistry.waitForAll(60s)` asks every server for its tools, `services.onPrepared` writes
+  `{seconds, python, mcpReady, mcpFailed, skills}` and the host exits. The row shows that; **Prepare again** re-runs it.
+  Choosing a file restarts idle chats (never busy ones, never `~` ids). Off by default - nothing changes then.
+  **Per-codebase things are unchanged**: approvals, codebase instructions, checkpoints and history stay per codebase.
+  `apps/host/src/prepare.test.ts` runs a preparing host with a real MCP server and a broken one. Note: `noToken`
+  disables the eager session (identity is no longer the single local user) - a test needing one must leave it out.
+- **Alert feeds** (`packages/core/src/monitoring/alertFeed.ts`, Rust `alerts.rs` pure + `alerts_app.rs` runtime,
+  window `ui/alerts.{html,css,js}`). **Read only** through `OpenSearchClient.search` on the executor host (Fire Code has
+  no network, invariant 2): `monitorRequest {kind: 'alertFeed', op: poll|test}`. Every field is named by the user
+  (dotted paths; blank falls back to the usual names). Cursor = epoch ms of the newest alert, asked `gte` (so the
+  boundary document comes back and is deduped by `alert_key` = sha256(feed, doc id)). First poll reads `firstHours` back
+  and shows without notifying. Kept per feed in `<monitoring>/alerts/<feed>.json` (3000 alerts / 90 days), the HTML
+  per alert in `alerts/html/<feed>/<key>.html`. **Field mapping** (asked for while building it): "Read the index"
+  (`testAlertFeed`) returns the fields with their mapping types, the newest document flattened by dotted path
+  (`flattenDocument`, examples) and `suggestMapping` (names, then a date-typed field for time) - the dialog's mapping
+  table chooses from them. **Message format** (`Feed.message_format` / `messageFormat`: auto, html, text): plain text is
+  escaped into a pre-wrap div by `messageHtml` before storage, so the served page is always HTML; `auto` uses
+  `looksLikeHtml` (known tags only - `a < b` or `<PAY_1>` are text); each alert keeps `format` and the window shows it.
+  The page is served at `sun://localhost/alert-html` under `ALERT_POLICY` (sandbox, no
+  script, `img-src data:`, no network) in a sandboxed frame. Severity words → levels (`severity_level` + the feed's
+  `severityMap`; unknown is purple). An alert is open / acknowledged (optionally until) / snoozed / older (past
+  `openHours`) / dismissed; acknowledging lasts until the alert is gone (alerts do not "get worse"). Notifications use
+  the monitoring modes and quiet hours (`announce_feed`), with Open / Acknowledge / Snooze 1 hour buttons. Title-bar
+  count includes feeds (`feed_alert_count`).
+- **Skills for alerts**: `Feed::skill_for` = the alert's own skill field, else `sourceSkills[source]`, else the feed's
+  skill. The window asks the executor which exist (`skillCheck`). **Explain** with no skill answers "There is no skill
+  associated with this alert" at once, without the model (asked for); with one, `explainForMonitor` reads the skill
+  and uses `EXPLAIN_FEED_SYSTEM`. **Create a skill… with the agent** (right-click, or the detail pane) opens a chat with
+  a prefilled message asking the agent to `write_skill` under `skill_name_for` (`alert-<source>`), asking the user with
+  `ask_user_form`, and links that name to the source (`sourceSkills`) so the next alert from it is explained with it.
+- **Groups** (`alerts.rs` `Group`: id, name, colour, members `m:<monitor>` / `f:<feed>`, shared, by, at). Local groups
+  live in `alert-feeds.json`; a **shared** group is a `kind: group` document `group:<id>` in the team history index
+  (`MonitorHistoryStore.saveGroup/groups/removeGroup`, replaced on save, last save wins and records who), read every 5
+  minutes; `prune` never deletes `kind: group`. Sharing needs `team_ready()`. Dashboard: arrange **Team and personal /
+  By group / Alerts by source** (`dash.arrange`, localStorage), right-click any tile → Group.
+- **Setup export** carries feeds and local groups (`SetupFile.alert_feeds`); import adds only names not here.
+- Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
+  arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
+  create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running
+  Fire Code window.**
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

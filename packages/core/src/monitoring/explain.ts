@@ -24,9 +24,23 @@ export const EXPLAIN_SYSTEM = [
   'No preamble, no repeating the input back, no code fences unless quoting a command from the advice.',
 ].join('\n')
 
+/**
+ * An alert another process recorded in an OpenSearch index (Fire Code's alert feeds), explained with the skill the feed
+ * names for it. Without a skill Fire Code does not ask at all: it says no skill is associated (the user's rule).
+ */
+export const EXPLAIN_FEED_SYSTEM = [
+  'You explain an alert to the person responsible for it, in Fire Code.',
+  'You get the alert as recorded (title, severity, source, its text and fields) and the text of the skill the team',
+  'wrote for alerts like it. Write Markdown, at most about 200 words:',
+  '1. **What is wrong** - one or two sentences, in plain words, naming the system or source.',
+  '2. **What to do** - what the skill says for this case, as given. Only then, if it helps, up to three concrete next',
+  '   steps of your own, marked as suggestions. If the skill does not cover this alert, say so plainly.',
+  'Never invent facts the alert does not show. No preamble, no repeating the input back.',
+].join('\n')
+
 export function explainMessages(context: Record<string, unknown>): ChatMessage[] {
   return [
-    { role: 'system', content: EXPLAIN_SYSTEM },
+    { role: 'system', content: context['kind'] === 'feedAlert' ? EXPLAIN_FEED_SYSTEM : EXPLAIN_SYSTEM },
     { role: 'user', content: `The alert, as Fire Code recorded it:\n\n${JSON.stringify(context, null, 2).slice(0, 24_000)}` },
   ]
 }

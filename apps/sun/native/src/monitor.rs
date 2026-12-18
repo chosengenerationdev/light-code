@@ -222,7 +222,7 @@ pub fn parse_datetime(value: &Value, offset_secs: i64) -> Option<i64> {
 }
 
 /// `07:00-19:00` as minutes past midnight; a window ending before it starts runs past midnight.
-fn parse_window(text: &str) -> Option<(u16, u16)> {
+pub fn parse_window(text: &str) -> Option<(u16, u16)> {
     let (a, b) = text.split_once('-')?;
     // Either side may be left open: "09:00-" is "not before nine", "-17:00" is "until five".
     let (a, b) = (a.trim(), b.trim());
@@ -241,7 +241,7 @@ fn clock_minutes(text: &str) -> Option<u16> {
     (h <= 24 && m < 60 && h * 60 + m <= 1440).then_some(h * 60 + m)
 }
 
-fn in_window(window: (u16, u16), minutes: u16) -> bool {
+pub fn in_window(window: (u16, u16), minutes: u16) -> bool {
     let (start, end) = window;
     if start <= end {
         minutes >= start && minutes < end

@@ -158,6 +158,11 @@ pub struct LaunchSpec {
     pub extra_tool_folders: Vec<PathBuf>,
     /// Fire Open Code: serve Light Code's tools to OpenCode (`--opencode-tools`) with this token, given in the environment.
     pub opencode_token: Option<String>,
+    /// One settings file for every codebase: what all their chats share (`--shared-cache-dir`) - uv, the created venv,
+    /// the package check, the MCP servers' tool lists. None: each codebase keeps its own.
+    pub shared_cache_dir: Option<PathBuf>,
+    /// The preparing host (`--prepare <file>`): does what a chat's start does, writes the report there and exits.
+    pub prepare: Option<PathBuf>,
 }
 
 pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static) -> Result<HostProcess, String> {
@@ -230,6 +235,12 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     }
     command.arg("--mirror-dir").arg(&spec.mirror_dir);
     command.arg("--codebase-dir").arg(&spec.codebase_dir);
+    if let Some(dir) = &spec.shared_cache_dir {
+        command.arg("--shared-cache-dir").arg(dir);
+    }
+    if let Some(file) = &spec.prepare {
+        command.arg("--prepare").arg(file);
+    }
     command.arg("--approved-tools").arg(&spec.approved_tools);
     if let Some(file) = &spec.jupyter_hub {
         command.arg("--jupyter-hub").arg(file);

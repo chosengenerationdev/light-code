@@ -31,6 +31,8 @@ mod agents;
 mod agentic;
 mod monitor;
 mod monitoring;
+mod alerts;
+mod prepare;
 mod state;
 mod system;
 mod share;
@@ -70,6 +72,9 @@ const INDEX_HTML: &str = include_str!("../ui/index.html");
 const SHELL_CSS: &str = include_str!("../ui/shell.css");
 const SHELL_JS: &str = include_str!("../ui/shell.js");
 const MONITOR_HTML: &str = include_str!("../ui/monitor.html");
+const ALERTS_HTML: &str = include_str!("../ui/alerts.html");
+const ALERTS_CSS: &str = include_str!("../ui/alerts.css");
+const ALERTS_JS: &str = include_str!("../ui/alerts.js");
 const MONITOR_CSS: &str = include_str!("../ui/monitor.css");
 const MONITOR_JS: &str = include_str!("../ui/monitor.js");
 const ACCEPTANCE_HTML: &str = include_str!("../ui/acceptance.html");
@@ -294,6 +299,8 @@ struct App {
     script: ScriptState,
     /// Chats waiting for the startup script before they start.
     waiting: Vec<String>,
+    /// The host that works out, once at launch, what every chat needs when all codebases share one settings file.
+    prepare: prepare::Preparer,
     /// What git says has changed in each codebase, for the sidebar.
     git: HashMap<String, git::GitCounts>,
     /// One refresh at a time: a slow repository must not pile up processes behind it.
@@ -364,6 +371,8 @@ enum Command {
     Rename { id: String, name: String },
     Reorder { ids: Vec<String> },
     ChangeConfig { id: String, mode: ConfigMode, source: Option<String> },
+    /// One settings file for every codebase (`prepare.rs`); None switches it off. `again`: run the preparer once more.
+    GlobalConfig { #[serde(default)] file: Option<String>, #[serde(default)] again: bool },
     OpenVsCode { id: String },
     /// The chat's or codebase's folder in VS Code, IntelliJ IDEA or PyCharm (`editors.rs`).
     OpenInEditor { id: String, editor: String },
@@ -695,6 +704,7 @@ fn main() {
         mcp_keeper: None,
         script: ScriptState::None,
         waiting: Vec::new(),
+        prepare: prepare::Preparer::default(),
         git: HashMap::new(),
         git_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         monitoring: monitoring::Monitoring::new(monitoring_root),
@@ -937,6 +947,9 @@ fn main() {
                 send(&acc.webview, message.clone());
             }
         }
+        for message in std::mem::take(&mut app.monitoring.shell_out_quiet) {
+            send(&webview, message);
+        }
         for message in std::mem::take(&mut app.monitoring.shell_out) {
             window.set_minimized(false);
             window.set_focus();
@@ -979,7 +992,12 @@ fn open_grid(
     app: &App,
     name: &str,
 ) -> Result<GridWindow, String> {
-    let title = app.monitoring.found.iter().find(|f| f.name == name).map(|f| f.title()).unwrap_or_else(|| name.to_string());
+    // A feed's window shows its alerts (`alerts.html`); a monitor's, its grid.
+    let feed = name.strip_prefix(monitoring::alerts_app::FEED_PREFIX);
+    let title = match feed {
+        Some(feed) => app.monitoring.feeds.file.feeds.iter().find(|f| f.name == feed).map(|f| f.shown_title()).unwrap_or_else(|| feed.to_string()),
+        None => app.monitoring.found.iter().find(|f| f.name == name).map(|f| f.title()).unwrap_or_else(|| name.to_string()),
+    };
     let mut builder = WindowBuilder::new()
         .with_title(format!("{title} — Fire Code monitoring"))
         .with_min_inner_size(LogicalSize::new(560.0, 360.0))
@@ -990,9 +1008,10 @@ fn open_grid(
     let window = builder.build(target).map_err(|e| format!("Could not open the monitor's window: {e}"))?;
     apply_theme(&window, &app.state.settings.theme);
     let (from, proxy) = (window.id(), proxy.clone());
-    let encoded: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let encoded: String = feed.unwrap_or(name).bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    let page = if feed.is_some() { format!("sun://localhost/alerts.html?f={encoded}") } else { format!("sun://localhost/monitor.html?m={encoded}") };
     let webview = WebViewBuilder::new_with_web_context(web_context)
-        .with_url(format!("sun://localhost/monitor.html?m={encoded}"))
+        .with_url(page)
         .with_additional_browser_args(BROWSER_ARGS)
         .with_devtools(cfg!(debug_assertions))
         .with_browser_accelerator_keys(false)
@@ -1137,6 +1156,20 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
             _ => Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&b""[..])).unwrap(),
         };
     }
+    if path == "/alert-html" {
+        // An alert's own HTML, recorded by another process: shown in a sandboxed frame, no script, nothing fetched.
+        let query = request.uri().query().unwrap_or("");
+        let param = |name: &str| query.split('&').find_map(|pair| pair.strip_prefix(&format!("{name}="))).map(reports::percent_decode).unwrap_or_default();
+        let html = alerts::ROOT.get().and_then(|root| std::fs::read_to_string(alerts::html_path(root, &param("f"), &param("k"))).ok());
+        return match html {
+            Some(html) => Response::builder()
+                .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+                .header("Content-Security-Policy", alerts::ALERT_POLICY)
+                .body(Cow::Owned(alerts::alert_page(&html, param("dark") == "1").into_bytes()))
+                .unwrap(),
+            None => Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&b""[..])).unwrap(),
+        };
+    }
     let (body, kind): (&'static str, &str) = match path {
         "/" | "/index.html" => (INDEX_HTML, "text/html; charset=utf-8"),
         "/shell.css" => (SHELL_CSS, "text/css; charset=utf-8"),
@@ -1144,6 +1177,9 @@ fn serve(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         "/monitor.html" => (MONITOR_HTML, "text/html; charset=utf-8"),
         "/monitor.css" => (MONITOR_CSS, "text/css; charset=utf-8"),
         "/monitor.js" => (MONITOR_JS, "text/javascript; charset=utf-8"),
+        "/alerts.html" => (ALERTS_HTML, "text/html; charset=utf-8"),
+        "/alerts.css" => (ALERTS_CSS, "text/css; charset=utf-8"),
+        "/alerts.js" => (ALERTS_JS, "text/javascript; charset=utf-8"),
         "/acceptance.html" => (ACCEPTANCE_HTML, "text/html; charset=utf-8"),
         "/acceptance.css" => (ACCEPTANCE_CSS, "text/css; charset=utf-8"),
         "/acceptance.js" => (ACCEPTANCE_JS, "text/javascript; charset=utf-8"),
@@ -1223,6 +1259,8 @@ impl App {
                         "path": p.path,
                         "configMode": p.config_mode,
                         "configFile": p.config_file,
+                        // The file its chats run on when one is chosen for every codebase.
+                        "configInUse": self.state.config_file(&p.id),
                         "configSource": p.config_source,
                         "keepAwake": p.keep_awake,
                         "accent": p.accent,
@@ -1417,6 +1455,11 @@ impl App {
                 self.push_agentic(webview);
                 send(webview, json!({ "type": "acceptance", "summaries": self.acceptance.summaries() }));
                 self.refresh_git(None);
+                send(webview, self.prepare_status());
+                // Once per launch, like the start below: a reloaded page does not prepare again.
+                if !self.launched {
+                    self.prepare_now(webview);
+                }
                 self.start_on_launch();
             }
             Command::PickFolder => {
@@ -1730,6 +1773,13 @@ impl App {
                 self.state.save(&self.paths);
                 self.push_projects(webview);
             }
+            Command::GlobalConfig { file, again } => {
+                if again {
+                    self.prepare_now(webview);
+                } else {
+                    self.set_global_config(file, webview);
+                }
+            }
             Command::ChangeConfig { id, mode, source } => {
                 match self.resolve_config(&id, mode, source.as_deref()) {
                     Ok((file, source)) => {
@@ -1939,7 +1989,7 @@ impl App {
             Command::NewBranchChat { id, branch, from } => {
                 let Some(p) = self.state.project(&id).cloned() else { return };
                 let repo = PathBuf::from(&p.path);
-                let chosen = branches::chosen_root(Path::new(&p.config_file));
+                let chosen = branches::chosen_root(Path::new(&self.state.config_file(&p.id)));
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || {
                     // Open already? Its chat if it has one, else a new chat on that folder.
@@ -2217,6 +2267,7 @@ impl App {
                 codebase.acceptance = serde_json::to_value(acceptance::load_settings(&acceptance)).ok();
             }
         }
+        file.alert_feeds = self.feeds_export();
         let Ok(text) = serde_json::to_string_pretty(&file) else { return };
         let target = rfd::FileDialog::new()
             .set_title("Save the Fire Code setup")
@@ -2268,8 +2319,9 @@ impl App {
                 })
             })
             .collect();
+        let feeds = setup.alert_feeds.as_ref().and_then(|v| v.get("feeds")).and_then(Value::as_array).map(Vec::len).unwrap_or(0);
         self.setup_import = Some(setup);
-        send(webview, json!({ "type": "setupPreview", "file": file.to_string_lossy(), "items": items }));
+        send(webview, json!({ "type": "setupPreview", "file": file.to_string_lossy(), "items": items, "alertFeeds": feeds }));
     }
 
     /// Adds the chosen codebases from the previewed setup, each with its chats under their names.
@@ -2277,6 +2329,15 @@ impl App {
         let Some(setup) = self.setup_import.take() else { return };
         let mut added: Vec<String> = Vec::new();
         let mut problems: Vec<String> = Vec::new();
+        let mut notes: Vec<String> = Vec::new();
+        // Alert feeds and groups first: they belong to no codebase, so they come in whichever codebases are chosen.
+        if let Some(feeds) = &setup.alert_feeds {
+            match self.feeds_import(feeds) {
+                Ok((0, 0)) => {}
+                Ok((f, g)) => notes.push(format!("Added {f} alert feed(s) and {g} group(s) to the monitoring dashboard - each reads its index with an OpenSearch connection of the same id here; check them there.")),
+                Err(text) => problems.push(format!("Alert feeds: {text}")),
+            }
+        }
         for choice in choices {
             let Some(c) = setup.codebases.get(choice.index) else { continue };
             match self.import_codebase(c, &choice) {
@@ -2291,7 +2352,7 @@ impl App {
             self.select(&first, webview);
             send(webview, json!({ "type": "select", "id": first }));
         }
-        send(webview, json!({ "type": "setupImported", "added": added.len(), "problems": problems }));
+        send(webview, json!({ "type": "setupImported", "added": added.len(), "problems": problems, "notes": notes }));
     }
 
     fn import_codebase(&mut self, c: &setup::SetupCodebase, choice: &SetupChoice) -> Result<String, String> {
@@ -2482,7 +2543,7 @@ impl App {
             host_script: system::host_script(),
             workspace,
             data_dir: self.paths.project_dir(id),
-            config_file: project.config_file.clone(),
+            config_file: self.state.config_file(id),
             secrets_file: self.paths.vault_paths().secrets_file(),
             log_file: self.paths.log_file(id),
             frame_ancestor: SHELL_ORIGIN.to_string(),
@@ -2578,6 +2639,8 @@ impl App {
             eager_session: eager_session || opencode_token.is_some(),
             extra_tool_folders: Vec::new(),
             opencode_token,
+            shared_cache_dir: self.state.global_config().map(|_| self.paths.shared_cache()),
+            prepare: None,
         };
         match host::launch(spec, move |event| {
             let _ = proxy.send_event(UserEvent::Host(event));
@@ -2726,6 +2789,9 @@ impl App {
             HostEvent::Url { id, .. } if id == monitoring::EXECUTOR_ID => {}
             HostEvent::Notify { id, .. } if id == monitoring::EXECUTOR_ID => {}
             HostEvent::Exited { id, generation, tail, .. } if id == monitoring::EXECUTOR_ID => self.executor_exited(generation, &tail, webview),
+            // The preparing host has no page either: only its report matters.
+            HostEvent::Url { id, .. } | HostEvent::Notify { id, .. } if id == prepare::PREPARE_ID => {}
+            HostEvent::Exited { id, generation, code, tail } if id == prepare::PREPARE_ID => self.prepare_exited(generation, code, &tail, webview),
             // The chat kept ready stopped: it was never shown, so nothing is said - another is tried later.
             HostEvent::Exited { id, generation, .. } if self.spare.is(&id) => {
                 if self.runtime.get(&id).is_some_and(|rt| rt.generation == generation) {
@@ -2889,6 +2955,7 @@ impl App {
         self.agentic_tick(webview);
         freeze::step("running the 3-second timer: acceptance tests");
         self.acceptance_tick(webview);
+        self.prepare_tick(webview);
         freeze::step("running the 3-second timer: archiving answered agent tabs");
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;
@@ -2939,7 +3006,7 @@ impl App {
                         if configs::schedule_running(&self.paths.project_dir(id)) {
                             return false;
                         }
-                        let s = configs::schedule_state(&p.config_file, &p.path);
+                        let s = configs::schedule_state(&self.state.config_file(&p.id), &p.path);
                         if s.unreadable || s.unarmed || s.next_due.map(|d| d <= now + 10 * 60 * 1000).unwrap_or(false) {
                             return false;
                         }
@@ -3063,6 +3130,7 @@ impl App {
             }
         }
         send(webview, self.script_status());
+        self.prepare_after_script(webview);
         let running = self.runtime.values().filter(|r| r.process.is_some()).count();
         for key in std::mem::take(&mut self.waiting) {
             if self.runtime.get(&key).map(|r| r.process.is_none() && r.phase == Phase::Starting).unwrap_or(false) {
@@ -3109,7 +3177,7 @@ impl App {
             .iter()
             .filter(|p| Path::new(&p.path).is_dir())
             .filter_map(|p| {
-                let s = configs::schedule_state(&p.config_file, &p.path);
+                let s = configs::schedule_state(&self.state.config_file(&p.id), &p.path);
                 let wanted = s.unarmed || s.next_due.map(|d| d <= now + 60 * 1000).unwrap_or(false);
                 wanted.then(|| (p.id.clone(), if s.unarmed { None } else { s.next_due }))
             })

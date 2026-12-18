@@ -56,6 +56,13 @@ export type MonitorRequest =
    * holding it. `data` is a `FileHistory` (`sharing/provenance.ts`) or null when neither has it.
    */
   | { kind: 'history'; id: string; file: string }
+  /**
+   * An alert feed (`alertFeed.ts`): `poll` the alerts at or after `args.after` (epoch ms) from the index another process
+   * records them in; `test` the feed's settings (count, newest three, the index's fields). Read only.
+   */
+  | { kind: 'alertFeed'; id: string; op: 'poll' | 'test'; storeId: string; args: Record<string, unknown> }
+  /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */
+  | { kind: 'skillCheck'; id: string; names: string[] }
 
 export type MonitorAnswer = { ok: true; data: unknown } | { ok: false; error: string }
 

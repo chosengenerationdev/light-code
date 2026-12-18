@@ -174,6 +174,10 @@ export class StdioControl {
                 ? { kind, id }
               : kind === 'history'
                 ? { kind, id, file: String(message['file'] ?? '') }
+              : kind === 'alertFeed' && (message['op'] === 'poll' || message['op'] === 'test')
+                ? { kind, id, op: message['op'] === 'poll' ? 'poll' : 'test', storeId: String(message['storeId'] ?? ''), args }
+              : kind === 'skillCheck'
+                ? { kind, id, names: Array.isArray(message['names']) ? (message['names'] as unknown[]).map(String) : [] }
               : kind === 'skill' && (message['op'] === 'write' || message['op'] === 'delete')
                 ? {
                     kind,

@@ -49,8 +49,8 @@ import { StdioControl } from './controlChannel.js'
 import { runOpenCodeRelay } from './opencodeRelay.js'
 import { openCodeApiOf, prepareOpenCode, runOpenCodeCli } from './opencodeCli.js'
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, mkdirSync } from 'node:fs'
-import { MCP_BROKER_PIPE_ENV, MCP_BROKER_TOKEN_ENV, openCodeFolder, openWithDefaultApp, type OpenCodeApi } from '@light-code/core'
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { MCP_BROKER_PIPE_ENV, MCP_BROKER_TOKEN_ENV, openCodeFolder, openWithDefaultApp, type OpenCodeApi, type PreparedReport } from '@light-code/core'
 
 /**
  * The line of a failure that actually says what went wrong.
@@ -369,6 +369,9 @@ async function main(): Promise<void> {
   const changeLedgerFile = valueOf(args, '--change-ledger')
   const mirrorDir = valueOf(args, '--mirror-dir')
   const codebaseDir = valueOf(args, '--codebase-dir')
+  // Fire Code, every codebase on one settings file: what all their chats share, and the host that fills it at launch.
+  const sharedCacheDir = valueOf(args, '--shared-cache-dir')
+  const prepareFile = valueOf(args, '--prepare')
   // The window's MCP server keeper (Fire Code), named in the environment and then removed from it, so nothing this
   // host starts - commands, Python, MCP servers - inherits the token.
   const mcpBroker = ((): { pipe: string; token: string } | undefined => {
@@ -609,6 +612,23 @@ async function main(): Promise<void> {
     ...(siblings.length > 0 ? { siblings } : {}),
     ...(mirrorDir !== undefined ? { mirrorRoot: path.resolve(mirrorDir) } : {}),
     ...(codebaseDir !== undefined ? { codebaseDir: path.resolve(codebaseDir) } : {}),
+    ...(sharedCacheDir !== undefined ? { sharedCacheDir: path.resolve(sharedCacheDir) } : {}),
+    // Opens the session with no page, does what a chat's start would, writes what it found and exits.
+    ...(prepareFile !== undefined
+      ? {
+          eagerSession: true,
+          onPrepared: (report: PreparedReport) => {
+            try {
+              mkdirSync(path.dirname(path.resolve(prepareFile)), { recursive: true })
+              writeFileSync(path.resolve(prepareFile), JSON.stringify({ ...report, at: Date.now() }))
+            } catch (error) {
+              process.stderr.write(`light-code: could not write ${prepareFile}: ${error instanceof Error ? error.message : String(error)}\n`)
+            }
+            // A moment for the log and the tool list to reach the disk.
+            setTimeout(() => process.exit(0), 500)
+          },
+        }
+      : {}),
     ...(mcpBroker !== undefined ? { mcpBroker } : {}),
     ...(mentionName !== undefined && mentionName.length > 0 ? { mentionName } : {}),
     ...(jupyterHub !== undefined ? { jupyterHub } : {}),
@@ -1029,6 +1049,8 @@ const KNOWN_FLAGS = new Set([
   '--chat-label',
   '--mirror-dir',
   '--codebase-dir',
+  '--shared-cache-dir',
+  '--prepare',
   '--mention-name',
   '--jupyter-hub',
   '--sibling-hub',
@@ -1326,6 +1348,11 @@ Usage: light-code [options]
   --codebase-dir <dir> What every chat on this codebase shares (Fire Code):
                       checkpoint objects, the created Python venv, index
                       bookkeeping and the codebase instructions
+  --shared-cache-dir <dir>  What every codebase's chats share when they all use
+                      one settings file (Fire Code): uv, the created venv, the
+                      package check and the MCP servers' tool lists
+  --prepare <file>    Do what a chat does when it starts (skills, Python, every
+                      MCP server's tools), write a report to <file> and exit
   --no-schedules      Leave this codebase's schedules to another process
                       (Fire Code's extra chat tabs, so a job runs once)
   --fast-fs <exe>     The fire-fs helper: adds find_files, read_many_files,

@@ -1996,7 +1996,7 @@ edits made outside the agent (in VS Code, say) are saved with \`hub_sync\` "push
       'monitoring', 'monitor', 'monitors', 'dashboard', 'alert', 'alerts', 'alerting', 'tile', 'tiles', 'data grid',
       'highlight', 'highlighted', 'traffic light', 'red amber green', 'watch', 'check every', 'notification level',
       'alarm', 'snooze', 'acknowledge', 'team alerts', 'personal alerts', 'monitor_create', 'quiet hours',
-      'run window', 'specific time', 'once a day', 'history of alert', 'recurring alert', 'retention', 'cleanup',
+      'run window', 'specific time', 'once a day', 'history of alert', 'recurring alert', 'recurring', 'recurring or new', 'retention', 'cleanup',
       'opensearch history', 'explain alert', 'tool_calls', 'edit schedule', 'change schedule', 'delete monitor',
       'delete check', 'remove monitor', 'personal monitor', 'personal check', 'monitor schedule', 'schedule of a monitor',
       'monitor check', 'monitoring check', 'snooze until', 'snooze row', 'review all', 'approve several monitors',
@@ -2206,6 +2206,61 @@ to change, and the columns and key for the monitor - an agent writing a Python t
 it passes), \`monitor_status\` (every monitor, or one monitor's alerts and rows), \`monitor_show\` (check
 now, open a grid or the dashboard), \`monitor_control\` (pause, snooze, acknowledge, notification level -
 always asks you).
+`,
+  },
+  {
+    id: 'alert-feeds',
+    title: 'Alert feeds from OpenSearch, and groups (Fire Code monitoring)',
+    keywords: [
+      'alert feed', 'alert feeds', 'alert index', 'alerts index', 'opensearch alerts', 'alerts in opensearch', 'poll an index',
+      'poll opensearch', 'html alert', 'alert html', 'alert severity', 'severity field', 'source of the alert', 'alert source',
+      'group by source', 'filter alerts', 'filter by severity', 'filter by source', 'search alerts', 'dismiss alert', 
+      'acknowledge alert', 'snooze alert', 'alert skill', 'no skill associated', 'create skill for alert', 'skill for an alert',
+      'explain an alert', 'ask the agent about an alert', 'group monitors', 'monitor groups', 'monitoring groups', 
+      'bundle monitors', 'share groups', 'shared groups', 'team groups', 'arrange dashboard', 'alerts by source',
+      'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html',
+    ],
+    body: `
+**What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
+**severity**, a **source** and a time - shown on Fire Code's monitoring dashboard (and Fire Open Code's). Fire Code
+reads the index on a schedule, **read only**, through its monitoring executor (Fire Code has no network of its own),
+using an OpenSearch connection from the settings monitoring runs with.
+
+**Adding one**: Monitoring dashboard → **+** (Add an alert feed). Name it, choose the connection, type the index
+(wildcards like \`alerts-*\` work) and optionally a query string (\`env:prod AND NOT team:test\`). **Read the index**
+reads it once: how many documents match, the newest three as they would be shown, and its fields. The **field mapping**
+then lists each part of an alert - time, severity, message, source, title, skill - with a choice of the index's fields
+(each with its type) and the newest document's value beside it; **Use the suggested fields** fills them from the names.
+Nested fields are dotted (\`alert.severity\`). **The message is**: detected for each alert (HTML when it has tags, else
+plain text), always **HTML** (shown as written, styles kept, no scripts), or always **plain text** (shown as text, line
+breaks kept, nothing read as markup); the alert window says which each alert was. Also: how
+often to read (15 seconds to an hour), how long an unhandled alert colours the tile, the least severe level that
+notifies, extra severity words (\`sev1 = red\`; critical/error/high are red, warning/medium amber, info/low blue,
+resolved/ok green, anything else purple), and how far back the first read goes - alerts already there are shown, not
+notified one by one.
+
+**On the dashboard**: a tile per feed with its worst open alert's colour, the open count, the newest alert and a chip
+per source (click a chip for only that source). Right-click: read now, pause, snooze notifications, edit, delete. The
+arrange menu shows **Team and personal**, **By group**, or **Alerts by source** (a tile per source of each feed).
+
+**The alert window** (click the tile): a list beside the alert itself. The HTML is shown as written, with its styles,
+in a sandbox - no scripts, nothing fetched from the internet, links open in your browser. Filter by **words** (every
+word must appear; \`source:db1\`, \`severity:p1\` or any field name for one field; \`-word\` leaves out), by **severity**
+(chips, several at once), by **source**, and by state: Open, Acknowledged, Snoozed, Older, Dismissed, All. Group the
+list by source, severity or day. Each alert can be **acknowledged** (for good or for a time), **snoozed** (an hour,
+tomorrow, a week, until a date), **dismissed** and restored - one, several ticked, or all from one source from its
+right-click menu. Keys: arrows or j/k, a acknowledge, d dismiss, e explain, / search.
+
+**Help from the agent**: **Explain** asks the agent, using the skill that explains this kind of alert - the one the
+alert names, else the one set for its source, else the feed's. With none, it says plainly that **no skill is
+associated** with the alert. Right-click an alert → **Create a skill for alerts like this with the agent…** opens a
+chat that writes it with you (asking what you know), linked to the alert's source so later alerts from it are
+explained with it. **Ask the agent** opens a chat about the alert in the codebase you choose, filled in for you to send.
+
+**Groups**: bundle monitors and alert feeds - right-click any tile → Group → New group…, or the Groups button. A group
+has a name, a colour and its members. **Shared with the team**, it is kept in the team's monitoring history index in
+OpenSearch (Settings → Monitoring), so everyone sees and can change the same groups - the last save wins and says who
+made it; without that history a group stays on this computer.
 `,
   },
   {
@@ -2483,8 +2538,18 @@ copied. Add the provider, then enter the key once under Providers → Edit.`,
       'needs my approval', 'short name', 'codebase name', 'review python tools once',
       'export setup', 'import setup', 'new machine', 'another computer', 'other machine', 'move to a new laptop',
       'same setup', 'set up again', 'export codebases', 'import codebases', 'export chats', 'migrate fire code',
+      'global config', 'one config', 'one settings file', 'same settings for all codebases', 'shared settings',
+      'chats start slowly', 'slow chat start', 'faster chat start', 'start chats quickly', 'checked once', 'prepare again',
     ],
     body: `
+**One settings file for every codebase** (Fire Code's Settings → "One settings file for every codebase"): choose one of
+your codebases' settings files and every chat in every codebase uses it. Fire Code then does the slow checks **once,
+when it starts** - Python and uv, the shared virtual environment, every MCP server and its tools, skills - and every
+chat starts from what was found instead of checking again, so new chats and chats waking from sleep start quickly.
+The row says what was found (seconds taken, MCP servers ready and any that failed with the reason); **Prepare again**
+re-runs it after you change MCP servers or Python. Choosing a file restarts idle chats with it; busy ones keep theirs
+until they are idle. Off (the default), each codebase uses its own file as before.
+
 **Moving to another computer**: Settings → Setup → **Export…** saves every codebase with its open chats by name (and,
 if ticked, each codebase's Light Code settings) to \`fire-code-setup.json\`. On the other computer, Settings → Setup →
 **Import…** lists them: each folder can be pointed at where that codebase is there (Browse), a codebase already in

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Alerts</title>
+    <link rel="stylesheet" href="monitor.css" />
+    <link rel="stylesheet" href="alerts.css" />
+  </head>
+  <body>
+    <div id="a-app" class="a-app">
+      <header class="g-head">
+        <div class="g-title">
+          <span id="a-orb" class="orb lv-grey"></span>
+          <div class="g-title-text">
+            <h1 id="a-name">Loading…</h1>
+            <p id="a-sub" class="g-headline"></p>
+          </div>
+        </div>
+        <div class="g-actions" id="a-actions"></div>
+      </header>
+      <div id="a-banner"></div>
+      <div class="a-toolbar">
+        <label class="g-search a-search">
+          <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" /></svg>
+          <input id="a-search" type="search" placeholder="Search the alerts - title, text, source, fields  ( / )" spellcheck="false" />
+        </label>
+        <div class="g-views" id="a-states"></div>
+        <div class="a-chips" id="a-levels"></div>
+        <div class="a-selects" id="a-selects"></div>
+        <span class="g-count" id="a-count"></span>
+      </div>
+      <div class="a-bulk" id="a-bulk" hidden></div>
+      <main class="a-body">
+        <div class="a-list" id="a-list" tabindex="0" role="listbox" aria-label="Alerts"></div>
+        <section class="a-detail" id="a-detail"></section>
+      </main>
+    </div>
+    <div id="g-notice" class="g-notice a-notice" hidden></div>
+    <script src="alerts.js"></script>
+  </body>
+</html>

@@ -313,3 +313,161 @@ describe('the monitoring dashboard', () => {
     expect(sent.at(-1)).toMatchObject({ cmd: 'monitor', op: 'schedulerStart' })
   })
 })
+
+describe('alert feeds and groups on the dashboard', () => {
+  const feed = (name: string, level: string, extra: Record<string, unknown> = {}) => ({
+    kind: 'feed',
+    name,
+    title: `${name} alerts`,
+    feed: { name, title: `${name} alerts`, storeId: 'os', index: `${name}-*`, timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true },
+    level,
+    openAlerts: 2,
+    total: 5,
+    sources: [
+      { source: 'db1', level: 'red', open: 2, total: 3 },
+      { source: 'api', level: 'green', open: 0, total: 2 },
+    ],
+    lastPoll: Math.floor(Date.now() / 1000) - 30,
+    error: null,
+    skipped: [],
+    paused: false,
+    snoozeUntil: null,
+    polling: false,
+    newest: { title: 'Disk full on db1', at: Date.now(), severity: 'critical', source: 'db1', level: 'red' },
+    ...extra,
+  })
+  const withFeeds = (groups: unknown[] = [], extra: Record<string, unknown> = {}) =>
+    receive({
+      type: 'monitors',
+      enabled: true,
+      settings: { enabled: true, red: 'urgent', amber: 'toast', purple: 'silent', blue: 'dashboard', green: 'off', repeatMinutes: 60, recovery: true, quietHours: null, quietLetsRedThrough: true, extraFolders: [] },
+      monitors: [monitor('disks', 'amber')],
+      feeds: [feed('payments', 'red')],
+      groups,
+      teamReady: true,
+      teamStores: [{ id: 'os', label: 'Team OpenSearch' }],
+      codebases: [],
+      executor: { running: true, starting: false, error: null },
+      levels: [],
+      ...extra,
+    })
+  const open = (): void => document.querySelector<HTMLButtonElement>('#monitoring-btn')?.click()
+  const ops = () => sent.filter((m) => m.cmd === 'monitor')
+
+  it('shows a feed as a tile with its newest alert and sources, opening its window - or only one source', () => {
+    withFeeds()
+    open()
+    const tile = document.querySelector<HTMLElement>('.feed-tile[data-feed="payments"]')
+    expect(tile?.textContent).toContain('Disk full on db1')
+    expect([...(tile?.querySelectorAll('.feed-source') ?? [])].map((s) => s.textContent)).toEqual(['db1 2', 'api'])
+    tile?.querySelector<HTMLElement>('.feed-source')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedOpen', args: { name: 'payments', source: 'db1' } })
+    tile?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedOpen', args: { name: 'payments' } })
+    expect(document.querySelector('#monitoring')?.textContent).not.toContain('null')
+  })
+
+  it('arranges by group and by source', () => {
+    withFeeds([{ id: 'g1', name: 'Payments', color: '#3b82f6', members: ['f:payments', 'm:disks'], shared: true, by: 'ana', at: 1 }])
+    open()
+    const arrange = document.querySelector<HTMLSelectElement>('.dash-arrange')
+    arrange!.value = 'groups'
+    arrange!.dispatchEvent(new Event('change'))
+    const section = document.querySelector<HTMLElement>('.group-section')
+    expect(section?.textContent).toContain('Payments')
+    expect(section?.textContent).toContain('shared with the team · last saved by ana')
+    expect(section?.querySelectorAll('.tile').length).toBe(2)
+    const byChoice = document.querySelector<HTMLSelectElement>('.dash-arrange')
+    byChoice!.value = 'sources'
+    byChoice!.dispatchEvent(new Event('change'))
+    const sources = [...document.querySelectorAll<HTMLElement>('.source-tile')]
+    expect(sources.map((s) => s.dataset['source'])).toEqual(['db1', 'api'])
+    sources[0]?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedOpen', args: { name: 'payments', source: 'db1' } })
+    localStorage.removeItem('dash-arrange')
+  })
+
+  it('puts a monitor in a group from its tile menu, and makes a shared group', () => {
+    withFeeds([{ id: 'g1', name: 'Ops', color: null, members: [], shared: false, by: null, at: null }])
+    open()
+    document.querySelector('.tile[data-name="disks"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent === 'Ops')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'groupAssign', args: { member: 'm:disks', group: 'g1' } })
+    document.querySelector('.feed-tile')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('New group'))?.click()
+    const name = document.querySelector<HTMLInputElement>('.modal input[aria-label="Group name"]')
+    name!.value = 'Payments'
+    name!.dispatchEvent(new Event('input'))
+    document.querySelector<HTMLButtonElement>('.modal [role="switch"]')?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Save')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'groupSave', args: { group: { name: 'Payments', members: ['f:payments'], shared: true } } })
+  })
+
+  it('adds a feed: tests the index, offers its fields, and saves only when Fire Code accepts', () => {
+    withFeeds()
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
+    const type = (label: string, value: string): void => {
+      const input = document.querySelector<HTMLInputElement>(`.modal input[aria-label="${label}"]`)
+      input!.value = value
+      input!.dispatchEvent(new Event('input'))
+    }
+    type('Name', 'ops')
+    type('Index', 'ops-alerts')
+    type('Source field', 'system')
+    const read = () => [...document.querySelectorAll<HTMLButtonElement>('.modal button')].find((b) => b.textContent?.startsWith('Read the index'))
+    read()?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedTest', args: { feed: { name: 'ops', index: 'ops-alerts', sourceField: 'system', storeId: 'os', messageFormat: 'auto' } } })
+    receive({ type: 'monitorReply', op: 'feedTest', ok: true, data: { pending: true } })
+    expect([...document.querySelectorAll('.modal button')].some((b) => b.textContent === 'Reading…')).toBe(true)
+    receive({
+      type: 'monitorReply',
+      op: 'feedTest',
+      ok: true,
+      data: {
+        total: 12,
+        sample: [{ id: 'a', at: Date.now(), severity: 'P1', title: 'Queue stuck', source: 'mq', html: '', format: 'text', fields: {} }],
+        fields: ['raised', 'system', 'prio', 'body'],
+        fieldTypes: { raised: 'date', prio: 'keyword' },
+        example: { raised: '2026-12-18T10:00:00Z', system: 'mq', prio: 'P1', body: 'Queue stuck' },
+        suggested: { timeField: 'raised', sourceField: 'system', severityField: 'prio', htmlField: 'body' },
+        skipped: [],
+      },
+    })
+    expect(document.querySelector('.feed-sample')?.textContent).toContain('12 document(s) match')
+    expect(document.querySelector('.feed-sample')?.textContent).toContain('plain text')
+    expect(document.querySelector('.feed-sample-row')?.classList.contains('lv-red')).toBe(true)
+    // The mapping now chooses from the index's fields, each with its type, and shows the newest document's value.
+    const severity = document.querySelector<HTMLSelectElement>('.feed-map select[aria-label="Severity field"]')!
+    expect([...severity.options].map((o) => o.textContent)).toContain('prio · keyword')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal button')].find((b) => b.textContent === 'Use the suggested fields')?.click()
+    expect(document.querySelector<HTMLSelectElement>('.feed-map select[aria-label="Time field"]')?.value).toBe('raised')
+    expect([...document.querySelectorAll('.feed-example')].map((e) => e.textContent)).toContain('P1')
+    const format = document.querySelector<HTMLSelectElement>('.modal select[aria-label="The message is"]')!
+    format.value = 'text'
+    format.dispatchEvent(new Event('change'))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Add the feed')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedSave', args: { create: true, feed: { timeField: 'raised', severityField: 'prio', htmlField: 'body', messageFormat: 'text' } } })
+    receive({ type: 'monitorReply', op: 'feedSave', ok: false, error: 'An alert feed called ops exists.' })
+    expect(document.querySelector('.modal')).not.toBeNull()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Add the feed')?.click()
+    receive({ type: 'monitorReply', op: 'feedSave', ok: true, data: {} })
+    expect(document.querySelector('.modal')).toBeNull()
+  })
+
+  it('pauses, snoozes and deletes a feed from its tile menu', () => {
+    withFeeds()
+    open()
+    const pick = (label: string): void => {
+      document.querySelector('.feed-tile')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+      ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes(label))?.click()
+    }
+    pick('Pause reading')
+    expect(ops().at(-1)).toMatchObject({ op: 'feedPause', args: { name: 'payments' } })
+    pick('Snooze notifications 1 hour')
+    expect(ops().at(-1)).toMatchObject({ op: 'feedSnooze', args: { name: 'payments', minutes: 60 } })
+    pick('Delete the feed')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal button')].find((b) => b.textContent === 'Delete')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'feedDelete', args: { name: 'payments' } })
+  })
+})

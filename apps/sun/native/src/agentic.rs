@@ -1896,7 +1896,7 @@ impl App {
         }
         let Some(p) = self.state.project(&project).cloned() else { return };
         let repo = PathBuf::from(&p.path);
-        let chosen = branches::chosen_root(Path::new(&p.config_file));
+        let chosen = branches::chosen_root(Path::new(&self.state.config_file(&p.id)));
         let folder = branches::folder_for(&repo, &branch, chosen.as_deref());
         let proxy = self.proxy.clone();
         let reply = (from.to_string(), generation, id);
@@ -1976,7 +1976,7 @@ impl App {
         let pid = project.id.clone();
         match op {
             "check" => {
-                let checks = check(&project.config_file, &project.path, project.hub.is_some());
+                let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
                 let board = self.board(&pid).clone();
                 let suggested_skill = Path::new(&project.path).join(".lightcode").join("skills").join("agentic-workspace.md");
                 send(
@@ -2042,7 +2042,7 @@ impl App {
                 self.agentic_request(&pid, "shared", json!({ "action": action, "name": name, "config": config }), Pending::Shared { project: pid.clone() });
             }
             "lookup" => {
-                let checks = check(&project.config_file, &project.path, project.hub.is_some());
+                let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
                 self.agentic_request(&pid, "setup", json!({ "repo": checks.repo, "jiraProject": args.get("jiraProject"), "hub": checks.hub }), Pending::Setup { project: pid.clone() });
             }
             // A starting point in this codebase's skills folder, chosen at once; the user fills it in. Never replaces one.
@@ -2066,7 +2066,7 @@ impl App {
             }
             // Everything needed before Turn On, checked by the master chat's host against these settings.
             "verify" => {
-                let checks = check(&project.config_file, &project.path, project.hub.is_some());
+                let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
                 if !checks.ok {
                     let why = [checks.jira_problem, checks.bitbucket_problem, checks.origin_problem].into_iter().flatten().collect::<Vec<_>>().join(" ");
                     return send(webview, json!({ "type": "agenticVerify", "id": pid, "error": why }));
@@ -2087,7 +2087,7 @@ impl App {
                 self.agentic_request(&pid, "verify", json!({ "config": config }), Pending::Verify { project: pid.clone(), settings });
             }
             "save" => {
-                let checks = check(&project.config_file, &project.path, project.hub.is_some());
+                let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
                 if !checks.ok {
                     let why = [checks.jira_problem, checks.bitbucket_problem, checks.origin_problem].into_iter().flatten().collect::<Vec<_>>().join(" ");
                     return send(webview, json!({ "type": "agenticSaved", "id": pid, "ok": false, "error": why }));

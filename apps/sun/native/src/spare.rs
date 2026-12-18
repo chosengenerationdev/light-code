@@ -72,7 +72,7 @@ impl App {
         let others: Vec<(&str, &str)> = self.state.projects.iter().map(|p| (p.name.as_str(), p.path.as_str())).collect();
         Some(format!(
             "{:?}",
-            (&p.path, &p.config_file, s.reach_anywhere, &s.path_prefix, serde_json::to_string(&s.env).unwrap_or_default(), &s.startup_script, &s.opencode_program, others)
+            (&p.path, self.state.config_file(project), s.reach_anywhere, &s.path_prefix, serde_json::to_string(&s.env).unwrap_or_default(), &s.startup_script, &s.opencode_program, others)
         ))
     }
 

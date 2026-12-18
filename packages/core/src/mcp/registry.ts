@@ -332,6 +332,29 @@ export class McpRegistry {
     )
   }
 
+  /**
+   * Every enabled server started and asked for its tools, waited for up to `maxWaitMs` - remembered tools do not
+   * count, so the answer is what each server says now (Fire Code's preparing host, which fills the shared tool list).
+   */
+  async waitForAll(maxWaitMs = 60_000): Promise<{ ready: string[]; failed: { name: string; reason: string }[] }> {
+    const enabled = Object.entries(this.servers)
+      .filter(([, config]) => config.disabled !== true)
+      .map(([name]) => name)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      Promise.all(enabled.map((name) => this.connectServer(name).catch(() => undefined))),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, maxWaitMs)
+      }),
+    ])
+    if (timer !== undefined) clearTimeout(timer)
+    const ready = enabled.filter((name) => this.connections.has(name) && !this.fromCache.has(name))
+    const failed = enabled
+      .filter((name) => !ready.includes(name))
+      .map((name) => ({ name, reason: this.errors.get(name) ?? `it did not answer within ${Math.round(maxWaitMs / 1000)} seconds` }))
+    return { ready, failed }
+  }
+
   /** Bounded so a chatty server cannot grow this without limit over a long session. */
   private appendLog(name: string, line: string): void {
     const existing = this.logs.get(name) ?? []

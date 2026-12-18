@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.251.0
+
+- **`--prepare <file>` and `--shared-cache-dir <dir>`**, used by Fire Code's new "One settings file for every codebase": a host that does what a chat does when it starts (skills, Python, every MCP server), writes what it found to the file and exits, and a folder every codebase's chats share for the Python environment and the remembered MCP tool lists.
+- **Alert feeds from OpenSearch** for Fire Code's monitoring: the monitoring host reads them (read only), checks which skills exist, explains an alert with its skill or says no skill is associated, and keeps shared monitoring groups in the team's history index.
+- Help: new topic on alert feeds and groups.
+
 ## 0.250.0
 
 - **No PowerShell any more.** Excel, Outlook, the Teams Enter keypress and Kerberos/NTLM (`negotiate`) requests used to run in a hidden Windows PowerShell, which some security software flagged. They now run in Light Code's own Rust helper (`fire-fs.exe`, already in the Windows package), using Windows' COM and WinHTTP directly. Everything works as before; nothing to configure. PowerShell runs only when you choose it yourself - as the shell for commands, or a `.ps1` startup script in Fire Code.

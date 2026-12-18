@@ -61,7 +61,7 @@ pub fn print_spec(folder: &str) -> i32 {
         "--data-dir".into(),
         paths.project_dir(&project.id).join("cli").to_string_lossy().into_owned(),
         "--config-file".into(),
-        project.config_file.clone(),
+        state.config_file(&project.id),
         "--secrets-file".into(),
         paths.vault_paths().secrets_file().to_string_lossy().into_owned(),
         "--secrets-key-env".into(),

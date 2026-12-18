@@ -189,7 +189,8 @@ import { AutosysClient, createAutosysTools, type AutosysPaths } from '../atlassi
 import { createAutosysAddressTools } from '../atlassian/autosysAddresses.js'
 import { monitorToolRefusal } from '../monitoring/channel.js'
 import { declaredToolCalls } from '../python/declaredCredentials.js'
-import { MonitorHistoryStore, type CheckDocument, type MonitorRevision } from '../monitoring/history.js'
+import { MonitorHistoryStore, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
+import { alertFeedSpec, pollAlertFeed, testAlertFeed } from '../monitoring/alertFeed.js'
 import { explainMessages } from '../monitoring/explain.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
@@ -924,7 +925,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       else noteSlowStep(`Python tools: ${step}`, tookMs)
     },
     ...(personalToolsDir !== undefined ? { personalToolsDir, sharedWith: () => sharedWith('tools') } : {}),
-    ...(services.codebaseDir !== undefined ? { venvRoot: services.codebaseDir } : {}),
+    // One settings file for every codebase (Fire Code): one created venv and one uv/package answer for all of them.
+    ...((services.sharedCacheDir ?? services.codebaseDir) !== undefined ? { venvRoot: (services.sharedCacheDir ?? services.codebaseDir) as string } : {}),
     logger,
     // Fire Code: one review per tool's code on this machine, however many codebases hold it.
     ...(services.machineApprovalsFile !== undefined ? { machineApprovals: machineApprovals } : {}),
@@ -4330,7 +4332,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     },
     // Shared by every chat of a codebase in Fire Code (`codebaseDir`), so a chat starting after a crash or a
     // sleep offers the servers' tools at once instead of waiting for each to start (`mcp/toolCache.ts`).
-    fileMcpToolCache(mcpToolCacheFile(services.codebaseDir ?? storageDir)),
+    fileMcpToolCache(mcpToolCacheFile(services.sharedCacheDir ?? services.codebaseDir ?? storageDir)),
     /*
      * HTTP servers go out through Light Code's own client, with the machine's certificate settings (Settings -> Network),
      * the server's own, and the Windows certificate store - the same in VS Code and Fire Code (reported: "unable to
@@ -13402,6 +13404,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         return store.revisions(monitor, Number(args['limit'] ?? 200))
       case 'deleteCheck':
         return { deleted: await store.deleteCheck(monitor, Number(args['at'] ?? 0)) }
+      case 'saveGroup':
+        return store.saveGroup(args['group'] as SharedGroup)
+      case 'groups':
+        return store.groups()
+      case 'removeGroup':
+        await store.removeGroup(String(args['id'] ?? ''))
+        return { removed: true }
       case 'test':
         await store.ensureIndex()
         return { index: store.index, by: store.by }
@@ -13410,8 +13419,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
+  /** A read-only client on one of this host's OpenSearch connections, for alert feeds (`monitoring/alertFeed.ts`). */
+  async function alertFeedClient(storeId: string): Promise<OpenSearchClient> {
+    const { config } = await configManager.load()
+    const store = config.vectorStores?.[storeId]
+    if (store === undefined) throw new Error(`There is no search connection "${storeId}" in the settings monitoring runs with (Fire Code → Settings → Monitoring → "Run tools with the settings of").`)
+    if (store.kind !== 'opensearch') throw new Error(`"${store.label || storeId}" is not an OpenSearch connection; alert feeds are read from OpenSearch.`)
+    return new OpenSearchClient(httpClient, await vectorStoreConnectionFor(store, storeId))
+  }
+
   /** One alert explained by this host's model (`monitoring/explain.ts`). */
   async function explainForMonitor(context: Record<string, unknown>): Promise<string> {
+    // An alert feed names the skill that explains its alerts: its text goes to the model with the alert.
+    if (typeof context['skill'] === 'string') {
+      if (skills.length === 0) await refreshSkills().catch(() => undefined)
+      const found = skills.find((skill) => skill.name === context['skill'])
+      if (found === undefined) return `The skill "${context['skill']}" is not among the skills of the settings monitoring runs with, so this alert cannot be explained by it yet.`
+      context = { ...context, skillText: (await fs.readFile(found.filePath, 'utf8').catch(() => '')).slice(0, 16_000) }
+    }
     const config = await loadSettings()
     const profile = resolveActiveProfile(config)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
@@ -13458,6 +13483,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
         case 'history':
           return { ok: true, data: (await fileHistory(request.file)) ?? null }
+        case 'alertFeed': {
+          const client = await alertFeedClient(request.storeId)
+          const spec = alertFeedSpec(request.args)
+          if (request.op === 'test') return { ok: true, data: await testAlertFeed(client, spec, AbortSignal.timeout(30_000)) }
+          const after = typeof request.args['after'] === 'number' ? request.args['after'] : undefined
+          return { ok: true, data: await pollAlertFeed(client, spec, after, Number(request.args['size'] ?? 200), AbortSignal.timeout(60_000)) }
+        }
+        case 'skillCheck': {
+          await refreshSkills().catch(() => undefined)
+          return { ok: true, data: request.names.filter((name) => skills.some((skill) => skill.name === name)) }
+        }
         case 'skill': {
           const done = request.op === 'write' ? await writeTeamMonitorSkill(request.file, request.content ?? '') : await deleteEverywhere(await planDeleteEverywhere('skill', request.name))
           return done.ok ? { ok: true, data: done.message } : { ok: false, error: done.message }
@@ -21690,8 +21726,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       for (const result of results) {
         if (result.status === 'rejected') logger.info(`Preparing the session: ${describeFailure(result.reason, true)}`)
       }
+      /*
+       * Fire Code's preparing host (one settings file for every codebase): every server asked for its tools now, so
+       * the list every chat starts from is current, then the report - and that host exits.
+       */
+      if (services.onPrepared !== undefined) {
+        const servers = await mcp.waitForAll(60_000)
+        services.onPrepared({
+          seconds: Math.round((Date.now() - startedAt) / 100) / 10,
+          python: python.status().detail,
+          mcpReady: servers.ready,
+          mcpFailed: servers.failed,
+          skills: skills.length,
+        })
+      }
     } catch (error) {
       logger.info(`Preparing the session was skipped: ${describeFailure(error, true)}`)
+      services.onPrepared?.({ seconds: 0, python: `Not prepared: ${describeFailure(error)}`, mcpReady: [], mcpFailed: [], skills: 0 })
     }
   })()
 

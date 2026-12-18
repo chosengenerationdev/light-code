@@ -1,0 +1,236 @@
+//! One settings file for every codebase (asked for: "provide an option in Fire Code to choose one of existing configs as
+//! global config ... do this check only once when Fire Code starts and future chats or sessions can be started very
+//! quick").
+//!
+//! Each chat is its own host, and each host found out for itself what a chat needs before it can answer: where uv is,
+//! whether the Python environment exists and which packages it lacks, and what every MCP server offers. Those answers
+//! were kept per codebase (`projects/<id>/codebase`), because codebases had their own settings. With one settings file
+//! for all of them the answers are the same everywhere, so they are kept once, in `shared-cache`
+//! (`--shared-cache-dir`), and worked out once when Fire Code starts: the **preparing host** opens a session with no
+//! page, does exactly what a chat's start does, writes `prepared.json` and exits. Every chat started afterwards reads
+//! the remembered answers (uv and packages: `python/envCache.ts`; tools: `mcp/toolCache.ts`), so it offers its tools at
+//! once and starts its servers in the background instead of waiting for them.
+//!
+//! The preparer is started again when the setting changes and when "Prepare again" is pressed; never while one runs.
+
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::time::Instant;
+use wry::WebView;
+
+use crate::host::{self, HostProcess, LaunchSpec};
+use crate::{environment, send, system, App, ScriptState, UserEvent, SHELL_ORIGIN};
+
+/// The preparing host's id in the host events - never a chat's.
+pub const PREPARE_ID: &str = "~prepare";
+/// Longer than the slowest MCP server is given (60 s) plus Python's setup.
+const PREPARE_LIMIT_SECS: u64 = 240;
+
+#[derive(Default)]
+pub struct Preparer {
+    process: Option<HostProcess>,
+    generation: u64,
+    started: Option<Instant>,
+    /// Asked for while the startup script runs: started when it has finished.
+    after_script: bool,
+    /// The last failure, in words, until the next run.
+    error: Option<String>,
+}
+
+impl Preparer {
+    pub fn running(&self) -> bool {
+        self.process.is_some()
+    }
+}
+
+impl App {
+    fn prepared_file(&self) -> PathBuf {
+        self.paths.shared_cache().join("prepared.json")
+    }
+
+    /// What the settings page shows under the switch.
+    pub fn prepare_status(&self) -> Value {
+        let global = self.state.global_config();
+        let report: Option<Value> = std::fs::read_to_string(self.prepared_file()).ok().and_then(|t| serde_json::from_str(&t).ok());
+        json!({
+            "type": "prepareStatus",
+            "globalConfig": self.state.settings.global_config,
+            "inUse": global,
+            "missing": self.state.settings.global_config.is_some() && global.is_none(),
+            "running": self.prepare.running(),
+            "error": self.prepare.error,
+            "report": if global.is_some() { report.unwrap_or(Value::Null) } else { Value::Null },
+        })
+    }
+
+    /// Starts the preparing host, when one settings file is chosen and none runs. Waits for the startup script.
+    pub fn prepare_now(&mut self, webview: &WebView) {
+        let Some(config) = self.state.global_config() else { return };
+        if self.prepare.running() {
+            return;
+        }
+        if matches!(self.script, ScriptState::Running) {
+            self.prepare.after_script = true;
+            return;
+        }
+        self.prepare.after_script = false;
+        let shared = self.paths.shared_cache();
+        let workspace = shared.join("workspace");
+        let _ = std::fs::create_dir_all(&workspace);
+        let script: &[(String, String)] = match &self.script {
+            ScriptState::Done(done) => &done.vars,
+            _ => &[],
+        };
+        let environment = environment::resolve(&self.state.settings.path_prefix, &self.state.settings.env, &self.vault, script);
+        self.prepare.generation += 1;
+        let generation = self.prepare.generation;
+        let proxy = self.proxy.clone();
+        let spec = LaunchSpec {
+            id: PREPARE_ID.to_string(),
+            generation,
+            node: system::node_executable(),
+            host_script: system::host_script(),
+            workspace: workspace.to_string_lossy().to_string(),
+            data_dir: shared.join("host"),
+            config_file: config,
+            secrets_file: self.paths.vault_paths().secrets_file(),
+            log_file: shared.join("prepare.log"),
+            frame_ancestor: SHELL_ORIGIN.to_string(),
+            ripgrep: system::bundled_ripgrep(),
+            vault_key: self.vault.key_hex(),
+            credentials_file: self.vault.credentials_file().clone(),
+            reach_anywhere: false,
+            fast_fs: system::fast_fs(),
+            qdrant: system::bundled_qdrant(),
+            env: environment.vars,
+            path: environment.path,
+            no_schedules: true,
+            resume_interrupted: false,
+            siblings: Vec::new(),
+            sibling_hubs: Vec::new(),
+            change_ledger: shared.join("changes.jsonl"),
+            jupyter_hub: None,
+            approved_tools: system::shared_approvals_file(),
+            mirror_dir: self.paths.mirrors(),
+            codebase_dir: shared.join("codebase"),
+            mention_name: "prepare".into(),
+            chat_label: "Preparing".into(),
+            monitoring: false,
+            monitor_executor: false,
+            eager_session: false,
+            extra_tool_folders: Vec::new(),
+            opencode_token: None,
+            shared_cache_dir: Some(shared.clone()),
+            prepare: Some(self.prepared_file()),
+        };
+        // An old report is not this run's: removed first, so a run that dies says so instead of showing the last one.
+        let _ = std::fs::remove_file(self.prepared_file());
+        match host::launch(spec, move |event| {
+            let _ = proxy.send_event(UserEvent::Host(event));
+        }) {
+            Ok(process) => {
+                self.prepare.process = Some(process);
+                self.prepare.started = Some(Instant::now());
+                self.prepare.error = None;
+            }
+            Err(error) => self.prepare.error = Some(error),
+        }
+        send(webview, self.prepare_status());
+    }
+
+    /// The startup script finished: a preparer that waited for it starts now.
+    pub fn prepare_after_script(&mut self, webview: &WebView) {
+        if self.prepare.after_script {
+            self.prepare_now(webview);
+        }
+    }
+
+    /// The preparing host exited: its report is on disk, or it failed.
+    pub fn prepare_exited(&mut self, generation: u64, code: Option<i32>, tail: &str, webview: &WebView) {
+        if generation != self.prepare.generation {
+            return;
+        }
+        self.prepare.process = None;
+        self.prepare.started = None;
+        if !self.prepared_file().is_file() {
+            let last: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+            self.prepare.error = Some(format!(
+                "Preparing stopped before it finished (exit code {}). {} Its log is shared-cache\\prepare.log in Fire Code's data folder.",
+                code.map(|c| c.to_string()).unwrap_or_else(|| "none".into()),
+                last.join(" ")
+            ));
+        }
+        send(webview, self.prepare_status());
+    }
+
+    /// From the 3-second tick: a preparer that is taking far too long is stopped (chats then find out for themselves).
+    pub fn prepare_tick(&mut self, webview: &WebView) {
+        if self.prepare.started.map(|s| s.elapsed().as_secs() > PREPARE_LIMIT_SECS).unwrap_or(false) {
+            self.prepare.generation += 1;
+            if let Some(process) = self.prepare.process.take() {
+                process.stop();
+            }
+            self.prepare.started = None;
+            self.prepare.error = Some(format!("Preparing took more than {} minutes and was stopped. Chats find out for themselves when they start.", PREPARE_LIMIT_SECS / 60));
+            send(webview, self.prepare_status());
+        }
+    }
+
+    /// Every chat whose agent is idle stops and starts again (a host reads its settings file once); the names of those
+    /// working or waiting for the user, which are left alone.
+    fn restart_idle_chats(&mut self, webview: &WebView) -> (usize, Vec<String>) {
+        let mut idle = Vec::new();
+        let mut busy = Vec::new();
+        for (id, rt) in &self.runtime {
+            if rt.process.is_none() || id.starts_with('~') || self.spare.is(id) {
+                continue;
+            }
+            if rt.agent == "idle" {
+                idle.push(id.clone());
+            } else {
+                busy.push(self.state.chat_title(id).unwrap_or_else(|| id.clone()));
+            }
+        }
+        for id in &idle {
+            self.stop(id, crate::Phase::Stopped);
+            self.start(id, webview);
+        }
+        (idle.len(), busy)
+    }
+
+    /// Settings → "One settings file for every codebase": chosen, changed or switched off. Idle chats start again on it;
+    /// a chat that is working keeps its settings until it is restarted.
+    pub fn set_global_config(&mut self, file: Option<String>, webview: &WebView) {
+        let file = file.map(|f| f.trim().to_string()).filter(|f| !f.is_empty());
+        if let Some(f) = &file {
+            if !std::path::Path::new(f).is_file() {
+                send(webview, json!({ "type": "notice", "level": "error", "text": format!("{f} does not exist. Choose a settings file a codebase already uses.") }));
+                send(webview, self.prepare_status());
+                return;
+            }
+        }
+        if file == self.state.settings.global_config {
+            send(webview, self.prepare_status());
+            return;
+        }
+        self.state.settings.global_config = file;
+        self.state.save(&self.paths);
+        // The running preparer was for the old file.
+        self.prepare.generation += 1;
+        if let Some(process) = self.prepare.process.take() {
+            process.stop();
+        }
+        self.prepare.started = None;
+        self.prepare.error = None;
+        let (restarted, busy) = self.restart_idle_chats(webview);
+        self.push_projects(webview);
+        self.prepare_now(webview);
+        send(webview, self.prepare_status());
+        let text = match (restarted, busy.is_empty()) {
+            (0, true) => "Saved. Chats started from now use it.".to_string(),
+            (n, true) => format!("Saved. {n} idle chat(s) started again on it."),
+            (n, false) => format!("Saved. {n} idle chat(s) started again on it; {} keep their settings until they are restarted: they are working.", busy.join(", ")),
+        };
+        send(webview, json!({ "type": "notice", "level": "info", "text": text }));
+    }
+}

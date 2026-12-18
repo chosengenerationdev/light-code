@@ -76,6 +76,16 @@ const MAPPING = {
   },
 }
 
+/** A dashboard group shared with the team: its members are monitor names (`m:<name>`) and alert feeds (`f:<name>`). */
+export interface SharedGroup {
+  id: string
+  name: string
+  color?: string | undefined
+  members: string[]
+  by?: string | undefined
+  at?: number | undefined
+}
+
 /** One saved version of a monitor skill, as Fire Code saw it arrive (`monitor.rs` `Revision`). */
 export interface MonitorRevision {
   /** When it was saved: the skill's `updated` label, else when it was first seen. Epoch seconds. */
@@ -305,6 +315,39 @@ export class MonitorHistoryStore {
     if (status >= 300) this.fail(`recording a change to ${monitor}`, status, json)
   }
 
+  /**
+   * A dashboard group shared with the team (Fire Code: monitors and alert feeds bundled under a name). One document per
+   * group, replaced when anyone saves it - the last save wins and says who made it, which for a list of names is the
+   * honest rule; nothing else in this index is ever replaced.
+   */
+  async saveGroup(group: SharedGroup): Promise<SharedGroup> {
+    await this.ensureIndex()
+    const saved: SharedGroup = { ...group, by: this.by, at: Math.floor(Date.now() / 1000) }
+    const { status, json } = await this.send('PUT', `/_doc/${encodeURIComponent(docId('group', group.id))}?refresh=true`, {
+      kind: 'group',
+      monitor: group.id,
+      by: this.by,
+      at: saved.at,
+      payload: { group: saved },
+    })
+    if (status >= 300) this.fail(`sharing the group ${group.name}`, status, json)
+    return saved
+  }
+
+  /** Every group shared with the team. */
+  async groups(): Promise<SharedGroup[]> {
+    await this.ensureIndex()
+    const json = await this.search({ size: 500, _source: ['payload'], query: { term: { kind: 'group' } } })
+    const hits = ((json['hits'] as { hits?: unknown[] } | undefined)?.hits ?? []) as { _source: { payload?: { group?: SharedGroup } } }[]
+    return hits.map((h) => h._source.payload?.group).filter((g): g is SharedGroup => g !== undefined && typeof g.id === 'string')
+  }
+
+  /** Stops sharing a group - for the whole team, as removing it from the team's arrangement means. */
+  async removeGroup(id: string): Promise<void> {
+    const { status, json } = await this.send('DELETE', `/_doc/${encodeURIComponent(docId('group', id))}?refresh=true`)
+    if (status >= 300 && status !== 404) this.fail('removing a shared group', status, json)
+  }
+
   /** A monitor's changes, newest first, by anyone. */
   async revisions(monitor: string, limit = 200): Promise<MonitorRevision[]> {
     const json = await this.search({
@@ -325,7 +368,8 @@ export class MonitorHistoryStore {
     await this.ensureIndex()
     const filter: unknown[] = [{ term: { by: this.by } }, { range: { at: { lt: before } } }]
     if (monitor !== undefined) filter.push({ term: { monitor } })
-    const query = { bool: { filter, ...(revisions ? {} : { must_not: [{ term: { kind: 'revision' } }] }) } }
+    // A shared group is the team's arrangement, not history: never pruned.
+    const query = { bool: { filter, must_not: [{ term: { kind: 'group' } }, ...(revisions ? [] : [{ term: { kind: 'revision' } }])] } }
     const { status, json } = await this.send('POST', '/_delete_by_query?conflicts=proceed', { query })
     if (status >= 300) this.fail('cleaning up monitoring history', status, json)
     return Number(json['deleted'] ?? 0)

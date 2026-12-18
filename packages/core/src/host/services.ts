@@ -174,6 +174,19 @@ export interface WorkspaceState {
   set(key: string, value: string | undefined): Promise<void>
 }
 
+/** What a preparing host found (`HostServices.onPrepared`): shown under Fire Code's setting. */
+export interface PreparedReport {
+  /** Seconds from the session opening to everything being ready. */
+  seconds: number
+  /** Python's state in words: "Ready - ...", or why not. */
+  python: string
+  /** MCP servers whose tools are now known, and those that failed or did not answer, with why. */
+  mcpReady: string[]
+  mcpFailed: { name: string; reason: string }[]
+  /** Skills found. */
+  skills: number
+}
+
 export interface HostServices {
   /**
    * The editor or app this Light Code runs in, as the system prompt names it ("VS Code", "PyCharm 2025.1", "Fire Code",
@@ -373,6 +386,19 @@ export interface HostServices {
    * as before, and codebase instructions go under it, per workspace.
    */
   codebaseDir?: string
+  /**
+   * What every chat of every codebase shares when Fire Code runs them all on one settings file (Settings → "One settings
+   * file for every codebase"): where uv is, which packages the tools' environment lacks, the created Python venv, and
+   * what each MCP server offers. Fire Code works these out once when it starts (`onPrepared`), so a new or woken chat
+   * reads them instead of starting uv, Python and every server first. Absent: each codebase keeps its own
+   * (`codebaseDir`), as before.
+   */
+  sharedCacheDir?: string
+  /**
+   * Called once when everything a chat would otherwise wait for at its start is ready: skills, Python, the MCP servers'
+   * tools (every enabled server answered or failed). Fire Code's preparing host (`--prepare`) writes the report and exits.
+   */
+  onPrepared?: (report: PreparedReport) => void
   /**
    * The window's MCP server keeper (`mcp/broker.ts`, Fire Code and Fire Open Code): every stdio MCP server is shared with
    * the window's other chats and codebases that start it the same way, rather than started again by this host. Named by

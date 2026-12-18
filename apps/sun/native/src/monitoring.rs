@@ -35,6 +35,9 @@ use wry::WebView;
 
 /// The executor's key among host processes. Not a codebase id (those never start with `~`).
 pub const EXECUTOR_ID: &str = "~monitoring";
+
+#[path = "alerts_app.rs"]
+pub mod alerts_app;
 /// Checks in flight at once.
 const MAX_RUNNING: usize = 4;
 /// How long the executor has to start before what waits for it fails.
@@ -92,6 +95,14 @@ enum Pending {
     Backfill { name: String, slot: i64, doc: Value, started: Instant },
     /// The decision model's triage of an alert, asked before it is announced; no answer in time means as set.
     Triage { name: String, level: Level, mode: Mode, telling: monitor::Telling, started: Instant },
+    /// Alert feeds (`alerts_app.rs`): a poll of a feed's index, a test of a feed's settings, an alert explained with its
+    /// skill, which skills exist, the team's shared groups read, and a group shared or unshared.
+    FeedPoll { feed: String, started: Instant },
+    FeedTest { started: Instant },
+    FeedExplain { feed: String, key: String, started: Instant },
+    SkillCheck { feed: String, names: Vec<String>, started: Instant },
+    Groups { started: Instant },
+    GroupWrite { started: Instant },
 }
 
 impl Pending {
@@ -104,6 +115,8 @@ impl Pending {
             Pending::Claim { started, .. } | Pending::Write { started } | Pending::Latest { started } => (started, 60),
             Pending::Prune { started } => (started, 300),
             Pending::SkillChange { started, .. } | Pending::Sync { started, .. } => (started, 180),
+            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } => (started, 180),
+            Pending::FeedTest { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
             Pending::Probe { started, .. } | Pending::FileHistory { started, .. } | Pending::Backfill { started, .. } | Pending::TeamGrid { started, .. } | Pending::PastGrid { started, .. } => (started, 60),
         };
         started.elapsed() > Duration::from_secs(limit)
@@ -201,6 +214,10 @@ pub struct Monitoring {
     pub open_sheet: HashMap<String, Value>,
     /// Messages for the main window: a chat to fill in, the dashboard to show.
     pub shell_out: Vec<Value>,
+    /// Messages for the main window that do not bring it forward (a feed's test result).
+    pub shell_out_quiet: Vec<Value>,
+    /// Alert feeds and dashboard groups (`alerts_app.rs`).
+    pub feeds: alerts_app::FeedState,
     pub show_dashboard: bool,
     /// Flash the taskbar button: a notification that wanted attention went out while Fire Code was not in front.
     pub flash: bool,
@@ -208,7 +225,7 @@ pub struct Monitoring {
 
 impl Monitoring {
     pub fn new(root: PathBuf) -> Monitoring {
-        let store = monitor::Store::new(root);
+        let store = monitor::Store::new(root.clone());
         let offline_queue = store.offline_queue();
         // A scheduler stopped from the dashboard starts again with Fire Code (asked for: "when Fire Code starts,
         // if the scheduler is down, it should be started automatically"). Stop lasts until the next launch.
@@ -253,6 +270,8 @@ impl Monitoring {
             grid_out: Vec::new(),
             open_sheet: HashMap::new(),
             shell_out: Vec::new(),
+            shell_out_quiet: Vec::new(),
+            feeds: alerts_app::FeedState::new(root.clone()),
             show_dashboard: false,
             flash: false,
         }
@@ -513,7 +532,7 @@ impl App {
         for project in &self.state.projects {
             let base = PathBuf::from(&project.path);
             folders.push(monitor::Folder { path: base.join(".lightcode").join("skills"), team: true, origin: project.name.clone() });
-            if let Ok(text) = std::fs::read_to_string(&project.config_file) {
+            if let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) {
                 if let Ok(config) = serde_json::from_str::<Value>(&text) {
                     let skills = config.get("skills");
                     let named = skills.and_then(|s| s.get("dir")).and_then(Value::as_str).into_iter().chain(
@@ -699,7 +718,7 @@ impl App {
     /// The OpenSearch connections in the executor codebase's settings: id and label.
     fn team_stores(&self) -> Vec<(String, String)> {
         let Some(project) = self.executor_project() else { return Vec::new() };
-        let Ok(text) = std::fs::read_to_string(&project.config_file) else { return Vec::new() };
+        let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) else { return Vec::new() };
         let Ok(config) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
         config
             .get("vectorStores")
@@ -761,7 +780,7 @@ impl App {
             host_script: system::host_script(),
             workspace: workspace.to_string_lossy().to_string(),
             data_dir: root.join("executor"),
-            config_file: project.config_file.clone(),
+            config_file: self.state.config_file(&project.id),
             secrets_file: self.paths.vault_paths().secrets_file(),
             log_file: root.join("executor.log"),
             frame_ancestor: SHELL_ORIGIN.to_string(),
@@ -789,6 +808,8 @@ impl App {
             eager_session: false,
             extra_tool_folders: self.state.projects.iter().map(|p| PathBuf::from(&p.path).join(".lightcode").join("tools")).filter(|p| p.is_dir()).collect(),
             opencode_token: None,
+            shared_cache_dir: self.state.global_config().map(|_| self.paths.shared_cache()),
+            prepare: None,
         };
         let process = crate::host::launch(spec, move |event| {
             let _ = proxy.send_event(UserEvent::Host(event));
@@ -954,6 +975,7 @@ impl App {
                 self.monitoring.team_error = Some(error);
             }
         }
+        self.feeds_tick(webview);
         if self.monitoring.last_prune.map(|t| t.elapsed() >= PRUNE_EVERY).unwrap_or(true) {
             self.monitoring.last_prune = Some(Instant::now());
             self.prune_history();
@@ -961,6 +983,7 @@ impl App {
         // The executor stays up only while something needs it.
         let needs = self.monitoring.found.iter().any(|f| matches!(&f.monitor, Ok(m) if matches!(m.source, Source::Tool { .. })) && self.monitoring.approved(f))
             || (team.is_some() && !names.is_empty())
+            || self.monitoring.feeds.wants_executor()
             || !self.monitoring.pending.is_empty();
         if !needs && self.monitoring.executor.is_some() {
             self.stop_executor();
@@ -1016,6 +1039,9 @@ impl App {
     pub fn answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some(pending) = self.monitoring.pending.remove(id) else { return };
         match pending {
+            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
+                self.feed_answered(p, result, webview)
+            }
             Pending::Check { name, started, at, .. } => self.finish_check(&name, at, started, result, webview),
             Pending::Claim { name, slot, manual, attempt, .. } => match result {
                 Ok(Value::Bool(true)) => {
@@ -1568,6 +1594,9 @@ impl App {
 
     /// A monitoring notification was clicked, or one of its buttons.
     pub fn monitor_toast(&mut self, name: &str, action: Option<&str>, webview: &WebView) {
+        if let Some(feed) = name.strip_prefix(alerts_app::FEED_PREFIX) {
+            return self.feed_toast(feed, action, webview);
+        }
         match action {
             Some("ack") => {
                 let _ = self.monitor_op("ack", &json!({ "name": name }), Origin::User, webview);
@@ -1973,6 +2002,9 @@ impl App {
             "teamError": self.monitoring.team_error,
             "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
             "levels": monitor::LEVELS.iter().map(|l| json!({ "level": l, "meaning": l.meaning() })).collect::<Vec<_>>(),
+            "feeds": self.feeds_view(),
+            "groups": self.groups_view(),
+            "groupsError": self.monitoring.feeds.groups_error,
         })
     }
 
@@ -1993,6 +2025,7 @@ impl App {
             .filter(|f| self.display(f, now, local).0 >= Level::Amber)
             .filter(|f| !self.monitoring.states.get(&f.name).and_then(|s| s.snooze_until).map(|u| u > now).unwrap_or(false))
             .count()
+            + self.feed_alert_count(now)
     }
 
     /// Everything a grid window shows for one monitor: its last check, read from disk now.
@@ -2037,6 +2070,13 @@ impl App {
             }
         };
         let now = monitor::now_secs();
+        // Alert feeds and dashboard groups are the user's own arrangement: agents do not change them.
+        if op.starts_with("feed") || op.starts_with("group") {
+            if origin == Origin::Agent {
+                return Err("Alert feeds and dashboard groups are changed from Fire Code's monitoring dashboard.".into());
+            }
+            return self.feed_op(op, args, webview);
+        }
         let result = match op {
             "list" => Ok(self.monitors_message()),
             "rescan" => {
@@ -2462,6 +2502,9 @@ impl App {
 
 /// What a grid window's page may ask: the same operations, for its own monitor only.
 pub fn grid_command(app: &mut App, name: &str, body: &str, webview: &WebView) -> Option<Value> {
+    if let Some(feed) = name.strip_prefix(alerts_app::FEED_PREFIX) {
+        return alerts_app::feed_command(app, feed, body, webview);
+    }
     let request: Value = serde_json::from_str(body).ok()?;
     let cmd = request.get("cmd").and_then(Value::as_str).unwrap_or("");
     let mut args: Map<String, Value> = request.as_object().cloned().unwrap_or_default();

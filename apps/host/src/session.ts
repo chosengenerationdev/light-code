@@ -393,6 +393,10 @@ export interface SessionOptions {
   mirrorRoot?: string
   /** What this codebase's chats share: checkpoint objects, venv, index bookkeeping, instructions. */
   codebaseDir?: string
+  /** What every codebase's chats share on one settings file (Fire Code): see `HostServices.sharedCacheDir`. */
+  sharedCacheDir?: string
+  /** Fire Code's preparing host: see `HostServices.onPrepared`. */
+  onPrepared?: HostServices['onPrepared']
   /** The window's MCP server keeper: see `HostServices.mcpBroker`. */
   mcpBroker?: { pipe: string; token: string }
   /** This codebase's own @name in Fire Code. */
@@ -597,6 +601,8 @@ export async function createSession(
     ...(options.changeLedger !== undefined ? { changeLedger: options.changeLedger } : {}),
     ...(options.mirrorRoot !== undefined ? { mirrorRoot: options.mirrorRoot } : {}),
     ...(options.codebaseDir !== undefined ? { codebaseDir: options.codebaseDir } : {}),
+    ...(options.sharedCacheDir !== undefined ? { sharedCacheDir: options.sharedCacheDir } : {}),
+    ...(options.onPrepared !== undefined ? { onPrepared: options.onPrepared } : {}),
     ...(options.mcpBroker !== undefined ? { mcpBroker: options.mcpBroker } : {}),
     ...(options.mentionName !== undefined ? { mentionName: options.mentionName } : {}),
     ...(options.jupyterHub !== undefined ? { jupyterHub: options.jupyterHub } : {}),
