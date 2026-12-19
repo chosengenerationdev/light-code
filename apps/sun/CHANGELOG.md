@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.159.0 (Fire Open Code 0.3.35)
+
+- **Switching on one settings file for every codebase no longer prepares alongside the chats.** Idle chats - including one still starting and the chat kept ready - are stopped first, Fire Code prepares, and they start again from what it found ("Waiting for Fire Code to prepare…"). Before, they were restarted before preparing began and all did the same checks at once. A chat that was working is left to finish and switches over by itself once it is idle and not on screen, instead of keeping the old settings until restarted by hand.
+
 ## 0.158.0 (Fire Open Code 0.3.34)
 
 - **The same alert, decided one way everywhere.** Each alert is a new document, so Fire Code, the monitoring agent and its tools decide which are the same alert by one rule: a **Same alert when** field (rule id, check name, fingerprint) in the feed's mapping, or else the same source and the same title once times, dates, numbers and ids are taken out ("Disk 91% full on db1 at 03:14" and "…95%… at 04:02" are the same; "…db2" is not). **Group the same alert** in the list's grouping menu.

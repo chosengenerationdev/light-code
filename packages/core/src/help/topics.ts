@@ -2800,7 +2800,9 @@ than each creating it again.
 **While it prepares, chats wait for it** - a chat opened or woken then shows "Waiting for Fire Code to prepare…" and starts
 the moment preparing is done, from its answers, instead of every chat doing the same checks at once in the same folders
 (which made all of them slow). A chat waits at most a minute and a half; then it starts and finishes for itself whatever
-is still missing.
+is still missing. **Switching it on (or to another file) stops the idle chats first** - one still starting too - prepares,
+and then starts them again from what was found, so nothing prepares alongside it. A chat that was working is left to
+finish and switches over by itself once it is idle and you are not looking at it.
 
 **Moving to another computer**: Settings → Setup → **Export…** saves every codebase with its open chats by name (and,
 if ticked, each codebase's Light Code settings) to \`fire-code-setup.json\`. On the other computer, Settings → Setup →

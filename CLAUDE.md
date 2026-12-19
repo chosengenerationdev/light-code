@@ -5199,6 +5199,11 @@ right-click → create a skill **with the agent**.
   stop or the hold running out); the tab says "Waiting for Fire Code to prepare…" (`preparing` in the status). And
   `host.rs` reports a host's exit when the **process** ends - its output readers get 2 s - not when its pipes close: a
   child holding a copy of them would have hidden the exit for good.
+  **Switching the setting on raced too** (Fire Code 0.159.0, raised by the user): `set_global_config` restarted idle chats
+  *before* `prepare_now`, so `holds_chats()` was false and they all prepared beside the preparer. Now: `drop_spare`,
+  `stop_idle_chats` (a chat still starting counts as idle and is stopped mid-warm-up), `prepare_now`, then `start` each -
+  held. Chats that were working go to `Preparer.switch_later` and are restarted from `prepare_tick` once idle, off screen
+  and the preparer is done (`switch_finished_chats`). Never mid-turn.
 - **Alert feeds** (`packages/core/src/monitoring/alertFeed.ts`, Rust `alerts.rs` pure + `alerts_app.rs` runtime,
   window `ui/alerts.{html,css,js}`). **Read only** through `OpenSearchClient.search` on the executor host (Fire Code has
   no network, invariant 2): `monitorRequest {kind: 'alertFeed', op: poll|test}`. Every field is named by the user

@@ -43,6 +43,8 @@ pub struct Preparer {
     error: Option<String>,
     /// Chats asked to start while it runs: started when it finishes, or after `HOLD_CHATS_SECS`.
     waiting: Vec<String>,
+    /// Chats that were working when the settings file changed: started again on it once idle and off screen.
+    switch_later: Vec<String>,
 }
 
 impl Preparer {
@@ -202,6 +204,7 @@ impl App {
 
     /// From the 3-second tick: a preparer that is taking far too long is stopped (chats then find out for themselves).
     pub fn prepare_tick(&mut self, webview: &WebView) {
+        self.switch_finished_chats(webview);
         if !self.prepare.waiting.is_empty() && !self.prepare.holds_chats() {
             self.release_held_chats(webview);
         }
@@ -217,11 +220,35 @@ impl App {
         }
     }
 
-    /// Every chat whose agent is idle stops and starts again (a host reads its settings file once); the names of those
-    /// working or waiting for the user, which are left alone.
-    fn restart_idle_chats(&mut self, webview: &WebView) -> (usize, Vec<String>) {
+    /// A chat that was working when the settings file changed starts again on it once it is idle and not on screen
+    /// (never mid-turn, never under the person's eyes); not while the preparer runs, so it starts from its answers.
+    fn switch_finished_chats(&mut self, webview: &WebView) {
+        if self.prepare.switch_later.is_empty() || self.prepare.running() {
+            return;
+        }
+        let mut keep = Vec::new();
+        for id in std::mem::take(&mut self.prepare.switch_later) {
+            let Some(rt) = self.runtime.get(&id) else { continue };
+            if rt.process.is_none() {
+                continue; // stopped meanwhile: its next start reads the new file anyway
+            }
+            if rt.agent == "idle" && self.active.as_deref() != Some(id.as_str()) {
+                self.stop(&id, crate::Phase::Stopped);
+                self.start(&id, webview);
+            } else {
+                keep.push(id);
+            }
+        }
+        self.prepare.switch_later = keep;
+    }
+
+    /// Every chat whose agent is idle stops (a host reads its settings file once, and one still starting is stopped in the
+    /// middle of finding things out for itself); the ids stopped, and the names of those working or waiting for the
+    /// user, which are left alone.
+    fn stop_idle_chats(&mut self) -> (Vec<String>, Vec<String>, Vec<String>) {
         let mut idle = Vec::new();
         let mut busy = Vec::new();
+        let mut working = Vec::new();
         for (id, rt) in &self.runtime {
             if rt.process.is_none() || id.starts_with('~') || self.spare.is(id) {
                 continue;
@@ -230,13 +257,13 @@ impl App {
                 idle.push(id.clone());
             } else {
                 busy.push(self.state.chat_title(id).unwrap_or_else(|| id.clone()));
+                working.push(id.clone());
             }
         }
         for id in &idle {
             self.stop(id, crate::Phase::Stopped);
-            self.start(id, webview);
         }
-        (idle.len(), busy)
+        (idle, busy, working)
     }
 
     /// Settings → "One settings file for every codebase": chosen, changed or switched off. Idle chats start again on it;
@@ -263,15 +290,29 @@ impl App {
         }
         self.prepare.started = None;
         self.prepare.error = None;
-        let (restarted, busy) = self.restart_idle_chats(webview);
-        self.push_projects(webview);
+        // Asked for: "immediately stop the preparations by all the chats and focus only on the enablement". Restarting
+        // chats before the preparer ran meant they all found out the same things at the same moment, in the same shared
+        // folders, as the preparer. So: every idle chat (one still starting included) and the chat kept ready stop first,
+        // the preparer starts, and only then are the chats started again - `start` holds them until it has finished
+        // (or HOLD_CHATS_SECS), so each starts from its answers.
+        self.drop_spare(false, webview);
+        let (stopped, busy, working) = self.stop_idle_chats();
+        self.prepare.switch_later = working;
         self.prepare_now(webview);
+        for id in &stopped {
+            self.start(id, webview);
+        }
+        let restarted = stopped.len();
+        self.push_projects(webview);
         send(webview, self.prepare_status());
-        let text = match (restarted, busy.is_empty()) {
-            (0, true) => "Saved. Chats started from now use it.".to_string(),
-            (n, true) => format!("Saved. {n} idle chat(s) started again on it."),
-            (n, false) => format!("Saved. {n} idle chat(s) started again on it; {} keep their settings until they are restarted: they are working.", busy.join(", ")),
+        let when = if self.prepare.running() { " once Fire Code has prepared" } else { "" };
+        let mut text = match restarted {
+            0 => "Saved. Chats started from now use it.".to_string(),
+            n => format!("Saved. {n} idle chat(s) start again on it{when}."),
         };
+        if !busy.is_empty() {
+            text.push_str(&format!(" {} finish what they are doing first, then start again on it when you are not looking at them.", busy.join(", ")));
+        }
         send(webview, json!({ "type": "notice", "level": "info", "text": text }));
     }
 }
