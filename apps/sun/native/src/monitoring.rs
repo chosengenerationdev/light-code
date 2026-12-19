@@ -38,6 +38,8 @@ pub const EXECUTOR_ID: &str = "~monitoring";
 
 #[path = "alerts_app.rs"]
 pub mod alerts_app;
+#[path = "monitoring_share.rs"]
+pub mod monitoring_share;
 /// Checks in flight at once.
 const MAX_RUNNING: usize = 4;
 /// How long the executor has to start before what waits for it fails.

@@ -288,6 +288,8 @@ struct App {
     jetbrains_keys: Option<Vec<(String, String, String)>>,
     /// A setup file being imported (setup.rs), held from its preview until the import is confirmed.
     setup_import: Option<setup::SetupFile>,
+    /// The monitoring file chosen for import, until its parts are ticked and imported.
+    monitoring_import_file: Option<monitoring::monitoring_share::MonitoringFile>,
     /// A problem with Fire Code's environment (a deleted credential) has been said; said again after a save.
     env_warned: bool,
     /// Fire Open Code: notices already shown, by codebase - a missing key is said once, not once per chat that starts.
@@ -406,6 +408,32 @@ enum Command {
     /// Settings → Setup: the codebases and their open chats, to a file for another computer (setup.rs).
     ExportSetup { #[serde(default)] settings: bool },
     ChooseSetupImport,
+    /// Monitoring settings → Export: what was ticked, to a file (monitoring_share.rs).
+    ExportMonitoring {
+        #[serde(default)]
+        settings: bool,
+        #[serde(default)]
+        feeds: Vec<String>,
+        #[serde(default)]
+        groups: Vec<String>,
+        #[serde(default)]
+        monitors: Vec<String>,
+    },
+    /// Monitoring settings → Import: choose the file; its parts are offered with a tick each.
+    ChooseMonitoringImport,
+    /// The ticked parts of the file chosen last.
+    ImportMonitoring {
+        #[serde(default)]
+        settings: bool,
+        #[serde(default)]
+        feeds: Vec<String>,
+        #[serde(default)]
+        groups: Vec<String>,
+        #[serde(default)]
+        monitors: Vec<String>,
+        #[serde(default)]
+        store_id: Option<String>,
+    },
     PickSetupFolder { index: usize },
     ImportSetup { items: Vec<SetupChoice> },
     ImportJetBrains { indexes: Vec<usize> },
@@ -698,6 +726,7 @@ fn main() {
         import_items: None,
         jetbrains_keys: None,
         setup_import: None,
+        monitoring_import_file: None,
         env_warned: false,
         opencode_notices: std::collections::HashSet::new(),
         spare: spare::Spare::default(),
@@ -1923,6 +1952,49 @@ impl App {
             }
             Command::ExportSetup { settings } => self.export_setup(settings, window, webview),
             Command::ChooseSetupImport => self.choose_setup_import(window, webview),
+            Command::ExportMonitoring { settings, feeds, groups, monitors } => {
+                let file = self.monitoring_export(settings, &feeds, &groups, &monitors);
+                if file.settings.is_none() && file.feeds.is_empty() && file.groups.is_empty() && file.monitors.is_empty() {
+                    return send(webview, json!({ "type": "notice", "level": "info", "text": "Tick at least one thing to export." }));
+                }
+                let Ok(text) = serde_json::to_string_pretty(&file) else { return };
+                let target = rfd::FileDialog::new()
+                    .set_title("Save the monitoring set-up")
+                    .set_file_name("fire-code-monitoring.json")
+                    .add_filter("Fire Code monitoring", &["json"])
+                    .set_parent(window)
+                    .save_file();
+                let Some(target) = target else { return };
+                let what = format!("{} alert feed(s), {} group(s), {} monitor(s){}", file.feeds.len(), file.groups.len(), file.monitors.len(), if file.settings.is_some() { " and the monitoring settings" } else { "" });
+                match std::fs::write(&target, text) {
+                    Ok(()) => send(webview, json!({ "type": "notice", "level": "info", "text": format!("Exported {what} to {}. No connection passwords, providers or tool grants are in it.", target.display()) })),
+                    Err(e) => send(webview, json!({ "type": "notice", "level": "error", "text": format!("Could not write {}: {e}", target.display()) })),
+                }
+            }
+            Command::ChooseMonitoringImport => {
+                let Some(path) = rfd::FileDialog::new().set_title("Import a monitoring set-up").add_filter("Fire Code monitoring", &["json"]).set_parent(window).pick_file() else { return };
+                match std::fs::read_to_string(&path).map_err(|e| format!("Could not read {}: {e}", path.display())).and_then(|t| monitoring::monitoring_share::parse(&t)) {
+                    Ok(file) => {
+                        let preview = self.monitoring_import_preview(&file);
+                        self.monitoring_import_file = Some(file);
+                        send(webview, preview);
+                    }
+                    Err(text) => send(webview, json!({ "type": "notice", "level": "error", "text": text })),
+                }
+            }
+            Command::ImportMonitoring { settings, feeds, groups, monitors, store_id } => {
+                let Some(file) = self.monitoring_import_file.clone() else {
+                    return send(webview, json!({ "type": "notice", "level": "error", "text": "Choose the file again (Monitoring settings → Import)." }));
+                };
+                match self.monitoring_import(&file, settings, &feeds, &groups, &monitors, store_id.as_deref()) {
+                    Ok(text) => {
+                        self.monitoring_import_file = None;
+                        send(webview, json!({ "type": "monitoringImported", "ok": true, "text": text }));
+                        self.push_monitors(webview);
+                    }
+                    Err(text) => send(webview, json!({ "type": "monitoringImported", "ok": false, "text": text })),
+                }
+            }
             Command::PickSetupFolder { index } => {
                 let picked = rfd::FileDialog::new().set_title("Choose this codebase's folder").set_parent(window).pick_folder();
                 if let Some(folder) = picked {

@@ -1,5 +1,11 @@
 # @chosengeneration/fire-code
 
+## 0.157.0 (Fire Open Code 0.3.33)
+
+- **Dismissed for everyone, if the team wants.** A feed setting, **What colleagues do**: "A dismissal, acknowledgement or snooze by anyone applies to everyone" (off by default) applies colleagues' actions on your Fire Code as they come in, in order - a later restore undoes a dismissal. A second tick extends it to monitoring agents' decisions. Both travel with the feed.
+- **Export and import monitoring.** Monitoring settings → Export and import: tick the monitoring settings, alert feeds, groups and monitors to put in a file; a colleague imports it and ticks what to take. Same-named feeds and groups are replaced (their own codebase and agent choices kept), a feed on a connection they do not have asks for theirs, and monitors join their personal skills and run once approved. No passwords, providers or tool grants travel.
+- **Every alert feed is listed in Monitoring settings with Edit…**, besides the tile's right-click menu and the gear in its window.
+
 ## 0.156.0 (Fire Open Code 0.3.32)
 
 - **Past alerts come from the alert index itself.** Opening an alert asks the feed's OpenSearch index how often the same alert (same title and source) came before, first and last, and how many alike ones did - no local Qdrant, no embedding model, nothing extra kept. The vector-store history setting is gone.

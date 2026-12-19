@@ -5317,6 +5317,11 @@ right-click → create a skill **with the agent**.
     scheduled run's boundary - 15 steps, 5 minutes, and reads the decisions from `attempt_completion`
     (`answerFromConversation`). `agentTools` lists `filterToolsForSchedule` of every tool, marking `scheduled` (in any
     schedule's `allowedTools`) - the dialog ticks those first - and `always`.
+    `Feed.shared_actions` / `shared_agent_actions` (shared with the feed, off): `actions_read` applies each newly read
+    colleague action through `apply_shared_action` (pure, tested), oldest first, skipping this person's own (`FeedState.me`,
+    from `recordActions`' answer). Export/import of monitoring: `monitoring_share.rs` (`fire-code-monitoring` v1, each
+    part ticked both ways; settings only `SETTINGS_KEYS`; feeds through `feed_for_file`/`merge_feed`; monitors written
+    `create_new` into the personal skills folder and approved like any arrival).
     An agent's action is recorded with `by` = `"<Name>'s agent (<id>)"` (`alertActor().agentBy`, the user running
     that Fire Code), `byId` the owner, `agent: true`; older records are shown the same way by `actorName` in alerts.js.
     Shared feeds carry the prompt

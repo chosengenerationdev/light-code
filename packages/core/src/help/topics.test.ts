@@ -389,6 +389,8 @@ describe('finding the right topic', () => {
       ['snooze alerts that are usual at this time', 'alert-feeds'],
       ['give the monitoring agent a skill for the basics', 'alert-feeds'],
       ['let the monitoring agent use the tools my scheduled jobs use', 'alert-feeds'],
+      ['if one user dismisses an alert is it dismissed for everyone', 'alert-feeds'],
+      ['export my monitoring settings so the team can import them', 'alert-feeds'],
       ['will a new user be flooded with all past alerts', 'alert-feeds'],
       ['map the fields of my opensearch alert index', 'alert-feeds'],
       ['my alert message is plain text not html', 'alert-feeds'],

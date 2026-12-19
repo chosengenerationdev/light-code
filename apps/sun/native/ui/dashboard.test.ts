@@ -564,6 +564,54 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(document.querySelector('.modal')).toBeNull()
   })
 
+  it('lets one person\'s actions apply to everyone, agents only with a second tick', () => {
+    withFeeds()
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
+    const shared = (): HTMLInputElement => document.querySelector<HTMLInputElement>('.modal input[aria-label="A dismissal, acknowledgement or snooze by anyone applies to everyone"]')!
+    const agents = (): HTMLInputElement => document.querySelector<HTMLInputElement>('.modal input[aria-label="…including monitoring agents’ decisions"]')!
+    expect(shared().checked).toBe(false)
+    expect(agents().disabled).toBe(true)
+    shared().click()
+    expect(agents().disabled).toBe(false)
+    agents().click()
+    shared().click()
+    // Unticking the first takes the second with it.
+    expect(agents().checked).toBe(false)
+  })
+
+  it('edits a feed from Monitoring settings, and exports and imports the monitoring you tick', () => {
+    withFeeds([{ id: 'g1', name: 'Payments', members: ['f:payments'], shared: false }])
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Monitoring settings"]')?.click()
+    document.querySelector<HTMLButtonElement>('.modal [aria-label="Edit the feed payments"]')?.click()
+    expect(document.querySelector('.modal')?.textContent).toContain('Alert feed “payments alerts”')
+    document.querySelector<HTMLButtonElement>('[aria-label="Monitoring settings"]')?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal button')].find((b) => b.textContent === 'Export…')?.click()
+    // Feeds and groups start ticked, monitors not; untick the group, tick the monitor.
+    document.querySelector<HTMLInputElement>('.modal input[aria-label="Groups: Payments"]')?.click()
+    document.querySelector<HTMLInputElement>('.modal input[aria-label^="Monitors: "]')?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Export…')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'exportMonitoring', settings: true, feeds: ['payments'], groups: [], monitors: ['disks'] })
+    // Import: the file's parts with a tick each; a feed reading a connection not here asks which one.
+    receive({
+      type: 'monitoringImport',
+      settings: true,
+      feeds: [{ name: 'orders', title: 'Orders', exists: false, storeId: 'their-os', storeHere: false }],
+      groups: [{ id: 'g2', name: 'Shop', exists: false }],
+      monitors: [{ name: 'disks', title: 'Disks', exists: true, valid: true }, { name: 'queues', title: 'Queues', exists: false, valid: true }],
+      teamStores: [{ id: 'os', label: 'Team OpenSearch' }],
+    })
+    expect(document.querySelector<HTMLInputElement>('.modal input[aria-label="Monitors: Disks"]')?.disabled).toBe(true)
+    expect(document.querySelector('.modal')?.textContent).toContain('Their alerts are in:')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Import')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'importMonitoring', settings: true, feeds: ['orders'], groups: ['g2'], monitors: ['queues'], storeId: 'os' })
+    receive({ type: 'monitoringImported', ok: false, text: 'The alert feed "Orders" in the file is not complete.' })
+    expect(document.querySelector('.modal')?.textContent).toContain('is not complete')
+    receive({ type: 'monitoringImported', ok: true, text: 'Imported 1 alert feed(s).' })
+    expect(document.querySelector('.modal')).toBeNull()
+  })
+
   it('pauses, snoozes and deletes a feed from its tile menu', () => {
     withFeeds()
     open()

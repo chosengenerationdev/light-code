@@ -64,6 +64,13 @@ pub struct Feed {
     pub mode: Option<Mode>,
     /// How far back the first poll reads: alerts already there are shown, never notified one by one.
     pub first_hours: u32,
+    /// A dismissal, acknowledgement or snooze by anyone on the team applies here too (asked for: "if an alert is
+    /// dismissed by one user, will it be dismissed for other users too?" - a setting, off by default). Shared with the
+    /// feed: it is the team's decision.
+    pub shared_actions: bool,
+    /// With `shared_actions`, monitoring agents' decisions apply to everyone as well. Off by default, so one person's
+    /// agent never silences an alert for the team unless they all chose that.
+    pub shared_agent_actions: bool,
     pub enabled: bool,
     /// What the message field holds: `html`, `text` (shown as text, line breaks kept) or `auto` (decided per alert).
     pub message_format: String,
@@ -161,6 +168,37 @@ pub struct AgentNote {
     pub at: i64,
 }
 
+/// A colleague's action applied to this person's alert, for a feed whose actions apply to everyone. Only what that
+/// action means changes - a dismissal dismisses, a restore restores - and acknowledging or snoozing touches only
+/// problems, as it does by hand. True when the alert changed.
+pub fn apply_shared_action(feed: &Feed, alert: &mut Alert, note: &ActionNote, now: i64) -> bool {
+    if !feed.shared_actions || (note.agent && !feed.shared_agent_actions) {
+        return false;
+    }
+    let before = (alert.dismissed, alert.acked_at, alert.acked_until, alert.snoozed_until);
+    match note.action.as_str() {
+        "dismiss" => alert.dismissed = true,
+        "restore" => {
+            alert.dismissed = false;
+            alert.acked_at = None;
+            alert.acked_until = None;
+            alert.snoozed_until = None;
+        }
+        "acknowledge" if alert.level.needs_attention() && note.until.map_or(true, |u| u > now) => {
+            alert.acked_at = Some(note.at);
+            alert.acked_until = note.until;
+        }
+        "unacknowledge" => {
+            alert.acked_at = None;
+            alert.acked_until = None;
+        }
+        "snooze" if alert.level.needs_attention() && note.until.map_or(false, |u| u > now) => alert.snoozed_until = note.until,
+        "unsnooze" => alert.snoozed_until = None,
+        _ => {}
+    }
+    before != (alert.dismissed, alert.acked_at, alert.acked_until, alert.snoozed_until)
+}
+
 /// How many actions are kept per alert (newest).
 pub const ACTIONS_KEPT: usize = 20;
 
@@ -210,6 +248,8 @@ impl Default for Feed {
             notify_from: Level::Amber,
             mode: None,
             first_hours: 24,
+            shared_actions: false,
+            shared_agent_actions: false,
             enabled: true,
             message_format: "auto".into(),
             shared: false,
@@ -1254,6 +1294,33 @@ mod tests {
         }
         assert_eq!(a.actions.len(), ACTIONS_KEPT);
         assert_eq!(a.actions[0].at, 139);
+    }
+
+    #[test]
+    fn a_colleagues_action_applies_here_only_when_the_feed_says_so_and_agents_only_when_also_ticked() {
+        let mut feed = Feed::default();
+        let mut alert = Alert { level: Level::Red, ..Default::default() };
+        let note = |action: &str, agent: bool, until: Option<i64>| ActionNote { action: action.into(), by: "Ann (ann)".into(), by_id: "ann".into(), at: 100, agent, until, ..Default::default() };
+        // Off by default: shown, never applied.
+        assert!(!apply_shared_action(&feed, &mut alert, &note("dismiss", false, None), 200));
+        assert!(!alert.dismissed);
+        feed.shared_actions = true;
+        assert!(apply_shared_action(&feed, &mut alert, &note("dismiss", false, None), 200));
+        assert!(alert.dismissed);
+        // A later restore undoes it.
+        assert!(apply_shared_action(&feed, &mut alert, &note("restore", false, None), 200));
+        assert!(!alert.dismissed);
+        // An agent's decision needs its own tick.
+        assert!(!apply_shared_action(&feed, &mut alert, &note("dismiss", true, None), 200));
+        feed.shared_agent_actions = true;
+        assert!(apply_shared_action(&feed, &mut alert, &note("dismiss", true, None), 200));
+        // A snooze that has already ended changes nothing; a running one snoozes; only problems are snoozed.
+        let mut other = Alert { level: Level::Amber, ..Default::default() };
+        assert!(!apply_shared_action(&feed, &mut other, &note("snooze", false, Some(150)), 200));
+        assert!(apply_shared_action(&feed, &mut other, &note("snooze", false, Some(900)), 200));
+        assert_eq!(other.snoozed_until, Some(900));
+        let mut info = Alert { level: Level::Blue, ..Default::default() };
+        assert!(!apply_shared_action(&feed, &mut info, &note("acknowledge", false, None), 200));
     }
 
     #[test]

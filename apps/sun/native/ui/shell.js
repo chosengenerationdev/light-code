@@ -4470,6 +4470,17 @@ function openMonitorSettings() {
             ...(s.extraFolders ?? []).map((f) => el('div', { class: 'inline' }, el('code', { text: f }), el('button', { class: 'secondary', text: 'Remove', onclick: () => patch({ extraFolders: s.extraFolders.filter((x) => x !== f) }) }))),
             el('div', { class: 'inline' }, folderInput, el('button', { class: 'secondary', text: 'Add', onclick: () => newFolder.trim() && (patch({ extraFolders: [...(s.extraFolders ?? []), newFolder.trim()] }), (newFolder = '')) })),
           ),
+          el('h3', { class: 'group', text: 'Alert feeds' }),
+          (data.feeds ?? []).length === 0
+            ? el('p', { class: 'hint', text: 'No alert feeds yet - add one with + on the dashboard.' })
+            : el('div', { class: 'row stacked' }, ...(data.feeds ?? []).map((f) => el('div', { class: 'inline' }, el('b', { text: f.feed?.title || f.name }), el('span', { class: 'muted', text: ` ${f.feed?.index ?? ''}` }), el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Edit…', 'aria-label': `Edit the feed ${f.name}`, onclick: () => feedDialog(f.feed) })))),
+          el('h3', { class: 'group', text: 'Export and import' }),
+          el(
+            'div',
+            { class: 'row' },
+            el('span', { class: 'meta' }, el('b', { text: 'Give the team the same monitoring' }), el('span', { text: 'Export the settings, alert feeds, groups and monitors you tick to a file; a colleague imports it and ticks what to take. No passwords, providers or tool grants are in it.' })),
+            el('div', { class: 'inline' }, el('button', { class: 'secondary', text: 'Export…', onclick: exportMonitoringDialog }), el('button', { class: 'secondary', text: 'Import…', onclick: () => send('chooseMonitoringImport') })),
+          ),
         ),
         el('footer', {}, el('span', { class: 'spacer' }), el('button', { class: 'primary', text: 'Done', onclick: closeModal })),
       )
@@ -4988,6 +4999,23 @@ function feedDialog(existing) {
      * The codebase "Ask the agent" and "Create a skill" open their chat in (asked for: "while setting up alert provide a
      * way for user to setup a default codebase to start this conversation with agent"). Each person's own.
      */
+    // Whether one person's dismissal, acknowledgement or snooze applies to everyone - the team's decision, shared with the feed.
+    const teamActionsField = () => {
+      const tick = (key, label, hint, disabled) => {
+        const box = el('input', { type: 'checkbox', disabled, 'aria-label': label })
+        box.checked = !!draft[key]
+        box.addEventListener('change', () => ((draft[key] = box.checked), key === 'sharedActions' && !box.checked && (draft.sharedAgentActions = false), modal.refresh()))
+        return el('label', { class: 'agent-level agent-option' }, box, el('span', {}, el('span', { text: label }), el('span', { class: 'muted', text: ` - ${hint}` })))
+      }
+      return field(
+        'What colleagues do',
+        'shown on each alert either way; with team history only',
+        el('div', { class: 'agent-levels' },
+          tick('sharedActions', 'A dismissal, acknowledgement or snooze by anyone applies to everyone', 'otherwise each person handles alerts for themselves', false),
+          tick('sharedAgentActions', '…including monitoring agents’ decisions', 'otherwise an agent’s decision applies only to its owner', !draft.sharedActions),
+        ),
+      )
+    }
     const codebaseField = () => {
       const codebases = data.codebases ?? []
       const node = el('select', { 'aria-label': 'Codebase for the agent', onchange: () => (draft.codebase = node.value) }, el('option', { value: '', text: codebases.length ? 'The first codebase' : 'No codebase yet - add one first' }), ...codebases.map((c) => el('option', { value: c.id, text: c.name })))
@@ -5210,6 +5238,7 @@ function feedDialog(existing) {
           field('Skill that explains its alerts', 'the agent reads it to explain an alert - with none, it says no skill is associated', skill),
           field('Skill per source', 'source = skill name; checked before the feed’s skill', sourceSkills),
           codebaseField(),
+          teamActionsField(),
           agentSection(),
         ),
         el(
@@ -5299,6 +5328,103 @@ HANDLERS.editFeed = (m) => {
 }
 
 const monToggle = (on, change) => el('button', { class: `toggle${on ? ' on' : ''}`, role: 'switch', 'aria-checked': String(on), onclick: () => change(!on) })
+
+/** A list of ticks: `items` are { id, label, note?, disabled? }; `chosen` a Set, changed in place. */
+function tickList(title, items, chosen, refresh) {
+  if (!items.length) return null
+  const all = items.filter((i) => !i.disabled)
+  return el(
+    'div',
+    { class: 'row stacked' },
+    el('div', { class: 'inline' }, el('b', { text: title }), el('span', { class: 'spacer' }), el('button', { class: 'secondary small', text: all.every((i) => chosen.has(i.id)) ? 'None' : 'All', onclick: () => (all.every((i) => chosen.has(i.id)) ? all.forEach((i) => chosen.delete(i.id)) : all.forEach((i) => chosen.add(i.id)), refresh()) })),
+    ...items.map((i) => {
+      const box = el('input', { type: 'checkbox', disabled: !!i.disabled, 'aria-label': `${title}: ${i.label}` })
+      box.checked = chosen.has(i.id)
+      box.addEventListener('change', () => (box.checked ? chosen.add(i.id) : chosen.delete(i.id), refresh()))
+      return el('label', { class: 'agent-tool' }, box, el('span', { text: i.label }), i.note ? el('span', { class: 'muted', text: ` - ${i.note}` }) : null)
+    }),
+  )
+}
+
+/** Monitoring settings → Export: tick what goes in the file. */
+function exportMonitoringDialog() {
+  const data = model.monitoring ?? {}
+  const feeds = (data.feeds ?? []).map((f) => ({ id: f.name, label: f.feed?.title || f.name, note: f.feed?.index }))
+  const groups = (data.groups ?? []).filter((g) => !g.shared).map((g) => ({ id: g.id, label: g.name }))
+  const monitors = (data.monitors ?? []).map((m) => ({ id: m.name, label: m.title || m.name, note: m.team ? `team · ${m.origin ?? ''}` : 'personal' }))
+  const chosen = { settings: true, feeds: new Set(feeds.map((f) => f.id)), groups: new Set(groups.map((g) => g.id)), monitors: new Set() }
+  showModal('monitoringExport', (scrim, modal) => {
+    const card = el('div', { class: 'modal', style: 'width: min(620px, calc(100vw - 48px))' })
+    scrim.append(card)
+    modal.refresh = () => {
+      const settingsBox = el('input', { type: 'checkbox', 'aria-label': 'Export the monitoring settings' })
+      settingsBox.checked = chosen.settings
+      settingsBox.addEventListener('change', () => ((chosen.settings = settingsBox.checked), modal.refresh()))
+      const count = (chosen.settings ? 1 : 0) + chosen.feeds.size + chosen.groups.size + chosen.monitors.size
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: 'Export monitoring' }), el('p', { class: 'sub', text: 'Tick what to put in the file. Feeds go without your codebase, the agent’s provider, whether it runs and its tools; monitors go as their skill files and need approving on the other computer.' })),
+        el('div', { class: 'body' },
+          el('label', { class: 'agent-tool' }, settingsBox, el('b', { text: 'Monitoring settings' }), el('span', { class: 'muted', text: ' - notifications by level, quiet hours, history kept, the team index' })),
+          tickList('Alert feeds', feeds, chosen.feeds, modal.refresh),
+          tickList('Groups', groups, chosen.groups, modal.refresh),
+          tickList('Monitors', monitors, chosen.monitors, modal.refresh),
+        ),
+        el('footer', {}, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }),
+          el('button', { class: 'primary', text: 'Export…', disabled: count === 0, onclick: () => (send('exportMonitoring', { settings: chosen.settings, feeds: [...chosen.feeds], groups: [...chosen.groups], monitors: [...chosen.monitors] }), closeModal()) })),
+      )
+    }
+    modal.refresh()
+  })
+}
+
+/** Monitoring settings → Import, once a file is chosen: tick what to take. */
+HANDLERS.monitoringImport = (m) => {
+  const feeds = (m.feeds ?? []).map((f) => ({ id: f.name, label: f.title || f.name, note: [f.exists ? 'replaces yours of that name (your codebase and agent choices kept)' : 'new', f.storeHere ? '' : `reads “${f.storeId}”, not here - choose below`].filter(Boolean).join(' · ') }))
+  const groups = (m.groups ?? []).map((g) => ({ id: g.id, label: g.name, note: g.exists ? 'replaces yours' : 'new' }))
+  const monitors = (m.monitors ?? []).map((x) => ({ id: x.name, label: x.title || x.name, note: !x.valid ? 'its name cannot be a folder name' : x.exists ? 'a monitor of that name is here already' : 'added to your personal skills; runs once you approve it', disabled: !x.valid || x.exists }))
+  const chosen = { settings: !!m.settings, feeds: new Set(feeds.map((f) => f.id)), groups: new Set(groups.map((g) => g.id)), monitors: new Set(monitors.filter((x) => !x.disabled).map((x) => x.id)) }
+  let storeId = (m.teamStores ?? [])[0]?.id ?? ''
+  showModal('monitoringImport', (scrim, modal) => {
+    const card = el('div', { class: 'modal', style: 'width: min(620px, calc(100vw - 48px))' })
+    scrim.append(card)
+    modal.error = undefined
+    modal.refresh = () => {
+      const needsStore = (m.feeds ?? []).some((f) => chosen.feeds.has(f.name) && !f.storeHere)
+      const store = el('select', { 'aria-label': 'Connection the alerts are in' }, ...(m.teamStores ?? []).map((t) => el('option', { value: t.id, text: t.label })))
+      store.value = storeId
+      store.addEventListener('change', () => (storeId = store.value))
+      const settingsBox = m.settings ? el('input', { type: 'checkbox', 'aria-label': 'Import the monitoring settings' }) : null
+      if (settingsBox) {
+        settingsBox.checked = chosen.settings
+        settingsBox.addEventListener('change', () => ((chosen.settings = settingsBox.checked), modal.refresh()))
+      }
+      const count = (chosen.settings ? 1 : 0) + chosen.feeds.size + chosen.groups.size + chosen.monitors.size
+      card.replaceChildren(
+        el('header', {}, el('h2', { text: 'Import monitoring' }), el('p', { class: 'sub', text: 'Nothing has changed yet. Tick what to take.' })),
+        el('div', { class: 'body' },
+          settingsBox ? el('label', { class: 'agent-tool' }, settingsBox, el('b', { text: 'Monitoring settings' }), el('span', { class: 'muted', text: ' - replace yours for notifications, quiet hours, history and the team index' })) : null,
+          tickList('Alert feeds', feeds, chosen.feeds, modal.refresh),
+          needsStore ? el('div', { class: 'inline' }, el('span', { class: 'hint', text: 'Their alerts are in:' }), (m.teamStores ?? []).length ? store : el('span', { class: 'hint error', text: 'No OpenSearch connection in the settings monitoring runs with.' })) : null,
+          tickList('Groups', groups, chosen.groups, modal.refresh),
+          tickList('Monitors', monitors, chosen.monitors, modal.refresh),
+          modal.error ? el('p', { class: 'hint error', text: modal.error }) : null,
+        ),
+        el('footer', {}, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Cancel', onclick: closeModal }),
+          el('button', { class: 'primary', text: 'Import', disabled: count === 0 || (needsStore && !storeId), onclick: () => send('importMonitoring', { settings: chosen.settings, feeds: [...chosen.feeds], groups: [...chosen.groups], monitors: [...chosen.monitors], storeId: storeId || null }) })),
+      )
+    }
+    modal.refresh()
+  })
+}
+HANDLERS.monitoringImported = (m) => {
+  if (m.ok) {
+    if (openModal?.kind === 'monitoringImport') closeModal()
+    notice(m.text)
+  } else if (openModal?.kind === 'monitoringImport') {
+    openModal.error = m.text
+    openModal.refresh()
+  } else notice(m.text, 'error')
+}
 
 HANDLERS.monitors = (m) => {
   model.monitoring = m

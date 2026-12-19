@@ -2276,7 +2276,7 @@ always asks you).
       'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
       'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
       'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
-      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools',
+      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2347,6 +2347,24 @@ directory, else the author name in Settings → Project - **when**, and the **co
 **reason** (Enter to dismiss without one). Each alert lists what was done with it, and its card shows the latest ("Dismissed ·
 Ann Lee"), so the team sees someone already looked. Colleagues' actions arrive within a minute; they are shown, not applied
 - your own state stays yours. Without the team history, actions stay on this computer and the alert says so.
+
+**Dismissed for everyone?** Not unless the feed says so. By default each person's dismissals, acknowledgements and
+snoozes are their own; colleagues see them on the alert, nothing more. In the feed's settings, **What colleagues do** →
+**A dismissal, acknowledgement or snooze by anyone applies to everyone** makes them apply for the whole team (each
+colleague's Fire Code applies them as it reads them, within a minute, in the order they were done - a later restore undoes
+a dismissal). **…including monitoring agents' decisions** extends that to agents; off, an agent's decision applies only
+to its owner. Both travel with the feed when it is shared or exported. Needs the team history.
+
+**Changing a feed**: right-click its tile → **Edit the feed…**, the gear in its alert window, or Monitoring settings →
+**Alert feeds** → **Edit…**. Every setting can be changed there, imported feeds included.
+
+**The same monitoring for the whole team**: Monitoring settings → **Export and import** → **Export…** lists the monitoring
+settings (notifications by level, quiet hours, history kept, the team index), every alert feed, every group kept here
+and every monitor, each with a tick - tick what to send and save the file. A colleague presses **Import…**, chooses the
+file and ticks what to take: a feed or group with the same name replaces theirs (their codebase and their agent's
+provider, tools and on/off are kept), a feed reading a connection they do not have asks which of theirs holds the alerts,
+and monitors are added to their personal skills - each runs once they approve it (**Review all**), and one whose name is
+already there is left alone. Never in the file: passwords, providers, tool grants, the codebase monitoring runs with.
 
 **Searching alerts**: the window's search button (Ctrl+Shift+F) searches **every alert in the index**, not only the ones
 kept here: words (\`disk -test "out of space"\`), severities, sources and when it came - and, with the team history, what

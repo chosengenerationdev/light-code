@@ -41,6 +41,9 @@ pub struct FeedState {
     actions_read: HashMap<String, Instant>,
     /// Feeds whose monitoring agent is deciding now (one request per feed at a time).
     agent_busy: std::collections::HashSet<String>,
+    /// This person's user id, as the team's index records it (from the answer to the first action written), so their
+    /// own actions read back are not applied a second time.
+    me: Option<String>,
 }
 
 /// How often what colleagues did with a feed's alerts is read.
@@ -105,6 +108,7 @@ impl FeedState {
             team_feeds_read: None,
             actions_read: HashMap::new(),
             agent_busy: Default::default(),
+            me: None,
             store,
             data: HashMap::new(),
             polling: Default::default(),
@@ -362,14 +366,17 @@ impl App {
             }
             Pending::FeedActions { feed, .. } => self.actions_read(&feed, result),
             Pending::ActionWrite { feed, .. } => {
-                let data = self.monitoring.feeds.data(&feed);
                 match result {
-                    Ok(_) => {
+                    Ok(answer) => {
+                        if let Some(id) = answer.get("byId").and_then(Value::as_str).filter(|id| !id.is_empty()) {
+                            self.monitoring.feeds.me = Some(id.to_string());
+                        }
+                        let data = self.monitoring.feeds.data(&feed);
                         data.actions_error = None;
                         // Read back soon, so what was just done shows with who did it.
                         self.monitoring.feeds.actions_read.remove(&feed);
                     }
-                    Err(error) => data.actions_error = Some(format!("What was done here was not recorded for the team: {error}")),
+                    Err(error) => self.monitoring.feeds.data(&feed).actions_error = Some(format!("What was done here was not recorded for the team: {error}")),
                 }
                 self.monitoring.feeds.save(&feed);
                 let message = self.feed_patch(&feed, &[], &[]);
@@ -482,6 +489,9 @@ impl App {
             }
         };
         let full = list.len() >= 1000;
+        let feed = self.monitoring.feeds.feed(name).cloned().unwrap_or_default();
+        let me = self.monitoring.feeds.me.clone();
+        let now = monitor::now_secs();
         let data = self.monitoring.feeds.data(name);
         data.actions_error = None;
         let mut changed: Vec<String> = Vec::new();
@@ -499,7 +509,11 @@ impl App {
                 agent: raw.get("agent").and_then(Value::as_bool).unwrap_or(false),
                 until: raw.get("until").and_then(Value::as_i64),
             };
-            if alerts::add_action(alert, note) && !changed.contains(&alert.key) {
+            // Read oldest first, so with actions shared a colleague's later restore undoes an earlier dismissal. This
+            // person's own actions are already applied here.
+            let mine = me.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(&note.by_id));
+            let shared = !mine && alerts::apply_shared_action(&feed, alert, &note, now);
+            if (alerts::add_action(alert, note) || shared) && !changed.contains(&alert.key) {
                 changed.push(alert.key.clone());
             }
         }

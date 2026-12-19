@@ -57,6 +57,8 @@ Every codebase you work on, in one Windows window — each with its own
   (confirmed by the decision model when you have one), following a team skill you name and using the tools you tick -
   as a scheduled run may, your scheduled jobs' tools ticked to begin with. Instructions, provider and levels are yours to choose. A new
   person on an existing index sees only the last day's alerts at first; older ones are a search away.
+  Each feed can make one person's dismissal apply to everyone. **Monitoring settings → Export and import** hands a
+  colleague the same settings, feeds, groups and monitors - you tick what goes in, they tick what to take.
 - **Agents asking each other**: one codebase's agent can ask another's for help, in a tab of its own.
 - **Moving to a new computer**: Settings → Setup exports every codebase and its chats, and imports them there.
 - **Picks up after a crash**: a chat that was mid-reply when its agent stopped carries on by itself when it
