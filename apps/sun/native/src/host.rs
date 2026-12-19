@@ -368,8 +368,26 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
         let (send, id, generation, tail) = (send.clone(), spec.id.clone(), spec.generation, tail.clone());
         std::thread::spawn(move || {
             let status = child.wait().ok();
+            /*
+             * The exit is the process ending, not its pipes closing: a process it started that kept a copy of its
+             * output open would hold them open after it is gone, and the exit was then never reported (a preparing
+             * host shown as "Preparing" for good). Its last lines get two seconds to arrive.
+             */
+            let (done, finished) = std::sync::mpsc::channel::<()>();
+            let count = readers.len();
             for reader in readers {
-                let _ = reader.join();
+                let done = done.clone();
+                std::thread::spawn(move || {
+                    let _ = reader.join();
+                    let _ = done.send(());
+                });
+            }
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            for _ in 0..count {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if finished.recv_timeout(left).is_err() {
+                    break;
+                }
             }
             let tail = tail.lock().map(|t| t.join("\n")).unwrap_or_default();
             send(HostEvent::Exited { id, generation, code: status.and_then(|s| s.code()), tail });

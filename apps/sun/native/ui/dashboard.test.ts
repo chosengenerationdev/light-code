@@ -580,6 +580,23 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(agents().checked).toBe(false)
   })
 
+  it('names what makes alerts the same alert, and keeps a meanings cache only on a connection chosen here', () => {
+    withFeeds()
+    open()
+    document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
+    const meanings = (): HTMLInputElement => document.querySelector<HTMLInputElement>('.modal input[aria-label="Keep a meanings cache"]')!
+    expect(document.querySelector('.modal input[aria-label="Same-alert field"]')).not.toBeNull()
+    // No search connection that could hold it: offered, not usable, and the dialog says what to add.
+    expect(meanings().disabled).toBe(true)
+    expect(document.querySelector('.modal')?.textContent).toContain('a local Qdrant keeps it on this computer')
+    document.querySelector<HTMLButtonElement>('.modal footer button.secondary')?.click()
+    withFeeds([], { vectorStores: [{ id: 'local', label: 'Local (local Qdrant)', kind: 'qdrant' }, { id: 'os', label: 'Team OpenSearch', kind: 'opensearch' }] })
+    document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
+    meanings().click()
+    expect(document.querySelector('.modal')?.textContent).toContain('sends each distinct alert title to your embedding endpoint')
+    expect(document.querySelector<HTMLSelectElement>('.modal select[aria-label="Meanings cache connection"]')?.value).toBe('local')
+  })
+
   it('edits a feed from Monitoring settings, and exports and imports the monitoring you tick', () => {
     withFeeds([{ id: 'g1', name: 'Payments', members: ['f:payments'], shared: false }])
     open()

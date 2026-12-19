@@ -178,6 +178,29 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('#a-detail .a-history')?.textContent).toContain('Looking in the feed')
   })
 
+  it('groups the same alert, and shows alike kinds with the decision model\'s verdict', () => {
+    receive(data([
+      alert('a1', 'red', 'db1', { title: 'Disk 91% full on db1', signature: 't:db1|disk <n>% full on db1' }),
+      alert('a2', 'red', 'db1', { title: 'Disk 95% full on db1', signature: 't:db1|disk <n>% full on db1', at: now - 30_000 }),
+      alert('a3', 'amber', 'api', { title: 'Slow answers', signature: 't:api|slow answers' }),
+    ]))
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-states button')].find((b) => b.textContent?.startsWith('All'))?.click()
+    const by = document.querySelector<HTMLSelectElement>('#a-selects select[aria-label="Group by"]')!
+    by.value = 'same'
+    by.dispatchEvent(new Event('change'))
+    expect(groups()).toEqual(['Disk 95% full on db1 · db1', 'Slow answers · api'])
+    document.querySelector<HTMLElement>('.a-card[data-key="a1"]')?.click()
+    receive({ type: 'pastAlerts', key: 'a1', ok: true, data: { same: 3, similar: 1, more: false, list: [], kinds: [
+      { signature: 't:db1|no space left on device', title: 'No space left on device', source: 'db1', severity: 'critical', count: 4, last: now - 3_600_000, by: 'meaning', score: 0.83, sameProblem: 0.92 },
+      { signature: 't:db1|disk check slow', title: 'Disk check slow', source: 'db1', severity: 'warning', count: 1, last: now - 7_200_000, by: 'words', sameProblem: 0.1 },
+    ] } })
+    const kinds = document.querySelector('#a-detail .a-kinds')
+    expect(kinds?.textContent).toContain('No space left on device')
+    expect(kinds?.textContent).toContain('by meaning 0.83')
+    expect(kinds?.querySelector('.a-same-problem.yes')?.textContent).toBe('same problem 0.92')
+    expect(kinds?.querySelector('.a-same-problem.no')?.textContent).toBe('different 0.10')
+  })
+
   it('shows who did what with an alert - colleagues and monitoring agents - with their comments', () => {
     const actions = [
       { action: 'dismiss', by: 'Ann Lee (alee)', byId: 'alee', at: Math.floor(now / 1000) - 60, comment: 'Known issue, fixed tonight.', agent: false },

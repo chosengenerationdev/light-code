@@ -741,6 +741,13 @@ impl App {
         self.search_stores().into_iter().filter(|(_, _, kind)| kind == "opensearch").map(|(id, label, _)| (id, label)).collect()
     }
 
+    /// Every search connection for a feed's meanings cache: a local Qdrant first, then the rest.
+    fn vector_store_choices(&self) -> Vec<Value> {
+        let mut all = self.search_stores();
+        all.sort_by_key(|(_, label, _)| !label.ends_with("(local Qdrant)"));
+        all.into_iter().map(|(id, label, kind)| json!({ "id": id, "label": label, "kind": kind })).collect()
+    }
+
     /// Every search connection in the executor codebase's settings - id, label, kind.
     fn search_stores(&self) -> Vec<(String, String, String)> {
         let Some(project) = self.executor_project() else { return Vec::new() };
@@ -2052,6 +2059,8 @@ impl App {
             "teamProblem": problem,
             "teamError": self.monitoring.team_error,
             "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+            // Every search connection, for a feed's meanings cache (a local Qdrant first, then the rest).
+            "vectorStores": self.vector_store_choices(),
             "profiles": self.agent_profiles().into_iter().map(|(id, label, model)| json!({ "id": id, "label": label, "model": model })).collect::<Vec<_>>(),
             "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
             "defaultAgentPrompt": crate::alerts::DEFAULT_AGENT_PROMPT,
@@ -2125,6 +2134,10 @@ impl App {
             }
         };
         let now = monitor::now_secs();
+        // The alert tools of chats: read the feeds, describe and act on alerts (acting always asks in the chat).
+        if matches!(op, "alertFeeds" | "alertDescribe" | "alertAct") {
+            return self.alert_tool_op(op, args, webview);
+        }
         // Alert feeds and dashboard groups are the user's own arrangement: agents do not change them.
         if op.starts_with("feed") || op.starts_with("group") {
             if origin == Origin::Agent {

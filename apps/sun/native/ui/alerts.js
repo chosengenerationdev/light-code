@@ -219,7 +219,7 @@ const shown = () => alerts().filter((a) => matches(a))
 
 function groupsOf(list) {
   if (state.groupBy === 'none') return [{ key: '', label: '', items: list }]
-  const keyOf = { source: sourceOf, severity: (a) => a.level, day: (a) => day(a.at) }[state.groupBy] ?? sourceOf
+  const keyOf = { source: sourceOf, severity: (a) => a.level, day: (a) => day(a.at), same: (a) => a.signature ?? a.title }[state.groupBy] ?? sourceOf
   const map = new Map()
   for (const a of list) {
     const k = keyOf(a)
@@ -227,7 +227,13 @@ function groupsOf(list) {
     map.get(k).push(a)
   }
   const worst = (items) => Math.min(...items.map((a) => LEVELS.indexOf(a.level)))
-  const groups = [...map.entries()].map(([key, items]) => ({ key, label: state.groupBy === 'severity' ? LEVEL_NAMES[key] ?? key : key, items }))
+  const sameLabel = (items) => {
+    const newest = items.reduce((n, a) => (a.at > n.at ? a : n), items[0])
+    return `${newest.title}${newest.source ? ` · ${newest.source}` : ''}`
+  }
+  // "Same alert": the key is the signature (the rule Fire Code and the agent share); the label is the newest one's title.
+  const labelOf = (key, items) => (state.groupBy === 'severity' ? LEVEL_NAMES[key] ?? key : state.groupBy === 'same' ? sameLabel(items) : key)
+  const groups = [...map.entries()].map(([key, items]) => ({ key, label: labelOf(key, items), items }))
   if (state.groupBy === 'day') return groups.sort((x, y) => y.items[0].at - x.items[0].at)
   if (state.groupBy === 'severity') return groups.sort((x, y) => LEVELS.indexOf(x.key) - LEVELS.indexOf(y.key))
   return groups.sort((x, y) => worst(x.items) - worst(y.items) || y.items.length - x.items.length || x.label.localeCompare(y.label))
@@ -332,6 +338,7 @@ function renderToolbar() {
     ...[
       ['source', 'Group by source'],
       ['severity', 'Group by severity'],
+      ['same', 'Group the same alert'],
       ['day', 'Group by day'],
       ['none', 'No groups'],
     ].map(([v, t]) => el('option', { value: v, text: t })),
@@ -913,6 +920,41 @@ function historySection(a) {
             ),
           )
       : null,
+    kindsTable(past?.data?.kinds ?? p?.kinds),
+  )
+}
+
+/**
+ * The alike alerts by kind - by words or by meaning (the meanings cache) - with the decision model's verdict where it
+ * judged whether each is the same problem worded differently.
+ */
+function kindsTable(kinds) {
+  if (!Array.isArray(kinds) || kinds.length === 0) return null
+  const verdict = (k) =>
+    typeof k.sameProblem === 'number'
+      ? k.sameProblem >= 0.5
+        ? el('span', { class: 'a-same-problem yes', text: `same problem ${k.sameProblem.toFixed(2)}`, title: 'The decision model judged this the same problem, worded differently' })
+        : el('span', { class: 'a-same-problem no', text: `different ${k.sameProblem.toFixed(2)}`, title: 'The decision model judged this a different problem' })
+      : null
+  return el(
+    'div',
+    { class: 'a-kinds' },
+    el('div', { class: 'muted', text: 'Alike alerts, by kind' }),
+    el(
+      'table',
+      { class: 'a-past-table' },
+      el('tr', {}, el('th', { text: 'Alert' }), el('th', { text: 'Times' }), el('th', { text: 'Last' }), el('th', { text: '' })),
+      ...kinds.slice(0, 12).map((k) =>
+        el(
+          'tr',
+          {},
+          el('td', {}, el('span', { class: `a-sev lv-${levelGuess(k.severity)}`, text: k.severity ?? '' }), ' ', k.title ?? '', k.source ? el('span', { class: 'muted', text: ` · ${k.source}` }) : null),
+          el('td', { text: String(k.count ?? '') }),
+          el('td', { text: k.last ? fullStamp(k.last) : '', title: k.last ? ago(k.last) : '' }),
+          el('td', {}, el('span', { class: 'muted', text: k.by === 'meaning' ? `by meaning${typeof k.score === 'number' ? ` ${k.score.toFixed(2)}` : ''}` : 'by words' }), ' ', verdict(k)),
+        ),
+      ),
+    ),
   )
 }
 

@@ -1,3 +1,4 @@
+import { alertSignature, stableWords } from './alertIdentity.js'
 import { createHash, randomBytes } from 'node:crypto'
 
 import type { HttpClient, HttpRequestOptions } from '../platform/http.js'
@@ -82,6 +83,8 @@ const MAPPING = {
       alertSeverity: { type: 'keyword' },
       alertAt: { type: 'long' },
       agent: { type: 'boolean' },
+      /** Which alert it was, by `alertIdentity.ts` (Fire Code 0.158.0): what people did before with the same alert. */
+      alertSignature: { type: 'keyword' },
       payload: { type: 'object', enabled: false },
     },
   },
@@ -138,6 +141,8 @@ export interface AlertActionRecord {
   severity?: string | undefined
   /** The alert's own time, epoch ms. */
   alertAt?: number | undefined
+  /** The feed's same-alert key, when it maps one. */
+  sameKey?: string | undefined
 }
 
 export type AlertActionKind = 'acknowledge' | 'unacknowledge' | 'snooze' | 'unsnooze' | 'dismiss' | 'restore'
@@ -231,8 +236,8 @@ export class MonitorHistoryStore {
     if (type === 'resource_already_exists_exception') {
       // An index made by an earlier Fire Code lacks the fields added since: adding a field is allowed, and the same
       // again is a no-op, so every member may do it. Until it is there, shared grids cannot be found by hash.
-      const { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent } = MAPPING.mappings.properties
-      const added = await this.send('PUT', '/_mapping', { properties: { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent } })
+      const { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent, alertSignature } = MAPPING.mappings.properties
+      const added = await this.send('PUT', '/_mapping', { properties: { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent, alertSignature } })
       if (added.status >= 300) this.fail('updating the monitoring index', added.status, added.json)
     }
     this.ensured = true
@@ -464,6 +469,7 @@ export class MonitorHistoryStore {
         ...(action.source !== undefined ? { alertSource: action.source } : {}),
         ...(action.severity !== undefined ? { alertSeverity: action.severity } : {}),
         ...(action.alertAt !== undefined ? { alertAt: action.alertAt } : {}),
+        ...(action.title !== undefined ? { alertSignature: alertSignature({ sameKey: action.sameKey, title: action.title, source: action.source ?? '' }) } : {}),
         agent: action.agent === true,
         payload: { action: record },
       })
@@ -483,6 +489,24 @@ export class MonitorHistoryStore {
       query: { bool: { filter: [{ term: { kind: 'action' } }, { term: { monitor: feed } }, { range: { at: { gte: Math.floor(since) } } }] } },
     })
     return actionHits(json)
+  }
+
+  /**
+   * What people (and agents) did before with the same alert (`alertIdentity.ts`), newest first: by its signature, and -
+   * for actions recorded before signatures were - by source and title words, kept when their normalised title matches.
+   */
+  async precedentActions(feed: string, alert: { title: string; source: string; sameKey?: string | undefined }, limit = 200): Promise<AlertActionRecord[]> {
+    await this.ensureIndex()
+    const signature = alertSignature(alert)
+    const words = stableWords(alert.title).join(' ')
+    const older: unknown[] = words.length > 0 ? [{ bool: { must_not: [{ exists: { field: 'alertSignature' } }], filter: [{ match: { alertTitle: { query: words, operator: 'and' } } }, ...(alert.source.trim().length > 0 ? [{ term: { alertSource: alert.source.trim() } }] : [])] } }] : []
+    const json = await this.search({
+      size: Math.min(Math.max(limit, 1), 500),
+      sort: [{ at: 'desc' }],
+      _source: ['payload'],
+      query: { bool: { filter: [{ term: { kind: 'action' } }, { term: { monitor: feed } }], should: [{ term: { alertSignature: signature } }, ...older], minimum_should_match: 1 } },
+    })
+    return actionHits(json).filter((a) => alertSignature({ sameKey: a.sameKey, title: a.title ?? '', source: a.source ?? '' }) === signature)
   }
 
   /** Actions matching the alert search's filters on what people did, newest first. */

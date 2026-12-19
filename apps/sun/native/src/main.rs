@@ -1341,6 +1341,8 @@ impl App {
                     "unread": rt.unread,
                     "schedule": rt.woke_for_schedule,
                     "waiting": rt.waiting_for,
+                    // Starts once Fire Code has prepared what every chat shares (prepare.rs).
+                    "preparing": self.prepare.holding(id),
                 }),
             );
         }
@@ -2579,6 +2581,14 @@ impl App {
             if !self.waiting.iter().any(|w| w == id) {
                 self.waiting.push(id.to_string());
             }
+            send(webview, self.statuses());
+            return;
+        }
+        // On the shared settings file while the preparer works it out: this chat starts from its answers (prepare.rs).
+        if !id.starts_with('~') && self.prepare.holds_chats() && self.state.global_config().is_some() {
+            rt.phase = Phase::Starting;
+            rt.error = None;
+            self.prepare.hold(id);
             send(webview, self.statuses());
             return;
         }

@@ -164,7 +164,7 @@ export const GROUPS: FeatureGroup[] = [
     items: [
       { name: 'Schedules', line: 'Prompts that run on a timetable, with only the tools you allowed.', topic: 'schedules' },
       { name: 'Monitoring', line: 'Tiles, alerts and history for anything a tool can check.', where: 'fire', topic: 'monitoring' },
-      { name: 'Alert feeds', line: 'Alerts from an OpenSearch index: searched, explained by your skills, triaged by an agent, and the team sees who looked.', where: 'fire', topic: 'alert-feeds' },
+      { name: 'Alert feeds', line: 'Alerts from an OpenSearch index: searched, explained by your skills, triaged by an agent whose every change a decision model confirms, the same problem recognised however it is worded, and the team sees who looked.', where: 'fire', topic: 'alert-feeds' },
       { name: 'Agentic workspace', line: 'Jira as the agent’s work queue.', where: 'fire', topic: 'agentic-workspace' },
       { name: 'Picks up after a crash', line: 'An interrupted chat resumes where it stopped.', where: 'fire', topic: 'crash-resume' },
       { name: 'Branches side by side', line: 'Work on several branches of one repository at once, each in a short folder of its own.', topic: 'branches' },

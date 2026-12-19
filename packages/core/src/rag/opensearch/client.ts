@@ -333,6 +333,24 @@ export class OpenSearchClient implements VectorSearcher {
   }
 
   /**
+   * Counts and buckets (`aggs`), no documents: the alert tools' trends read thousands of alerts as a few numbers
+   * (`monitoring/alertAnalysis.ts`). Read only, like `search`.
+   */
+  async aggregate(index: string, query: Record<string, unknown>, options: { signal?: AbortSignal } = {}): Promise<{ total: number; aggregations: Record<string, unknown> }> {
+    if (!isSafeIndexName(index)) throw new OpenSearchError(`"${index}" is not a valid index name.`)
+    const body = await this.request<{ hits?: { total?: unknown }; aggregations?: Record<string, unknown> }>(`/${encodeURIComponent(index)}/_search`, {
+      method: 'POST',
+      body: { size: 0, track_total_hits: true, ...query },
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    })
+    const total = body.hits?.total
+    return {
+      total: typeof total === 'number' ? total : typeof (total as { value?: unknown })?.value === 'number' ? (total as { value: number }).value : 0,
+      aggregations: body.aggregations ?? {},
+    }
+  }
+
+  /**
    * The `VectorSearcher` half: nearest neighbours over a collection Light Code indexed.
    *
    * The kNN body lives here rather than in `search_codebase` because it is the one genuinely

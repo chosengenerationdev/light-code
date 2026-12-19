@@ -505,3 +505,21 @@ describe('opening a codebase in its editor', () => {
     expect(sent.at(-1)).toEqual({ cmd: 'openVsCode', id: 'p1' })
   })
 })
+
+/*
+ * Reported: "preparing codebase is still not working ... preparing forever" - every chat did the same uv, Python and MCP
+ * work as the preparer, in the same shared folders, at the same moment. Chats on the shared settings file now wait for
+ * it and start from its answers; the window says that is what they wait for.
+ */
+describe('chats waiting for Fire Code to prepare', () => {
+  it('says so on the codebase row and in the chat, not just "Starting"', () => {
+    const projects = [{ id: 'p2', name: 'Two', path: 'D:/two', chats: [], configMode: 'new', configFile: 'c' }]
+    receive({ type: 'projects', projects: [{ id: 'p1', name: 'One', path: 'D:/one', chats: [{ id: 2, name: 'Chat 2' }], configMode: 'new', configFile: 'c' }, ...projects] })
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: { phase: 'running', agent: 'idle', memory: 0 }, 'p1~2': { phase: 'running', agent: 'idle', memory: 0 }, p2: { phase: 'starting', agent: 'idle', memory: 0, preparing: true } } })
+    expect(document.body.textContent).toContain('Waiting for Fire Code to prepare…')
+    receive({ type: 'select', id: 'p2' })
+    expect(document.querySelector('.pane[data-id="p2"] .caption')?.textContent).toContain('checking uv, Python and the MCP servers once for every chat')
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: { phase: 'running', agent: 'idle', memory: 0 }, 'p1~2': { phase: 'running', agent: 'idle', memory: 0 }, p2: { phase: 'starting', agent: 'idle', memory: 0, preparing: false } } })
+    expect(document.querySelector('.pane[data-id="p2"] .caption')?.textContent).toContain('Starting Light Code for Two')
+  })
+})

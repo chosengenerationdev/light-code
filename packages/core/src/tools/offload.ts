@@ -53,6 +53,7 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
     matches: named('test_decision_model_format', 'setup_decision_model', 'test_reranker_format', 'setup_reranker'),
   },
   { label: 'Monitoring (Fire Code)', about: 'create monitors; their status, rows and alerts; run, show, pause, snooze, acknowledge', matches: (n) => n.startsWith('monitor_') },
+  { label: 'Alert feeds (Fire Code)', about: 'an alert\'s past, trends, incidents; act on alerts', matches: (n) => n.startsWith('alert_') || n === 'investigate_alert' },
   { label: 'JupyterHub', about: 'run code and inspect libraries on the hub, sync files, browse it', matches: (n) => n.startsWith('hub_') },
   { label: 'S3 buckets', about: 'list, read, download and upload files', matches: (n) => n.startsWith('s3_') },
   { label: 'APIs and messaging', about: 'call a REST API; open or send a Teams message', matches: named('http_request', 'teams_open_chat') },

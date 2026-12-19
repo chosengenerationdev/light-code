@@ -176,7 +176,7 @@ const HANDLERS = {
   status(m) {
     // Memory changes every few seconds; only a change of state redraws the list, so a rename or a
     // drag in progress is never interrupted by the meter.
-    const shape = (all) => JSON.stringify(Object.entries(all).map(([id, s]) => [id, s.phase, s.agent, s.unread, s.error]))
+    const shape = (all) => JSON.stringify(Object.entries(all).map(([id, s]) => [id, s.phase, s.agent, s.unread, s.error, s.preparing === true]))
     const changed = shape(m.statuses) !== shape(model.statuses)
     model.statuses = m.statuses
     model.totalMemory = m.totalMemory
@@ -624,6 +624,7 @@ const projectStatus = (p) => {
     agent: running.reduce((best, s) => (AGENT_RANK.indexOf(s.agent) > AGENT_RANK.indexOf(best) ? s.agent : best), 'idle'),
     memory: all.reduce((sum, s) => sum + (s.memory ?? 0), 0),
     unread: all.some((s) => s.unread),
+    preparing: all.some((s) => s.phase === 'starting' && s.preparing === true),
     schedule: statusOf(p.id).schedule === true,
     error: first.error,
     chats: all.length,
@@ -1051,7 +1052,7 @@ const describe = (project) => {
   const s = projectStatus(project)
   if (project.missing) return ['Folder not found', 'failed']
   if (s.phase === 'failed') return ['Agent stopped — open to see why', 'failed']
-  if (s.phase === 'starting') return ['Starting…', 'busy']
+  if (s.phase === 'starting') return [s.preparing ? 'Waiting for Fire Code to prepare…' : 'Starting…', 'busy']
   if (s.phase === 'sleeping') return ['Sleeping to save memory', '']
   if (s.phase === 'running' && s.agent === 'attention') {
     if (s.waitingChats > 1) return [`${s.waitingChats} chats are waiting for you`, 'attention']
@@ -1633,7 +1634,9 @@ function renderPaneState(pane, project, s, live, key) {
           ? 'sleeping'
           : s.phase === 'stopped'
             ? 'stopped'
-            : 'starting'
+            : s.preparing
+              ? 'preparing'
+              : 'starting'
   const current = pane.dataset.state
   if (current === want && want !== 'failed') return
   pane.dataset.state = want
@@ -1641,7 +1644,7 @@ function renderPaneState(pane, project, s, live, key) {
   $('.skeleton', pane)?.remove()
   if (want === 'live') return
 
-  if (want === 'starting') {
+  if (want === 'starting' || want === 'preparing') {
     pane.append(
       el(
         'div',
@@ -1651,7 +1654,14 @@ function renderPaneState(pane, project, s, live, key) {
         el('div', { class: 'bubble' }),
         el('div', { class: 'spacer' }),
         el('div', { class: 'composer' }),
-        el('div', { class: 'caption' }, el('span', { class: 'spinner' }), `Starting ${model.openCode ? 'OpenCode' : 'Light Code'} for ${project.name}…`),
+        el(
+          'div',
+          { class: 'caption' },
+          el('span', { class: 'spinner' }),
+          want === 'preparing'
+            ? 'Fire Code is checking uv, Python and the MCP servers once for every chat - this chat starts from that in a moment…'
+            : `Starting ${model.openCode ? 'OpenCode' : 'Light Code'} for ${project.name}…`,
+        ),
       ),
     )
     return
@@ -5016,6 +5026,39 @@ function feedDialog(existing) {
         ),
       )
     }
+    /**
+     * What makes alerts the same alert, and the meanings cache (asked for: "how it identifies if it is same alert or similar
+     * alert" and "local qdrant ... to find these things by meaning"). The key field is the team's (shared with the feed);
+     * the cache is each person's own and sends alert titles to the embedding endpoint, so it says so.
+     */
+    const identityField = () => {
+      const key = el('input', { type: 'text', value: draft.keyField ?? '', placeholder: 'rule.id, check_name, fingerprint…', 'aria-label': 'Same-alert field', oninput: () => (draft.keyField = key.value.trim()) })
+      const vectors = data.vectorStores ?? []
+      const on = el('input', { type: 'checkbox', 'aria-label': 'Keep a meanings cache', disabled: vectors.length === 0 })
+      on.checked = !!draft.meanings && vectors.length > 0
+      on.addEventListener('change', () => {
+        draft.meanings = on.checked
+        if (on.checked && !draft.meaningsStore) draft.meaningsStore = vectors[0]?.id ?? ''
+        modal.refresh()
+      })
+      const where = el('select', { 'aria-label': 'Meanings cache connection', disabled: !draft.meanings, onchange: () => (draft.meaningsStore = where.value) }, ...vectors.map((v) => el('option', { value: v.id, text: v.label })))
+      where.value = draft.meaningsStore || vectors[0]?.id || ''
+      return el(
+        'div',
+        {},
+        field('Same alert when', 'blank: the same source and the same title once times, numbers and ids are taken out', key),
+        field(
+          'Alike by meaning',
+          vectors.length === 0 ? 'add a search connection first (Settings → Search; a local Qdrant keeps it on this computer)' : 'each person’s own',
+          el(
+            'div',
+            { class: 'agent-levels' },
+            el('label', { class: 'agent-level agent-option' }, on, el('span', {}, el('span', { text: 'Keep a meanings cache of these alerts' }), el('span', { class: 'muted', text: ' - finds alerts worded differently; sends each distinct alert title to your embedding endpoint' }))),
+            draft.meanings ? where : null,
+          ),
+        ),
+      )
+    }
     const codebaseField = () => {
       const codebases = data.codebases ?? []
       const node = el('select', { 'aria-label': 'Codebase for the agent', onchange: () => (draft.codebase = node.value) }, el('option', { value: '', text: codebases.length ? 'The first codebase' : 'No codebase yet - add one first' }), ...codebases.map((c) => el('option', { value: c.id, text: c.name })))
@@ -5238,6 +5281,7 @@ function feedDialog(existing) {
           field('Skill that explains its alerts', 'the agent reads it to explain an alert - with none, it says no skill is associated', skill),
           field('Skill per source', 'source = skill name; checked before the feed’s skill', sourceSkills),
           codebaseField(),
+          identityField(),
           teamActionsField(),
           agentSection(),
         ),

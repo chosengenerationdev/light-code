@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.256.0
+
+- Fire Code's alert feeds: one same-alert rule (`alertSignature`: a mapped key, else source and normalised title), shared with Fire Code's Rust by test cases; past alerts grouped into alike kinds by words and, with a feed's meanings cache (embeddings in a chosen vector store, filled on poll and a 30-day backfill), by meaning; the decision model judges "same problem".
+- Alert tools for the monitoring agent and Fire Code chats: `investigate_alert`, `alert_history`, `alert_stats`, `alert_context`, `alert_incidents`, `alert_search` (read) and `alert_action` (edit, always asks, never scheduled). The monitoring agent always has the read tools, gets each alert's history brief, and with a decision model every change it proposes is confirmed first.
+- Actions record `alertSignature` in the team history; precedents are read by it.
+
 ## 0.255.0
 
 - Fire Code's alert feeds: the monitoring host reads what came before an alert and searches alerts in the feed's own index (`alertFeed` ops `past` and `search`), records and reads what people did with alerts in the team monitoring history (`recordActions`, `actions`) with "Name (user id)", and answers a feed's monitoring agent (`alertAgent`). The vector-store alert history (`alertHistory`) is gone.

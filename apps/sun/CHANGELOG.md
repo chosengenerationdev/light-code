@@ -1,5 +1,15 @@
 # @chosengeneration/fire-code
 
+## 0.158.0 (Fire Open Code 0.3.34)
+
+- **The same alert, decided one way everywhere.** Each alert is a new document, so Fire Code, the monitoring agent and its tools decide which are the same alert by one rule: a **Same alert when** field (rule id, check name, fingerprint) in the feed's mapping, or else the same source and the same title once times, dates, numbers and ids are taken out ("Disk 91% full on db1 at 03:14" and "…95%… at 04:02" are the same; "…db2" is not). **Group the same alert** in the list's grouping menu.
+- **Alike by meaning** (each person's own, off by default): a feed's **meanings cache** keeps one embedding per distinct alert in a search connection you choose - a local Qdrant keeps it on this computer - so alerts worded differently are found too. Filled as alerts arrive and for the last 30 days once; it sends each distinct alert's source and title to your embedding endpoint, and says so. Never shared or exported.
+- **The decision model judges "same problem"** for the closest alike alerts, and the alert's history marks each "same problem 0.91" or "different".
+- **Every change the monitoring agent makes is confirmed by the decision model** when one is set up: dismissals and acknowledgements at any level (information and all clear too), snoozes, and problems dismissed as over - each asked with the alert, its history and the agent's reason; without a confident yes the alert is kept for a person. The agent also gets each alert's history up front: how often it came, what people and agents did with it, any agent decision a person reversed.
+- **Alert tools** for the monitoring agent and every chat: `investigate_alert`, `alert_history`, `alert_stats` (counts over time and the trend), `alert_context` (what else fired around then, in every feed), `alert_incidents` (bursts grouped) and `alert_search`. `alert_action` acknowledges, snoozes, dismisses or restores from a chat - always asks, shows each alert, recorded in your name; never in scheduled runs.
+- **Preparing no longer runs alongside every chat.** With one settings file for every codebase, chats opened or woken while Fire Code prepares now wait for it ("Waiting for Fire Code to prepare…", at most a minute and a half) and start from what it found, instead of each doing the same uv, Python and MCP checks at the same moment in the same folders - which made all of them slow and preparing look endless. Fire Code also notices a finished host even if something it started still holds its output open.
+- The built-in help walks through setting up alert monitoring: what is required, what the team history, a provider, a decision model, a meanings cache (local Qdrant) and skills each add, and what works without them.
+
 ## 0.157.0 (Fire Open Code 0.3.33)
 
 - **Dismissed for everyone, if the team wants.** A feed setting, **What colleagues do**: "A dismissal, acknowledgement or snooze by anyone applies to everyone" (off by default) applies colleagues' actions on your Fire Code as they come in, in order - a later restore undoes a dismissal. A second tick extends it to monitoring agents' decisions. Both travel with the feed.

@@ -25,6 +25,12 @@ use crate::{environment, send, system, App, ScriptState, UserEvent, SHELL_ORIGIN
 pub const PREPARE_ID: &str = "~prepare";
 /// Longer than the slowest MCP server is given (60 s) plus Python's setup.
 const PREPARE_LIMIT_SECS: u64 = 240;
+/// How long a chat started on the shared settings file waits for the preparer before it starts anyway (asked for:
+/// "starting and checking everything once and reusing in all the chats"). Chats that started alongside the preparer each
+/// did the same uv, Python and MCP work in the same shared folders at the same moment - slow for all of them, and the
+/// reported "preparing forever". Waiting means the work is done once and every chat starts from its answers; past this a
+/// chat starts and finishes for itself what is still missing.
+const HOLD_CHATS_SECS: u64 = 90;
 
 #[derive(Default)]
 pub struct Preparer {
@@ -35,11 +41,29 @@ pub struct Preparer {
     after_script: bool,
     /// The last failure, in words, until the next run.
     error: Option<String>,
+    /// Chats asked to start while it runs: started when it finishes, or after `HOLD_CHATS_SECS`.
+    waiting: Vec<String>,
 }
 
 impl Preparer {
     pub fn running(&self) -> bool {
         self.process.is_some()
+    }
+
+    /// Whether a chat on the shared settings file should wait for it now.
+    pub fn holds_chats(&self) -> bool {
+        self.process.is_some() && self.started.map(|s| s.elapsed().as_secs() < HOLD_CHATS_SECS).unwrap_or(false)
+    }
+
+    /// A chat to start once preparing is over.
+    pub fn hold(&mut self, id: &str) {
+        if !self.waiting.iter().any(|w| w == id) {
+            self.waiting.push(id.to_string());
+        }
+    }
+
+    pub fn holding(&self, id: &str) -> bool {
+        self.waiting.iter().any(|w| w == id)
     }
 }
 
@@ -133,9 +157,21 @@ impl App {
                 self.prepare.started = Some(Instant::now());
                 self.prepare.error = None;
             }
-            Err(error) => self.prepare.error = Some(error),
+            Err(error) => {
+                self.prepare.error = Some(error);
+                self.release_held_chats(webview);
+            }
         }
         send(webview, self.prepare_status());
+    }
+
+    /// The chats that waited for the preparer start now - from its answers when it finished.
+    fn release_held_chats(&mut self, webview: &WebView) {
+        for id in std::mem::take(&mut self.prepare.waiting) {
+            if self.runtime.get(&id).map(|r| r.process.is_none() && r.phase == crate::Phase::Starting).unwrap_or(false) {
+                self.start(&id, webview);
+            }
+        }
     }
 
     /// The startup script finished: a preparer that waited for it starts now.
@@ -161,16 +197,21 @@ impl App {
             ));
         }
         send(webview, self.prepare_status());
+        self.release_held_chats(webview);
     }
 
     /// From the 3-second tick: a preparer that is taking far too long is stopped (chats then find out for themselves).
     pub fn prepare_tick(&mut self, webview: &WebView) {
+        if !self.prepare.waiting.is_empty() && !self.prepare.holds_chats() {
+            self.release_held_chats(webview);
+        }
         if self.prepare.started.map(|s| s.elapsed().as_secs() > PREPARE_LIMIT_SECS).unwrap_or(false) {
             self.prepare.generation += 1;
             if let Some(process) = self.prepare.process.take() {
                 process.stop();
             }
             self.prepare.started = None;
+            self.release_held_chats(webview);
             self.prepare.error = Some(format!("Preparing took more than {} minutes and was stopped. Chats find out for themselves when they start.", PREPARE_LIMIT_SECS / 60));
             send(webview, self.prepare_status());
         }

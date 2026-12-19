@@ -115,23 +115,37 @@ describe('the past and the search, from the feed\'s own index', () => {
     return { client, bodies }
   }
 
-  it('counts the same alert before this one - same title and source - and the ones alike, never itself or later ones', async () => {
-    const doc = (id: string, at: string, title: string) => ({ id, source: { '@timestamp': at, html: 'x', severity: 'critical', source: 'db1', title } })
+  it('counts the same alert before this one by its normalised title and source - numbers ignored, words not - and groups the alike by kind', async () => {
+    const doc = (id: string, at: string, title: string, source = 'db1') => ({ id, source: { '@timestamp': at, html: 'x', severity: 'critical', source, title } })
     const { client, bodies } = recorded((body) => {
       const sorted = JSON.stringify(body['sort'])
-      const alike = JSON.stringify(body).includes('multi_match')
-      if (alike) return { hits: [doc('l1', '2026-12-10T00:00:00Z', 'Disk 91% full')], total: 3 }
-      return sorted.includes('asc') ? { hits: [doc('f1', '2026-11-01T00:00:00Z', 'Disk full')], total: 7 } : { hits: [doc('s1', '2026-12-17T00:00:00Z', 'Disk full')], total: 7 }
+      if (JSON.stringify(body).includes('multi_match')) {
+        return { hits: [doc('l1', '2026-12-10T00:00:00Z', 'Disk 91% full on db1 at 03:14'), doc('l2', '2026-12-12T00:00:00Z', 'Disk nearly full on db1'), doc('l3', '2026-12-11T00:00:00Z', 'Disk nearly full on db1')], total: 3 }
+      }
+      // Candidates by stable words: the same alert with other numbers, and one that only shares the words.
+      const hits = [doc('s1', '2026-12-17T00:00:00Z', 'Disk 97% full on db1 at 09:02'), doc('s2', '2026-12-16T00:00:00Z', 'Disk 93% full on db1 at 03:15'), doc('x1', '2026-12-15T00:00:00Z', 'Disk full on db1 at night')]
+      return sorted.includes('asc') ? { hits: [...hits].reverse(), total: 3 } : { hits, total: 3 }
     })
-    const past = await pastFromFeed(client, { ...spec, titleField: 'title', query: 'env:prod' }, { id: 'now1', at: Date.parse('2026-12-18T10:00:00Z'), title: 'Disk full', source: 'db1' })
-    expect(past).toMatchObject({ same: 7, similar: 3, more: false, first: Date.parse('2026-11-01T00:00:00Z'), last: Date.parse('2026-12-17T00:00:00Z') })
-    expect(past.list.map((p) => [p.id, p.same])).toEqual([['s1', true], ['l1', false]])
+    const past = await pastFromFeed(client, { ...spec, titleField: 'title', query: 'env:prod' }, { id: 'now1', at: Date.parse('2026-12-18T10:00:00Z'), title: 'Disk 91% full on db1 at 03:14', source: 'db1' })
+    expect(past).toMatchObject({ same: 2, more: false, first: Date.parse('2026-12-16T00:00:00Z'), last: Date.parse('2026-12-17T00:00:00Z') })
+    // l1 is the same alert, so it is not "alike"; l2 and l3 are one kind.
+    expect(past.kinds).toEqual([{ signature: 't:db1|disk nearly full on db1', title: 'Disk nearly full on db1', source: 'db1', severity: 'critical', count: 2, last: Date.parse('2026-12-12T00:00:00Z'), by: 'words' }])
+    expect(past.similar).toBe(2)
     const same = bodies[0] as { query: { bool: { filter: unknown[]; must_not: unknown[] } } }
     expect(same.query.bool.filter).toContainEqual({ range: { '@timestamp': { lt: Date.parse('2026-12-18T10:00:00Z'), format: 'epoch_millis' } } })
     expect(same.query.bool.filter).toContainEqual({ query_string: { query: 'env:prod' } })
     expect(same.query.bool.filter).toContainEqual({ bool: { should: [{ match_phrase: { source: 'db1' } }], minimum_should_match: 1 } })
-    expect(same.query.bool.filter).toContainEqual({ bool: { should: [{ match_phrase: { title: 'Disk full' } }], minimum_should_match: 1 } })
+    expect(same.query.bool.filter).toContainEqual({ bool: { should: [{ match: { title: { query: 'disk full on db1 at', operator: 'and' } } }], minimum_should_match: 1 } })
     expect(same.query.bool.must_not).toEqual([{ ids: { values: ['now1'] } }])
+  })
+
+  it('lets a mapped same-alert key decide outright, whatever the title and source say', async () => {
+    const { client, bodies } = recorded(() => ({ hits: [{ id: 's1', source: { '@timestamp': '2026-12-17T00:00:00Z', html: 'x', severity: 'critical', source: 'other', title: 'Reworded', rule: 'R-42' } }], total: 12 }))
+    const past = await pastFromFeed(client, { ...spec, keyField: 'rule' }, { id: 'now1', at: Date.parse('2026-12-18T10:00:00Z'), title: 'Disk full', source: 'db1', sameKey: 'R-42' })
+    expect(past.same).toBe(12)
+    const same = JSON.stringify(bodies[0])
+    expect(same).toContain('"match_phrase":{"rule":"R-42"}')
+    expect(same).not.toContain('"source":"db1"')
   })
 
   it('searches by words, severities, sources and time, newest first, and by the documents people acted on', async () => {

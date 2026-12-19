@@ -622,6 +622,10 @@
 .a-past-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
 .a-past-table th, .a-past-table td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .a-past-table tr.same td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+.a-kinds { margin-top: 10px; }
+.a-same-problem { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; }
+.a-same-problem.yes { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.a-same-problem.no { color: var(--text-3); border: 1px solid var(--line); }
 .a-more { display: block; width: 100%; margin: 8px 0; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; }
 .a-more:hover { background: var(--hover, rgba(127,127,127,.08)); }
 .layout-tiles .a-more { grid-column: 1 / -1; }

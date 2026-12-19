@@ -88,7 +88,8 @@ describe('offloading built-in tools to the documentation index', () => {
     expect(tokens(offloaded)).toBeGreaterThan(20_000)
     // And the catalogue that replaces them is a small fraction of what it replaces.
     const catalogue = offloadedCatalogue(offloaded, 10) ?? ''
-    expect(catalogue.length / 4).toBeLessThan(1_200)
+    // 1,300 since the alert tools (Fire Code's alert feeds) joined: seven names standing for about 4,000 tokens of tools.
+    expect(catalogue.length / 4).toBeLessThan(1_300)
   }, 60_000)
 
   it('names every hidden tool and tells the agent to look before it acts', () => {

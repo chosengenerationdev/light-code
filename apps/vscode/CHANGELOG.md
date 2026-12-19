@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.276.0
+
+- The built-in help guides setting up Fire Code's alert monitoring - what is required, what a decision model, a local Qdrant meanings cache, the team history and skills each add, why, and what works without them - and describes the alert tools, the same-alert rule and the decision model confirming every monitoring-agent change.
+- With a decision model set up, Fire Code's monitoring agent has every change it proposes confirmed (any level, not only problems), and alike alerts are judged "same problem" for every alert.
+
 ## 0.275.0
 
 - **Each special agent exports on its own.** Share settings → Export now lists the **decision model**, the **reranker**, the **vision model** and the **speech model** as separate sections, each carrying the provider it uses (address, never its key) and its model name. So a decision model whose request format the assistant worked out on one machine can be passed on alone, and colleagues need not work it out again. On import each asks which provider holds it - the one in the file, or one of your own - and keeps the model name as exported either way.

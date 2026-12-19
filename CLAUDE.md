@@ -5193,6 +5193,12 @@ right-click → create a skill **with the agent**.
   over when its pid is gone or past 150 s; waiters give up after 3 min), re-checking once it holds it
   (`venvLock.test.ts`). The preparer skips the gateway sign-in, git and the expert (nothing shared), caps the warm-up at
   2 minutes and reports `unfinished` parts. **Any new "create if missing" in a shared folder needs the same lock.**
+  **Still "preparing forever"** (Fire Code 0.158.0, reported again): chats started with the preparer still did its work at the
+  same moment in the same folders. Chats on the shared file now **wait for the preparer** (`Preparer.hold`/`holds_chats`,
+  `start()` in main.rs; at most `HOLD_CHATS_SECS` = 90 s, released by `release_held_chats` on exit, launch failure, the 4-min
+  stop or the hold running out); the tab says "Waiting for Fire Code to prepare…" (`preparing` in the status). And
+  `host.rs` reports a host's exit when the **process** ends - its output readers get 2 s - not when its pipes close: a
+  child holding a copy of them would have hidden the exit for good.
 - **Alert feeds** (`packages/core/src/monitoring/alertFeed.ts`, Rust `alerts.rs` pure + `alerts_app.rs` runtime,
   window `ui/alerts.{html,css,js}`). **Read only** through `OpenSearchClient.search` on the executor host (Fire Code has
   no network, invariant 2): `monitorRequest {kind: 'alertFeed', op: poll|test}`. Every field is named by the user
@@ -5326,6 +5332,24 @@ right-click → create a skill **with the agent**.
     that Fire Code), `byId` the owner, `agent: true`; older records are shown the same way by `actorName` in alerts.js.
     Shared feeds carry the prompt
     with `enabled` false and no profile.
+- **The same alert, smart tools, and the decision model for every agent decision** (VS Code 0.276.0, host 0.256.0, Fire Code
+  0.158.0, Fire Open Code 0.3.34; asked for: "smart tools so that agent can do smart agentic monitoring or investigation",
+  "how it identifies if it is same alert", "local qdrant ... by meaning", "make sure agent uses decision model if configured
+  for all the decisions", and help that guides the setup). **Identity** (`monitoring/alertIdentity.ts`, Rust
+  `alerts::normalise_title`/`signature`): a feed's `keyField` value, else `t:<source>|<normalised title>` - lower case; GUIDs,
+  long hex, dates, times and standalone numbers replaced, words never; `NORMALISE_CASES` is pinned in both (the TS test
+  reads alerts.rs). `pastFromFeed` reads up to 500 candidates and post-filters by signature; alike = stable words grouped into
+  `kinds`. **Meanings cache** (`alertMeanings.ts`, Feed `meanings`/`meaningsStore`, each person's own, blanked when shared or
+  exported): one embedding per signature in `light-code-alert-meanings-<feed>`, filled on poll plus a 30-day backfill.
+  **Analysis and tools** (`alertAnalysis.ts`, `alertTools.ts`, offload family "Alert feeds"): investigate/history/stats/
+  context/incidents/search read through `AlertAccess`; chats get the feeds by the agent op `alertFeeds`, act through
+  `alertDescribe`/`alertAct` (`alert_action`: edit, `ALWAYS_ASK_TOOLS`, `NEVER_AVAILABLE_TO_SCHEDULES`; recorded as the
+  user). The monitoring agent always gets the read tools (inside the scheduled-run gate) and an `AlertHistoryBrief` per
+  alert (precedents by `alertSignature`, overrides = an agent action a person reversed within 7 days). **Decision model**:
+  "same problem" for every alert (2 candidates for a problem, 1 otherwise); every dismiss/acknowledge at any level
+  (`leaveAlertQuestion`), snooze and recovery confirmed at `loopThreshold`, else kept with the reason; "keep" is not asked.
+  The help topic opens with a numbered "what you need" list (required vs optional, why, what works without).
+
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

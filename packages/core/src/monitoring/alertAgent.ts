@@ -69,6 +69,26 @@ export interface AgentAlert {
   earlier?: EarlierAlert[]
   /** Filled by the executor from the feed's index when a snooze is allowed. */
   usual?: UsualTime
+  /** The alert's document id in the feed's index - what the alert tools take as `doc`. */
+  doc?: string
+  /** The feed's same-alert key, when it maps one. */
+  sameKey?: string
+  /** Filled by the executor: the alert's own past, so the basics need no tool call (`alertHistoryBrief`). */
+  history?: AlertHistoryBrief
+}
+
+/** What the agent is told of an alert's past without asking: exact counts, what people did, the same problem reworded. */
+export interface AlertHistoryBrief {
+  /** Earlier occurrences of the same alert (exact identity), and when. */
+  sameBefore: number
+  first?: string | undefined
+  last?: string | undefined
+  /** What people (and agents) did before with the same alert: counts, and the latest few with comments. */
+  people?: string | undefined
+  /** Times a person reversed an agent's decision on this alert - follow the people. */
+  overridden?: number | undefined
+  /** Alike alerts the decision model judged to be the same problem, worded differently or from elsewhere. */
+  sameProblem?: { title: string; source: string; count: number; probability: number }[] | undefined
 }
 
 export const DECISION_KINDS: readonly AlertDecisionKind[] = ['dismiss', 'acknowledge', 'snooze', 'keep']
@@ -79,6 +99,7 @@ const REPLY_FORMAT = [
   '"dismiss": nobody needs to look at it. "acknowledge": noted, nothing to do now. "snooze": usual at this time, look again after "minutes". "keep": leave it for a person.',
   'Use only an action listed in the alert\'s "allowed". Put in "resolves" only keys from the alert\'s own "earlier" list, and only when this alert plainly says that problem is over.',
   '"usual" says on how many of the last days the same alert came within an hour of this time of day.',
+  '"history" is the alert\'s past: "sameBefore" occurrences of the same alert, "people" what colleagues (and agents) did with it before and why, "overridden" how often a person reversed an agent here, "sameProblem" alerts worded differently that the decision model judged to be the same problem. What people did before is the strongest guide: follow it, and never repeat a decision people reversed.',
   'Decide each alert from what it says. When unsure, "keep". Every comment says why, in plain words a colleague would understand.',
 ].join('\n')
 
@@ -86,6 +107,7 @@ const REPLY_FORMAT = [
 export function alertAgentToolNote(toolNames: readonly string[]): string {
   return [
     `You may use these tools to look things up before deciding: ${toolNames.join(', ')}.`,
+    'The alert tools (investigate_alert, alert_history, alert_stats, alert_context, alert_incidents, alert_search) take the feed\'s name and an alert\'s "doc". Use them when an alert is not plain from what it says and its "history" - for a problem you are unsure of, a storm of alerts, or something that may share a cause with other feeds - not for every alert.',
     'Nobody is watching and nobody can answer a question - do not ask one. Use a tool only when it helps decide.',
     'When you have decided, call attempt_completion with the JSON list of decisions (described below) as its result.',
   ].join('\n')
@@ -203,6 +225,45 @@ export function resolvedQuestion(later: AgentAlert, earlier: EarlierAlert, propo
         later: { title: later.title, severity: later.severity, level: later.level, source: later.source, at: later.at, text: later.text.slice(0, 1500) },
         proposedBy: 'the monitoring agent',
         proposal: { action: 'dismiss the earlier alert as fixed', reason: proposal.comment },
+      },
+    },
+  }
+}
+
+/**
+ * The decision model's check before any alert is dismissed or acknowledged - left for nobody to look at (asked for: "make
+ * sure agent uses decision model if configured for all the decisions"): the alert in full, its past (what people did with
+ * it before, how often it came), and what the agent proposes and why. A problem is asked as a problem; information and
+ * all-clear are asked whether they really need nobody.
+ */
+export function leaveAlertQuestion(alert: AgentAlert, proposal: AlertDecision, problem: boolean): DecisionQuestion {
+  const doing = proposal.action === 'dismiss' ? 'dismiss it' : 'acknowledge it and do nothing'
+  return {
+    kind: 'yesno',
+    question: problem
+      ? `This alert reports a problem (${alert.level}). Is it safe that nobody looks at it now - the monitoring agent proposes to ${doing}?`
+      : `This alert is ${alert.level} (severity "${alert.severity}"). Is it really only information that needs nobody - the monitoring agent proposes to ${doing}?`,
+    inputs: {
+      json: {
+        alert: { title: alert.title, severity: alert.severity, level: alert.level, source: alert.source, at: alert.at, text: alert.text.slice(0, 1500) },
+        history: alert.history ?? 'none known',
+        usual: alert.usual ?? 'not asked',
+        proposedBy: 'the monitoring agent',
+        proposal: { action: proposal.action, reason: proposal.comment },
+      },
+    },
+  }
+}
+
+/** The decision model's judgement of whether an alike alert - worded differently, or from elsewhere - is the same problem. */
+export function sameProblemQuestion(alert: { title: string; source: string; severity: string; text: string }, other: { title: string; source: string; severity: string }): DecisionQuestion {
+  return {
+    kind: 'yesno',
+    question: 'Do these two alerts report the same underlying problem (the same thing broken in the same place), even if worded differently?',
+    inputs: {
+      json: {
+        alert: { title: alert.title, source: alert.source, severity: alert.severity, text: alert.text.slice(0, 1200) },
+        other: { title: other.title, source: other.source, severity: other.severity },
       },
     },
   }

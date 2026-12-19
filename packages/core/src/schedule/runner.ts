@@ -78,6 +78,7 @@ export const NEVER_AVAILABLE_TO_SCHEDULES: readonly string[] = [
   // A new unattended check, or an alert silenced, with nobody to see it.
   'monitor_create',
   'monitor_control',
+  'alert_action',
   // A merge into a shared branch, and a release tag, with nobody watching.
   'bitbucket_merge_pull_request',
   // A chat window opened with nobody there to press Send, or to notice it.

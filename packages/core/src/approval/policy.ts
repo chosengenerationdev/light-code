@@ -95,6 +95,7 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   'monitor_create',
   // Silencing, pausing or muting an alert: an agent doing that unseen would defeat the dashboard.
   'monitor_control',
+  'alert_action',
   'bitbucket_write_pull_request',
   // Merges into a shared branch (and may tag it) under the user's name; only after a reviewer approved.
   'bitbucket_merge_pull_request',

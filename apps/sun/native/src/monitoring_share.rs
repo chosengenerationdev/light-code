@@ -55,6 +55,9 @@ pub fn feed_for_file(feed: &Feed) -> Feed {
     copy.agent.enabled = false;
     copy.agent.tools = Vec::new();
     copy.agent.tools_chosen = false;
+    // A meanings cache sends alert titles to an embedding endpoint: each person switches it on for themselves.
+    copy.meanings = false;
+    copy.meanings_store = String::new();
     copy
 }
 

@@ -46,6 +46,14 @@ pub struct Feed {
     pub title_field: String,
     pub source_field: String,
     pub skill_field: String,
+    /// A field holding what makes alerts the same alert (rule name, check id, fingerprint). Blank: source and normalised
+    /// title decide (`normalise_title`, the same rule as core's `alertIdentity.ts`).
+    pub key_field: String,
+    /// Keep a meanings cache of this feed's alerts (embeddings, one per distinct alert) to find alike ones worded
+    /// differently. Off by default; sends alert titles to the embedding endpoint. Each person's own.
+    pub meanings: bool,
+    /// The search connection (in the settings monitoring runs with) holding the meanings cache.
+    pub meanings_store: String,
     /// OpenSearch query string narrowing the documents.
     pub query: String,
     /// Seconds between polls.
@@ -199,6 +207,181 @@ pub fn apply_shared_action(feed: &Feed, alert: &mut Alert, note: &ActionNote, no
     before != (alert.dismissed, alert.acked_at, alert.acked_until, alert.snoozed_until)
 }
 
+/// The title as compared to decide the same alert - core's `normaliseAlertTitle`, case for case (`NORMALISE_CASES`):
+/// lower case; GUIDs, long hex ids, dates, times and standalone numbers replaced; words never touched.
+pub fn normalise_title(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let chars: Vec<char> = lower.chars().collect();
+    let mut out = String::with_capacity(lower.len());
+    let mut i = 0;
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let hex = |c: char| c.is_ascii_hexdigit();
+    while i < chars.len() {
+        let before_ok = i == 0 || !is_word(chars[i - 1]);
+        if before_ok {
+            // A GUID: 8-4-4-4-12 hex.
+            let groups = [8usize, 4, 4, 4, 12];
+            let mut j = i;
+            let mut guid = true;
+            for (n, len) in groups.iter().enumerate() {
+                if j + len > chars.len() || !chars[j..j + len].iter().all(|c| hex(*c)) {
+                    guid = false;
+                    break;
+                }
+                j += len;
+                if n < 4 {
+                    if j >= chars.len() || chars[j] != '-' {
+                        guid = false;
+                        break;
+                    }
+                    j += 1;
+                }
+            }
+            if guid && (j == chars.len() || !is_word(chars[j])) {
+                out.push_str("<id>");
+                i = j;
+                continue;
+            }
+            if chars[i].is_ascii_digit() {
+                if let Some((end, kind)) = date_or_time(&chars, i) {
+                    out.push_str(kind);
+                    i = end;
+                    continue;
+                }
+            }
+            // A long hex id: 8 or more hex characters with a digit and a letter.
+            let mut j = i;
+            while j < chars.len() && hex(chars[j]) {
+                j += 1;
+            }
+            if j - i >= 8 && (j == chars.len() || !is_word(chars[j])) && chars[i..j].iter().any(|c| c.is_ascii_digit()) && chars[i..j].iter().any(|c| c.is_ascii_alphabetic()) {
+                out.push_str("<id>");
+                i = j;
+                continue;
+            }
+            // A standalone number: digits, groups after . or , - not followed by a letter.
+            let start = i;
+            let mut j = i;
+            if (chars[j] == '-' || chars[j] == '+') && j + 1 < chars.len() && chars[j + 1].is_ascii_digit() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j].is_ascii_digit() {
+                while j < chars.len() && chars[j].is_ascii_digit() {
+                    j += 1;
+                }
+                while j + 1 < chars.len() && (chars[j] == '.' || chars[j] == ',') && chars[j + 1].is_ascii_digit() {
+                    j += 1;
+                    while j < chars.len() && chars[j].is_ascii_digit() {
+                        j += 1;
+                    }
+                }
+                if j == chars.len() || !(chars[j].is_alphabetic() || chars[j] == '_') {
+                    out.push_str("<n>");
+                    i = j;
+                    continue;
+                }
+                // Part of a name: written as it is.
+                out.extend(&chars[start..j]);
+                i = j;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A date (`2026-12-19`, `19/12/2026`), a time (`03:14`, `03:14:05`, `3:14 pm`) or an ISO date-time at `i`.
+fn date_or_time(chars: &[char], i: usize) -> Option<(usize, &'static str)> {
+    let digits = |from: usize| -> usize {
+        let mut j = from;
+        while j < chars.len() && chars[j].is_ascii_digit() {
+            j += 1;
+        }
+        j - from
+    };
+    let after_ok = |j: usize| j == chars.len() || !(chars[j].is_alphanumeric() || chars[j] == '_');
+    // A time: h:mm[:ss[.fff]][ am|pm].
+    let time_at = |from: usize| -> Option<usize> {
+        let h = digits(from);
+        if !(1..=2).contains(&h) || from + h >= chars.len() || chars[from + h] != ':' || digits(from + h + 1) != 2 {
+            return None;
+        }
+        let mut j = from + h + 3;
+        if j + 2 < chars.len() + 0 && j < chars.len() && chars[j] == ':' && digits(j + 1) == 2 {
+            j += 3;
+            if j < chars.len() && (chars[j] == '.' || chars[j] == ',') && digits(j + 1) > 0 {
+                j += 1 + digits(j + 1);
+            }
+        }
+        let mut k = j;
+        if k < chars.len() && chars[k] == ' ' {
+            k += 1;
+        }
+        if k + 1 < chars.len() && (chars[k] == 'a' || chars[k] == 'p') && chars[k + 1] == 'm' && after_ok(k + 2) {
+            return Some(k + 2);
+        }
+        Some(j)
+    };
+    let first = digits(i);
+    // yyyy-mm-dd, then perhaps T/space and a time and a zone.
+    if first == 4 && i + 4 < chars.len() && matches!(chars[i + 4], '-' | '/' | '.') {
+        let sep = chars[i + 4];
+        let m = digits(i + 5);
+        if (1..=2).contains(&m) && i + 5 + m < chars.len() && chars[i + 5 + m] == sep {
+            let d = digits(i + 6 + m);
+            if (1..=2).contains(&d) {
+                let end = i + 6 + m + d;
+                if sep == '-' && d == 2 && m == 2 && end < chars.len() && (chars[end] == 't' || chars[end] == ' ') {
+                    if let Some(mut j) = time_at(end + 1) {
+                        if j < chars.len() && chars[j] == 'z' {
+                            j += 1;
+                        } else if j < chars.len() && (chars[j] == '+' || chars[j] == '-') && digits(j + 1) >= 2 {
+                            j += 1 + digits(j + 1);
+                            if j < chars.len() && chars[j] == ':' && digits(j + 1) == 2 {
+                                j += 3;
+                            }
+                        }
+                        if after_ok(j) {
+                            return Some((j, "<time>"));
+                        }
+                    }
+                }
+                if after_ok(end) {
+                    return Some((end, "<date>"));
+                }
+            }
+        }
+    }
+    // dd/mm/yyyy (or dd-mm-yy).
+    if (1..=2).contains(&first) && i + first < chars.len() && matches!(chars[i + first], '-' | '/' | '.') {
+        let sep = chars[i + first];
+        let m = digits(i + first + 1);
+        if (1..=2).contains(&m) && i + first + 1 + m < chars.len() && chars[i + first + 1 + m] == sep {
+            let y = digits(i + first + 2 + m);
+            let end = i + first + 2 + m + y;
+            if (2..=4).contains(&y) && after_ok(end) {
+                return Some((end, "<date>"));
+            }
+        }
+    }
+    if let Some(j) = time_at(i) {
+        if after_ok(j) {
+            return Some((j, "<time>"));
+        }
+    }
+    None
+}
+
+/// What makes two alerts the same alert - core's `alertSignature`: the key, else the source and the normalised title.
+pub fn signature(alert: &Alert) -> String {
+    match alert.same_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => format!("k:{}", key.to_lowercase()),
+        None => format!("t:{}|{}", alert.source.trim().to_lowercase(), normalise_title(&alert.title)),
+    }
+}
+
 /// How many actions are kept per alert (newest).
 pub const ACTIONS_KEPT: usize = 20;
 
@@ -224,6 +407,9 @@ pub struct Past {
     pub first: Option<i64>,
     pub last: Option<i64>,
     pub similar: u32,
+    /// The alike alerts grouped into kinds (words or meaning, and the decision model's "same problem" where it judged), as
+    /// core's `pastFromFeed`/`alertPast` give them - shown in the window as they are.
+    pub kinds: Vec<Value>,
 }
 
 impl Default for Feed {
@@ -239,6 +425,9 @@ impl Default for Feed {
             title_field: String::new(),
             source_field: "source".into(),
             skill_field: String::new(),
+            key_field: String::new(),
+            meanings: false,
+            meanings_store: String::new(),
             query: String::new(),
             every_secs: 60,
             skill: None,
@@ -295,7 +484,9 @@ impl Feed {
         serde_json::json!({
             "index": self.index.trim(), "timeField": self.time_field, "htmlField": self.html_field,
             "severityField": self.severity_field, "titleField": self.title_field, "sourceField": self.source_field,
-            "skillField": self.skill_field, "query": self.query, "messageFormat": self.message_format,
+            "skillField": self.skill_field, "keyField": self.key_field, "query": self.query, "messageFormat": self.message_format,
+            "feed": self.name,
+            "meaningsStore": if self.meanings { self.meanings_store.trim() } else { "" },
         })
     }
 
@@ -377,6 +568,8 @@ pub struct Alert {
     pub title: String,
     pub source: String,
     pub skill: Option<String>,
+    /// The feed's same-alert key, when it maps one.
+    pub same_key: Option<String>,
     pub fields: BTreeMap<String, String>,
     /// When Fire Code first read it (epoch seconds).
     pub first_seen: i64,
@@ -571,6 +764,7 @@ pub fn merge_counting(feed: &Feed, data: &mut FeedData, polled: &[Value], now: i
             title: raw.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
             source: raw.get("source").and_then(Value::as_str).unwrap_or("").to_string(),
             skill: raw.get("skill").and_then(Value::as_str).map(String::from),
+            same_key: raw.get("sameKey").and_then(Value::as_str).filter(|k| !k.is_empty()).map(String::from),
             fields,
             first_seen: now,
             text: html_text(html).chars().take(TEXT_KEPT).collect(),
@@ -1193,6 +1387,35 @@ pub fn skill_name_for(feed: &Feed, alert: &Alert) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// Core's `NORMALISE_CASES` (alertIdentity.test.ts), case for case - that test reads this file to keep them equal.
+    const NORMALISE_CASES: &[(&str, &str)] = &[
+        ("Disk 91% full on db1 at 03:14", "disk <n>% full on db1 at <time>"),
+        ("Disk 95% full on db1 at 04:02", "disk <n>% full on db1 at <time>"),
+        ("Job PAY_LOAD failed (run 48213)", "job pay_load failed (run <n>)"),
+        ("Request 3f2a9c1e-77b0-4c1a-9e2d-0a1b2c3d4e5f timed out after 30.5 s", "request <id> timed out after <n> s"),
+        ("Backup finished 2026-12-19T02:00:00Z", "backup finished <time>"),
+        ("Report for 19/12/2026 is late", "report for <date> is late"),
+        ("Commit a1b2c3d4e5 broke the build", "commit <id> broke the build"),
+        ("  Queue   v2  depth 1,204 ", "queue v2 depth <n>"),
+    ];
+
+    #[test]
+    fn the_same_alert_is_decided_as_core_decides_it() {
+        for (title, expected) in NORMALISE_CASES {
+            assert_eq!(super::normalise_title(title), *expected, "{title}");
+        }
+        assert_ne!(super::normalise_title("Disk full on db1"), super::normalise_title("Disk full on db2"));
+        let mut a = super::Alert { title: "Disk 91% full on db1".into(), source: "Host-A".into(), ..Default::default() };
+        let mut b = super::Alert { title: "Disk 97% full on db1".into(), source: "host-a".into(), ..Default::default() };
+        assert_eq!(super::signature(&a), super::signature(&b));
+        assert_eq!(super::signature(&a), "t:host-a|disk <n>% full on db1");
+        a.same_key = Some("RULE-7".into());
+        b.same_key = Some("rule-7".into());
+        b.title = "Something else entirely".into();
+        assert_eq!(super::signature(&a), "k:rule-7");
+        assert_eq!(super::signature(&a), super::signature(&b));
+    }
+
     use super::*;
     use serde_json::json;
 

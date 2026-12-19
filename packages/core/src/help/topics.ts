@@ -789,6 +789,9 @@ editing, commands and MCP never touch it.
       'qdrant space', 'qdrant size', 'how much space qdrant', 'qdrant disk', 'qdrant using',
     ],
     body: `
+**For alert monitoring** it can hold an alert feed's **meanings cache** (alike alerts worded differently) - optional;
+see the alert-feeds topic for what monitoring needs and what works without it.
+
 **Fire Code carries Qdrant** (qdrant.exe), so vector search can run on this computer with nothing else installed.
 Light Code (VS Code, the Node host) uses Fire Code's copy when Fire Code is installed - only Fire Code's package is
 large. **Settings → Search → Local Qdrant (Fire Code)**, shown only where it is available:
@@ -2276,13 +2279,50 @@ always asks you).
       'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
       'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
       'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
-      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools',
+      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
 **severity**, a **source** and a time - shown on Fire Code's monitoring dashboard (and Fire Open Code's). Fire Code
 reads the index on a schedule, **read only**, through its monitoring executor (Fire Code has no network of its own),
 using an OpenSearch connection from the settings monitoring runs with.
+
+**Setting it up: what you need, and what each extra adds.** Start with the first two; add the rest when you want what
+they give. Everything below works without the optional parts - they make decisions better, never make the feed work.
+1. **Fire Code** (or Fire Open Code) - required. The dashboard, the alert window and notifications are Fire Code's.
+   Light Code in VS Code has no alert window, but these help pages still apply.
+2. **An OpenSearch connection to the alerts index** - required. Light Code Settings → Search → add the connection
+   (address, sign-in, certificates through Settings → Network). Then Monitoring dashboard → **+** and **Read the index** to
+   check it. *Gives*: alerts on the dashboard, filters, acknowledge/snooze/dismiss, notifications, the "happened before"
+   counts, search, the alert tools in chats.
+3. **Team history** (Settings → Monitoring → Team history: an OpenSearch connection and an index name, default
+   \`fire-code-monitoring\`) - optional, for teams. *Why*: it is where who-did-what is recorded and read back, and where
+   shared feeds and groups live. *Without it*: everything works on this computer; actions are not seen by colleagues, a
+   dismissal cannot apply to everyone, feeds and groups cannot be shared, and the agent and the alert tools do not know what
+   people did with an alert before.
+4. **A provider for the monitoring agent** (any model in Settings → Providers) - optional. *Why*: an agent can read each
+   new alert and dismiss, acknowledge, snooze or keep it with a reason, and explain alerts. *Without it*: you handle every
+   alert yourself; Explain and "Fix display" need a model too.
+5. **A decision model** (Light Code Settings → Agents → Decision model, e.g. D3) - optional, recommended with the agent.
+   *Why*: a model that answers yes or no with a calibrated probability. *How it works*: every change the agent proposes
+   (dismiss or acknowledge at any level, snooze, a problem dismissed as over) is asked of it with the alert, its history
+   and the agent's reason, and is done only on a yes at its threshold - otherwise the alert is kept for a person. It also
+   judges whether alike alerts are the same problem, and whether an alert that got worse needs a person now
+   (notification triage). *Without it*: the agent's own decision stands, alike alerts are shown without a verdict, and
+   notifications follow your settings as set.
+6. **A meanings cache** (in the feed's settings; a **local Qdrant**, Settings → Search → Local Qdrant, keeps it on this
+   computer; it also needs an embedding model, Settings → Search → Embedding) - optional. *Why*: finds alike alerts worded
+   differently ("No space left on device" beside "Disk full"). *How it works*: one embedding per distinct alert (not per
+   document), added as alerts arrive and for the last 30 days once; each distinct alert's source and title is sent to your
+   embedding endpoint. *Without it*: alike alerts are found by shared words, which catches rewordings with the same words
+   but not different wording.
+7. **A same-alert field** (in the feed's mapping) - optional. *Why*: when the index has a rule id, check name or
+   fingerprint, it decides exactly which alerts are the same alert. *Without it*: the same source and title with times,
+   numbers and ids taken out - right for most alerts.
+8. **A skill for the agent and skills that explain alerts** - optional. *Why*: the agent and Explain then follow your
+   team's way of handling alerts. *Without them*: the agent follows its instructions only, and Explain says no skill is
+   associated.
+Ask "set up alert monitoring" in a chat and the assistant can walk through these with you.
 
 **Adding one**: Monitoring dashboard → **+** (Add an alert feed). Name it, choose the connection, type the index
 (wildcards like \`alerts-*\` work) and optionally a query string (\`env:prod AND NOT team:test\`). **Read the index**
@@ -2336,10 +2376,27 @@ snoozed, so they never count as waiting.
 **Many alerts**: a feed keeps up to 50,000 alerts (90 days), and the window holds up with ten thousand a day - the list is
 drawn in batches as it is scrolled, a new poll sends only what changed, and searching waits for a pause in the typing.
 
+**Which alerts are the same alert**: each alert is a new document, so Fire Code decides it the same way everywhere (the
+window, the agent, its tools): when the feed maps a **Same alert when** field (a rule id, check name or fingerprint - in the
+feed's settings), alerts with the same value are the same alert; otherwise the same **source** and the same **title once
+times, dates, numbers and ids are taken out** - "Disk 91% full on db1 at 03:14" and "Disk 95% full on db1 at 04:02" are the
+same alert, "…on db2" is not (words are never changed). **Group the same alert** in the list's grouping menu puts them
+together. **Alike** alerts share most of the title's lasting words.
+
+**Alike by meaning** (each person's own, off by default): in the feed's settings, **Keep a meanings cache** stores one
+embedding per distinct alert - not per document - in a search connection you choose (a **local Qdrant** keeps it on this
+computer), so alerts worded differently ("No space left on device" beside "Disk full") are found too. Each new kind is
+added as alerts arrive, and the last 30 days once at the start. It **sends each distinct alert's source and title to your
+embedding endpoint** - the dialog says so. Never shared or exported.
+
+**Same problem, judged by the decision model**: with a decision model (Settings → Agents in Light Code), the closest
+alike alerts - by words or by meaning - are judged whether they are **the same problem worded differently**; the history
+marks each "same problem 0.91" or "different".
+
 **Has it happened before?** Open an alert: Fire Code asks the feed's **own index** - every alert is in it already, so
-nothing else is kept or needed - how often **the same alert** (same title, same source) came before, first and last,
-and how many **alike** alerts did (most of the title's words, same source). "14× before" then shows on its card;
-**Show them** lists them, newest first. **Search alerts like it…** opens the search with its title and source filled in.
+nothing else is kept or needed - how often **the same alert** came before, first and last, and the **alike** ones by kind
+(by words, by meaning, with the decision model's verdict). "14× before" then shows on its card; **Show them** lists them,
+newest first. **Search alerts like it…** opens the search with its title and source filled in.
 
 **Who looked at it**: every **acknowledge**, **snooze**, **dismiss** and their undoing is recorded in the team's monitoring
 history in OpenSearch (Settings → Monitoring → Team history) with **who** - "Name (user id)": the name from the company
@@ -2407,10 +2464,26 @@ on by default, and both can also be steered in its instructions):
 - **Snooze problems that are usual at this time**: Fire Code asks the index when the same alert (same title and source)
   came over the last two weeks; when it came around this hour on most days, the agent may snooze it for a while instead of
   dismissing it. This works even at problem levels you did not tick - there, snoozing or keeping is all it may do.
-- **With a decision model** (Settings → Agents), each of those is confirmed before Fire Code acts: it is given the full
-  text of both alerts (or the alert and how often it came near this hour, day by day), and the agent's proposal and reason,
-  and asked yes or no; only a yes at the decision model's threshold is acted on. An unconfirmed snooze is kept, with the
-  reason said in the comment. Without a decision model, the agent's own decision stands.
+- **With a decision model** (Settings → Agents), **every decision that changes an alert is confirmed before Fire Code
+  acts** - a dismissal or acknowledgement at any level (information and all clear too), a snooze, and a problem dismissed as
+  over. It is given the alert in full, its history (how often it came, what people did with it before, any agent decision a
+  person reversed), the agent's proposal and its reason, and asked yes or no; only a yes at the decision model's threshold
+  is acted on. Otherwise the alert is **kept for a person**, and the comment says the decision model did not confirm it.
+  "Keep" changes nothing, so it is not asked. The decision model also judges which alike alerts are the same problem.
+  Without a decision model, the agent's own decision stands.
+
+**What the agent knows before it decides**: each alert comes with a short history - how often the same alert came before,
+first and last, what people and agents did with it (and any agent decision somebody reversed), and alike alerts the
+decision model judged the same problem. It also has **alert tools** of its own, always, whatever is ticked:
+\`investigate_alert\` (everything about one alert at once), \`alert_history\` (the same and alike alerts, and what was done),
+\`alert_stats\` (counts over time, by source or severity, and the trend against the week before), \`alert_context\` (what
+else fired in every feed around that time), \`alert_incidents\` (bursts from one source grouped into incidents) and
+\`alert_search\`. They only read.
+
+**In a chat**: the same alert tools are there in any Fire Code chat - "has this alert happened before?", "what else fired at
+03:00?", "is this getting worse this week?". \`alert_action\` acknowledges, snoozes, dismisses or restores alerts from the
+chat; it **always asks**, showing each alert as Fire Code holds it, and records the action in your name. Never in a
+scheduled run.
 
 **A new person on an existing index is not flooded.** The first read goes back only as far as the feed's first-read
 setting (24 hours unless changed) and shows those alerts without a notification each; the monitoring agent decides only
@@ -2724,6 +2797,10 @@ until they are idle. Off (the default), each codebase uses its own file as befor
 model gateway or look for the expert (neither is shared), stops waiting for any part after two minutes and says which,
 and the shared Python environment is created by one process at a time - chats starting together wait for it rather
 than each creating it again.
+**While it prepares, chats wait for it** - a chat opened or woken then shows "Waiting for Fire Code to prepare…" and starts
+the moment preparing is done, from its answers, instead of every chat doing the same checks at once in the same folders
+(which made all of them slow). A chat waits at most a minute and a half; then it starts and finishes for itself whatever
+is still missing.
 
 **Moving to another computer**: Settings → Setup → **Export…** saves every codebase with its open chats by name (and,
 if ticked, each codebase's Light Code settings) to \`fire-code-setup.json\`. On the other computer, Settings → Setup →
@@ -3905,6 +3982,9 @@ yours alone, never a repository's: it is sent every image you attach.
       'set up the decision model', 'vllm-sr', 'vllm-sr-d3', 'd3 payload',
     ],
     body: `
+**In alert monitoring** (Fire Code) it confirms every change the monitoring agent proposes, judges which alike alerts
+are the same problem, and triages notifications - optional; the alert-feeds topic says what works without it.
+
 **A decision model answers narrow questions with probabilities** - D3 from vLLM Semantic Router is one. Set it up
 under Settings → Providers as an **OpenAI-compatible** profile, then choose it in Settings → Agents →
 **Decision model** (config:decisionModel.profileId). Until one is chosen, nothing else about it appears and Agent team

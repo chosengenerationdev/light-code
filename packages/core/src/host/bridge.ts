@@ -193,8 +193,12 @@ import { createAutosysAddressTools } from '../atlassian/autosysAddresses.js'
 import { monitorToolRefusal } from '../monitoring/channel.js'
 import { declaredToolCalls } from '../python/declaredCredentials.js'
 import { MonitorHistoryStore, type AlertActionFilters, type AlertActionRecord, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
-import { alertFeedSpec, pastFromFeed, pollAlertFeed, sameAlertTimes, searchAlertFeed, testAlertFeed, type AlertSearchFilters } from '../monitoring/alertFeed.js'
-import { alertAgentMessages, alertAgentToolNote, scheduledJobTools, parseAlertDecisions, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert, type AlertDecision } from '../monitoring/alertAgent.js'
+import { alertFeedSpec, pollAlertFeed, sameAlertTimes, searchAlertFeed, testAlertFeed, type AlertFeedSpec, type AlertSearchFilters } from '../monitoring/alertFeed.js'
+import { alertPast, summarisePrecedents, type AlertAccess, type AlertFeedInfo } from '../monitoring/alertAnalysis.js'
+import { alertSignature } from '../monitoring/alertIdentity.js'
+import { knownMeanings, rememberMeanings, type MeaningAlert, type MeaningsStore } from '../monitoring/alertMeanings.js'
+import { createAlertActionTool, createAlertReadTools } from '../monitoring/alertTools.js'
+import { alertAgentMessages, alertAgentToolNote, leaveAlertQuestion, sameProblemQuestion, scheduledJobTools, parseAlertDecisions, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert, type AlertDecision, type AlertHistoryBrief } from '../monitoring/alertAgent.js'
 import { explainMessages, htmlFromReply, repairHtmlMessages } from '../monitoring/explain.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
@@ -4803,6 +4807,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         combined.register(createMonitorCheckToolTool(monitorOptions))
         combined.register(createMonitorHistoryTool(monitorOptions))
         combined.register(createMonitorControlTool(monitorOptions))
+        // The alert tools (investigating an alert from a chat): the feeds as Fire Code describes them, read here with this
+        // codebase's connections; acting on alerts goes back to Fire Code, approved as any change is.
+        const channel = services.monitoring
+        let described: { at: number; answer: Promise<{ feeds?: unknown; team?: { storeId?: string; index?: string } }> } | undefined
+        const describe = (): Promise<{ feeds?: unknown; team?: { storeId?: string; index?: string } }> => {
+          if (described === undefined || Date.now() - described.at > 30_000) described = { at: Date.now(), answer: channel.request('alertFeeds') as Promise<{ feeds?: unknown; team?: { storeId?: string; index?: string } }> }
+          return described.answer
+        }
+        const chatAccess = alertAccessFrom(async () => feedInfos((await describe()).feeds), async () => (await describe()).team)
+        for (const tool of createAlertReadTools(chatAccess)) combined.register(tool)
+        combined.register(createAlertActionTool((op, args) => channel.request(op, args)) as unknown as Tool)
       }
       combined.register(createDeleteSkillTool(context))
       // Registered beside them because it is the same feature: a skill that carries a template
@@ -13569,34 +13584,172 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
-  async function alertAgentDecide(request: { feed: string; prompt: string; skill?: string; tools?: string[]; profileId?: string; model?: string; alerts: Record<string, unknown>[]; storeId?: string; spec?: Record<string, unknown> }): Promise<unknown> {
+  /** Each feed's meanings cache on this host: the kinds already in it (filled from the collection once), and feeds backfilled. */
+  const meaningsKnown = new Map<string, Set<string>>()
+  const meaningsBackfilled = new Set<string>()
+
+  /** The embedding model of these settings and a search connection, for a feed's meanings cache; undefined without both. */
+  async function meaningsStoreFor(storeId: string): Promise<MeaningsStore | undefined> {
+    const { config } = await configManager.load()
+    const store = config.vectorStores?.[storeId]
+    if (store === undefined) return undefined
+    const embedder = await resolveEmbedder(config)
+    if (embedder === undefined) return undefined
+    const connection = await vectorStoreConnectionFor(store, storeId)
+    return { embedder, writer: createVectorIndexWriter(httpClient, store, connection), searcher: createVectorSearcher(httpClient, store, connection) }
+  }
+
+  /**
+   * New kinds of alert into the feed's meanings cache, after a poll - and, the first time a feed's cache is found empty,
+   * the last 30 days of its index (up to 5,000 alerts). In the background: a poll never waits for embeddings.
+   */
+  async function rememberFeedMeanings(feed: string, meaningsStore: string, alerts: MeaningAlert[], source: { client: OpenSearchClient; spec: AlertFeedSpec }): Promise<void> {
+    const store = await meaningsStoreFor(meaningsStore)
+    if (store === undefined) return
+    let known = meaningsKnown.get(feed)
+    if (known === undefined) {
+      known = await knownMeanings(store, feed).catch(() => new Set<string>())
+      meaningsKnown.set(feed, known)
+    }
+    if (known.size === 0 && !meaningsBackfilled.has(feed)) {
+      meaningsBackfilled.add(feed)
+      let until = Date.now()
+      const since = until - 30 * 86_400_000
+      for (let page = 0; page < 10; page++) {
+        const found = await searchAlertFeed(source.client, source.spec, { from: since, until, size: 500 }).catch(() => undefined)
+        if (found === undefined || found.alerts.length === 0) break
+        await rememberMeanings(store, feed, found.alerts, known)
+        until = Math.min(...found.alerts.map((a) => a.at)) - 1
+        if (found.alerts.length < 500) break
+      }
+    }
+    await rememberMeanings(store, feed, alerts, known)
+  }
+
+  /** The decision model's "same problem" for a few alike alerts; empty without a decision model. */
+  async function judgeSameProblem(alert: { title: string; source: string; severity: string; text: string }, candidates: { signature: string; title: string; source: string; severity: string }[]): Promise<Map<string, number>> {
+    const judged = new Map<string, number>()
+    if (cachedDecision?.profileId === undefined) return judged
+    await Promise.all(
+      candidates.slice(0, 5).map(async (c) => {
+        const answer = await askDecisionModel('Alert identity', sameProblemQuestion(alert, c), (d) => `same problem as "${c.title}": ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+        const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
+        if (yes !== undefined) judged.set(c.signature, yes)
+      }),
+    )
+    return judged
+  }
+
+  /** The alert tools' view of the feeds: as handed over (the monitoring agent) or asked of Fire Code (a chat). */
+  function alertAccessFrom(feeds: () => Promise<AlertFeedInfo[]>, team: () => Promise<{ storeId?: string; index?: string } | undefined>): AlertAccess {
+    return {
+      feeds,
+      client: (storeId) => alertFeedClient(storeId),
+      team: async () => {
+        const t = await team()
+        return t?.storeId !== undefined && t.storeId.length > 0 && t.index !== undefined && t.index.length > 0 ? monitorStore(t.storeId, t.index) : undefined
+      },
+      meanings: async (feed) => (feed.meaningsStore !== undefined && feed.meaningsStore.length > 0 ? meaningsStoreFor(feed.meaningsStore) : undefined),
+      sameProblem: (alert, candidates) => judgeSameProblem(alert, candidates),
+    }
+  }
+
+  /** Feeds as Fire Code describes them: name, title, connection, the spec's arguments, the meanings cache. */
+  function feedInfos(raw: unknown): AlertFeedInfo[] {
+    const out: AlertFeedInfo[] = []
+    for (const f of Array.isArray(raw) ? (raw as Record<string, unknown>[]) : []) {
+      try {
+        const spec = alertFeedSpec((f['spec'] ?? {}) as Record<string, unknown>)
+        const meaningsStore = typeof f['meaningsStore'] === 'string' && f['meaningsStore'].length > 0 ? f['meaningsStore'] : undefined
+        out.push({ name: String(f['name'] ?? ''), title: String(f['title'] ?? f['name'] ?? ''), storeId: String(f['storeId'] ?? ''), spec, ...(meaningsStore !== undefined ? { meaningsStore } : {}) })
+      } catch {
+        // A feed whose settings cannot be read is left out; the window says so for that feed.
+      }
+    }
+    return out
+  }
+
+  /** What the agent is told of each alert's past without asking (`AlertHistoryBrief`) - the basics need no tool call. */
+  async function alertHistoryBriefs(access: AlertAccess, feed: AlertFeedInfo | undefined, alerts: AgentAlert[]): Promise<void> {
+    if (feed === undefined) return
+    const deadline = AbortSignal.timeout(45_000)
+    const team = await access.team().catch(() => undefined)
+    const bySignature = new Map<string, AgentAlert[]>()
+    for (const a of alerts) {
+      const signature = alertSignature(a)
+      bySignature.set(signature, [...(bySignature.get(signature) ?? []), a])
+    }
+    const problem = (a: AgentAlert): boolean => /fail|warn|no data|cannot tell|problem/i.test(a.level)
+    await Promise.all(
+      [...bySignature.values()].slice(0, 12).map(async (group) => {
+        const a = group[0]!
+        const resolved = { feed, id: a.doc ?? '', at: a.atMs ?? Date.now(), title: a.title, source: a.source, severity: a.severity, ...(a.sameKey !== undefined ? { sameKey: a.sameKey } : {}), text: a.text }
+        // The decision model judges "same problem" for every alert (it is configured, so it decides): two candidates for a
+        // problem, one for anything else - enough to recognise a rewording without a question per alike alert.
+        const scoped: AlertAccess = { ...access, sameProblem: (alert, c) => judgeSameProblem(alert, c.slice(0, problem(a) ? 2 : 1)) }
+        const [past, actions] = await Promise.all([
+          alertPast(scoped, resolved, deadline).catch(() => undefined),
+          team !== undefined ? team.precedentActions(feed.name, resolved, 100).catch(() => undefined) : Promise.resolve(undefined),
+        ])
+        const precedents = actions !== undefined ? summarisePrecedents(actions) : undefined
+        const sure = Math.max(0.5, Math.min(0.99, cachedDecision?.loopThreshold ?? 0.8))
+        const brief: AlertHistoryBrief = {
+          sameBefore: past?.same ?? 0,
+          ...(past?.first !== undefined ? { first: new Date(past.first).toISOString() } : {}),
+          ...(past?.last !== undefined ? { last: new Date(past.last).toISOString() } : {}),
+          ...(precedents !== undefined && precedents.total > 0
+            ? {
+                people: `${Object.entries(precedents.byAction).map(([action, n]) => `${action} ${n.people}× by people${n.agents > 0 ? `, ${n.agents}× by agents` : ''}`).join('; ')}. Latest: ${precedents.recent.slice(0, 3).map((r) => `${r.action} by ${r.by}${r.comment ? ` ("${r.comment}")` : ''}`).join('; ')}`,
+                overridden: precedents.overridden.length,
+              }
+            : {}),
+          sameProblem: (past?.kinds ?? []).filter((k) => (k.sameProblem ?? 0) >= sure).map((k) => ({ title: k.title, source: k.source, count: k.count, probability: Math.round((k.sameProblem ?? 0) * 100) / 100 })),
+        }
+        for (const each of group) each.history = brief
+      }),
+    )
+  }
+
+  async function alertAgentDecide(request: {
+    feed: string
+    feedName?: string
+    prompt: string
+    skill?: string
+    tools?: string[]
+    profileId?: string
+    model?: string
+    alerts: Record<string, unknown>[]
+    storeId?: string
+    spec?: Record<string, unknown>
+    feeds?: Record<string, unknown>[]
+    team?: { storeId?: string; index?: string }
+  }): Promise<unknown> {
     const config = await loadSettings()
     const chosen = request.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === request.profileId)
     if (request.profileId !== undefined && chosen === undefined) throw new Error(`The provider chosen for this feed's monitoring agent is not in the settings monitoring runs with. Choose another in the feed's settings.`)
     const profile = withSeatModel(chosen ?? resolveActiveProfile(config), request.model)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     const alerts = JSON.parse(redact(JSON.stringify(request.alerts.slice(0, 40)), cachedSecretValues)) as AgentAlert[]
+    // Every feed, as Fire Code handed them over: what the alert tools look into, and this feed among them.
+    const handed = feedInfos(request.feeds)
+    const access = alertAccessFrom(async () => handed, async () => request.team)
+    const thisFeed = handed.find((f) => f.name === request.feedName) ?? (request.storeId !== undefined && request.spec !== undefined ? feedInfos([{ name: request.feedName ?? request.feed, title: request.feed, storeId: request.storeId, spec: request.spec }])[0] : undefined)
     // How usual each one is at this time of day - asked of the feed's own index, only where a snooze is allowed.
-    if (request.storeId !== undefined && request.storeId.length > 0 && request.spec !== undefined) {
-      const client = await alertFeedClient(request.storeId).catch(() => undefined)
-      const spec = (() => {
-        try {
-          return alertFeedSpec(request.spec ?? {})
-        } catch {
-          return undefined
-        }
-      })()
-      if (client !== undefined && spec !== undefined) {
+    if (thisFeed !== undefined) {
+      const client = await alertFeedClient(thisFeed.storeId).catch(() => undefined)
+      if (client !== undefined) {
         await Promise.all(
           alerts
             .filter((a) => a.allowed?.includes('snooze') === true && typeof a.atMs === 'number')
             .map(async (a) => {
-              const times = await sameAlertTimes(client, spec, { title: a.title, source: a.source, at: a.atMs ?? Date.now() }, 14, AbortSignal.timeout(20_000)).catch(() => undefined)
+              const times = await sameAlertTimes(client, thisFeed.spec, { title: a.title, source: a.source, sameKey: a.sameKey, at: a.atMs ?? Date.now() }, 14, AbortSignal.timeout(20_000)).catch(() => undefined)
               if (times !== undefined) a.usual = usualAtThisTime(times, a.atMs ?? Date.now(), 14)
             }),
         )
       }
     }
+    // Each alert's past, so what people did before and a reworded recurrence are known without a tool call.
+    await alertHistoryBriefs(access, thisFeed, alerts).catch((error: unknown) => logger.warn(`[alerts] ${request.feed}: the alerts' history could not be read: ${error instanceof Error ? error.message : String(error)}`))
     // The feed's skill, read here from the skills of the settings monitoring runs with. A missing one stops the batch with a
     // reason the alert window shows, rather than the agent quietly deciding without what it was meant to follow.
     let skill: { name: string; text: string } | undefined
@@ -13606,56 +13759,58 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (found === undefined) throw new Error(`The skill "${request.skill}" chosen for this feed's monitoring agent is not among the skills of the settings monitoring runs with. Sync the team's skills (Refresh) or choose another in the feed's settings.`)
       skill = { name: found.name, text: redact((await fs.readFile(found.filePath, 'utf8').catch(() => '')).slice(0, 16_000), cachedSecretValues) }
     }
-    let text = ''
-    if (request.tools !== undefined && request.tools.length > 0) {
-      /*
-       * With tools it runs as a scheduled run does: only the tools named for this feed (plus what every unattended run
-       * has), never one a schedule can never have or one that asks a question - the registry is the boundary and the
-       * scheduled-run gate the second line - with nobody asked. The decisions come back through attempt_completion.
-       */
-      const { all } = await monitorToolsReady()
-      const grant = { allowedTools: request.tools }
-      const registry = registryForSchedule(all, grant)
-      const usable = registry.list().map((t) => t.name).filter((n) => n !== 'attempt_completion')
-      const [system, user] = alertAgentMessages(request.prompt, request.feed, alerts, skill, alertAgentToolNote(usable))
-      const conversation = new Conversation(String(system?.content ?? ''))
-      const context: ToolExecutionContext = {
-        fs: new NodeFileSystem(),
-        terminal: new NodeTerminal(cachedCommandRules.shell),
-        workspaceRoot: workspaceRoot ?? services.storageDir,
-        denylist,
-        readFiles: new Set<string>(),
-        readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
-        ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
-        ...((): { ripgrepPath?: string } => {
-          const resolved = services.ripgrepPath()
-          return resolved !== undefined ? { ripgrepPath: resolved } : {}
-        })(),
-      }
-      let failure: string | undefined
-      await runAgentTurn(
-        provider,
-        conversation,
-        String(user?.content ?? ''),
-        registry,
-        context,
-        { onTextChunk: () => undefined, onToolCall: () => undefined, onToolResult: () => undefined, onDone: () => undefined, onError: (message) => (failure = message) },
-        { approvalGate: new ScheduledApprovalGate(grant), maxIterations: 15, signal: AbortSignal.timeout(5 * 60_000), timeoutForTool: toolTimeout },
-      )
-      const answer = answerFromConversation(conversation.toArray())
-      if (failure !== undefined && !answer.text.includes('[')) throw new Error(failure)
-      text = answer.text
-    } else
-    for await (const chunk of provider.streamChat(alertAgentMessages(request.prompt, request.feed, alerts, skill))) {
-      if (chunk.type === 'text') text += chunk.text
-      if (chunk.type === 'error') throw new Error(chunk.error)
+    /*
+     * It runs as a scheduled run does: the tools ticked for this feed (plus what every unattended run has), never one a
+     * schedule can never have or one that asks a question - the registry is the boundary and the scheduled-run gate the
+     * second line - plus the read-only alert tools, which only look into the feeds. Nobody is asked; the decisions come
+     * back through attempt_completion.
+     */
+    const grant = { allowedTools: request.tools ?? [] }
+    const all = grant.allowedTools.length > 0 ? (await monitorToolsReady()).all : currentToolRegistry().list().filter((t) => (ALWAYS_AVAILABLE_TO_SCHEDULES as readonly string[]).includes(t.name))
+    const registry = registryForSchedule(all, grant)
+    const alertTools = handed.length > 0 ? createAlertReadTools(access) : []
+    for (const tool of alertTools) if (registry.get(tool.name) === undefined) registry.register(tool)
+    const gate = new ScheduledApprovalGate({ allowedTools: [...grant.allowedTools, ...alertTools.map((t) => t.name)] })
+    const usable = registry.list().map((t) => t.name).filter((n) => n !== 'attempt_completion')
+    const [system, user] = alertAgentMessages(request.prompt, request.feed, alerts, skill, alertAgentToolNote(usable))
+    const conversation = new Conversation(String(system?.content ?? ''))
+    const context: ToolExecutionContext = {
+      fs: new NodeFileSystem(),
+      terminal: new NodeTerminal(cachedCommandRules.shell),
+      workspaceRoot: workspaceRoot ?? services.storageDir,
+      denylist,
+      readFiles: new Set<string>(),
+      readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
+      ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
+      ...((): { ripgrepPath?: string } => {
+        const resolved = services.ripgrepPath()
+        return resolved !== undefined ? { ripgrepPath: resolved } : {}
+      })(),
     }
-    const decisions = parseAlertDecisions(text, alerts)
-    if (decisionModelFrom(config) === undefined) return decisions
-    // The decision model's calibrated check (asked for: "can we make use of decision model"): a recovery dismisses a
-    // problem, and a snooze delays one, so each must be confirmed - at least 0.8 - or it does not happen.
+    let failure: string | undefined
+    await runAgentTurn(
+      provider,
+      conversation,
+      String(user?.content ?? ''),
+      registry,
+      context,
+      { onTextChunk: () => undefined, onToolCall: () => undefined, onToolResult: () => undefined, onDone: () => undefined, onError: (message) => (failure = message) },
+      { approvalGate: gate, maxIterations: 15, signal: AbortSignal.timeout(5 * 60_000), timeoutForTool: toolTimeout },
+    )
+    const answer = answerFromConversation(conversation.toArray())
+    if (failure !== undefined && !answer.text.includes('[')) throw new Error(failure)
+    const decisions = parseAlertDecisions(answer.text, alerts)
+    if (cachedDecision?.profileId === undefined) return decisions
+    /*
+     * The decision model's calibrated check (asked for: "make sure agent uses decision model if configured for all the
+     * decisions"): every decision that changes an alert - a recovery that dismisses an earlier one, a snooze, a dismissal or
+     * acknowledgement at any level - must be confirmed, at least the threshold, or it does not happen and the alert is kept
+     * for a person. Each is asked with the alert in full, its history and the agent's reason. "Keep" changes nothing and is
+     * what an unconfirmed decision becomes, so it is not asked.
+     */
     const sure = Math.max(0.5, Math.min(0.99, cachedDecision?.loopThreshold ?? 0.8))
     const byKey = new Map(alerts.map((a) => [a.key, a]))
+    const isProblem = (a: AgentAlert): boolean => /fail|warn|no data|cannot tell|problem/i.test(a.level)
     const checked: AlertDecision[] = []
     for (const decision of decisions) {
       const alert = byKey.get(decision.key)
@@ -13681,6 +13836,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           next = { ...next, action: 'keep', comment: `${decision.comment} (Not snoozed: the decision model did not confirm it is usual at this time${yes !== undefined ? ` - ${yes.toFixed(2)}` : ''}.)` }
           delete next.minutes
         } else next.comment = `${next.comment} (Confirmed usual at this time by the decision model: ${yes.toFixed(2)}.)`
+      } else if (decision.action === 'dismiss' || decision.action === 'acknowledge') {
+        const answer = await askDecisionModel('Alert left for nobody', leaveAlertQuestion(alert, decision, isProblem(alert)), (d) => `safe to leave: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+        const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
+        if (yes === undefined || yes < sure) {
+          next = { ...next, action: 'keep', comment: `${decision.comment} (Kept for a person: the decision model did not confirm it is safe to leave${yes !== undefined ? ` - ${yes.toFixed(2)}` : ''}.)` }
+        } else next.comment = `${next.comment} (Confirmed by the decision model: ${yes.toFixed(2)}.)`
       }
       checked.push(next)
     }
@@ -13742,12 +13903,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           if (request.op === 'test') return { ok: true, data: await testAlertFeed(client, spec, AbortSignal.timeout(30_000)) }
           if (request.op === 'search') return { ok: true, data: await searchAlerts(request.storeId, request.args) }
           if (request.op === 'past') {
-            const alert = (request.args['alert'] ?? {}) as { id?: string; at?: number; title?: string; source?: string }
-            const asked = { id: String(alert.id ?? ''), at: Number(alert.at ?? Date.now()), title: String(alert.title ?? ''), source: String(alert.source ?? '') }
-            return { ok: true, data: await pastFromFeed(client, spec, asked, AbortSignal.timeout(30_000)) }
+            const alert = (request.args['alert'] ?? {}) as { id?: string; at?: number; title?: string; source?: string; sameKey?: string; severity?: string; text?: string }
+            const feed: AlertFeedInfo = { name: String(request.args['feed'] ?? ''), title: String(request.args['feed'] ?? ''), storeId: request.storeId, spec, ...(typeof request.args['meaningsStore'] === 'string' && request.args['meaningsStore'].length > 0 ? { meaningsStore: request.args['meaningsStore'] } : {}) }
+            const asked = { feed, id: String(alert.id ?? ''), at: Number(alert.at ?? Date.now()), title: String(alert.title ?? ''), source: String(alert.source ?? ''), severity: String(alert.severity ?? ''), ...(typeof alert.sameKey === 'string' && alert.sameKey.length > 0 ? { sameKey: alert.sameKey } : {}), text: String(alert.text ?? '') }
+            // Exact first; alike by words and meaning; the decision model's "same problem" on the closest few.
+            return { ok: true, data: await alertPast(alertAccessFrom(async () => [feed], async () => undefined), asked, AbortSignal.timeout(45_000)) }
           }
           const after = typeof request.args['after'] === 'number' ? request.args['after'] : undefined
-          return { ok: true, data: await pollAlertFeed(client, spec, after, Number(request.args['size'] ?? 200), AbortSignal.timeout(60_000)) }
+          const polled = await pollAlertFeed(client, spec, after, Number(request.args['size'] ?? 200), AbortSignal.timeout(60_000))
+          // The feed's meanings cache, when it keeps one: new kinds embedded in the background - the poll never waits.
+          const meaningsStore = request.args['meaningsStore']
+          const feedName = request.args['feed']
+          if (typeof meaningsStore === 'string' && meaningsStore.length > 0 && typeof feedName === 'string' && feedName.length > 0) {
+            void rememberFeedMeanings(feedName, meaningsStore, polled.alerts, { client, spec }).catch((error: unknown) => logger.warn(`[alerts] ${feedName}: the meanings cache was not updated: ${error instanceof Error ? error.message : String(error)}`))
+          }
+          return { ok: true, data: polled }
         }
         case 'repairHtml':
           return { ok: true, data: await repairAlertHtml(request.html, request.problem) }

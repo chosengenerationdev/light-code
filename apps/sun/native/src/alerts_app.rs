@@ -69,7 +69,7 @@ fn action_record(feed: &str, a: &Alert, action: &str, now: i64, comment: Option<
     json!({
         "feed": feed, "doc": a.doc, "key": a.key, "action": action, "at": now,
         "comment": comment.map(str::trim).filter(|c| !c.is_empty()), "until": until, "agent": agent,
-        "title": a.title, "source": a.source, "severity": a.severity, "alertAt": a.at,
+        "title": a.title, "source": a.source, "severity": a.severity, "alertAt": a.at, "sameKey": a.same_key,
     })
 }
 
@@ -159,6 +159,7 @@ fn alert_view(feed: &Feed, a: &Alert, now: i64, known: &HashMap<String, bool>) -
         "snoozedUntil": a.snoozed_until, "text": text, "format": a.format, "hidden": a.hidden, "repaired": a.repaired,
         "repairMissing": a.repair_missing, "past": a.past, "actions": a.actions, "agentNote": a.agent_note,
         "state": alert_state(a, now, feed.open_hours),
+        "signature": alerts::signature(a),
         "skillName": skill,
         "skillKnown": skill.as_ref().and_then(|s| known.get(s).copied()),
     })
@@ -351,6 +352,7 @@ impl App {
                             first: data.get("first").and_then(Value::as_i64),
                             last: data.get("last").and_then(Value::as_i64),
                             similar: data.get("similar").and_then(Value::as_u64).unwrap_or(0) as u32,
+                            kinds: data.get("kinds").and_then(Value::as_array).cloned().unwrap_or_default().into_iter().take(20).collect(),
                         };
                         if let Some(a) = self.monitoring.feeds.data(&feed).alerts.iter_mut().find(|a| a.key == key) {
                             a.past = Some(past);
@@ -582,7 +584,7 @@ impl App {
                     };
                     let allowed = alerts::agent_allows(&feed.agent, a.level).unwrap_or_default();
                     json!({
-                        "key": a.key, "title": a.title, "severity": a.severity, "level": a.level.meaning(), "source": a.source, "at": iso(a.at), "atMs": a.at,
+                        "key": a.key, "doc": a.doc, "sameKey": a.same_key, "title": a.title, "severity": a.severity, "level": a.level.meaning(), "source": a.source, "at": iso(a.at), "atMs": a.at,
                         "text": alerts::full_text(&root, &feed.name, a).chars().take(1500).collect::<String>(),
                         "allowed": allowed, "earlier": earlier,
                     })
@@ -590,7 +592,10 @@ impl App {
                 .collect()
         };
         self.monitoring.feeds.save(&feed.name);
-        let request = json!({ "kind": "alertAgent", "feed": feed.shown_title(), "prompt": feed.agent.prompt_to_send(), "skill": feed.agent.skill.trim(), "tools": feed.agent.tools, "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch, "storeId": feed.store_id, "spec": feed.spec() });
+        // Every feed, so the agent's alert tools can look across them (an alert elsewhere at the same time), and the team's
+        // index for what people did before with the same alert.
+        let team = self.team_ready().ok().map(|(store, index)| json!({ "storeId": store, "index": index }));
+        let request = json!({ "kind": "alertAgent", "feed": feed.shown_title(), "feedName": feed.name, "feeds": self.feed_infos(), "team": team, "prompt": feed.agent.prompt_to_send(), "skill": feed.agent.skill.trim(), "tools": feed.agent.tools, "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch, "storeId": feed.store_id, "spec": feed.spec() });
         match self.exec_request(request, Pending::FeedAgent { feed: feed.name.clone(), keys, earlier: earlier_pairs, started: Instant::now() }) {
             Ok(_) => {
                 self.monitoring.feeds.agent_busy.insert(feed.name.clone());
@@ -1092,7 +1097,8 @@ impl App {
                 let alert = self.monitoring.feeds.data(&name).alerts.iter().find(|a| a.key == key).cloned().ok_or("That alert is no longer kept.")?;
                 // Asked of the feed's own index: every alert is there already.
                 let mut spec = feed.spec();
-                spec["alert"] = json!({ "id": alert.doc, "at": alert.at, "title": alert.title, "source": alert.source });
+                let text = alerts::full_text(&self.monitoring.feeds.store.root, &name, &alert).chars().take(1500).collect::<String>();
+                spec["alert"] = json!({ "id": alert.doc, "at": alert.at, "title": alert.title, "source": alert.source, "severity": alert.severity, "sameKey": alert.same_key, "text": text });
                 self.exec_request(json!({ "kind": "alertFeed", "op": "past", "storeId": feed.store_id, "args": spec }), Pending::FeedPast { feed: name, key, started: Instant::now() })?;
                 Ok(json!({ "pending": true }))
             }
@@ -1322,10 +1328,70 @@ impl App {
         result
     }
 
+    /// Every feed as the alert tools need it: name, title, connection, the read settings, and the meanings cache.
+    pub fn feed_infos(&self) -> Vec<Value> {
+        self.monitoring.feeds.file.feeds.iter()
+            .map(|f| json!({ "name": f.name, "title": f.shown_title(), "storeId": f.store_id, "spec": f.spec(), "meaningsStore": if f.meanings { f.meanings_store.trim() } else { "" } }))
+            .collect()
+    }
+
+    /// What chats' alert tools ask of Fire Code (`alertFeeds`, `alertDescribe`, `alertAct`). Acting is the user's own act -
+    /// `alert_action` always asks, with the alerts shown - so it is recorded as theirs.
+    pub fn alert_tool_op(&mut self, op: &str, args: &Value, webview: &WebView) -> Result<Value, String> {
+        match op {
+            "alertFeeds" => {
+                let team = self.team_ready().ok().map(|(store, index)| json!({ "storeId": store, "index": index }));
+                Ok(json!({ "feeds": self.feed_infos(), "team": team }))
+            }
+            "alertDescribe" | "alertAct" => {
+                let name = args.get("feed").and_then(Value::as_str).ok_or("Name the feed (\"feed\").")?.to_string();
+                let feed = self.monitoring.feeds.feed(&name).cloned().or_else(|| self.monitoring.feeds.file.feeds.iter().find(|f| f.shown_title().eq_ignore_ascii_case(&name)).cloned()).ok_or_else(|| format!("No alert feed called \"{name}\"."))?;
+                let docs: Vec<String> = args.get("docs").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+                let data = self.monitoring.feeds.data_ref(&feed.name);
+                let found: Vec<&Alert> = data.alerts.iter().filter(|a| docs.iter().any(|d| d == &a.doc || d == &a.key)).collect();
+                if op == "alertDescribe" {
+                    let shown: Vec<Value> = found.iter().map(|a| json!({ "doc": a.doc, "key": a.key, "title": a.title, "source": a.source, "severity": a.severity, "at": a.at })).collect();
+                    return Ok(json!({ "alerts": shown }));
+                }
+                let keys: Vec<String> = found.iter().map(|a| a.key.clone()).collect();
+                let missing: Vec<String> = docs.iter().filter(|d| !found.iter().any(|a| &&a.doc == d || &&a.key == d)).cloned().collect();
+                if keys.is_empty() {
+                    return Err(format!("None of those alerts are kept by Fire Code for \"{}\".", feed.shown_title()));
+                }
+                let action = match args.get("action").and_then(Value::as_str).unwrap_or("") {
+                    "ack" | "acknowledge" => "ack",
+                    "unack" | "unacknowledge" => "unack",
+                    "snooze" => "snooze",
+                    "unsnooze" => "unsnooze",
+                    "dismiss" => "dismiss",
+                    "restore" => "restore",
+                    other => return Err(format!("\"{other}\" is not an action: ack, unack, snooze, unsnooze, dismiss or restore.")),
+                };
+                let mut inner = json!({ "feed": feed.name, "keys": keys });
+                if let Some(m) = args.get("minutes") {
+                    inner["minutes"] = m.clone();
+                }
+                if let Some(c) = args.get("comment") {
+                    inner["comment"] = c.clone();
+                }
+                let answer = self.feed_op(action, &inner, webview)?;
+                let changed = answer.get("changed").cloned().unwrap_or(json!(0));
+                let patch = self.feed_patch(&feed.name, &keys, &[]);
+                self.monitoring.grid_out.push((format!("{FEED_PREFIX}{}", feed.name), patch));
+                self.push_monitors(webview);
+                Ok(json!({ "changed": changed, "missing": missing }))
+            }
+            _ => Err(format!("Unknown alert operation \"{op}\".")),
+        }
+    }
+
     /// A shared feed's settings to the team's index - without the connections, which are each person's own.
     fn share_feed(&mut self, feed: &Feed) {
         let mut payload = serde_json::to_value(feed).unwrap_or(Value::Null);
         payload["storeId"] = json!("");
+        // The meanings cache sends titles to an embedding endpoint: each person's own choice.
+        payload["meanings"] = json!(false);
+        payload["meaningsStore"] = json!("");
         payload["shared"] = json!(false);
         // Each person's own: their codebase, their provider - and whether an agent decides on their computer.
         payload["codebase"] = json!("");

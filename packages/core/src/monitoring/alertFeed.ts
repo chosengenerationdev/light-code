@@ -1,3 +1,4 @@
+import { alertSignature, stableWords } from './alertIdentity.js'
 import type { OpenSearchClient } from '../rag/opensearch/client.js'
 
 /**
@@ -21,6 +22,11 @@ export interface AlertFeedSpec {
   sourceField?: string | undefined
   /** A field naming the skill that explains the alert, when the recording process writes one. */
   skillField?: string | undefined
+  /**
+   * A field holding what makes alerts the same alert - a rule name, check id or fingerprint (`alertIdentity.ts`). With
+   * one, the same value is the same alert; without, the source and the normalised title decide.
+   */
+  keyField?: string | undefined
   /** Narrows the documents: OpenSearch's query string syntax (`env:prod AND NOT team:test`). */
   query?: string | undefined
   /**
@@ -45,6 +51,8 @@ export interface FeedAlert {
   /** What the message was in the index. */
   format: 'html' | 'text'
   skill?: string
+  /** The same-alert key, when the feed maps one. */
+  sameKey?: string
   /** The document's other short scalar fields, for the details table and the search box. */
   fields: Record<string, string>
 }
@@ -118,7 +126,8 @@ export function toAlert(id: string, doc: Record<string, unknown>, spec: AlertFee
   const html = shown.html
   const title = text(pick(doc, spec.titleField, ['title', 'subject', 'summary', 'name'])) || (shown.format === 'html' ? message.replace(/<[^>]*>/g, ' ') : message).replace(/\s+/g, ' ').trim().slice(0, 120) || '(untitled alert)'
   const skill = text(pick(doc, spec.skillField, []))
-  const named = new Set([spec.timeField, spec.htmlField, spec.titleField, spec.severityField, spec.sourceField, spec.skillField].filter((f): f is string => f !== undefined))
+  const sameKey = text(pick(doc, spec.keyField, [])).slice(0, 300)
+  const named = new Set([spec.timeField, spec.htmlField, spec.titleField, spec.severityField, spec.sourceField, spec.skillField, spec.keyField].filter((f): f is string => f !== undefined))
   const fields: Record<string, string> = {}
   for (const [key, value] of Object.entries(doc)) {
     if (named.has(key) || value === null || typeof value === 'object') continue
@@ -135,6 +144,7 @@ export function toAlert(id: string, doc: Record<string, unknown>, spec: AlertFee
     html: html.length > MAX_ALERT_HTML ? `${html.slice(0, MAX_ALERT_HTML)}<p><em>(cut: the alert's message was larger than 256 KB)</em></p>` : html,
     format: shown.format,
     ...(skill.length > 0 ? { skill: skill.slice(0, 120) } : {}),
+    ...(sameKey.length > 0 ? { sameKey } : {}),
     fields,
   }
 }
@@ -270,6 +280,7 @@ export function alertFeedSpec(args: Record<string, unknown>): AlertFeedSpec {
     titleField: str('titleField'),
     sourceField: str('sourceField'),
     skillField: str('skillField'),
+    keyField: str('keyField'),
     query: str('query'),
     messageFormat: args['messageFormat'] === 'html' || args['messageFormat'] === 'text' ? args['messageFormat'] : 'auto',
   }
@@ -307,68 +318,127 @@ export interface PastAlert {
   severity: string
   title: string
   source: string
-  /** The same title (and source) as the alert asked about; otherwise only alike. */
+  /** The same alert (same key, or same source and normalised title); otherwise only alike. */
   same: boolean
 }
 
+/** One kind of alert alike the one asked about: every occurrence of it counted together. */
+export interface AlikeKind {
+  signature: string
+  title: string
+  source: string
+  severity: string
+  count: number
+  last: number
+  /** How it was found: shared words, or meaning (the feed's meanings cache). */
+  by: 'words' | 'meaning'
+  /** The meanings cache's score, when found by meaning. */
+  score?: number | undefined
+  /** The decision model's probability that it is the same problem, when it was asked. */
+  sameProblem?: number | undefined
+}
+
 export interface PastAlerts {
-  /** Earlier alerts with the same title and source. */
+  /** Earlier occurrences of the same alert. */
   same: number
-  /** The counts reached what the index counts exactly (10,000): "at least". */
+  /** More than could be read (500 candidates, or the index's exact count): "at least". */
   more: boolean
   first?: number | undefined
   last?: number | undefined
-  /** Earlier alerts alike - most of the title's words, same source - but not the same. */
+  /** Earlier alerts alike - the title's stable words, same source - but not the same alert. */
   similar: number
   /** The newest of both, newest first. */
   list: PastAlert[]
+  /** The alike alerts by kind, most recent first (words; meaning and the decision model are added by the host). */
+  kinds: AlikeKind[]
 }
 
-function brief(hit: { id: string; source: Record<string, unknown> }, spec: AlertFeedSpec, same: boolean): PastAlert | undefined {
-  const alert = toAlert(hit.id, hit.source, spec)
-  if (typeof alert === 'string') return undefined
-  return { id: alert.id, at: alert.at, severity: alert.severity, title: alert.title, source: alert.source, same }
+/** Most candidates read to decide sameness by normalised title. */
+const CANDIDATES = 500
+
+/** The filters every "before this alert" question shares: time before it, the feed's own query, the source. */
+function pastFilters(spec: AlertFeedSpec, alert: { source: string; sameKey?: string | undefined }, range: Record<string, number>): unknown[] {
+  const filter: unknown[] = [{ range: { [spec.timeField]: { ...range, format: 'epoch_millis' } } }]
+  const query = spec.query?.trim() ?? ''
+  if (query.length > 0) filter.push({ query_string: { query } })
+  // With a key the key alone decides; otherwise the source is part of what makes an alert the same.
+  const keyed = spec.keyField !== undefined && (alert.sameKey?.trim() ?? '').length > 0
+  if (!keyed && alert.source.trim().length > 0) filter.push(phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), alert.source.trim()))
+  return filter
+}
+
+/** Documents that may be the same alert: the same key, or every stable word of the title. */
+function sameCandidates(spec: AlertFeedSpec, alert: { title: string; sameKey?: string | undefined }): unknown {
+  const key = alert.sameKey?.trim() ?? ''
+  if (spec.keyField !== undefined && key.length > 0) return phraseIn([spec.keyField], key)
+  const words = stableWords(alert.title).join(' ')
+  if (words.length === 0) return phraseIn(titleFields(spec), alert.title.trim())
+  return { bool: { should: titleFields(spec).map((f) => ({ match: { [f]: { query: words, operator: 'and' } } })), minimum_should_match: 1 } }
 }
 
 /**
- * What came before an alert, from the feed's index: earlier alerts with the same title from the same source (how many,
- * first and last), and earlier ones alike. Never the alert itself, never anything after it.
+ * What came before an alert, from the feed's index (`alertIdentity.ts`): earlier occurrences of the same alert (how
+ * many, first and last) and alike alerts by kind. Never the alert itself, never anything after it.
  */
 export async function pastFromFeed(
   client: OpenSearchClient,
   spec: AlertFeedSpec,
-  alert: { id: string; at: number; title: string; source: string },
+  alert: { id: string; at: number; title: string; source: string; sameKey?: string | undefined },
   signal?: AbortSignal,
 ): Promise<PastAlerts> {
-  const base: unknown[] = [{ range: { [spec.timeField]: { lt: Math.floor(alert.at), format: 'epoch_millis' } } }]
-  const query = spec.query?.trim() ?? ''
-  if (query.length > 0) base.push({ query_string: { query } })
-  const source = alert.source.trim()
-  if (source.length > 0) base.push(phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), source))
+  const signature = alertSignature(alert)
+  const keyed = spec.keyField !== undefined && (alert.sameKey?.trim() ?? '').length > 0
+  const base = pastFilters(spec, alert, { lt: Math.floor(alert.at) })
   const notThis = alert.id.length > 0 ? [{ ids: { values: [alert.id] } }] : []
-  const title = alert.title.trim()
-  const sameQuery = { bool: { filter: [...base, phraseIn(titleFields(spec), title)], must_not: notThis } }
-  const alikeQuery = {
-    bool: {
-      filter: base,
-      must: [{ multi_match: { query: title, fields: titleFields(spec), minimum_should_match: '75%' } }],
-      must_not: [...notThis, phraseIn(titleFields(spec), title)],
-    },
-  }
   const sorted = (order: 'asc' | 'desc') => [{ [spec.timeField]: { order, unmapped_type: 'date' } }]
   const options = (size: number) => ({ size, ...(signal !== undefined ? { signal } : {}) })
-  const [same, oldest, alike] = await Promise.all([
-    client.search(spec.index, { query: sameQuery, sort: sorted('desc'), track_total_hits: true }, options(20)),
-    client.search(spec.index, { query: sameQuery, sort: sorted('asc') }, options(1)),
-    title.length > 0 ? client.search(spec.index, { query: alikeQuery, sort: sorted('desc'), track_total_hits: true }, options(10)) : Promise.resolve({ hits: [], total: 0, tookMs: 0 }),
+  const sameQuery = { bool: { filter: [...base, sameCandidates(spec, alert)], must_not: notThis } }
+  const words = stableWords(alert.title)
+  const alikeQuery = {
+    bool: {
+      filter: pastFilters(spec, { source: alert.source }, { lt: Math.floor(alert.at) }),
+      must: [{ multi_match: { query: words.join(' ') || alert.title, fields: titleFields(spec), minimum_should_match: '75%' } }],
+      must_not: notThis,
+    },
+  }
+  const [newest, oldest, alike] = await Promise.all([
+    client.search(spec.index, { query: sameQuery, sort: sorted('desc'), track_total_hits: true }, options(keyed ? 20 : CANDIDATES)),
+    client.search(spec.index, { query: sameQuery, sort: sorted('asc') }, options(keyed ? 1 : CANDIDATES)),
+    words.length > 0 || alert.title.trim().length > 0 ? client.search(spec.index, { query: alikeQuery, sort: sorted('desc') }, options(200)) : Promise.resolve({ hits: [], total: 0, tookMs: 0 }),
   ])
-  const list = [...same.hits.map((h) => brief(h, spec, true)), ...alike.hits.map((h) => brief(h, spec, false))]
-    .filter((p): p is PastAlert => p !== undefined)
+  const read = (hits: { id: string; source: Record<string, unknown> }[]): FeedAlert[] => hits.map((h) => toAlert(h.id, h.source, spec)).filter((a): a is FeedAlert => typeof a !== 'string')
+  // A key was matched by the engine; a title only gave candidates, which are kept when their normalised title is this one.
+  const sameNewest = keyed ? read(newest.hits) : read(newest.hits).filter((a) => alertSignature(a) === signature)
+  const sameOldest = keyed ? read(oldest.hits) : read(oldest.hits).filter((a) => alertSignature(a) === signature)
+  const sameCount = keyed ? newest.total : sameNewest.length
+  const more = keyed ? newest.total >= 10_000 : newest.hits.length >= CANDIDATES
+  const kinds = new Map<string, AlikeKind>()
+  for (const other of read(alike.hits)) {
+    const sig = alertSignature(other)
+    if (sig === signature) continue
+    const kind = kinds.get(sig)
+    if (kind === undefined) kinds.set(sig, { signature: sig, title: other.title, source: other.source, severity: other.severity, count: 1, last: other.at, by: 'words' })
+    else {
+      kind.count += 1
+      kind.last = Math.max(kind.last, other.at)
+    }
+  }
+  const alikeList = [...kinds.values()].sort((a, b) => b.last - a.last)
+  const list = [
+    ...sameNewest.slice(0, 20).map((a) => ({ id: a.id, at: a.at, severity: a.severity, title: a.title, source: a.source, same: true })),
+    ...read(alike.hits).filter((a) => alertSignature(a) !== signature).slice(0, 10).map((a) => ({ id: a.id, at: a.at, severity: a.severity, title: a.title, source: a.source, same: false })),
+  ]
     .sort((a, b) => b.at - a.at)
     .slice(0, 25)
-  const newest = same.hits.length > 0 ? brief(same.hits[0]!, spec, true)?.at : undefined
-  const first = oldest.hits.length > 0 ? brief(oldest.hits[0]!, spec, true)?.at : undefined
-  return { same: same.total, more: same.total >= 10_000 || alike.total >= 10_000, first, last: newest, similar: alike.total, list }
+  return {
+    same: sameCount,
+    more,
+    first: sameOldest[0]?.at,
+    last: sameNewest[0]?.at,
+    similar: alikeList.reduce((n, k) => n + k.count, 0),
+    list,
+    kinds: alikeList.slice(0, 20),
+  }
 }
 
 /** What the alert search filters on - the alert's own fields; what people did is filtered in the team's index. */
@@ -426,13 +496,14 @@ export async function searchAlertFeed(client: OpenSearchClient, spec: AlertFeedS
   return { total: result.total, alerts }
 }
 
-/** When the same alert (title and source) came in the `days` before `at`, epoch ms, newest first, at most 500. */
-export async function sameAlertTimes(client: OpenSearchClient, spec: AlertFeedSpec, alert: { title: string; source: string; at: number }, days = 14, signal?: AbortSignal): Promise<number[]> {
-  const filter: unknown[] = [{ range: { [spec.timeField]: { gte: Math.floor(alert.at - days * 86_400_000), lt: Math.floor(alert.at), format: 'epoch_millis' } } }]
-  const query = spec.query?.trim() ?? ''
-  if (query.length > 0) filter.push({ query_string: { query } })
-  if (alert.source.trim().length > 0) filter.push(phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), alert.source.trim()))
-  filter.push(phraseIn(titleFields(spec), alert.title.trim()))
-  const result = await client.search(spec.index, { query: { bool: { filter } }, sort: [{ [spec.timeField]: { order: 'desc', unmapped_type: 'date' } }] }, { size: 500, ...(signal !== undefined ? { signal } : {}) })
-  return result.hits.map((h) => parseAlertTime(valueAt(h.source, spec.timeField))).filter((t): t is number => t !== undefined)
+/** When the same alert (`alertIdentity.ts`) came in the `days` before `at`, epoch ms, newest first, at most 500. */
+export async function sameAlertTimes(client: OpenSearchClient, spec: AlertFeedSpec, alert: { title: string; source: string; at: number; sameKey?: string | undefined }, days = 14, signal?: AbortSignal): Promise<number[]> {
+  const filter = [...pastFilters(spec, alert, { gte: Math.floor(alert.at - days * 86_400_000), lt: Math.floor(alert.at) }), sameCandidates(spec, alert)]
+  const result = await client.search(spec.index, { query: { bool: { filter } }, sort: [{ [spec.timeField]: { order: 'desc', unmapped_type: 'date' } }] }, { size: CANDIDATES, ...(signal !== undefined ? { signal } : {}) })
+  const signature = alertSignature(alert)
+  const keyed = spec.keyField !== undefined && (alert.sameKey?.trim() ?? '').length > 0
+  return result.hits
+    .map((h) => toAlert(h.id, h.source, spec))
+    .filter((a): a is FeedAlert => typeof a !== 'string' && (keyed || alertSignature(a) === signature))
+    .map((a) => a.at)
 }
