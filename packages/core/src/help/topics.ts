@@ -1923,7 +1923,10 @@ one with an \`ac:image\` element naming the attachment.
     body: `
 **Export once, import on each machine.** Settings → Providers → Share settings with your team →
 **Export** writes a JSON file of the sections you tick — providers, MCP servers, search, skills,
-Python, buckets, DevOps (Confluence, Jira, Bitbucket, Jenkins), AutoSys on its own, and more. The assistant can write the same file with
+Python, buckets, DevOps (Confluence, Jira, Bitbucket, Jenkins), AutoSys on its own, and more. The **decision model**,
+**reranker**, **vision model** and **speech model** are each a section of their own, carrying the provider they use, so one can
+be passed on alone - for example a decision model whose request format was worked out on one machine. On import each asks
+which provider holds it - the one from the file or one of the importer's own - and keeps the model name as exported. The assistant can write the same file with
 \`light_code_export_config\` for a guide or a page.
 
 **An onboarding page on Confluence**: ask for one - the assistant writes it with \`confluence_write_page\` and the
@@ -2270,7 +2273,10 @@ always asks you).
       'bundle monitors', 'share groups', 'shared groups', 'team groups', 'arrange dashboard', 'alerts by source',
       'another process records alerts', 'add alert feed', 'alert window', 'map fields', 'field mapping', 'map the fields', 'plain text alert', 'plain text or html', 'message format', 'text alert', 'alert message', 'not html', 'is html', 'hide alerts', 'hidden alerts', 'unhide', 'make visible', 'alert tiles', 'tile cards', 'select several alerts', 'multi select', 'dark mode alert', 'alert colours',
       'content is blocked', 'contact the site owner', 'cannot read the alert', 'alert blank', 'alert table', 'html table', 'cell highlight', 'highlighted cell', 'cell colour', 'row colour', 'bgcolor', 'fix display', 'fix the alert', 'repair alert', 'alert does not display', 'displayed wrongly', 'group folder', 'groups as folders', 'open a group', 'double click group', 'group status',
-      'alert history', 'history of alerts', 'history of its alerts', 'alerts in the local qdrant', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'local qdrant alerts', 'alert history qdrant', 'share alert feed', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
+      'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
+      'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
+      'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
+      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2330,24 +2336,80 @@ snoozed, so they never count as waiting.
 **Many alerts**: a feed keeps up to 50,000 alerts (90 days), and the window holds up with ten thousand a day - the list is
 drawn in batches as it is scrolled, a new poll sends only what changed, and searching waits for a pause in the typing.
 
-**Has it happened before?** Edit the feed → **Keep a history of its alerts**: each alert is recorded in a search
-connection - the **local Qdrant** Fire Code carries is offered first (Settings → Search → Local Qdrant to add it) - with
-an embedding model from Settings → Search. Only a short excerpt is kept, one entry per alert and day, for the days you
-choose (365 by default). Each alert then says how often **the same alert** (same source and title, numbers ignored) came
-before - "14× before" on its card, first and last time in the alert - and how many **alike** alerts did (how alike is the
-**Alike from** setting, 0.5-1). **Show past alerts like it** lists them by day. Off until switched on, per feed.
+**Has it happened before?** Open an alert: Fire Code asks the feed's **own index** - every alert is in it already, so
+nothing else is kept or needed - how often **the same alert** (same title, same source) came before, first and last,
+and how many **alike** alerts did (most of the title's words, same source). "14× before" then shows on its card;
+**Show them** lists them, newest first. **Search alerts like it…** opens the search with its title and source filled in.
+
+**Who looked at it**: every **acknowledge**, **snooze**, **dismiss** and their undoing is recorded in the team's monitoring
+history in OpenSearch (Settings → Monitoring → Team history) with **who** - "Name (user id)": the name from the company
+directory, else the author name in Settings → Project - **when**, and the **comment**. Dismissing asks for an optional
+**reason** (Enter to dismiss without one). Each alert lists what was done with it, and its card shows the latest ("Dismissed ·
+Ann Lee"), so the team sees someone already looked. Colleagues' actions arrive within a minute; they are shown, not applied
+- your own state stays yours. Without the team history, actions stay on this computer and the alert says so.
+
+**Searching alerts**: the window's search button (Ctrl+Shift+F) searches **every alert in the index**, not only the ones
+kept here: words (\`disk -test "out of space"\`), severities, sources and when it came - and, with the team history, what
+was done: the action, who (a name or user id), people or monitoring agents, words in the comment, and when it was done.
+An alert kept here opens; an older one shows its message as text, with what was done with it.
+
+**Codebase for the agent**: in the feed's settings, choose the codebase **Ask the agent** and **Create a skill for alerts
+like this** open their chat in; the window then does not ask. Blank means the window's choice (the first codebase).
+Each person's own - not shared.
+
+**Monitoring agent**: in the feed's settings, switch on **Monitoring agent** to have an agent read each new alert and
+**dismiss**, **acknowledge** or **keep** it, saying why in a sentence. Choose its **provider** and **model** (from the
+settings monitoring runs with), the **levels** it may decide for (information, all clear and grey by default - a problem is
+never sent to it unless you tick that level, and the window warns when you do), and its **instructions** - a default that
+dismisses information and success messages, which you can change (**Use the default instructions** puts it back); how to
+answer is added after them, so editing cannot break it. It decides only about alerts that arrive after it is switched on,
+never about one somebody already handled, and Fire Code applies a decision only at a level it may decide for. Each
+decision and comment is shown on the alert ("The monitoring agent dismissed it - Backup finished") and recorded for the
+team as "Name's agent (user id)" - for example "Ann Lee's agent (alee)", named after whoever runs Fire Code - in the place a person's name goes, so lists and
+searches show whose agent acted (search for the person to find their agent's actions too). Its instructions are shared with the feed; whether it runs is each
+person's choice.
+
+**A skill for the basics**: the agent's **Skill** field names a team skill - say \`alert-basics\`, listing which alerts are
+noise, which clear themselves and what each team expects. Its text is given to the agent with every batch, after its
+instructions, so it handles the routine cases the way the skill says. It is shared with the feed. If that skill is not
+among the skills here, the agent stops and the alert window says so (sync with Refresh, or choose another).
+
+**Tools it may use**: the agent can look things up before it decides - a job's status, a ticket, a log - with the same
+permissions as a scheduled run. In the feed's settings, **Tools it may use** lists every tool a scheduled run could be
+given, with the ones **your scheduled jobs may already use ticked** to begin with; tick or untick any (**Tick my scheduled
+jobs' tools**, **None**). Ticking is the approval, made in advance: nobody is asked while it runs. Tools that install code,
+write skills or ask a question are never offered, and the few every unattended run has (notify, wait, search_docs,
+call_tool, read_tool_result) are always there. Each person's own - a shared feed never grants anybody a tool.
+
+**Problems that are over, and problems that are usual** - two more things the agent may do, each a tick under **Also** (both
+on by default, and both can also be steered in its instructions):
+- **Dismiss a problem a later alert says is over**: with each new alert it is shown the same source's open problems from the
+  last 24 hours. When the new alert says the issue is gone (recovered, back to normal, resolved), it dismisses the earlier
+  problem and names it; the comment says which alert cleared it.
+- **Snooze problems that are usual at this time**: Fire Code asks the index when the same alert (same title and source)
+  came over the last two weeks; when it came around this hour on most days, the agent may snooze it for a while instead of
+  dismissing it. This works even at problem levels you did not tick - there, snoozing or keeping is all it may do.
+- **With a decision model** (Settings → Agents), each of those is confirmed before Fire Code acts: it is given the full
+  text of both alerts (or the alert and how often it came near this hour, day by day), and the agent's proposal and reason,
+  and asked yes or no; only a yes at the decision model's threshold is acted on. An unconfirmed snooze is kept, with the
+  reason said in the comment. Without a decision model, the agent's own decision stands.
+
+**A new person on an existing index is not flooded.** The first read goes back only as far as the feed's first-read
+setting (24 hours unless changed) and shows those alerts without a notification each; the monitoring agent decides only
+about alerts that arrive after it is switched on. Everything older stays in the index, reachable through **Search alerts**
+and the "happened before" counts. Colleagues' actions are read from the last 30 days and only shown.
 
 **Sharing feeds with the team**: the dashboard's **team** button (beside Groups) → tick the feeds to share; the settings go
-to the team's monitoring history in OpenSearch - index, field mapping, severity words, skills, notification choices,
-whether it keeps a history - **never your connections**. Untick one to take it back. Colleagues tick the ones they want
-under **Shared by the team**, choose the OpenSearch connection the alerts are in (and where to keep the history), and
-**Add**. Only what you tick is shared - not your monitors, groups or other settings.
+to the team's monitoring history in OpenSearch - index, field mapping, severity words, skills, notification choices and
+the monitoring agent's instructions - **never your connections, codebase or provider**. Untick one to take it back. Colleagues tick the ones they want
+under **Shared by the team**, choose the OpenSearch connection the alerts are in, and **Add**. Only what you tick is shared - not your monitors, groups or other settings.
 
 **Help from the agent**: **Explain** asks the agent, using the skill that explains this kind of alert - the one the
 alert names, else the one set for its source, else the feed's. With none, it says plainly that **no skill is
 associated** with the alert. Right-click an alert → **Create a skill for alerts like this with the agent…** opens a
 chat that writes it with you (asking what you know), linked to the alert's source so later alerts from it are
-explained with it. **Ask the agent** opens a chat about the alert in the codebase you choose, filled in for you to send.
+explained with it. **Ask the agent** opens a chat about the alert in the feed's codebase (or the one you choose), filled in
+for you to send.
 
 **Groups**: bundle monitors and alert feeds - right-click any tile → Group → New group…, or the Groups button. A group
 has a name, a colour and its members. **Shared with the team**, it is kept in the team's monitoring history index in
@@ -3731,10 +3793,10 @@ and after, and runs the test again before saving (config:reranker.format). A for
 a JSON body with {{query}}, {{documents}}, {{count}} and {{model}}, and where the scores are in the answer. The panel says
 when one is in use; **Forget it** goes back to trying the usual APIs.
 
-**Passing it to the team:** Settings → Export → **Decision model and reranker** carries both setups - the request format,
-endpoints and model - with the provider profile each uses, base URL included. Importing it adds those profiles to the
-importer's providers (replacing only one with the same id) without touching their others; each person enters the API
-key once under Providers.
+**Passing it to the team:** Settings → Providers → Share settings → Export → tick **Reranker** alone to pass just this setup to a colleague: its address or request format, the searches it sharpens, its scores, the model
+name, and the provider it uses (address, never its key). Importing it, they either **add the provider it carries** or
+**pick one of their own** - the model name stays exactly as exported whichever they choose, because the scores and format were worked out against that model.
+An OpenAI-compatible provider is required for it, so only those are offered. Each person enters the API key once.
 
 **It never stops a search:** slow (5 seconds; 2 for the picks), refused or misshapen, and the search keeps its own
 order and says "The reranker did not answer (...)". It is sent the question and the texts searched - skill and tool
@@ -3766,6 +3828,10 @@ cancels; five minutes at most). The words are put in the message box for you to 
 **Where it works**: Fire Code and the browser version. VS Code does not let extension panels use the microphone - there,
 Windows voice typing (**Win+H**) types into the message box instead. The recording goes only to the speech model you
 chose and is kept nowhere; the setting is yours alone, never a repository's.
+
+Settings → Providers → Share settings → Export → tick **Speech model** alone to pass just this setup to a colleague: how it is asked, the language and tidying, the model
+name, and the provider it uses (address, never its key). Importing it, they either **add the provider it carries** or
+**pick one of their own** - the model name stays exactly as exported whichever they choose, because how it is asked depends on the model.
 `,
   },
   {
@@ -3800,6 +3866,10 @@ main assistant is told to put the image's saved path in its question. When the c
 images are saved too (only while specialists exist), so there is a path to hand on.
 
 **Test vision model** shows it a plain coloured square and asks the colour; "it saw the picture" means images reach it.
+Settings → Providers → Share settings → Export → tick **Vision model** alone to pass just this setup to a colleague: the checks it runs and how often, the model
+name, and the provider it uses (address, never its key). Importing it, they either **add the provider it carries** or
+**pick one of their own** - the model name stays exactly as exported whichever they choose, because a different model may not read images at all.
+
 When the chat model reads images itself, it is shown them directly and the vision model is not used. The setting is
 yours alone, never a repository's: it is sent every image you attach.
 `,
@@ -3862,8 +3932,10 @@ The shape is the assistant's to write from the documentation, item shapes includ
 object keyed per item; \`choices\` (the options, yes and no, or the score levels) and \`score_levels\` (label,
 description) are the lists to shape. An answer that is a list of objects is read by the field naming each option.
 It can also choose the profile and model. The panel says when one is in use; **Forget it** goes back to automatic.
-Settings → Export → **Decision model and reranker** passes the whole setup to a colleague, the provider's address
-included (not its key).
+Settings → Providers → Share settings → Export → tick **Decision model** alone to pass just this setup to a colleague: the request format the assistant worked out here (path, body, where the probabilities are), the endpoint, thresholds and what it decides, the model
+name, and the provider it uses (address, never its key). Importing it, they either **add the provider it carries** or
+**pick one of their own** - the model name stays exactly as exported whichever they choose, because the format was worked out against that model.
+So a colleague does not have to work the format out again: importing is enough, then **Test decision model**.
 
 Also, each with its own switch in the same panel (all on once a decision model is chosen):
 - **The skill and the tool for each request**, in any mode - chosen **per chat** with **Picks** beside the mode picker

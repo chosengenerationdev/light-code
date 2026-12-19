@@ -2,6 +2,7 @@ import { useState, type ReactElement } from 'react'
 
 import { colors, fontFamily, labelStyle, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
+import { Select } from '../Select.js'
 
 /**
  * Choosing what a config export carries, and seeing what an import will bring.
@@ -35,7 +36,21 @@ export interface ShareSectionView {
   /** What this section deliberately leaves out. Shown, because a silent omission is a surprise. */
   stripNote?: string
   secretRefs: string[]
+  /**
+   * For a seat (decision model, reranker, vision, speech) on import: the provider the file carries,
+   * the model it names, and the importer's own providers that could hold it instead.
+   */
+  seat?: SeatView | undefined
 }
+
+export interface SeatView {
+  carried?: { id: string; label: string; baseUrl: string } | undefined
+  model?: string | undefined
+  mine: { id: string; label: string; baseUrl: string; model: string }[]
+}
+
+/** The value that means "add the provider the file carries". */
+const CARRIED = ''
 
 export interface ConfigShareProps {
   direction: 'export' | 'import'
@@ -45,12 +60,22 @@ export interface ConfigShareProps {
   /** The file a preview opened; passed straight back so nobody chooses it twice. */
   path?: string | undefined
   error?: string | undefined
-  onConfirm: (selected: string[]) => void
+  /** `seatProviders`: per seat section, one of the importer's own provider ids instead of the carried one. */
+  onConfirm: (selected: string[], seatProviders: Record<string, string>) => void
   onCancel: () => void
 }
 
 export function ConfigShare(props: ConfigShareProps): ReactElement {
   const [selected, setSelected] = useState<string[]>(props.initialSelected)
+  const [seatProviders, setSeatProviders] = useState<Record<string, string>>(() => {
+    // A file with no provider of its own (an older export) needs one of yours; take the first.
+    const start: Record<string, string> = {}
+    for (const section of props.sections) {
+      const seat = section.seat
+      if (seat !== undefined && seat.carried === undefined && seat.mine[0] !== undefined) start[section.id] = seat.mine[0].id
+    }
+    return start
+  })
 
   const toggle = (id: string): void => {
     setSelected((current) =>
@@ -59,7 +84,11 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
   }
 
   const chosen = props.sections.filter((section) => selected.includes(section.id) && section.present)
-  const credentials = [...new Set(chosen.flatMap((section) => section.secretRefs))]
+  // A seat held with your own provider needs none of the carried provider's credentials.
+  const credentials = [
+    ...new Set(chosen.flatMap((section) => (seatProviders[section.id] !== undefined ? [] : section.secretRefs))),
+  ]
+  const seatMissing = chosen.some((section) => section.seat !== undefined && section.seat.carried === undefined && seatProviders[section.id] === undefined)
   const exporting = props.direction === 'export'
 
   if (props.error !== undefined) {
@@ -134,6 +163,20 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
                   Contains paths from this machine — check them after importing.
                 </div>
               )}
+              {!exporting && section.seat !== undefined && section.present && selected.includes(section.id) && (
+                <SeatPicker
+                  seat={section.seat}
+                  value={seatProviders[section.id] ?? CARRIED}
+                  onChange={(value) =>
+                    setSeatProviders((current) => {
+                      const next = { ...current }
+                      if (value === CARRIED) delete next[section.id]
+                      else next[section.id] = value
+                      return next
+                    })
+                  }
+                />
+              )}
             </span>
           </label>
         ))}
@@ -155,9 +198,17 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
       <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
         <button
           type="button"
-          style={primaryButtonStyle(chosen.length === 0)}
-          {...disabledWhen([chosen.length === 0, 'Tick at least one section first.'])}
-          onClick={() => props.onConfirm(selected)}
+          style={primaryButtonStyle(chosen.length === 0 || seatMissing)}
+          {...disabledWhen(
+            [chosen.length === 0, 'Tick at least one section first.'],
+            [seatMissing, 'Choose which of your providers holds the seat - the file carries none.'],
+          )}
+          onClick={() =>
+            props.onConfirm(
+              selected,
+              Object.fromEntries(Object.entries(seatProviders).filter(([id]) => selected.includes(id))),
+            )
+          }
         >
           {exporting ? `Export ${String(chosen.length)} section(s)` : `Import ${String(chosen.length)} section(s)`}
         </button>
@@ -174,6 +225,36 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
           */}
           Each section you take replaces what is here, rather than merging with it.
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Which provider holds an imported seat. The model name is the exported one whichever is chosen -
+ * the request format and thresholds were worked out against that model, so only the route to it
+ * may change.
+ */
+function SeatPicker(props: { seat: SeatView; value: string; onChange: (value: string) => void }): ReactElement {
+  const { seat } = props
+  const options = [
+    ...(seat.carried !== undefined
+      ? [{ value: CARRIED, label: `Add ${seat.carried.label} from the file`, detail: seat.carried.baseUrl }]
+      : []),
+    ...seat.mine.map((p) => ({ value: p.id, label: `Use my ${p.label}`, detail: p.baseUrl })),
+  ]
+  return (
+    <div style={{ marginTop: 4, display: 'flex', flexDirection: 'column', gap: 3 }} onClick={(event) => event.preventDefault()}>
+      <span style={{ fontSize: fs(11), color: colors.muted }}>Provider</span>
+      {options.length > 0 ? (
+        <Select compact value={props.value} options={options} onChange={props.onChange} ariaLabel="Provider for this seat" />
+      ) : (
+        <span style={{ fontSize: fs(11), color: colors.error }}>No suitable provider here and none in the file.</span>
+      )}
+      {seat.model !== undefined && (
+        <span style={{ fontSize: fs(11), color: colors.muted }}>
+          Model: <span style={{ fontFamily: monospaceish }}>{seat.model}</span> (kept as exported, whichever provider you choose)
+        </span>
       )}
     </div>
   )

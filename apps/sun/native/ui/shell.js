@@ -4905,8 +4905,11 @@ function feedDialog(existing) {
   const stores = data.teamStores ?? []
   const draft = existing
     ? JSON.parse(JSON.stringify(existing))
-    : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto', history: { enabled: false, storeId: '', threshold: 0.88, keepDays: 365 } }
-  draft.history = { enabled: false, storeId: '', threshold: 0.88, keepDays: 365, ...(draft.history ?? {}) }
+    : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto', codebase: '' }
+  delete draft.history
+  draft.codebase = draft.codebase ?? ''
+  draft.agent = { enabled: false, profileId: '', model: '', prompt: data.defaultAgentPrompt ?? '', levels: ['blue', 'green', 'grey'], resolveProblems: true, snoozeUsual: true, ...(draft.agent ?? {}) }
+  if (!draft.agent.prompt) draft.agent.prompt = data.defaultAgentPrompt ?? ''
   const test = { pending: false, result: undefined, error: undefined }
   const pairs = (obj) =>
     Object.entries(obj ?? {})
@@ -4923,6 +4926,22 @@ function feedDialog(existing) {
     const card = el('div', { class: 'modal feed-modal', style: 'width: min(780px, calc(100vw - 48px))' })
     scrim.append(card)
     modal.keepOpen = () => true
+    // The tools the monitoring agent could be given, asked of the executor once the agent is switched on.
+    const agentTools = { state: 'idle', list: [], error: undefined, filter: '' }
+    const loadAgentTools = () => {
+      if (agentTools.state !== 'idle') return
+      agentTools.state = 'loading'
+      feedOp('feedAgentTools')
+    }
+    modal.onAgentTools = (m) => {
+      agentTools.state = m.ok ? 'ready' : 'failed'
+      agentTools.list = m.ok ? (m.data?.tools ?? []) : []
+      agentTools.error = m.ok ? undefined : m.error
+      const g = draft.agent
+      // Never chosen before: start from what this person's scheduled jobs may already use.
+      if (m.ok && !g.toolsChosen && (g.tools ?? []).length === 0) g.tools = agentTools.list.filter((t) => t.scheduled && !t.always).map((t) => t.name)
+      modal.refresh()
+    }
     modal.onTest = (m) => {
       test.pending = false
       test.result = m.ok ? m.data : undefined
@@ -4966,31 +4985,107 @@ function feedDialog(existing) {
       )
     }
     /**
-     * The feed's history (asked for: "maintain local history of alerts using local qdrant to find out if the same alert
-     * has occurred in the past", "make it configurable"): each alert recorded in a search connection - the local Qdrant
-     * Fire Code carries is offered first - to say how often the same alert came before, and which alike ones did.
+     * The codebase "Ask the agent" and "Create a skill" open their chat in (asked for: "while setting up alert provide a
+     * way for user to setup a default codebase to start this conversation with agent"). Each person's own.
      */
-    const historySection = () => {
-      const h = draft.history
-      const searchStores = [...(data.searchStores ?? [])].sort((x, y) => Number(/local Qdrant/.test(y.label)) - Number(/local Qdrant/.test(x.label)))
-      if (h.enabled && !h.storeId && searchStores[0]) h.storeId = searchStores[0].id
-      const conn = el('select', { 'aria-label': 'History connection', disabled: !h.enabled, onchange: () => (h.storeId = conn.value) }, el('option', { value: '', text: searchStores.length ? 'Choose a search connection…' : 'No search connection - add one in Settings → Search (the local Qdrant is the easy one)' }), ...searchStores.map((s) => el('option', { value: s.id, text: `${s.label} · ${s.kind}` })))
-      conn.value = h.storeId ?? ''
-      const num = (key, label, step) => {
-        const node = el('input', { type: 'number', step, value: String(h[key]), disabled: !h.enabled, 'aria-label': label })
-        node.addEventListener('input', () => (h[key] = Number(node.value)))
-        return node
+    const codebaseField = () => {
+      const codebases = data.codebases ?? []
+      const node = el('select', { 'aria-label': 'Codebase for the agent', onchange: () => (draft.codebase = node.value) }, el('option', { value: '', text: codebases.length ? 'The first codebase' : 'No codebase yet - add one first' }), ...codebases.map((c) => el('option', { value: c.id, text: c.name })))
+      node.value = draft.codebase ?? ''
+      return field('Codebase for the agent', '“Ask the agent” and “Create a skill” open their chat here', node)
+    }
+    /**
+     * The feed's monitoring agent (asked for: "an option to enable agentic monitoring, where user can assign an agent (with
+     * related system prompt), add default system prompt which can be changed by user, default can be dismiss information
+     * and success messages with agentic comment on why it took that decision").
+     */
+    const agentSection = () => {
+      const g = draft.agent
+      const profiles = data.profiles ?? []
+      const profile = el('select', { 'aria-label': 'Provider for the monitoring agent', disabled: !g.enabled, onchange: () => ((g.profileId = profile.value), modal.refresh()) }, el('option', { value: '', text: 'The active provider' }), ...profiles.map((p) => el('option', { value: p.id, text: p.model ? `${p.label} · ${p.model}` : p.label })))
+      profile.value = g.profileId ?? ''
+      const chosen = profiles.find((p) => p.id === g.profileId)
+      const model = el('input', { type: 'text', value: g.model ?? '', placeholder: chosen?.model ? `the provider’s own (${chosen.model})` : 'the provider’s own model', spellcheck: 'false', disabled: !g.enabled, 'aria-label': 'Model for the monitoring agent' })
+      model.addEventListener('input', () => (g.model = model.value))
+      const prompt = el('textarea', { rows: '6', spellcheck: 'false', disabled: !g.enabled, 'aria-label': 'Instructions for the monitoring agent' })
+      prompt.value = g.prompt ?? ''
+      prompt.addEventListener('input', () => (g.prompt = prompt.value))
+      if (g.enabled) loadAgentTools()
+      const toolsField = (() => {
+        if (agentTools.state === 'loading' || agentTools.state === 'idle') return el('p', { class: 'hint', text: g.enabled ? 'Reading the tools of the settings monitoring runs with…' : 'Switch the agent on to choose its tools.' })
+        if (agentTools.state === 'failed') return el('p', { class: 'hint error', text: `The tools could not be read: ${agentTools.error}` })
+        const chosen = new Set(g.tools ?? [])
+        const q = agentTools.filter.toLowerCase()
+        const shown = agentTools.list.filter((t) => !q || t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q))
+        const filter = el('input', { type: 'search', value: agentTools.filter, placeholder: 'Filter tools', 'aria-label': 'Filter the agent’s tools', disabled: !g.enabled })
+        filter.addEventListener('input', () => {
+          agentTools.filter = filter.value
+          modal.refresh()
+          const again = document.querySelector('.modal input[aria-label="Filter the agent’s tools"]')
+          again?.focus()
+          again?.setSelectionRange(again.value.length, again.value.length)
+        })
+        const rows = shown.map((t) => {
+          const box = el('input', { type: 'checkbox', disabled: !g.enabled || t.always, 'aria-label': `May use ${t.name}` })
+          box.checked = t.always || chosen.has(t.name)
+          box.addEventListener('change', () => {
+            g.toolsChosen = true
+            g.tools = box.checked ? [...new Set([...(g.tools ?? []), t.name])] : (g.tools ?? []).filter((x) => x !== t.name)
+            modal.refresh()
+          })
+          const note = t.always ? 'every unattended run has it' : t.scheduled ? 'your scheduled jobs may use it' : t.group
+          return el('label', { class: 'agent-tool', title: t.description }, box, el('code', { text: t.name }), el('span', { class: 'muted', text: ` - ${note}` }))
+        })
+        const count = (g.tools ?? []).length
+        return el('div', { class: 'agent-tools' },
+          el('div', { class: 'agent-tools-head' }, filter, el('span', { class: 'muted', text: `${count} chosen` }),
+            el('button', { class: 'secondary small', text: 'Tick my scheduled jobs’ tools', disabled: !g.enabled, onclick: () => ((g.toolsChosen = true), (g.tools = [...new Set([...(g.tools ?? []), ...agentTools.list.filter((t) => t.scheduled && !t.always).map((t) => t.name)])]), modal.refresh()) }),
+            el('button', { class: 'secondary small', text: 'None', disabled: !g.enabled || count === 0, onclick: () => ((g.toolsChosen = true), (g.tools = []), modal.refresh()) })),
+          el('div', { class: 'agent-tool-list' }, ...(rows.length ? rows : [el('p', { class: 'hint', text: 'No tool matches.' })])),
+        )
+      })()
+      const agentSkill = el('input', { type: 'text', value: g.skill ?? '', placeholder: 'A skill name, e.g. alert-basics (optional)', spellcheck: 'false', disabled: !g.enabled, 'aria-label': 'Skill for the monitoring agent' })
+      agentSkill.addEventListener('input', () => (g.skill = agentSkill.value.trim()))
+      const levels = el(
+        'div',
+        { class: 'agent-levels' },
+        ...['grey', 'green', 'blue', 'purple', 'amber', 'red'].map((lv) => {
+          const box = el('input', { type: 'checkbox', disabled: !g.enabled, 'aria-label': `May decide for ${lv}` })
+          box.checked = (g.levels ?? []).includes(lv)
+          box.addEventListener('change', () => ((g.levels = box.checked ? [...new Set([...(g.levels ?? []), lv])] : (g.levels ?? []).filter((x) => x !== lv)), modal.refresh()))
+          return el('label', { class: 'agent-level' }, box, el('span', { class: `orb small lv-${lv}` }), el('span', { text: (data.levels ?? []).find((l) => l.level === lv)?.meaning ?? lv }))
+        }),
+      )
+      const risky = (g.levels ?? []).some((lv) => ['purple', 'amber', 'red'].includes(lv))
+      const option = (key, label, hint) => {
+        const box = el('input', { type: 'checkbox', disabled: !g.enabled, 'aria-label': label })
+        box.checked = g[key] !== false
+        box.addEventListener('change', () => ((g[key] = box.checked), modal.refresh()))
+        return el('label', { class: 'agent-level agent-option' }, box, el('span', {}, el('span', { text: label }), el('span', { class: 'muted', text: ` - ${hint}` })))
       }
+      const options = el(
+        'div',
+        { class: 'agent-levels' },
+        option('resolveProblems', 'Dismiss a problem a later alert says is over', 'it names the earlier alert; the decision model confirms it when one is set up'),
+        option('snoozeUsual', 'Snooze problems that are usual at this time', 'judged from the last two weeks in the index; the decision model confirms it when one is set up'),
+      )
       return el(
         'div',
         { class: 'feed-history' },
         el(
           'div',
           { class: 'feed-history-head' },
-          el('span', { class: 'meta' }, el('b', { text: 'Keep a history of its alerts' }), el('span', { class: 'muted', text: 'Each alert is recorded in a search connection, so its window says whether the same alert came before - how often, first and last - and which alike alerts did. Needs an embedding model (Settings → Search); only a short excerpt of each alert is kept, one entry per alert and day.' })),
-          el('button', { class: `toggle${h.enabled ? ' on' : ''}`, role: 'switch', 'aria-checked': String(h.enabled), 'aria-label': 'Keep a history of its alerts', onclick: () => ((h.enabled = !h.enabled), modal.refresh()) }),
+          el('span', { class: 'meta' }, el('b', { text: 'Monitoring agent' }), el('span', { class: 'muted', text: 'An agent reads each new alert at the levels ticked below and dismisses, acknowledges or keeps it, saying why. Its decisions and comments are shown beside each alert and recorded for the team as the agent’s. It decides only about alerts that arrive after it is switched on, and never about one somebody has already handled.' })),
+          el('button', { class: `toggle${g.enabled ? ' on' : ''}`, role: 'switch', 'aria-checked': String(g.enabled), 'aria-label': 'Monitoring agent', onclick: () => ((g.enabled = !g.enabled), modal.refresh()) }),
         ),
-        el('div', { class: 'feed-grid' }, field('Kept in', 'a search connection of the settings monitoring runs with', conn), field('Alike from', '0.5-1: how close an earlier alert must be to count as alike', num('threshold', 'Alike from', '0.01')), field('Keep for', 'days', num('keepDays', 'Keep for', '1'))),
+        el('div', { class: 'feed-grid' }, field('Provider', 'from the settings monitoring runs with', profile), field('Model', 'blank: the provider’s own', model)),
+        field('May decide for', 'only these levels are ever sent to it', levels),
+        field('Also', 'problems outside those levels are only ever snoozed or kept', options),
+        risky ? el('p', { class: 'hint error', text: 'It may now dismiss problems too. Make sure its instructions say exactly when.' }) : null,
+        field('Instructions', 'what it is told; how to answer is added after them', prompt),
+        field('Skill', 'a team skill it follows for the basics - its text is given with every batch', agentSkill),
+        field('Tools it may use', 'as for a scheduled run: ticking is the approval, nobody is asked while it runs; tools that install code or ask a question are never offered', toolsField),
+        el('div', { class: 'row-end' }, el('button', { class: 'secondary small', text: 'Use the default instructions', disabled: !g.enabled || g.prompt === data.defaultAgentPrompt, onclick: () => ((g.prompt = data.defaultAgentPrompt ?? ''), modal.refresh()) })),
       )
     }
     modal.refresh = () => {
@@ -5114,7 +5209,8 @@ function feedDialog(existing) {
           field('Severity words', 'beside the usual ones (critical, warning, info…): word = red, amber, blue, green or purple', severity),
           field('Skill that explains its alerts', 'the agent reads it to explain an alert - with none, it says no skill is associated', skill),
           field('Skill per source', 'source = skill name; checked before the feed’s skill', sourceSkills),
-          historySection(),
+          codebaseField(),
+          agentSection(),
         ),
         el(
           'footer',
@@ -5143,7 +5239,7 @@ function feedDialog(existing) {
  * it here with this computer's connection.
  */
 function teamFeedsDialog() {
-  const pick = { share: new Set((model.monitoring?.feeds ?? []).filter((f) => f.feed?.shared).map((f) => f.name)), add: new Set(), storeId: '', historyStoreId: '' }
+  const pick = { share: new Set((model.monitoring?.feeds ?? []).filter((f) => f.feed?.shared).map((f) => f.name)), add: new Set(), storeId: '' }
   showModal('teamFeeds', (scrim, modal) => {
     const card = el('div', { class: 'modal', style: 'width: min(640px, calc(100vw - 48px))' })
     scrim.append(card)
@@ -5152,9 +5248,7 @@ function teamFeedsDialog() {
       const mine = (data.feeds ?? []).filter((f) => f.feed)
       const theirs = (data.teamFeeds ?? []).filter((f) => !f.here)
       const stores = data.teamStores ?? []
-      const searchStores = data.searchStores ?? []
       if (!pick.storeId && stores[0]) pick.storeId = stores[0].id
-      const wantsHistory = theirs.some((f) => pick.add.has(f.name) && f.history)
       const box = (set, name) => {
         const node = el('input', { type: 'checkbox', 'aria-label': name })
         node.checked = set.has(name)
@@ -5163,8 +5257,6 @@ function teamFeedsDialog() {
       }
       const store = el('select', { 'aria-label': 'Their alerts are in', onchange: () => (pick.storeId = store.value) }, ...(stores.length ? stores : [{ id: '', label: 'No OpenSearch connection in the monitoring settings' }]).map((s) => el('option', { value: s.id, text: s.label })))
       store.value = pick.storeId
-      const history = el('select', { 'aria-label': 'Keep their history in', onchange: () => (pick.historyStoreId = history.value) }, el('option', { value: '', text: 'Keep no history here' }), ...searchStores.map((s) => el('option', { value: s.id, text: `${s.label} · ${s.kind}` })))
-      history.value = pick.historyStoreId
       const changed = mine.some((f) => Boolean(f.feed.shared) !== pick.share.has(f.name))
       card.replaceChildren(
         el('header', {}, el('h2', { text: 'Alert feeds and the team' }), el('p', { class: 'sub', text: 'Share the feeds you choose, so colleagues set them up with a tick. What is shared: the index, the field mapping, severity words, skills and notification choices - never your connections, which each person picks.' })),
@@ -5181,17 +5273,17 @@ function teamFeedsDialog() {
             ? el(
                 'div',
                 { class: 'team-feed-list' },
-                ...theirs.map((f) => el('label', { class: 'team-feed' }, box(pick.add, f.name), el('b', { text: f.title || f.name }), el('span', { class: 'muted', text: ` ${f.index ?? ''}${f.by ? ` · shared by ${f.by}` : ''}${f.history ? ' · keeps a history' : ''}` }))),
+                ...theirs.map((f) => el('label', { class: 'team-feed' }, box(pick.add, f.name), el('b', { text: f.title || f.name }), el('span', { class: 'muted', text: ` ${f.index ?? ''}${f.by ? ` · shared by ${f.by}` : ''}${f.agent ? ' · with a monitoring agent’s instructions' : ''}` }))),
               )
             : el('p', { class: 'muted', text: data.teamReady ? 'Nothing shared by colleagues that is not here already.' : 'Shown once the team’s monitoring history is set up.' }),
-          theirs.length ? el('div', { class: 'feed-grid' }, el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: 'Their alerts are in' })), store), wantsHistory ? el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: 'Keep their history in' })), history) : null) : null,
+          theirs.length ? el('div', { class: 'feed-grid' }, el('label', { class: 'feed-field' }, el('span', { class: 'feed-label' }, el('b', { text: 'Their alerts are in' })), store)) : null,
         ),
         el(
           'footer',
           {},
           el('span', { class: 'spacer' }),
           el('button', { class: 'secondary', text: 'Close', onclick: closeModal }),
-          why(el('button', { class: 'secondary', text: `Add ${pick.add.size || ''} from the team`.replace('  ', ' '), disabled: pick.add.size === 0 || !pick.storeId, onclick: () => feedOp('feedsAddTeam', { names: [...pick.add], storeId: pick.storeId, historyStoreId: pick.historyStoreId }) }), pick.add.size === 0 ? 'Tick the colleagues’ feeds to add.' : !pick.storeId ? 'Choose the OpenSearch connection their alerts are in.' : undefined),
+          why(el('button', { class: 'secondary', text: `Add ${pick.add.size || ''} from the team`.replace('  ', ' '), disabled: pick.add.size === 0 || !pick.storeId, onclick: () => feedOp('feedsAddTeam', { names: [...pick.add], storeId: pick.storeId }) }), pick.add.size === 0 ? 'Tick the colleagues’ feeds to add.' : !pick.storeId ? 'Choose the OpenSearch connection their alerts are in.' : undefined),
           why(el('button', { class: 'primary', text: 'Share the ticked', disabled: !data.teamReady || !changed, onclick: () => feedOp('feedsShare', { names: [...pick.share] }) }), !data.teamReady ? 'Set up the team’s monitoring history first (Settings → Monitoring).' : !changed ? 'Tick or untick a feed of yours first.' : undefined),
         ),
       )
@@ -5230,6 +5322,7 @@ function refreshMonitors() {
 HANDLERS.monitorReply = (m) => {
   // feedTest answers twice: at once (pending), then with what the index said.
   if (m.op === 'feedTest' && openModal?.kind === 'feed') return m.data?.pending ? undefined : openModal.onTest(m)
+  if (m.op === 'feedAgentTools' && openModal?.kind === 'feed') return m.data?.pending ? undefined : openModal.onAgentTools?.(m)
   // A feed saved from its dialog closes it; refused, the dialog stays and the reason is shown.
   if (m.op === 'feedSave' && openModal?.kind === 'feed' && openModal.saving) {
     openModal.saving = false

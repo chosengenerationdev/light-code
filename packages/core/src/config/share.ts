@@ -46,7 +46,10 @@ import type { ProviderProfile } from '../providers/types.js'
 
 export type ShareSectionId =
   | 'profiles'
-  | 'modelSeats'
+  | 'decisionModel'
+  | 'reranker'
+  | 'visionModel'
+  | 'speechModel'
   | 'project'
   | 'observers'
   | 'strategies'
@@ -117,6 +120,39 @@ export interface ShareSection {
    * against an office's own address can be handed to a colleague in one file.
    */
   carriesProfiles?: boolean
+  /** The wire format a provider must have to hold this seat, when only one will do (decision model, reranker). */
+  seatWire?: 'openai'
+}
+
+/** A seat in an import file, and the providers the importer may hold it with instead of the one carried. */
+export interface SeatChoice {
+  /** The provider the file carries, when it carries one. */
+  carried?: { id: string; label: string; baseUrl: string } | undefined
+  /** The model the seat uses - kept whichever provider is chosen (asked for: "model name should match"). */
+  model?: string | undefined
+  /** The importer's own providers that can hold it. */
+  mine: { id: string; label: string; baseUrl: string; model: string }[]
+}
+
+/** For each seat section the file has, what the importer may choose (`importConfig`'s `seatProviders`). */
+export function seatChoices(existing: LightCodeConfig, imported: LightCodeConfig): Record<string, SeatChoice> {
+  const choices: Record<string, SeatChoice> = {}
+  for (const section of SHARE_SECTIONS) {
+    if (section.carriesProfiles !== true) continue
+    for (const key of section.keys) {
+      const block = imported[key] as { profileId?: string; profile?: ProviderProfile; model?: string } | undefined
+      if (block === undefined) continue
+      const carried = block.profile
+      choices[section.id] = {
+        ...(carried !== undefined ? { carried: { id: carried.id, label: carried.label, baseUrl: carried.baseUrl } } : {}),
+        model: block.model ?? carried?.model,
+        mine: (existing.profiles ?? [])
+          .filter((p) => section.seatWire === undefined || p.wireFormat === section.seatWire)
+          .map((p) => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, model: p.model })),
+      }
+    }
+  }
+  return choices
 }
 
 /**
@@ -194,16 +230,44 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
     id: 'agents',
     label: 'Agents and expert',
     description: 'Specialist roles and their prompts, and which model holds each seat.',
-    keys: ['agents', 'expert', 'visionModel', 'speechModel', 'subAgents'],
+    keys: ['agents', 'expert', 'subAgents'],
   },
   {
-    id: 'modelSeats',
-    label: 'Decision model and reranker',
+    id: 'decisionModel',
+    label: 'Decision model',
     description:
-      'How the decision model and the reranker are set up - the request format the assistant worked out, endpoints, ' +
-      'the model, and the provider each uses with its address. Added to the importer\'s providers without replacing ' +
-      'the others. API keys are not included.',
-    keys: ['decisionModel', 'reranker'],
+      'How the decision model is set up - the request format the assistant worked out, endpoints, thresholds and what it decides. With the provider it uses and its address; on import, add that provider or pick one of your own - the ' +
+      'model name stays as exported. API keys are not included.',
+    keys: ['decisionModel'],
+    carriesProfiles: true,
+    seatWire: 'openai',
+  },
+  {
+    id: 'reranker',
+    label: 'Reranker',
+    description:
+      'How the reranker is set up - its address or request format, the searches it sharpens and its scores. With the provider it uses and its address; on import, add that provider or pick one of your own - the ' +
+      'model name stays as exported. API keys are not included.',
+    keys: ['reranker'],
+    carriesProfiles: true,
+    seatWire: 'openai',
+  },
+  {
+    id: 'visionModel',
+    label: 'Vision model',
+    description:
+      'The model that reads images for a chat model that cannot, and how the Anti Hallucinator checks what it read. With the provider it uses and its address; on import, add that provider or pick one of your own - the ' +
+      'model name stays as exported. API keys are not included.',
+    keys: ['visionModel'],
+    carriesProfiles: true,
+  },
+  {
+    id: 'speechModel',
+    label: 'Speech to text',
+    description:
+      'The model that turns speech into the prompt - endpoint, language, tidying. With the provider it uses and its address; on import, add that provider or pick one of your own - the ' +
+      'model name stays as exported. API keys are not included.',
+    keys: ['speechModel'],
     carriesProfiles: true,
   },
   {
@@ -429,13 +493,15 @@ function detailFor(section: ShareSection, config: LightCodeConfig): string {
     }
     case 'agents':
       return count(Object.keys(config.agents?.roles ?? {}).length, 'role')
-    case 'modelSeats': {
-      const named = (block: { profileId?: string | undefined; model?: string | undefined } | undefined, what: string): string | undefined => {
-        if (block?.profileId === undefined) return undefined
-        const profile = (config.profiles ?? []).find((p) => p.id === block.profileId)
-        return `${what} ${profile?.label ?? block.profileId}${block.model !== undefined ? ` · ${block.model}` : ''}${profile !== undefined ? ` (${profile.baseUrl})` : ''}`
-      }
-      return [named(config.decisionModel, 'decision model'), named(config.reranker, 'reranker')].filter((p) => p !== undefined).join(', ') || 'not set up'
+    case 'decisionModel':
+    case 'reranker':
+    case 'visionModel':
+    case 'speechModel': {
+      const block = config[section.id] as { profileId?: string | undefined; model?: string | undefined; profile?: ProviderProfile | undefined } | undefined
+      if (block?.profileId === undefined) return 'not set up'
+      const profile = (config.profiles ?? []).find((p) => p.id === block.profileId) ?? block.profile
+      const model = block.model ?? profile?.model
+      return `${profile?.label ?? block.profileId}${model !== undefined ? ` · ${model}` : ''}${profile !== undefined ? ` (${profile.baseUrl})` : ''}`
     }
     case 's3':
       return count((config.s3?.connections ?? []).length, 'connection')
@@ -495,15 +561,18 @@ function secretRefsFor(section: ShareSection, config: LightCodeConfig): string[]
        * credential that does not exist.
        */
       break
-    case 'modelSeats':
-      // The providers carried along: each one's key is the importer's to enter.
-      for (const id of new Set([config.decisionModel?.profileId, config.reranker?.profileId])) {
-        const profile = (config.profiles ?? []).find((p) => p.id === id) ?? [config.decisionModel?.profile, config.reranker?.profile].find((p) => p?.id === id)
-        if (profile === undefined) continue
-        if (profile.auth.type === 'apiKey') refs.push(`${profile.label}: API key`)
-        else if (profile.auth.type === 'apigeeMtls') refs.push(`${profile.label}: client secret`)
-      }
+    case 'decisionModel':
+    case 'reranker':
+    case 'visionModel':
+    case 'speechModel': {
+      // The provider carried along: its key is the importer's to enter (unless they hold the seat with their own).
+      const block = config[section.id] as { profileId?: string | undefined; profile?: ProviderProfile | undefined } | undefined
+      const profile = (config.profiles ?? []).find((p) => p.id === block?.profileId) ?? block?.profile
+      if (profile === undefined) break
+      if (profile.auth.type === 'apiKey') refs.push(`${profile.label}: API key`)
+      else if (profile.auth.type === 'apigeeMtls') refs.push(`${profile.label}: client secret`)
       break
+    }
     case 's3':
       for (const connection of config.s3?.connections ?? []) {
         refs.push(`${connection.label}: secret access key`)
@@ -633,10 +702,11 @@ export function buildExport(
     for (const path of section.strip ?? []) stripPath(exported, path)
     if (section.carriesProfiles === true) {
       for (const key of section.keys) {
-        const block = exported[key] as { profileId?: string; profile?: unknown } | undefined
+        const block = exported[key] as { profileId?: string; profile?: unknown; model?: string } | undefined
         const profile = block?.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === block.profileId)
-        // A copy: the live block must not gain the profile.
-        if (block !== undefined && profile !== undefined) exported[key] = { ...block, profile }
+        // A copy: the live block must not gain the profile. The model is written out by name, so an importer holding
+        // the seat with a provider of their own still asks for the same model.
+        if (block !== undefined && profile !== undefined) exported[key] = { ...block, model: block.model ?? profile.model, profile }
       }
     }
   }
@@ -686,6 +756,8 @@ export function applyImport(
   existing: LightCodeConfig,
   imported: LightCodeConfig,
   selected: readonly ShareSectionId[],
+  /** A seat section's id to one of the importer's own providers, to hold it with instead of the one carried. */
+  seatProviders: Readonly<Record<string, string>> = {},
 ): LightCodeConfig {
   const chosen = new Set(selected)
   const merged: Record<string, unknown> = { ...existing }
@@ -712,8 +784,18 @@ export function applyImport(
   for (const section of SHARE_SECTIONS) {
     if (!chosen.has(section.id) || section.carriesProfiles !== true) continue
     for (const key of section.keys) {
-      const block = merged[key] as { profileId?: string; profile?: ProviderProfile } | undefined
-      if (block?.profile === undefined) continue
+      const block = merged[key] as { profileId?: string; profile?: ProviderProfile; model?: string } | undefined
+      if (block === undefined) continue
+      // Held with a provider of the importer's own: theirs is used, the model name stays as exported.
+      const own = seatProviders[section.id]
+      const mine = own === undefined ? undefined : ((merged['profiles'] as ProviderProfile[] | undefined) ?? []).find((p) => p.id === own)
+      if (mine !== undefined) {
+        const { profile: _carried, ...rest } = block
+        void _carried
+        merged[key] = { ...rest, profileId: mine.id, ...(block.model !== undefined || block.profile?.model !== undefined ? { model: block.model ?? block.profile?.model } : {}) }
+        continue
+      }
+      if (block.profile === undefined) continue
       const { profile, ...rest } = block
       const profiles = ((merged['profiles'] as ProviderProfile[] | undefined) ?? []).filter((p) => p.id !== profile.id)
       merged['profiles'] = [...profiles, profile]

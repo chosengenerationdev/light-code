@@ -1856,7 +1856,7 @@ export function App(props: AppProps): ReactElement {
     setShare(undefined)
     props.transport.post({ type: 'previewImport' } satisfies UiToHostMessage)
   }
-  const confirmShare = (selected: string[]): void => {
+  const confirmShare = (selected: string[], seatProviders: Record<string, string> = {}): void => {
     if (share === undefined) return
     props.transport.post(
       share.direction === 'export'
@@ -1866,6 +1866,8 @@ export function App(props: AppProps): ReactElement {
             sections: selected,
             // The file the preview opened, so nobody is made to find it twice.
             ...(share.path !== undefined ? { path: share.path } : {}),
+            // A seat held with one of the importer's own providers; the model name stays the file's.
+            ...(Object.keys(seatProviders).length > 0 ? { seatProviders } : {}),
           } satisfies UiToHostMessage),
     )
     setShare(undefined)

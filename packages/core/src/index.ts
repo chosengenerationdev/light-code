@@ -600,6 +600,7 @@ export {
   defaultSelection,
   buildExport,
   applyImport,
+  seatChoices,
   type ShareSection,
   type ShareSectionId,
   type SectionSummary,

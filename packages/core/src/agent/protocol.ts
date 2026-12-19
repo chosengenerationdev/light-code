@@ -1707,7 +1707,8 @@ export type UiToHostMessage =
    * Applies a previewed file. `path` names the file the preview opened, so the user is not asked
    * to find it twice — and `sections` is what they ticked.
    */
-  | { type: 'importConfig'; path?: string; sections?: string[] }
+  /** `seatProviders`: a seat section's id to one of the importer's own providers, holding it instead of the one carried. */
+  | { type: 'importConfig'; path?: string; sections?: string[]; seatProviders?: Record<string, string> }
 
 /** One way of asking the web chat, as the Test button tried it. */
 export interface WebChatTestResult {
@@ -2626,6 +2627,12 @@ export type HostToUiMessage =
         offByDefault?: boolean
         /** Names of credentials the importing machine will have to supply. Never values. */
         secretRefs: string[]
+        /** An import's model seat: the provider carried, the model, and the importer's own providers that can hold it. */
+        seat?: {
+          carried?: { id: string; label: string; baseUrl: string } | undefined
+          model?: string | undefined
+          mine: { id: string; label: string; baseUrl: string; model: string }[]
+        }
       }[]
       /** Which to start ticked. */
       selected: string[]

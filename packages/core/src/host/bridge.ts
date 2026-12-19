@@ -74,6 +74,7 @@ function hostLabel(url: string): string {
 import {
   applyImport,
   buildExport,
+  seatChoices,
   defaultSelection,
   describeSections,
   SHARE_SECTIONS,
@@ -191,11 +192,10 @@ import { AutosysClient, createAutosysTools, type AutosysPaths } from '../atlassi
 import { createAutosysAddressTools } from '../atlassian/autosysAddresses.js'
 import { monitorToolRefusal } from '../monitoring/channel.js'
 import { declaredToolCalls } from '../python/declaredCredentials.js'
-import { MonitorHistoryStore, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
-import { alertFeedSpec, pollAlertFeed, testAlertFeed } from '../monitoring/alertFeed.js'
+import { MonitorHistoryStore, type AlertActionFilters, type AlertActionRecord, type CheckDocument, type MonitorRevision, type SharedGroup } from '../monitoring/history.js'
+import { alertFeedSpec, pastFromFeed, pollAlertFeed, sameAlertTimes, searchAlertFeed, testAlertFeed, type AlertSearchFilters } from '../monitoring/alertFeed.js'
+import { alertAgentMessages, alertAgentToolNote, scheduledJobTools, parseAlertDecisions, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert, type AlertDecision } from '../monitoring/alertAgent.js'
 import { explainMessages, htmlFromReply, repairHtmlMessages } from '../monitoring/explain.js'
-import { historyCollection, pastAlerts, pruneAlertHistory, recordAlertHistory } from '../monitoring/alertHistory.js'
-import type { HistoryDay } from '../monitoring/alertHistory.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
 import { isSafeSegment, isSafeTagName } from '../atlassian/bitbucket.js'
@@ -418,6 +418,7 @@ import {
   type ExpertLimits,
   registryForSchedule,
   filterToolsForSchedule,
+  ALWAYS_AVAILABLE_TO_SCHEDULES,
   skillsForSchedule,
   NEVER_AVAILABLE_TO_SCHEDULES,
   ScheduledApprovalGate,
@@ -13434,6 +13435,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       case 'removeFeed':
         await store.removeFeed(String(args['name'] ?? ''))
         return { removed: true }
+      case 'recordActions': {
+        // Who is filled here, not by Fire Code: "Name (user id)" from the company directory or the author name set here.
+        const actor = await alertActor()
+        const list = (Array.isArray(args['actions']) ? args['actions'] : []) as Omit<AlertActionRecord, 'by' | 'byId'>[]
+        // A decision the monitoring agent made is recorded in its owner's name as "Ann Lee's agent (alee)" (whoever runs this Fire Code), so who acted reads
+        // right in every list and search; `agent: true` still marks it, and the user id stays the owner's.
+        const actions = list.map((a) => ({ ...a, by: a.agent === true ? actor.agentBy : actor.by, byId: actor.byId }))
+        return { written: await store.recordAlertActions(actions), by: actor.by, byId: actor.byId }
+      }
+      case 'actions':
+        return store.alertActions(String(args['feed'] ?? ''), Number(args['since'] ?? 0), Number(args['limit'] ?? 1000))
       case 'test':
         await store.ensureIndex()
         return { index: store.index, by: store.by }
@@ -13473,26 +13485,206 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /**
-   * A feed's history of alerts in a vector store (`monitoring/alertHistory.ts`) - the store a search connection of these
-   * settings names (the local Qdrant is the usual one), embedded with the embedding model set in Settings → Search.
+   * Who did something with an alert, as the team sees it (asked for: "better user name with his user id in
+   * parenthesis"): the company directory's name for this Windows user, else the author name set in Settings → Project
+   * when it is not the user id itself, else the user id alone.
    */
-  async function answerAlertHistory(op: 'record' | 'similar' | 'prune', storeId: string, args: Record<string, unknown>): Promise<unknown> {
+  async function alertActor(): Promise<{ by: string; byId: string; agentBy: string }> {
+    const id = windowsUserId()
+    const directory = await readDirectoryCache().catch(() => ({ people: {} }) as DirectoryCache)
+    const fromDirectory = directory.people[id]?.person?.displayName?.trim()
+    const author = cachedAttribution.author?.trim()
+    const name = fromDirectory !== undefined && fromDirectory.length > 0 ? fromDirectory : author !== undefined && author.length > 0 && normaliseUserId(author) !== id ? author : undefined
+    const owner = name ?? id
+    return { by: name !== undefined ? `${name} (${id})` : id, byId: id, agentBy: `${owner}'s agent (${id})` }
+  }
+
+  /**
+   * The alert search (Fire Code's alert window): the feed's own index filtered on the alert, and - when filters on what
+   * people did are given - the team's index first, its alerts then read from the feed. Each alert comes back with what
+   * was done with it.
+   */
+  async function searchAlerts(storeId: string, args: Record<string, unknown>): Promise<unknown> {
+    const client = await alertFeedClient(storeId)
+    const spec = alertFeedSpec(args)
+    const feed = String(args['feed'] ?? '')
+    const filters = (args['filters'] ?? {}) as AlertSearchFilters & { action?: AlertActionFilters }
+    const team = args['team'] as { storeId?: string; index?: string } | undefined
+    const store = team?.storeId !== undefined && team.index !== undefined ? await monitorStore(team.storeId, team.index) : undefined
+    const actionFilters = filters.action
+    const wantsActions =
+      actionFilters !== undefined &&
+      ((actionFilters.actions?.length ?? 0) > 0 || (actionFilters.who ?? '').trim().length > 0 || (actionFilters.comment ?? '').trim().length > 0 || typeof actionFilters.agent === 'boolean' || typeof actionFilters.from === 'number' || typeof actionFilters.until === 'number')
+    if (wantsActions && store === undefined) throw new Error('Searching what people did needs the team history: choose its connection in Settings → Monitoring → Team history.')
+    let matched: AlertActionRecord[] | undefined
+    if (wantsActions && store !== undefined) matched = await store.searchAlertActions(feed, actionFilters)
+    const ids = matched === undefined ? undefined : [...new Set(matched.map((a) => a.doc))]
+    const found = await searchAlertFeed(client, spec, { ...filters, ...(ids !== undefined ? { ids } : {}) }, AbortSignal.timeout(60_000))
+    // What was done with each alert found - everyone's actions, newest first.
+    let actions: AlertActionRecord[] = matched ?? []
+    if (store !== undefined && found.alerts.length > 0 && matched === undefined) {
+      actions = await store.searchAlertActions(feed, { size: 2000 }).catch(() => [])
+    }
+    const byDoc = new Map<string, AlertActionRecord[]>()
+    for (const action of actions) byDoc.set(action.doc, [...(byDoc.get(action.doc) ?? []), action])
+    return {
+      total: found.total,
+      teamShared: store !== undefined,
+      alerts: found.alerts.map((alert) => ({ ...alert, actions: (byDoc.get(alert.id) ?? []).slice(0, 20) })),
+    }
+  }
+
+  /**
+   * A feed's monitoring agent's decisions on the alerts sent (`monitoring/alertAgent.ts`). Secrets are taken out first.
+   * An alert that may be snoozed is told how often the same alert came around this time of day (from the feed's index);
+   * with a decision model set up, every recovery and snooze is confirmed by it, and one it does not confirm is kept.
+   */
+  /** The tools of the settings monitoring runs with, made ready (MCP connected, Python loaded) as a check's are. */
+  async function monitorToolsReady(): Promise<{ config: LightCodeConfig; all: Tool[] }> {
+    const { config } = await configManager.load()
+    if (!monitorSettingsLoaded) {
+      monitorSettingsLoaded = true
+      await loadSettings()
+    }
+    await syncMcpFromConfig(config)
+    await mcp.ensureConnected()
+    await configurePython(config)
+    return { config, all: currentToolRegistry().list() }
+  }
+
+  /**
+   * What the feed dialog lists for its monitoring agent: every tool a scheduled run could be granted (so never one that
+   * installs code or asks a question), each marked when a scheduled job here already may use it - the dialog ticks those
+   * to begin with - or when every unattended run has it anyway.
+   */
+  async function alertAgentToolChoices(): Promise<{ tools: { name: string; group: string; description: string; scheduled: boolean; always: boolean }[] }> {
+    const { config, all } = await monitorToolsReady()
+    const scheduled = new Set(scheduledJobTools(config.schedules as Record<string, { allowedTools?: string[] }> | undefined))
+    const always = new Set<string>(ALWAYS_AVAILABLE_TO_SCHEDULES)
+    const grantable = filterToolsForSchedule(all, { allowedTools: all.map((t) => t.name) })
+    return {
+      tools: grantable
+        .map((t) => ({ name: t.name, group: t.group, description: t.description.split('\n')[0]!.slice(0, 160), scheduled: scheduled.has(t.name), always: always.has(t.name) }))
+        .sort((a, b) => Number(b.scheduled) - Number(a.scheduled) || a.name.localeCompare(b.name)),
+    }
+  }
+
+  async function alertAgentDecide(request: { feed: string; prompt: string; skill?: string; tools?: string[]; profileId?: string; model?: string; alerts: Record<string, unknown>[]; storeId?: string; spec?: Record<string, unknown> }): Promise<unknown> {
     const config = await loadSettings()
-    const store = config.vectorStores?.[storeId]
-    if (store === undefined) throw new Error(`The search connection "${storeId}" for this feed's history is not in the settings monitoring runs with. Choose one in the feed's settings.`)
-    const connection = await vectorStoreConnectionFor(store, storeId)
-    const writer = createVectorIndexWriter(httpClient, store, connection)
-    const collection = historyCollection(String(args['feed'] ?? 'feed'))
-    const keepDays = Math.min(Math.max(Number(args['keepDays'] ?? 365), 1), 3650)
-    if (op === 'prune') return { removed: await pruneAlertHistory(writer, collection, keepDays).catch(() => 0) }
-    const embedder = await resolveEmbedder(config)
-    if (embedder === undefined) throw new Error('Alert history needs an embedding model: choose one in Settings → Search (the same one indexing uses).')
-    await ensureCollectionRebuilding(writer, collection, embedder.dimensions, { onRebuild: () => logger.warn(`Alert history ${collection} was made with another embedding model and has been started again.`) })
-    const searcher = createVectorSearcher(httpClient, store, connection)
-    const threshold = Math.min(Math.max(Number(args['threshold'] ?? 0.88), 0.5), 1)
-    const options = { writer, searcher, embedder, collection, threshold, keepDays, signal: AbortSignal.timeout(120_000) }
-    if (op === 'record') return recordAlertHistory(options, (Array.isArray(args['entries']) ? args['entries'] : []) as HistoryDay[])
-    return pastAlerts(options, args['alert'] as HistoryDay)
+    const chosen = request.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === request.profileId)
+    if (request.profileId !== undefined && chosen === undefined) throw new Error(`The provider chosen for this feed's monitoring agent is not in the settings monitoring runs with. Choose another in the feed's settings.`)
+    const profile = withSeatModel(chosen ?? resolveActiveProfile(config), request.model)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const alerts = JSON.parse(redact(JSON.stringify(request.alerts.slice(0, 40)), cachedSecretValues)) as AgentAlert[]
+    // How usual each one is at this time of day - asked of the feed's own index, only where a snooze is allowed.
+    if (request.storeId !== undefined && request.storeId.length > 0 && request.spec !== undefined) {
+      const client = await alertFeedClient(request.storeId).catch(() => undefined)
+      const spec = (() => {
+        try {
+          return alertFeedSpec(request.spec ?? {})
+        } catch {
+          return undefined
+        }
+      })()
+      if (client !== undefined && spec !== undefined) {
+        await Promise.all(
+          alerts
+            .filter((a) => a.allowed?.includes('snooze') === true && typeof a.atMs === 'number')
+            .map(async (a) => {
+              const times = await sameAlertTimes(client, spec, { title: a.title, source: a.source, at: a.atMs ?? Date.now() }, 14, AbortSignal.timeout(20_000)).catch(() => undefined)
+              if (times !== undefined) a.usual = usualAtThisTime(times, a.atMs ?? Date.now(), 14)
+            }),
+        )
+      }
+    }
+    // The feed's skill, read here from the skills of the settings monitoring runs with. A missing one stops the batch with a
+    // reason the alert window shows, rather than the agent quietly deciding without what it was meant to follow.
+    let skill: { name: string; text: string } | undefined
+    if (request.skill !== undefined) {
+      if (!skills.some((s) => s.name === request.skill)) await refreshSkills().catch(() => undefined)
+      const found = skills.find((s) => s.name === request.skill)
+      if (found === undefined) throw new Error(`The skill "${request.skill}" chosen for this feed's monitoring agent is not among the skills of the settings monitoring runs with. Sync the team's skills (Refresh) or choose another in the feed's settings.`)
+      skill = { name: found.name, text: redact((await fs.readFile(found.filePath, 'utf8').catch(() => '')).slice(0, 16_000), cachedSecretValues) }
+    }
+    let text = ''
+    if (request.tools !== undefined && request.tools.length > 0) {
+      /*
+       * With tools it runs as a scheduled run does: only the tools named for this feed (plus what every unattended run
+       * has), never one a schedule can never have or one that asks a question - the registry is the boundary and the
+       * scheduled-run gate the second line - with nobody asked. The decisions come back through attempt_completion.
+       */
+      const { all } = await monitorToolsReady()
+      const grant = { allowedTools: request.tools }
+      const registry = registryForSchedule(all, grant)
+      const usable = registry.list().map((t) => t.name).filter((n) => n !== 'attempt_completion')
+      const [system, user] = alertAgentMessages(request.prompt, request.feed, alerts, skill, alertAgentToolNote(usable))
+      const conversation = new Conversation(String(system?.content ?? ''))
+      const context: ToolExecutionContext = {
+        fs: new NodeFileSystem(),
+        terminal: new NodeTerminal(cachedCommandRules.shell),
+        workspaceRoot: workspaceRoot ?? services.storageDir,
+        denylist,
+        readFiles: new Set<string>(),
+        readRoots: [...cachedReadRoots, ...skillSearchPath(), ...python.toolDirectories()],
+        ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
+        ...((): { ripgrepPath?: string } => {
+          const resolved = services.ripgrepPath()
+          return resolved !== undefined ? { ripgrepPath: resolved } : {}
+        })(),
+      }
+      let failure: string | undefined
+      await runAgentTurn(
+        provider,
+        conversation,
+        String(user?.content ?? ''),
+        registry,
+        context,
+        { onTextChunk: () => undefined, onToolCall: () => undefined, onToolResult: () => undefined, onDone: () => undefined, onError: (message) => (failure = message) },
+        { approvalGate: new ScheduledApprovalGate(grant), maxIterations: 15, signal: AbortSignal.timeout(5 * 60_000), timeoutForTool: toolTimeout },
+      )
+      const answer = answerFromConversation(conversation.toArray())
+      if (failure !== undefined && !answer.text.includes('[')) throw new Error(failure)
+      text = answer.text
+    } else
+    for await (const chunk of provider.streamChat(alertAgentMessages(request.prompt, request.feed, alerts, skill))) {
+      if (chunk.type === 'text') text += chunk.text
+      if (chunk.type === 'error') throw new Error(chunk.error)
+    }
+    const decisions = parseAlertDecisions(text, alerts)
+    if (decisionModelFrom(config) === undefined) return decisions
+    // The decision model's calibrated check (asked for: "can we make use of decision model"): a recovery dismisses a
+    // problem, and a snooze delays one, so each must be confirmed - at least 0.8 - or it does not happen.
+    const sure = Math.max(0.5, Math.min(0.99, cachedDecision?.loopThreshold ?? 0.8))
+    const byKey = new Map(alerts.map((a) => [a.key, a]))
+    const checked: AlertDecision[] = []
+    for (const decision of decisions) {
+      const alert = byKey.get(decision.key)
+      if (alert === undefined) continue
+      let next: AlertDecision = { ...decision }
+      if (decision.resolves !== undefined) {
+        const kept: string[] = []
+        for (const key of decision.resolves) {
+          const earlier = alert.earlier?.find((e) => e.key === key)
+          if (earlier === undefined) continue
+          const answer = await askDecisionModel('Alert recovery', resolvedQuestion(alert, earlier, decision), (d) => `recovers "${earlier.title}": ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+          const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
+          if (yes !== undefined && yes >= sure) kept.push(key)
+        }
+        next = { ...next, ...(kept.length > 0 ? { resolves: kept } : {}) }
+        if (kept.length === 0) delete next.resolves
+        if (kept.length < decision.resolves.length) next.comment = `${next.comment} (The decision model did not confirm every earlier alert as fixed; those are left open.)`
+      }
+      if (decision.action === 'snooze') {
+        const answer = await askDecisionModel('Alert snooze', usualQuestion(alert, decision), (d) => `usual at this time: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+        const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
+        if (yes === undefined || yes < sure) {
+          next = { ...next, action: 'keep', comment: `${decision.comment} (Not snoozed: the decision model did not confirm it is usual at this time${yes !== undefined ? ` - ${yes.toFixed(2)}` : ''}.)` }
+          delete next.minutes
+        } else next.comment = `${next.comment} (Confirmed usual at this time by the decision model: ${yes.toFixed(2)}.)`
+      }
+      checked.push(next)
+    }
+    return checked
   }
 
   /** An alert's HTML repaired for display, by the model monitoring explains with. Secrets are taken out first, as for an explanation. */
@@ -13548,13 +13740,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           const client = await alertFeedClient(request.storeId)
           const spec = alertFeedSpec(request.args)
           if (request.op === 'test') return { ok: true, data: await testAlertFeed(client, spec, AbortSignal.timeout(30_000)) }
+          if (request.op === 'search') return { ok: true, data: await searchAlerts(request.storeId, request.args) }
+          if (request.op === 'past') {
+            const alert = (request.args['alert'] ?? {}) as { id?: string; at?: number; title?: string; source?: string }
+            const asked = { id: String(alert.id ?? ''), at: Number(alert.at ?? Date.now()), title: String(alert.title ?? ''), source: String(alert.source ?? '') }
+            return { ok: true, data: await pastFromFeed(client, spec, asked, AbortSignal.timeout(30_000)) }
+          }
           const after = typeof request.args['after'] === 'number' ? request.args['after'] : undefined
           return { ok: true, data: await pollAlertFeed(client, spec, after, Number(request.args['size'] ?? 200), AbortSignal.timeout(60_000)) }
         }
         case 'repairHtml':
           return { ok: true, data: await repairAlertHtml(request.html, request.problem) }
-        case 'alertHistory':
-          return { ok: true, data: await answerAlertHistory(request.op, request.storeId, request.args) }
+        case 'alertAgent':
+          return { ok: true, data: await alertAgentDecide(request) }
+        case 'agentTools':
+          return { ok: true, data: await alertAgentToolChoices() }
         case 'skillCheck': {
           await refreshSkills().catch(() => undefined)
           return { ok: true, data: request.names.filter((name) => skills.some((skill) => skill.name === name)) }
@@ -18977,10 +19177,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // Validated here, so a malformed file is reported before anything is ticked rather than
       // after it is approved. `parseConfig` throws with a readable, field-level message.
       const imported = parseConfig(await fs.readFile(source, 'utf8'))
+      const { config: existing } = await configManager.load()
+      const seats = seatChoices(existing, imported)
       post({
         type: 'shareSections',
         direction: 'import',
-        sections: describeSections(imported),
+        sections: describeSections(imported).map((section) => {
+          const seat = seats[section.id]
+          return seat === undefined ? section : { ...section, seat }
+        }),
         /*
          * Only what the file actually has. `defaultSelection` also drops the off-by-default
          * sections, which is right on the way out and wrong here: somebody who deliberately
@@ -19097,7 +19302,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
-  async function handleImportConfig(request: { path?: string; sections?: string[] }): Promise<void> {
+  async function handleImportConfig(request: { path?: string; sections?: string[]; seatProviders?: Record<string, string> }): Promise<void> {
     try {
       // Reuses the file the preview opened when there is one, so nobody is made to find it twice.
       const source = request.path ?? (await ui.showOpenDialog({ kind: 'file', extensions: ['json'] }))
@@ -19110,7 +19315,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const { config: existing } = await configManager.load()
       // Section by section, replacing rather than merging — see `applyImport` for why merging a
       // list has no honest answer.
-      const merged = applyImport(existing, imported, chosen)
+      const merged = applyImport(existing, imported, chosen, request.seatProviders ?? {})
 
       // Exports deliberately carry no secrets, so an imported profile's `apiKeyRef`
       // points at a secret this machine may not have. Downgrade those to `none` rather
@@ -19145,6 +19350,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       for (const section of SHARE_SECTIONS) {
         if (!chosen.includes(section.id) || section.id === 'project' || section.id === 'observers') continue
         for (const key of section.keys) patch[key] = key === 'profiles' && merged.profiles !== undefined ? reconciled : merged[key]
+        // A seat's carried provider joins the providers: saved with them, or it would be named and never there.
+        if (section.carriesProfiles === true && merged.profiles !== undefined) patch['profiles'] = reconciled
         // A nested section writes its whole block back; `applyImport` changed only its path inside it.
         for (const path of section.nested ?? []) {
           const head = path.split('.')[0] as keyof LightCodeConfig

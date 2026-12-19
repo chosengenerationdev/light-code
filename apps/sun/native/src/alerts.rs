@@ -67,34 +67,116 @@ pub struct Feed {
     pub enabled: bool,
     /// What the message field holds: `html`, `text` (shown as text, line breaks kept) or `auto` (decided per alert).
     pub message_format: String,
-    /// Each alert recorded in a vector store, to say whether the same alert - or one like it - came before.
-    pub history: FeedHistory,
     /// Published to the team (by selection: the user ticks which feeds), so colleagues can add it in a click.
     pub shared: bool,
+    /// The codebase "Ask the agent" and "Create a skill" open their chat in (a codebase id; blank: ask, else the first).
+    /// Each person's own - blanked when the feed is shared.
+    pub codebase: String,
+    /// The feed's monitoring agent: off unless switched on.
+    pub agent: FeedAgent,
 }
 
-/// A feed's history of past alerts in a vector store (asked for: "maintain local history of alerts using local qdrant
-/// to find out if the same alert has occurred in the past", configurable). Off until switched on.
+/// What the monitoring agent is told when the user has not written their own instructions (asked for: "default can be
+/// dismiss information and success messages with agentic comment on why it took that decision"). The reply format is
+/// added by the executor after whatever is here, so editing this cannot break reading the answer.
+pub const DEFAULT_AGENT_PROMPT: &str = "You watch an alert feed for a team. For each alert, decide what to do with it.\n\
+- Dismiss information and success messages: completed, recovered, back to normal, OK, all clear - nobody needs to act on them.\n\
+- Keep everything that reports a failure, an error, a warning or anything that may need a person, even when you are unsure.\n\
+- When an alert says a problem is over (recovered, back to normal, resolved) and its \"earlier\" list holds that problem, dismiss it and list the problem in \"resolves\".\n\
+- When a problem is usual at this time of day by its \"usual\" history - most days, around this hour - snooze it until it normally clears; otherwise keep it.\n\
+- Never dismiss an alert only because it has happened before.\n\
+Say in one sentence why you decided each one, in words a colleague will understand.";
+
+/// A feed's monitoring agent (asked for: "an option to enable agentic monitoring, where user can assign an agent (with
+/// related system prompt)"). It decides only for alerts at `levels`; anything else is never sent to it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
-pub struct FeedHistory {
+pub struct FeedAgent {
     pub enabled: bool,
-    /// A search connection in the settings monitoring runs with; the local Qdrant Fire Code carries is the usual one.
-    pub store_id: String,
-    /// How alike (0.5-1) an earlier alert must be to count as similar; the same alert is matched exactly.
-    pub threshold: f32,
-    /// Days of history kept in the store.
-    pub keep_days: u32,
+    /// A provider profile of the settings monitoring runs with; blank: the active one.
+    pub profile_id: String,
+    /// A model of that provider; blank: the profile's own.
+    pub model: String,
+    /// What it is told: blank means `DEFAULT_AGENT_PROMPT`.
+    pub prompt: String,
+    /// The levels it may decide for. By default information and all clear only, so a problem is never dismissed by it.
+    pub levels: Vec<Level>,
+    /// May dismiss an earlier problem from the same source that a later alert says is over (with a decision model set
+    /// up, only once it confirms).
+    pub resolve_problems: bool,
+    /// May snooze a problem that, by the feed's history, usually comes around this time of day - also at levels it does
+    /// not otherwise decide for, where snoozing is all it may do (with a decision model, only once it confirms).
+    pub snooze_usual: bool,
+    /// A skill whose text the agent is given with every batch, after its instructions (asked for: "assign generic skill for
+    /// agentic monitoring, so that it can take care of basic things by using that skill"). Blank: none. Shared with the feed.
+    pub skill: String,
+    /// Tools it may use while deciding, by name - granted in the feed's settings the way a schedule's are, the tick being
+    /// the approval; the dialog starts with the tools this person's scheduled jobs may use ticked (asked for: "tools used
+    /// by scheduled run can be used by agentic monitoring as well"). Each person's own: never shared with the feed.
+    pub tools: Vec<String>,
+    /// The person has chosen the tools (even none), so the dialog no longer starts from the scheduled jobs' ones.
+    pub tools_chosen: bool,
 }
 
-impl Default for FeedHistory {
+impl Default for FeedAgent {
     fn default() -> Self {
-        FeedHistory { enabled: false, store_id: String::new(), threshold: 0.88, keep_days: 365 }
+        FeedAgent { enabled: false, profile_id: String::new(), model: String::new(), prompt: DEFAULT_AGENT_PROMPT.into(), levels: vec![Level::Blue, Level::Green, Level::Grey], resolve_problems: true, snooze_usual: true, skill: String::new(), tools: Vec::new(), tools_chosen: false }
     }
 }
 
-/// What the history said about an alert when it arrived: how often the same alert came before, when first and last,
-/// and how many others were alike.
+impl FeedAgent {
+    pub fn prompt_to_send(&self) -> &str {
+        if self.prompt.trim().is_empty() {
+            DEFAULT_AGENT_PROMPT
+        } else {
+            &self.prompt
+        }
+    }
+}
+
+/// What somebody did with an alert, as the team's index recorded it (`kind: action`), shown beside the alert.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ActionNote {
+    /// acknowledge, unacknowledge, snooze, unsnooze, dismiss, restore.
+    pub action: String,
+    /// "Name (user id)".
+    pub by: String,
+    pub by_id: String,
+    /// Epoch seconds.
+    pub at: i64,
+    pub comment: Option<String>,
+    /// Decided by the feed's monitoring agent on that person's computer.
+    pub agent: bool,
+    pub until: Option<i64>,
+}
+
+/// What the monitoring agent decided about an alert here, and why.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentNote {
+    /// dismiss, acknowledge or keep.
+    pub action: String,
+    pub comment: String,
+    pub at: i64,
+}
+
+/// How many actions are kept per alert (newest).
+pub const ACTIONS_KEPT: usize = 20;
+
+/// An action read from the team's index, added to its alert unless already there. True when it was new.
+pub fn add_action(alert: &mut Alert, note: ActionNote) -> bool {
+    if alert.actions.iter().any(|a| a.at == note.at && a.action == note.action && a.by_id == note.by_id) {
+        return false;
+    }
+    alert.actions.push(note);
+    alert.actions.sort_by(|a, b| b.at.cmp(&a.at));
+    alert.actions.truncate(ACTIONS_KEPT);
+    true
+}
+
+/// What the feed's own index says came before an alert: how often the same alert (title and source), when first and
+/// last, and how many others were alike. Read when the alert is opened.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Past {
@@ -130,8 +212,9 @@ impl Default for Feed {
             first_hours: 24,
             enabled: true,
             message_format: "auto".into(),
-            history: FeedHistory::default(),
             shared: false,
+            codebase: String::new(),
+            agent: FeedAgent::default(),
         }
     }
 }
@@ -158,16 +241,11 @@ impl Feed {
         if self.every_secs < 15 || self.every_secs > 86_400 {
             return Some("Poll between every 15 seconds and once a day.".into());
         }
-        if self.history.enabled {
-            if self.history.store_id.trim().is_empty() {
-                return Some("Choose the search connection the alert history is kept in (the local Qdrant is the usual one).".into());
-            }
-            if !(0.5..=1.0).contains(&self.history.threshold) {
-                return Some("Set how alike an earlier alert must be between 0.5 and 1.".into());
-            }
-            if self.history.keep_days == 0 || self.history.keep_days > 3650 {
-                return Some("Keep the history between 1 and 3650 days.".into());
-            }
+        if self.agent.enabled && self.agent.levels.is_empty() {
+            return Some("Choose at least one level the monitoring agent may decide for.".into());
+        }
+        if self.agent.prompt.chars().count() > 8000 {
+            return Some("Keep the monitoring agent's instructions under 8,000 characters.".into());
         }
         None
     }
@@ -281,8 +359,14 @@ pub struct Alert {
     pub repaired: bool,
     /// Words of the recorded alert missing from the repair, when any - said beside it, since it is the model's text.
     pub repair_missing: Vec<String>,
-    /// The feed's history, when it keeps one: None until it has answered for this alert.
+    /// What came before it, from the feed's index: None until it has been opened.
     pub past: Option<Past>,
+    /// What people (and monitoring agents) did with it, from the team's index - newest first.
+    pub actions: Vec<ActionNote>,
+    /// What this computer's monitoring agent decided, and why.
+    pub agent_note: Option<AgentNote>,
+    /// Sent to the monitoring agent already (decided or not): never sent twice.
+    pub triaged: bool,
 }
 
 impl Default for Level {
@@ -321,8 +405,15 @@ pub struct FeedData {
     pub last_poll: Option<i64>,
     pub last_error: Option<String>,
     pub skipped: Vec<String>,
-    /// Why the feed's history could not be kept or read last time; None when it worked.
-    pub history_error: Option<String>,
+    /// What people did, read from the team's index up to here (epoch seconds).
+    pub actions_cursor: Option<i64>,
+    /// Why what people did could not be read or recorded last time; None when it worked.
+    pub actions_error: Option<String>,
+    /// Why the monitoring agent could not decide last time; None when it worked.
+    pub agent_error: Option<String>,
+    /// When the monitoring agent was switched on (epoch seconds): it decides about alerts that arrived since, never the
+    /// ones already there.
+    pub agent_since: Option<i64>,
     pub snooze_until: Option<i64>,
     pub paused: bool,
     /// The first poll has been made: alerts it found were not notified one by one.
@@ -471,35 +562,90 @@ pub fn full_text(root: &Path, feed: &str, alert: &Alert) -> String {
     std::fs::read_to_string(html_path(root, feed, &alert.key)).map(|h| html_text(&h)).unwrap_or_else(|_| alert.text.clone())
 }
 
-/// What an alert is, without what changes each time it fires (numbers, times, ids): its source and title. The same
-/// alert again has the same signature - "has this happened before" is asked of it exactly, not by likeness.
-pub fn signature(alert: &Alert) -> String {
-    let normal = |s: &str| -> String {
-        let mut out = String::new();
-        let mut last_space = false;
-        for c in s.to_lowercase().chars() {
-            let c = if c.is_ascii_digit() { '#' } else { c };
-            if c.is_whitespace() {
-                if !last_space && !out.is_empty() {
-                    out.push(' ');
+/// What the monitoring agent may do with an alert: at a level it decides for, anything (acknowledging and snoozing only
+/// problems); a problem outside those levels only snoozed, and only when it may snooze usual alerts. None: not sent.
+pub fn agent_allows(agent: &FeedAgent, level: Level) -> Option<Vec<&'static str>> {
+    if agent.levels.contains(&level) {
+        Some(if level.needs_attention() { vec!["dismiss", "acknowledge", "snooze", "keep"] } else { vec!["dismiss", "keep"] })
+    } else if agent.snooze_usual && level.needs_attention() {
+        Some(vec!["snooze", "keep"])
+    } else {
+        None
+    }
+}
+
+/// Problems still open from the same source before this alert, within a day, newest first (up to 5): what a recovery
+/// message may say is over (asked for: "an alert which was failing and new alert says that issue is no longer there").
+pub fn open_earlier<'a>(alerts: &'a [Alert], alert: &Alert) -> Vec<&'a Alert> {
+    let mut found: Vec<&Alert> = alerts
+        .iter()
+        .filter(|e| e.key != alert.key && e.at < alert.at && alert.at - e.at <= 86_400_000 && e.level.needs_attention() && !e.dismissed && !e.hidden && e.source.trim().eq_ignore_ascii_case(alert.source.trim()))
+        .collect();
+    found.sort_by(|x, y| y.at.cmp(&x.at));
+    found.truncate(5);
+    found
+}
+
+/// The monitoring agent's decisions applied to a feed's alerts: only to alerts it was sent, only an action that alert
+/// allows (`agent_allows`), and only where nobody has done anything meanwhile (its note is kept either way). A recovery
+/// dismisses an earlier problem only when that problem was sent with the alert (`earlier`: alert key, earlier key) and the
+/// feed lets the agent resolve problems. Returns the alerts changed and the actions to record: key, action, comment, until.
+pub fn apply_decisions(feed: &Feed, data: &mut FeedData, sent: &[String], earlier: &[(String, String)], decisions: &[Value], now: i64) -> (Vec<String>, Vec<(String, String, String, Option<i64>)>) {
+    let sent: std::collections::HashSet<&str> = sent.iter().map(String::as_str).collect();
+    let mut changed = Vec::new();
+    let mut actions = Vec::new();
+    for d in decisions {
+        let (Some(key), Some(action)) = (d.get("key").and_then(Value::as_str), d.get("action").and_then(Value::as_str)) else { continue };
+        if !sent.contains(key) || !["dismiss", "acknowledge", "snooze", "keep"].contains(&action) {
+            continue;
+        }
+        let comment = d.get("comment").and_then(Value::as_str).unwrap_or("").chars().take(500).collect::<String>();
+        let Some(a) = data.alerts.iter_mut().find(|a| a.key == key) else { continue };
+        let Some(allowed) = agent_allows(&feed.agent, a.level) else { continue };
+        let action = if allowed.contains(&action) { action } else { "keep" };
+        let untouched = !a.dismissed && !a.hidden && a.acked_at.is_none() && a.actions.is_empty();
+        a.agent_note = Some(AgentNote { action: action.to_string(), comment: comment.clone(), at: now });
+        match action {
+            "dismiss" if untouched => {
+                a.dismissed = true;
+                actions.push((a.key.clone(), "dismiss".to_string(), comment.clone(), None));
+            }
+            "acknowledge" if untouched && a.level.needs_attention() => {
+                a.acked_at = Some(now);
+                actions.push((a.key.clone(), "acknowledge".to_string(), comment.clone(), None));
+            }
+            "snooze" if untouched && a.level.needs_attention() => {
+                let minutes = d.get("minutes").and_then(Value::as_i64).unwrap_or(60).clamp(5, 1440);
+                let until = now + minutes * 60;
+                a.snoozed_until = Some(until);
+                actions.push((a.key.clone(), "snooze".to_string(), comment.clone(), Some(until)));
+            }
+            _ => {}
+        }
+        changed.push(a.key.clone());
+        let later_title = a.title.clone();
+        // Earlier problems this alert says are over.
+        if feed.agent.resolve_problems {
+            let fixed: Vec<String> = d.get("resolves").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+            for old in fixed {
+                if !earlier.iter().any(|(k, e)| k == key && *e == old) {
+                    continue;
                 }
-                last_space = true;
-            } else if out.ends_with('#') && c == '#' {
-                continue;
-            } else {
-                out.push(c);
-                last_space = false;
+                let Some(e) = data.alerts.iter_mut().find(|x| x.key == old) else { continue };
+                if e.dismissed || e.hidden || e.acked_at.is_some() || !e.actions.is_empty() {
+                    continue;
+                }
+                let why = format!("Fixed, says the later alert \"{later_title}\": {comment}");
+                e.dismissed = true;
+                e.agent_note = Some(AgentNote { action: "dismiss".into(), comment: why.clone(), at: now });
+                actions.push((e.key.clone(), "dismiss".to_string(), why, None));
+                if !changed.contains(&e.key) {
+                    changed.push(e.key.clone());
+                }
             }
         }
-        out.trim().to_string()
-    };
-    let title = if alert.title.trim().is_empty() { alert.text.chars().take(160).collect::<String>() } else { alert.title.clone() };
-    let mut digest = Sha256::new();
-    // The source is who sent it - db1 and db2 are two machines - so only its case and spacing are ignored.
-    digest.update(alert.source.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().as_bytes());
-    digest.update([0u8]);
-    digest.update(normal(&title).as_bytes());
-    digest.finalize().iter().take(10).map(|b| format!("{b:02x}")).collect()
+    }
+    (changed, actions)
 }
 
 // ─── Storage ────────────────────────────────────────────────────────────────
@@ -1096,11 +1242,98 @@ mod tests {
     }
 
     #[test]
-    fn the_same_alert_again_has_the_same_signature_whatever_its_numbers() {
-        let mk = |source: &str, title: &str| Alert { source: source.into(), title: title.into(), ..Default::default() };
-        assert_eq!(signature(&mk("db1", "Disk 91% full at 03:14")), signature(&mk("DB1", "Disk  97% full at 04:02")));
-        assert_ne!(signature(&mk("db1", "Disk full")), signature(&mk("db2", "Disk full")));
-        assert_ne!(signature(&mk("db1", "Disk full")), signature(&mk("db1", "Memory full")));
+    fn an_action_read_twice_is_kept_once_newest_first_and_bounded() {
+        let mut a = Alert::default();
+        let note = |at: i64, by: &str| ActionNote { action: "dismiss".into(), by: format!("{by} ({by})"), by_id: by.into(), at, ..Default::default() };
+        assert!(add_action(&mut a, note(10, "ann")));
+        assert!(!add_action(&mut a, note(10, "ann")));
+        assert!(add_action(&mut a, note(20, "bob")));
+        assert_eq!(a.actions[0].by_id, "bob");
+        for i in 0..40 {
+            add_action(&mut a, note(100 + i, "carl"));
+        }
+        assert_eq!(a.actions.len(), ACTIONS_KEPT);
+        assert_eq!(a.actions[0].at, 139);
+    }
+
+    #[test]
+    fn the_monitoring_agent_decides_only_for_information_and_all_clear_unless_told_otherwise() {
+        let agent = FeedAgent::default();
+        assert!(!agent.enabled);
+        assert!(agent.levels.iter().all(|l| !l.needs_attention()));
+        assert!(agent.prompt_to_send().contains("Dismiss information and success"));
+        let blank = FeedAgent { prompt: "  ".into(), ..FeedAgent::default() };
+        assert_eq!(blank.prompt_to_send(), DEFAULT_AGENT_PROMPT);
+        let mut f = feed();
+        f.agent = FeedAgent { enabled: true, levels: vec![], ..FeedAgent::default() };
+        assert!(f.problem().unwrap().contains("at least one level"));
+        // A feed saved by an older Fire Code - with a vector-store history - still loads; the history is dropped.
+        let old: Feed = serde_json::from_value(json!({ "name": "ops", "history": { "enabled": true, "storeId": "q" } })).unwrap();
+        assert!(!old.agent.enabled);
+    }
+
+    #[test]
+    fn the_monitoring_agent_acts_only_on_what_it_was_sent_at_levels_it_may_decide_for() {
+        let mut f = feed();
+        f.agent = FeedAgent { enabled: true, ..FeedAgent::default() };
+        let mut data = FeedData::default();
+        let mk = |key: &str, level: Level| Alert { key: key.into(), level, ..Default::default() };
+        data.alerts = vec![mk("info", Level::Blue), mk("ok", Level::Green), mk("bad", Level::Red), mk("unsent", Level::Blue), mk("seen", Level::Green)];
+        data.alerts[4].actions.push(ActionNote { action: "restore".into(), ..Default::default() });
+        let sent: Vec<String> = ["info", "ok", "bad", "seen"].iter().map(|s| s.to_string()).collect();
+        let decisions = vec![
+            json!({ "key": "info", "action": "dismiss", "comment": "Just information." }),
+            json!({ "key": "ok", "action": "keep", "comment": "Worth a look." }),
+            json!({ "key": "bad", "action": "dismiss", "comment": "Told to." }),
+            json!({ "key": "unsent", "action": "dismiss", "comment": "Not sent." }),
+            json!({ "key": "seen", "action": "dismiss", "comment": "A colleague restored it." }),
+        ];
+        let (changed, actions) = apply_decisions(&f, &mut data, &sent, &[], &decisions, 50);
+        // "bad" is a problem outside its levels: it may only be snoozed, so the dismissal is read as keep.
+        assert_eq!(changed, vec!["info", "ok", "bad", "seen"]);
+        assert_eq!(actions, vec![("info".to_string(), "dismiss".to_string(), "Just information.".to_string(), None)]);
+        assert!(data.alerts[0].dismissed);
+        assert!(!data.alerts[1].dismissed && data.alerts[1].agent_note.as_ref().unwrap().action == "keep");
+        // A failure is never the agent's to dismiss unless its levels say so; an alert it was not sent is untouched.
+        assert!(!data.alerts[2].dismissed && data.alerts[2].agent_note.as_ref().unwrap().action == "keep");
+        assert!(!data.alerts[3].dismissed && data.alerts[3].agent_note.is_none());
+        // Someone already did something with it: the note is kept, the alert is not changed.
+        assert!(!data.alerts[4].dismissed && data.alerts[4].agent_note.is_some());
+    }
+
+    #[test]
+    fn a_recovery_dismisses_the_problem_it_ends_and_a_usual_problem_is_snoozed() {
+        let mut f = feed();
+        f.agent = FeedAgent { enabled: true, ..FeedAgent::default() };
+        let mut data = FeedData::default();
+        let mk = |key: &str, level: Level, at: i64, source: &str| Alert { key: key.into(), level, at, source: source.into(), title: key.into(), ..Default::default() };
+        data.alerts = vec![mk("ok", Level::Green, 3_600_000, "db1"), mk("full", Level::Red, 1_000_000, "db1"), mk("other", Level::Red, 1_000_000, "db2"), mk("batch", Level::Amber, 3_000_000, "etl")];
+        // What may be sent: the earlier problem from the same source only.
+        let earlier: Vec<String> = open_earlier(&data.alerts, &data.alerts[0]).iter().map(|a| a.key.clone()).collect();
+        assert_eq!(earlier, vec!["full"]);
+        assert_eq!(agent_allows(&f.agent, Level::Amber), Some(vec!["snooze", "keep"]));
+        assert_eq!(agent_allows(&FeedAgent { snooze_usual: false, ..FeedAgent::default() }, Level::Amber), None);
+        let sent: Vec<String> = ["ok", "batch"].iter().map(|s| s.to_string()).collect();
+        let pairs = vec![("ok".to_string(), "full".to_string())];
+        let decisions = vec![
+            json!({ "key": "ok", "action": "dismiss", "comment": "Disk back to normal.", "resolves": ["full", "other"] }),
+            json!({ "key": "batch", "action": "snooze", "minutes": 30, "comment": "Usual at 2am." }),
+        ];
+        let (changed, actions) = apply_decisions(&f, &mut data, &sent, &pairs, &decisions, 1000);
+        assert_eq!(changed, vec!["ok", "full", "batch"]);
+        assert!(data.alerts[0].dismissed && data.alerts[1].dismissed);
+        // Not sent with the recovery: left open.
+        assert!(!data.alerts[2].dismissed);
+        assert_eq!(data.alerts[3].snoozed_until, Some(1000 + 30 * 60));
+        assert_eq!(actions[1].0, "full");
+        assert!(actions[1].2.starts_with("Fixed, says the later alert \"ok\""));
+        assert_eq!(actions[2], ("batch".to_string(), "snooze".to_string(), "Usual at 2am.".to_string(), Some(2800)));
+        // Switched off, a recovery dismisses nothing else.
+        let mut g = f.clone();
+        g.agent.resolve_problems = false;
+        let mut again = FeedData { alerts: vec![mk("ok", Level::Green, 3_600_000, "db1"), mk("full", Level::Red, 1_000_000, "db1")], ..Default::default() };
+        apply_decisions(&g, &mut again, &["ok".to_string()], &pairs, &decisions[..1], 1000);
+        assert!(!again.alerts[1].dismissed);
     }
 
     #[test]

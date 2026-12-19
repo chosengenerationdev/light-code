@@ -151,6 +151,10 @@ A chat UI with a small set of agent tools and nothing else:
 - **Run commands** — in a real shell, one approval at a time
 - **MCP tools** — stdio and Streamable HTTP servers, each tool individually toggleable
 - **Ask a stronger model** — optional; consults a provider profile you have configured
+- **Screenshots for tutorials** (Windows) — capture a window with its named controls, then mark it up:
+  a red box around a button, numbered steps, arrows, callouts
+- **Storage at a glance** — Settings → Search → Storage shows how full each OpenSearch connection is,
+  and what the local Qdrant takes
 
 ## What it does not do
 

@@ -49,6 +49,14 @@ Every codebase you work on, in one Windows window — each with its own
   finishes sooner: several features at once (longest first, `@serial` ones alone), **Run what's left** after a
   restart, and tests that cannot run for a technical reason go to the chat's agent to fix - the tests, never the
   application - and run again.
+- **Alert feeds from OpenSearch**: alerts another process records in an index, shown on the monitoring dashboard and
+  in a window of their own - HTML kept as written, in light or dark. Search every alert in the index; see how often the
+  same alert came before; see who acknowledged, snoozed or dismissed it and why ("Name (user id)", shared with the
+  team); have it explained by your team's skill; and, if you switch it on, let a monitoring agent dismiss information
+  and success alerts with a reason, clear a problem a later alert says is over, and snooze one that is usual at this hour
+  (confirmed by the decision model when you have one), following a team skill you name and using the tools you tick -
+  as a scheduled run may, your scheduled jobs' tools ticked to begin with. Instructions, provider and levels are yours to choose. A new
+  person on an existing index sees only the last day's alerts at first; older ones are a search away.
 - **Agents asking each other**: one codebase's agent can ask another's for help, in a tab of its own.
 - **Moving to a new computer**: Settings → Setup exports every codebase and its chats, and imports them there.
 - **Picks up after a crash**: a chat that was mid-reply when its agent stopped carries on by itself when it

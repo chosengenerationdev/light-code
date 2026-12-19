@@ -3063,6 +3063,16 @@ input[type='password']:focus {
 .feed-history-head { display: flex; align-items: flex-start; gap: 12px; }
 .feed-history-head .meta { display: flex; flex-direction: column; gap: 3px; flex: 1; font-size: 12.5px; }
 .feed-history-head .muted { color: var(--text-3); }
+.feed-history textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; line-height: 1.45; resize: vertical; }
+.agent-levels { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.agent-tools { display: flex; flex-direction: column; gap: 6px; }
+.agent-tools-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.agent-tools-head input[type='search'] { flex: 1; min-width: 160px; }
+.agent-tool-list { max-height: 180px; overflow: auto; border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; }
+.agent-tool { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.agent-tool code { font-size: 11.5px; }
+.agent-level { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.feed-history .row-end { display: flex; justify-content: flex-end; }
 .team-feed-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
 .team-feed { display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
 .team-feed:hover { background: var(--hover, rgba(127,127,127,.08)); }

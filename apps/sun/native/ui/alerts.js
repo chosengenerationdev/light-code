@@ -43,6 +43,9 @@ const ICON = {
   list: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/>',
   tiles: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  find: '<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3 3"/>',
+  person: '<circle cx="8" cy="5.5" r="2.5"/><path d="M3.25 13.5a4.75 4.75 0 0 1 9.5 0"/>',
+  bot: '<rect x="3" y="5" width="10" height="7.5" rx="2"/><path d="M8 2.5V5M6 8.5h.01M10 8.5h.01"/>',
 }
 const svg = (name) => {
   const span = document.createElement('span')
@@ -62,6 +65,13 @@ const STATES = [
   ['hidden', 'Hidden'],
 ]
 const NO_SOURCE = '(no source)'
+/** What an action is called on screen. */
+const ACTION_WORDS = { acknowledge: 'Acknowledged', unacknowledge: 'Took back the acknowledgement', snooze: 'Snoozed', unsnooze: 'Ended the snooze', dismiss: 'Dismissed', restore: 'Restored' }
+const AGENT_WORDS = { dismiss: 'dismissed it', acknowledge: 'acknowledged it', keep: 'kept it for a person' }
+/** A name as "Name (id)" - shortened to the name for a card. */
+const shortName = (by) => (by ?? '').replace(/\s*\([^)]*\)\s*$/, '') || by || 'someone'
+// Who acted, as recorded: an agent's action reads "Ann Lee's agent (alee)". Older records named only the owner.
+const actorName = (x) => (x.agent && !/'s agent\b/.test(x.by ?? '') ? `${shortName(x.by)}'s agent (${x.byId || x.by})` : x.by)
 /** The usual severity words' colours, for past alerts (which carry the word only). */
 const LEVEL_OF = { critical: 'red', error: 'red', high: 'red', fatal: 'red', warning: 'amber', warn: 'amber', medium: 'amber', info: 'blue', low: 'blue', information: 'blue', ok: 'green', resolved: 'green' }
 
@@ -82,8 +92,10 @@ const state = {
   /** Ticked for actions on several at once. */
   picked: new Set(),
   explanation: undefined,
-  /** The feed's history of alerts like the chosen one: { key, pending } or { key, list } or { key, error }. */
+  /** What came before the chosen alert, from the feed's index: { key, pending } or { key, data } or { key, error }. */
   past: undefined,
+  /** The search of the feed's index: { open, filters, pending, data, error, expanded }. */
+  find: { open: false, filters: {}, pending: false, data: undefined, error: undefined, expanded: undefined },
   /** The agent repairing how an alert displays: { key, pending } or { key, error }; `asked`: the box for what looks wrong is open. */
   repair: undefined,
   /** Alerts repaired by the agent that the user switched back to as recorded. */
@@ -256,6 +268,7 @@ function renderHeader() {
   $('#a-sub').textContent = bits.filter(Boolean).join(' · ')
   put(
     $('#a-actions'),
+    hbtn('find', 'Search the alerts - every alert in the index, and what was done with each (Ctrl+Shift+F)', () => openFind()),
     hbtn('refresh', 'Read the index now', () => send('feedPoll')),
     hbtn('moon', d.snoozeUntil ? 'Notifications snoozed - change or end it' : 'Snooze this feed’s notifications', (e) => snoozeMenu(e.currentTarget, (args) => send('feedSnooze', args), Boolean(d.snoozeUntil)), { on: Boolean(d.snoozeUntil) }),
     d.paused ? hbtn('play', 'Resume reading the index', () => send('feedResume')) : hbtn('pause', 'Pause reading the index', () => send('feedPause')),
@@ -265,6 +278,8 @@ function renderHeader() {
     $('#a-banner'),
     d.error ? el('div', { class: 'a-banner lv-purple' }, el('span', { class: 'orb lv-purple' }), el('span', { text: `The index could not be read: ${d.error}` })) : null,
     d.skipped?.length ? el('div', { class: 'a-banner lv-amber' }, el('span', { class: 'orb lv-amber' }), el('span', { text: `Some documents were left out: ${d.skipped.join('; ')}` })) : null,
+    d.actionsError ? el('div', { class: 'a-banner lv-purple' }, el('span', { class: 'orb lv-purple' }), el('span', { text: d.actionsError })) : null,
+    d.agentError ? el('div', { class: 'a-banner lv-purple' }, el('span', { class: 'orb lv-purple' }), el('span', { text: `The monitoring agent could not decide: ${d.agentError}` })) : null,
   )
 }
 
@@ -358,7 +373,7 @@ function renderBulk() {
     el('b', { text: `${keys.length} selected` }),
     allHidden || problems.length === 0 ? null : el('button', { class: 'a-btn', title: problems.length < keys.length ? `${problems.length} of them are problems; information alerts need no acknowledging` : undefined, onclick: () => act('ack') }, svg('check'), 'Acknowledge'),
     allHidden || problems.length === 0 ? null : el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => act('snooze', args)) }, svg('moon'), 'Snooze…'),
-    allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('dismiss') }, svg('trash'), 'Dismiss'),
+    allHidden ? null : el('button', { class: 'a-btn', onclick: (e) => reasonPicker(e.currentTarget, keys.length, (comment) => act('dismiss', comment ? { comment } : {})) }, svg('trash'), 'Dismiss…'),
     allHidden ? null : el('button', { class: 'a-btn', title: 'Put them out of view - they stay under Hidden', onclick: () => act('hide') }, svg('hide'), 'Hide'),
     anyHidden ? el('button', { class: 'a-btn primary', onclick: () => act('unhide') }, svg('eye'), 'Make visible') : null,
     allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('restore') }, svg('undo'), 'Restore'),
@@ -373,11 +388,23 @@ function badge(a) {
   return words[a.state] ? el('span', { class: `a-state s-${a.state}`, text: words[a.state] }) : null
 }
 
-/** How often the same alert came before, from the feed's history - on the card, so a familiar alert is told at a glance. */
+/** Who last did something with it - a colleague, or a monitoring agent - on the card, so the team sees it was looked at. */
+function actionBadge(a) {
+  const last = a.actions?.[0]
+  if (last) {
+    // An agent's decision keeps its owner's user id beside the name, so whose agent acted is never ambiguous.
+    const who = last.agent ? actorName(last) : shortName(last.by)
+    return el('span', { class: `a-who${last.agent ? ' agent' : ''}`, title: `${ACTION_WORDS[last.action] ?? last.action} by ${actorName(last)} · ${fullStamp(last.at * 1000)}${last.comment ? `\n“${last.comment}”` : ''}` }, svg(last.agent ? 'bot' : 'person'), `${(ACTION_WORDS[last.action] ?? last.action).split(' ')[0]} · ${who}`)
+  }
+  if (a.agentNote) return el('span', { class: 'a-who agent', title: `Your agent ${AGENT_WORDS[a.agentNote.action] ?? a.agentNote.action}: ${a.agentNote.comment}` }, svg('bot'), `Your agent: ${a.agentNote.action}`)
+  return null
+}
+
+/** How often the same alert came before, from the feed's index - on the card once looked up, so a familiar alert is told at a glance. */
 function pastBadge(a) {
   const p = a.past
   if (!p) return null
-  if (p.same === 0) return el('span', { class: 'a-past new', text: 'First time', title: p.similar ? `Never before - ${p.similar} alike alert${p.similar === 1 ? '' : 's'} in the history` : 'Never seen before in this feed\u2019s history' })
+  if (p.same === 0) return el('span', { class: 'a-past new', text: 'First time', title: p.similar ? `Never before - ${p.similar} alike alert${p.similar === 1 ? '' : 's'} before` : 'Never before in this feed\u2019s index' })
   return el('span', { class: 'a-past', text: `${p.more ? '' : ''}${p.same}${p.more ? '+' : ''}\u00d7 before`, title: `The same alert came ${p.same}${p.more ? ' or more' : ''} times before${p.last ? ` - last ${fullStamp(p.last)}` : ''}${p.first ? `, first ${fullStamp(p.first)}` : ''}` })
 }
 
@@ -411,6 +438,7 @@ function card(a) {
         el('span', { class: 'a-time', text: clock(a.at), title: fullStamp(a.at) }),
         el('span', { class: 'a-when', text: ago(a.at), title: fullStamp(a.at) }),
         pastBadge(a),
+        actionBadge(a),
         badge(a),
       ),
     ),
@@ -442,7 +470,7 @@ function tile(a) {
       el('span', { class: 'a-time', text: clock(a.at), title: `${fullStamp(a.at)} - ${ago(a.at)}` }),
     ),
     el('div', { class: 'a-tile-title', text: a.title || '(untitled)' }),
-    el('div', { class: 'a-tile-foot' }, a.source ? el('span', { class: 'a-src', text: a.source }) : el('span', { class: 'muted', text: 'no source' }), pastBadge(a), badge(a)),
+    el('div', { class: 'a-tile-foot' }, a.source ? el('span', { class: 'a-src', text: a.source }) : el('span', { class: 'muted', text: 'no source' }), pastBadge(a), actionBadge(a), badge(a)),
   )
 }
 
@@ -581,7 +609,14 @@ function select(key, scroll = true) {
   if (a && !a.seen) send('seen', { keys: [key] })
   if (state.explanation?.key !== key) state.explanation = undefined
   if (state.repair?.key !== key && !state.repair?.pending) state.repair = undefined
-  if (state.past?.key !== key) state.past = undefined
+  if (state.past?.key !== key) {
+    state.past = undefined
+    // What came before, asked of the feed's index once per alert opened (kept with the alert after that).
+    if (a && !a.past) {
+      state.past = { key, pending: true }
+      send('past', { key })
+    }
+  }
   // Only the two cards change: redrawing a long list on every arrow key would be felt.
   applyLayout()
   drawUntil(key)
@@ -644,7 +679,10 @@ function renderDetail() {
     return
   }
   const codebases = state.data.codebases ?? []
-  if (!codebases.some((c) => c.id === state.codebase)) state.codebase = codebases[0]?.id
+  // The feed's own codebase, when its settings name one (asked for): the agent's chats open there without asking.
+  const feedCodebase = codebases.some((c) => c.id === state.data.feed?.codebase) ? state.data.feed.codebase : undefined
+  if (feedCodebase) state.codebase = feedCodebase
+  else if (!codebases.some((c) => c.id === state.codebase)) state.codebase = codebases[0]?.id
   const codebase = el('select', { 'aria-label': 'Codebase for the chat', title: 'The codebase the chat opens in', onchange: () => ((state.codebase = codebase.value), localStorage.setItem('alerts-codebase', codebase.value)) }, ...codebases.map((c) => el('option', { value: c.id, text: c.name })))
   if (state.codebase) codebase.value = state.codebase
   const skillLine = a.skillName
@@ -708,19 +746,21 @@ function renderDetail() {
         needsAttention(a.level) ? el('button', { class: 'a-btn', onclick: (e) => snoozeMenu(e.currentTarget, (args) => send('snooze', { keys: [a.key], ...args }), a.state === 'snoozed', () => send('unsnooze', { keys: [a.key] })) }, svg('moon'), 'Snooze') : null,
         a.state === 'dismissed' || handled
           ? el('button', { class: 'a-btn', onclick: () => send('restore', { keys: [a.key] }) }, svg('undo'), 'Restore')
-          : el('button', { class: 'a-btn', onclick: () => send('dismiss', { keys: [a.key] }) }, svg('trash'), 'Dismiss'),
+          : el('button', { class: 'a-btn', id: 'a-dismiss', onclick: (e) => reasonPicker(e.currentTarget, 1, (comment) => send('dismiss', { keys: [a.key], ...(comment ? { comment } : {}) })) }, svg('trash'), 'Dismiss…'),
         a.state === 'hidden'
           ? el('button', { class: 'a-btn primary', onclick: () => send('unhide', { keys: [a.key] }) }, svg('eye'), 'Make visible')
           : el('button', { class: 'a-btn', title: 'Put it out of view - it stays under Hidden', onclick: () => hideAlerts([a.key]) }, svg('hide'), 'Hide'),
         el('span', { class: 'spacer' }),
         el('button', { class: 'a-btn', title: a.skillName ? `Explain it with the skill ${a.skillName}` : 'No skill is associated - it says so', onclick: () => explain(a) }, svg('spark'), 'Explain'),
         el('button', { class: 'a-btn', title: 'Open a chat about this alert, filled in for you to send', onclick: () => send('chat', { key: a.key, codebase: state.codebase }) }, svg('chat'), 'Ask the agent'),
-        codebases.length > 1 ? codebase : null,
+        codebases.length > 1 && !feedCodebase ? codebase : null,
       ),
       skillLine,
     ),
+    agentLine(a),
     explanation,
     fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
+    actionsSection(a),
     historySection(a),
     repairBar(a, asRepaired),
     el('div', { class: 'a-frame-wrap' }, frame),
@@ -788,50 +828,300 @@ function repairBar(a, asRepaired) {
   )
 }
 
+/** What this computer's monitoring agent decided about it, and why. */
+function agentLine(a) {
+  const n = a.agentNote
+  if (!n) return null
+  return el('div', { class: `a-agent a-agent-${n.action}` }, svg('bot'), el('span', {}, el('b', { text: `Your agent ${AGENT_WORDS[n.action] ?? n.action}` }), ` · ${stamp(n.at * 1000)} - `, el('i', { text: n.comment })))
+}
+
 /**
- * What the feed's history says about this alert (asked for: "find out if the same alert has occurred in the past"): the
- * same alert before - how often, first and last - and the past alerts like it on request.
+ * What people did with it (asked for: "so that team can know it was looked by someone else ... who did that action, also
+ * action time and also related comment"): every acknowledgement, snooze, dismissal and undoing, from the team's index.
  */
-function historySection(a) {
-  const feed = state.data.feed ?? {}
-  if (!feed.history?.enabled) return null
-  const p = a.past
-  const error = state.data.historyError
-  const summary = !p
-    ? error
-      ? `The history could not be read: ${error}`
-      : 'Not looked up yet - it is when the alert arrives.'
-    : p.same === 0
-      ? `First time this alert has come${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} came before` : ''}.`
-      : `The same alert came ${p.same}${p.more ? ' or more' : ''} time${p.same === 1 ? '' : 's'} before${p.last ? ` - last ${fullStamp(p.last)} (${ago(p.last)})` : ''}${p.first && p.first !== p.last ? `, first ${fullStamp(p.first)}` : ''}${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} too` : ''}.`
-  const past = state.past?.key === a.key ? state.past : undefined
+function actionsSection(a) {
+  const list = a.actions ?? []
+  const shared = state.data.teamShared !== false
+  if (list.length === 0 && shared) return null
   return el(
     'div',
-    { class: `a-history${p && p.same > 0 ? ' seen' : ''}${error && !p ? ' error' : ''}` },
-    el('div', { class: 'a-history-head' }, svg('clock'), el('b', { text: 'History' }), el('span', { text: summary }), el('span', { class: 'spacer' }), past?.list || past?.pending ? null : el('button', { class: 'a-link', text: 'Show past alerts like it', onclick: () => ((state.past = { key: a.key, pending: true }), renderDetail(), send('past', { key: a.key })) })),
+    { class: 'a-actions' },
+    list.length
+      ? el(
+          'ul',
+          { class: 'a-actions-list' },
+          ...list.map((x) =>
+            el(
+              'li',
+              { class: x.agent ? 'agent' : '' },
+              svg(x.agent ? 'bot' : 'person'),
+              el('span', {}, el('b', { text: ACTION_WORDS[x.action] ?? x.action }), x.until ? ` until ${stamp(x.until * 1000)}` : '', ' by ', el('b', { text: actorName(x) }), el('span', { class: 'muted', text: ` · ${fullStamp(x.at * 1000)}` }), x.comment ? el('div', { class: 'a-comment', text: `“${x.comment}”` }) : null),
+            ),
+          ),
+        )
+      : null,
+    shared ? null : el('p', { class: 'muted', text: 'What you do with alerts is kept on this computer only: the team sees who looked once the team history is set up (Settings → Monitoring → Team history).' }),
+  )
+}
+
+/**
+ * What came before it, from the feed's own index (asked for: "all the alerts are in opensearch already, can be searched
+ * anytime to see similar alerts in past"): the same alert - how often, first and last - and the ones alike.
+ */
+function historySection(a) {
+  const p = a.past
+  const past = state.past?.key === a.key ? state.past : undefined
+  const summary = !p
+    ? past?.pending
+      ? 'Looking in the feed’s index…'
+      : past?.error
+        ? `The index could not be asked: ${past.error}`
+        : 'Not looked up yet.'
+    : p.same === 0
+      ? `First time this alert has come${p.similar ? `; ${p.similar}${p.more ? '+' : ''} alike alert${p.similar === 1 ? '' : 's'} came before` : ''}.`
+      : `The same alert came ${p.same}${p.more ? ' or more' : ''} time${p.same === 1 ? '' : 's'} before${p.last ? ` - last ${fullStamp(p.last)} (${ago(p.last)})` : ''}${p.first && p.first !== p.last ? `, first ${fullStamp(p.first)}` : ''}${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} too` : ''}.`
+  const list = past?.data?.list
+  return el(
+    'div',
+    { class: `a-history${p && p.same > 0 ? ' seen' : ''}${past?.error ? ' error' : ''}` },
+    el(
+      'div',
+      { class: 'a-history-head' },
+      svg('clock'),
+      el('b', { text: 'Before' }),
+      el('span', { text: summary }),
+      el('span', { class: 'spacer' }),
+      list || past?.pending ? null : el('button', { class: 'a-link', text: p ? 'Show them' : 'Look it up', onclick: () => ((state.past = { key: a.key, pending: true }), renderDetail(), send('past', { key: a.key })) }),
+      el('button', { class: 'a-link', text: 'Search alerts like it…', onclick: () => openFind({ words: a.title, sources: a.source ? [a.source] : [] }) }),
+    ),
     past?.pending ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : null,
-    past?.error ? el('p', { class: 'a-repair-error', text: past.error }) : null,
-    past?.list
-      ? past.list.length === 0
-        ? el('p', { class: 'muted', text: 'Nothing like it in the history.' })
+    list
+      ? list.length === 0
+        ? el('p', { class: 'muted', text: 'Nothing like it came before.' })
         : el(
             'table',
             { class: 'a-past-table' },
-            el('tr', {}, el('th', { text: 'Day' }), el('th', { text: 'Times' }), el('th', { text: 'Last' }), el('th', { text: 'Alert' }), el('th', { text: '' })),
-            ...past.list.map((x) =>
+            el('tr', {}, el('th', { text: 'When' }), el('th', { text: 'Alert' }), el('th', { text: '' })),
+            ...list.map((x) =>
               el(
                 'tr',
                 { class: x.same ? 'same' : '' },
-                el('td', { text: new Date(`${x.day}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) }),
-                el('td', { text: String(x.count) }),
-                el('td', { text: new Date(x.last).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) }),
-                el('td', {}, el('span', { class: `a-sev lv-${x.severity && LEVEL_OF[x.severity.toLowerCase()] ? LEVEL_OF[x.severity.toLowerCase()] : 'grey'}`, text: x.severity }), ' ', x.title, x.source ? el('span', { class: 'muted', text: ` · ${x.source}` }) : null),
-                el('td', { class: 'muted', text: x.same ? 'same alert' : `${Math.round(x.score * 100)}% alike` }),
+                el('td', { text: fullStamp(x.at), title: ago(x.at) }),
+                el('td', {}, el('span', { class: `a-sev lv-${levelGuess(x.severity)}`, text: x.severity }), ' ', x.title, x.source ? el('span', { class: 'muted', text: ` · ${x.source}` }) : null),
+                el('td', { class: 'muted', text: x.same ? 'same alert' : 'alike' }),
               ),
             ),
           )
       : null,
   )
+}
+
+const levelGuess = (severity) => LEVEL_OF[(severity ?? '').toLowerCase()] ?? state.data?.feed?.severityMap?.[(severity ?? '').toLowerCase()] ?? 'grey'
+
+/** An optional reason before dismissing (asked for: "while dismissing user can give an optional message why"). */
+function reasonPicker(anchor, count, apply) {
+  const r = anchor.getBoundingClientRect()
+  closeMenu()
+  const input = el('textarea', { rows: '3', class: 'a-reason-input', placeholder: 'Why? (optional - the team sees it with your name)', 'aria-label': 'Why dismiss' })
+  const go = () => {
+    const text = input.value.trim()
+    closeMenu()
+    apply(text)
+  }
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      go()
+    }
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      closeMenu()
+    }
+  })
+  const menu = el(
+    'div',
+    { class: 'menu a-reason', role: 'dialog', 'aria-label': 'Dismiss' },
+    el('div', { class: 'a-menu-label', text: count > 1 ? `Dismiss ${count} alerts` : 'Dismiss this alert' }),
+    input,
+    el('div', { class: 'a-reason-foot' }, el('button', { class: 'a-btn', onclick: closeMenu }, 'Cancel'), el('button', { class: 'a-btn primary', onclick: go }, 'Dismiss')),
+  )
+  document.body.append(menu)
+  menu.style.left = `${Math.max(8, Math.min(r.left, innerWidth - 320))}px`
+  menu.style.top = `${Math.max(8, Math.min(r.bottom + 4, innerHeight - 180))}px`
+  openMenu = menu
+  input.focus()
+}
+
+// ─── Searching the feed's index ─────────────────────────────────────────────
+
+/** The alert search (asked for: "provide way to search alerts with necessary filters"): opens with these filters filled in. */
+function openFind(filters) {
+  state.find = { ...state.find, open: true, filters: { ...(filters ?? state.find.filters) }, expanded: undefined }
+  if (filters) state.find.data = undefined
+  renderFind()
+}
+function closeFind() {
+  state.find.open = false
+  renderFind()
+}
+
+const toLocalInput = (ms) => (ms == null ? '' : new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16))
+const fromLocalInput = (value) => {
+  const t = new Date(value).getTime()
+  return Number.isFinite(t) ? t : undefined
+}
+
+function runFind() {
+  const f = state.find.filters
+  const list = (text) => (text ?? []).map((x) => x.trim()).filter(Boolean)
+  const action = {
+    actions: f.actions ?? [],
+    who: f.who ?? '',
+    comment: f.comment ?? '',
+    ...(f.by === 'agent' ? { agent: true } : f.by === 'people' ? { agent: false } : {}),
+    ...(f.actFrom != null ? { from: Math.floor(f.actFrom / 1000) } : {}),
+    ...(f.actUntil != null ? { until: Math.floor(f.actUntil / 1000) } : {}),
+  }
+  const filters = { words: f.words ?? '', severities: list(f.severities), sources: list(f.sources), ...(f.from != null ? { from: f.from } : {}), ...(f.until != null ? { until: f.until } : {}), size: 200, action }
+  state.find.pending = true
+  state.find.error = undefined
+  renderFind()
+  send('search', { filters })
+}
+
+function renderFind() {
+  let box = $('#a-find')
+  if (!state.find.open) {
+    box?.remove()
+    return
+  }
+  const fresh = !box
+  if (!box) {
+    box = el('div', { id: 'a-find', class: 'a-find-scrim', onclick: (e) => e.target === box && closeFind() })
+    document.body.append(box)
+  }
+  const f = state.find.filters
+  const text = (key, placeholder, label) => {
+    const node = el('input', { type: 'text', value: Array.isArray(f[key]) ? f[key].join(', ') : f[key] ?? '', placeholder, spellcheck: 'false', 'aria-label': label })
+    node.addEventListener('input', () => (f[key] = ['severities', 'sources'].includes(key) ? node.value.split(',') : node.value))
+    node.addEventListener('keydown', (e) => e.key === 'Enter' && runFind())
+    return node
+  }
+  const when = (key, label) => {
+    const node = el('input', { type: 'datetime-local', value: toLocalInput(f[key]), 'aria-label': label })
+    node.addEventListener('change', () => (f[key] = fromLocalInput(node.value)))
+    return node
+  }
+  const row = (label, ...controls) => el('label', { class: 'a-find-row' }, el('span', { text: label }), ...controls)
+  const actionBoxes = el(
+    'div',
+    { class: 'a-find-actions' },
+    ...Object.entries(ACTION_WORDS).map(([id, word]) => {
+      const node = el('input', { type: 'checkbox', 'aria-label': word })
+      node.checked = (f.actions ?? []).includes(id)
+      node.addEventListener('change', () => (f.actions = node.checked ? [...new Set([...(f.actions ?? []), id])] : (f.actions ?? []).filter((x) => x !== id)))
+      return el('label', { class: 'a-find-check' }, node, word)
+    }),
+  )
+  const by = el('select', { 'aria-label': 'Done by', onchange: () => (f.by = by.value) }, el('option', { value: '', text: 'Anyone' }), el('option', { value: 'people', text: 'People' }), el('option', { value: 'agent', text: 'Monitoring agents' }))
+  by.value = f.by ?? ''
+  const shared = state.data?.teamShared !== false
+  const d = state.find.data
+  const results = state.find.pending
+    ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i'))
+    : state.find.error
+      ? el('p', { class: 'a-repair-error', text: state.find.error })
+      : d
+        ? el(
+            'div',
+            { class: 'a-find-results' },
+            el('p', { class: 'muted', text: d.alerts.length === 0 ? 'Nothing matches.' : `${d.total > d.alerts.length ? `The newest ${d.alerts.length} of ${d.total}` : `${d.total}`} matching alert${d.total === 1 ? '' : 's'}.` }),
+            ...d.alerts.map((x) => findRow(x)),
+          )
+        : null
+  put(
+    box,
+    el(
+      'div',
+      { class: 'a-find', role: 'dialog', 'aria-label': 'Search the alerts' },
+      el('header', {}, el('h2', { text: 'Search the alerts' }), el('span', { class: 'muted', text: `Every alert in ${state.data?.feed?.index ?? 'the index'}, not only those kept here` }), el('span', { class: 'spacer' }), el('button', { class: 'hbtn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeFind }, svg('close'))),
+      el(
+        'div',
+        { class: 'a-find-form' },
+        el('h3', { text: 'The alert' }),
+        row('Words', text('words', 'disk full -test "out of space"', 'Words')),
+        row('Severity', text('severities', 'critical, warning', 'Severity')),
+        row('Source', text('sources', 'db1, payments', 'Source')),
+        row('Came', when('from', 'Came from'), el('span', { text: 'to' }), when('until', 'Came until')),
+        el('h3', { text: 'What was done with it' }),
+        shared ? null : el('p', { class: 'muted', text: 'Needs the team history (Settings → Monitoring → Team history).' }),
+        row('Action', actionBoxes),
+        row('Who', text('who', 'a name or user id', 'Who'), by),
+        row('Comment', text('comment', 'words in the comment', 'Comment')),
+        row('Done', when('actFrom', 'Done from'), el('span', { text: 'to' }), when('actUntil', 'Done until')),
+        el('div', { class: 'a-find-go' }, el('button', { class: 'a-link', text: 'Clear', onclick: () => ((state.find.filters = {}), (state.find.data = undefined), renderFind()) }), el('button', { class: 'a-btn primary', onclick: runFind }, svg('find'), 'Search')),
+      ),
+      results,
+    ),
+  )
+  if (fresh) box.querySelector('input')?.focus()
+}
+
+/** One alert found: open it when it is kept here, else show its message here. */
+function findRow(x) {
+  const open = state.find.expanded === x.key
+  const lv = levelGuess(x.severity)
+  const actions = x.actions ?? []
+  return el(
+    'div',
+    { class: `a-find-result lv-${lv}${open ? ' open' : ''}` },
+    el(
+      'button',
+      {
+        class: 'a-find-hit',
+        onclick: () => {
+          if (x.local) {
+            closeFind()
+            if (!shown().some((a) => a.key === x.key)) {
+              state.status = 'all'
+              state.levels.clear()
+              state.source = ''
+              state.search = ''
+              $('#a-search').value = ''
+              render()
+            }
+            if (state.layout === 'tiles') openDrawer(x.key)
+            else select(x.key)
+          } else {
+            state.find.expanded = open ? undefined : x.key
+            renderFind()
+          }
+        },
+      },
+      el('span', { class: `orb small lv-${lv}` }),
+      el('span', { class: 'a-find-title', text: x.title || '(untitled)' }),
+      el('span', { class: `a-sev lv-${lv}`, text: x.severity }),
+      x.source ? el('span', { class: 'a-src', text: x.source }) : null,
+      el('span', { class: 'a-time', text: clock(x.at), title: fullStamp(x.at) }),
+      actions[0] ? el('span', { class: `a-who${actions[0].agent ? ' agent' : ''}` }, svg(actions[0].agent ? 'bot' : 'person'), `${(ACTION_WORDS[actions[0].action] ?? actions[0].action).split(' ')[0]} · ${actions[0].agent ? actorName(actions[0]) : shortName(actions[0].by)}`) : null,
+      el('span', { class: 'muted', text: x.local ? 'open' : open ? 'hide' : 'show' }),
+    ),
+    open
+      ? el(
+          'div',
+          { class: 'a-find-body' },
+          el('p', { class: 'a-find-text', text: plainText(x.html) }),
+          actions.length ? el('ul', { class: 'a-actions-list' }, ...actions.map((y) => el('li', {}, svg(y.agent ? 'bot' : 'person'), el('span', {}, el('b', { text: ACTION_WORDS[y.action] ?? y.action }), ` by ${actorName(y)} · ${fullStamp(y.at * 1000)}`, y.comment ? el('div', { class: 'a-comment', text: `“${y.comment}”` }) : null)))) : null,
+          el('p', { class: 'muted', text: 'Older than what is kept here, so it opens only here.' }),
+        )
+      : null,
+  )
+}
+
+/** An alert's message as text - parsed, never run or shown as HTML. */
+function plainText(html) {
+  const doc = new DOMParser().parseFromString(String(html ?? ''), 'text/html')
+  return (doc.body?.textContent ?? '').replace(/\s+\n/g, '\n').replace(/[ \t]+/g, ' ').trim().slice(0, 4000)
 }
 
 function askRepair(a) {
@@ -956,6 +1246,7 @@ function alertMenu(a, x, y) {
       { text: 'Snooze 1 hour', run: () => send('snooze', { keys, minutes: 60 }) },
       { text: 'Snooze until tomorrow 9:00', run: () => send('snooze', { keys, until: tomorrowAt(9) }) },
       a.state === 'dismissed' || a.state === 'acknowledged' || a.state === 'snoozed' ? { text: 'Restore', run: () => send('restore', { keys }) } : { text: 'Dismiss', run: () => send('dismiss', { keys }) },
+      a.state === 'dismissed' ? null : { text: 'Dismiss with a reason…', run: () => reasonPicker(document.querySelector(`[data-key="${a.key}"]`) ?? document.body, keys.length, (comment) => send('dismiss', { keys, ...(comment ? { comment } : {}) })) },
       a.state === 'hidden' ? { text: many ? `Make ${keys.length} visible` : 'Make visible', run: () => send('unhide', { keys }) } : { text: many ? `Hide ${keys.length}` : 'Hide', run: () => hideAlerts(keys) },
       many ? null : { text: state.picked.has(a.key) ? 'Unselect' : 'Select (for actions on several)', run: () => togglePick(a.key) },
       '-',
@@ -969,6 +1260,7 @@ function alertMenu(a, x, y) {
       '-',
       { text: a.source ? `Only alerts from ${a.source}` : 'Only alerts without a source', run: () => ((state.source = sourceOf(a)), render()) },
       sameSource.length > 1 ? { text: `Acknowledge all ${sameSource.length} open from ${a.source || 'no source'}`, run: () => send('ack', { keys: sameSource }) } : null,
+      many ? null : { text: 'Search alerts like it…', run: () => openFind({ words: a.title, sources: a.source ? [a.source] : [] }) },
       { text: 'Copy the title', run: () => navigator.clipboard?.writeText(a.title) },
     ],
     x,
@@ -1009,7 +1301,11 @@ $('#a-search').addEventListener('input', (e) => {
   else run()
 })
 document.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) {
+    if (e.key === 'Escape' && state.find.open && e.target.closest('#a-find')) {
+      closeFind()
+      return
+    }
     if (e.key === 'Escape' && e.target.id === 'a-search') {
       e.target.value = ''
       state.search = ''
@@ -1020,6 +1316,15 @@ document.addEventListener('keydown', (e) => {
   if (e.key === '/') {
     e.preventDefault()
     $('#a-search').focus()
+    return
+  }
+  if (e.key.toLowerCase() === 'f' && (e.ctrlKey || e.metaKey) && e.shiftKey) {
+    e.preventDefault()
+    openFind()
+    return
+  }
+  if (e.key === 'Escape' && state.find.open) {
+    closeFind()
     return
   }
   if (e.key === 'Escape') {
@@ -1042,7 +1347,11 @@ document.addEventListener('keydown', (e) => {
     const prev = list[Math.max(0, index - 1)]
     if (prev) select(prev.key)
   } else if (a && e.key === 'a' && !e.ctrlKey && !e.metaKey) send('ack', { keys: [a.key] })
-  else if (a && e.key === 'd') send('dismiss', { keys: [a.key] })
+  else if (a && e.key === 'd') {
+    const button = $('#a-dismiss')
+    if (button) reasonPicker(button, 1, (comment) => send('dismiss', { keys: [a.key], ...(comment ? { comment } : {}) }))
+    else send('dismiss', { keys: [a.key] })
+  }
   else if (a && e.key === 'e') explain(a)
   else if (a && e.key === 'h') {
     if (a.state === 'hidden') send('unhide', { keys: [a.key] })
@@ -1078,7 +1387,7 @@ function applyPatch(patch) {
     for (const k of gone) state.picked.delete(k)
   }
   if (added) state.data.alerts.sort((x, y) => y.at - x.at)
-  for (const k of ['level', 'lastPoll', 'error', 'skipped', 'paused', 'snoozeUntil', 'now', 'historyError']) if (k in patch) state.data[k] = patch[k]
+  for (const k of ['level', 'lastPoll', 'error', 'skipped', 'paused', 'snoozeUntil', 'now', 'actionsError', 'agentError', 'teamShared']) if (k in patch) state.data[k] = patch[k]
   refreshStates()
   if (state.selected !== undefined && !state.data.alerts.some((a) => a.key === state.selected)) state.selected = shown()[0]?.key
 }
@@ -1101,8 +1410,15 @@ window.__sun = {
         render()
         break
       case 'pastAlerts':
-        state.past = message.ok ? { key: message.key, list: message.list } : { key: message.key, error: message.error }
+        state.past = message.ok ? { key: message.key, data: message.data } : { key: message.key, error: message.error }
         if (state.selected === message.key) renderDetail()
+        break
+      case 'searchResults':
+        state.find.pending = false
+        state.find.data = message.ok ? message.data : undefined
+        state.find.error = message.ok ? undefined : message.error
+        state.find.expanded = undefined
+        renderFind()
         break
       case 'feedData':
         if (message.appearance) applyAppearance(message.appearance)

@@ -174,12 +174,26 @@ export class StdioControl {
                 ? { kind, id }
               : kind === 'history'
                 ? { kind, id, file: String(message['file'] ?? '') }
-              : kind === 'alertFeed' && (message['op'] === 'poll' || message['op'] === 'test')
-                ? { kind, id, op: message['op'] === 'poll' ? 'poll' : 'test', storeId: String(message['storeId'] ?? ''), args }
-              : kind === 'alertHistory' && (message['op'] === 'record' || message['op'] === 'similar' || message['op'] === 'prune')
+              : kind === 'alertFeed' && (message['op'] === 'poll' || message['op'] === 'test' || message['op'] === 'past' || message['op'] === 'search')
                 ? { kind, id, op: message['op'], storeId: String(message['storeId'] ?? ''), args }
+              : kind === 'alertAgent'
+                ? {
+                    kind,
+                    id,
+                    feed: String(message['feed'] ?? ''),
+                    prompt: String(message['prompt'] ?? ''),
+                    ...(typeof message['skill'] === 'string' && message['skill'].trim().length > 0 ? { skill: message['skill'].trim() } : {}),
+                    ...(Array.isArray(message['tools']) && message['tools'].length > 0 ? { tools: (message['tools'] as unknown[]).map(String).filter((t) => t.trim().length > 0) } : {}),
+                    ...(typeof message['profileId'] === 'string' && message['profileId'].length > 0 ? { profileId: message['profileId'] } : {}),
+                    ...(typeof message['model'] === 'string' && message['model'].length > 0 ? { model: message['model'] } : {}),
+                    alerts: Array.isArray(message['alerts']) ? (message['alerts'] as Record<string, unknown>[]) : [],
+                    ...(typeof message['storeId'] === 'string' && message['storeId'].length > 0 ? { storeId: message['storeId'] } : {}),
+                    ...(message['spec'] !== null && typeof message['spec'] === 'object' ? { spec: message['spec'] as Record<string, unknown> } : {}),
+                  }
               : kind === 'repairHtml'
                 ? { kind, id, html: String(message['html'] ?? ''), ...(typeof message['problem'] === 'string' ? { problem: message['problem'] } : {}) }
+              : kind === 'agentTools'
+                ? { kind, id }
               : kind === 'skillCheck'
                 ? { kind, id, names: Array.isArray(message['names']) ? (message['names'] as unknown[]).map(String) : [] }
               : kind === 'skill' && (message['op'] === 'write' || message['op'] === 'delete')

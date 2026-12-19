@@ -71,6 +71,17 @@ const MAPPING = {
       alertKeys: { type: 'keyword' },
       /** A shared grid's content hash (Fire Code 0.65.0). */
       hash: { type: 'keyword' },
+      /** What somebody did with an alert of a feed (Fire Code 0.156.0): searchable by every field the alert search filters on. */
+      action: { type: 'keyword' },
+      actor: { type: 'keyword' },
+      actorName: { type: 'text', fields: { raw: { type: 'keyword' } } },
+      comment: { type: 'text' },
+      doc: { type: 'keyword' },
+      alertTitle: { type: 'text' },
+      alertSource: { type: 'keyword' },
+      alertSeverity: { type: 'keyword' },
+      alertAt: { type: 'long' },
+      agent: { type: 'boolean' },
       payload: { type: 'object', enabled: false },
     },
   },
@@ -99,6 +110,53 @@ export interface MonitorRevision {
   /** What changed, in words: created, schedule, the monitor, the text around it. */
   change: string
   block?: string | undefined
+}
+
+/**
+ * What somebody did with an alert of a feed (asked for: "track snoozing or dismissing of alert in opensearch as well, so
+ * that team can know it was looked by someone else ... record who did that action (better user name with his user id in
+ * parenthesis), also action time and also related comment"). One document per action, created once, never changed.
+ */
+export interface AlertActionRecord {
+  feed: string
+  /** The alert's document id in the feed's index, and Fire Code's key for it. */
+  doc: string
+  key: string
+  action: AlertActionKind
+  /** Epoch seconds. */
+  at: number
+  /** Who: "Name (user id)" as shown, and the user id alone. */
+  by: string
+  byId: string
+  comment?: string | undefined
+  /** Decided by the feed's monitoring agent on that person's computer. */
+  agent?: boolean | undefined
+  /** A snooze or acknowledgement with an end (epoch seconds). */
+  until?: number | undefined
+  title?: string | undefined
+  source?: string | undefined
+  severity?: string | undefined
+  /** The alert's own time, epoch ms. */
+  alertAt?: number | undefined
+}
+
+export type AlertActionKind = 'acknowledge' | 'unacknowledge' | 'snooze' | 'unsnooze' | 'dismiss' | 'restore'
+
+export const ALERT_ACTIONS: readonly AlertActionKind[] = ['acknowledge', 'unacknowledge', 'snooze', 'unsnooze', 'dismiss', 'restore']
+
+/** What the alert search filters on in what people did. */
+export interface AlertActionFilters {
+  actions?: string[] | undefined
+  /** Part of a name or user id. */
+  who?: string | undefined
+  /** Words in the comment. */
+  comment?: string | undefined
+  /** Only actions the monitoring agent took (true) or people took (false). */
+  agent?: boolean | undefined
+  /** Action time, epoch seconds, inclusive. */
+  from?: number | undefined
+  until?: number | undefined
+  size?: number | undefined
 }
 
 export class MonitorHistoryError extends Error {
@@ -173,7 +231,8 @@ export class MonitorHistoryStore {
     if (type === 'resource_already_exists_exception') {
       // An index made by an earlier Fire Code lacks the fields added since: adding a field is allowed, and the same
       // again is a no-op, so every member may do it. Until it is there, shared grids cannot be found by hash.
-      const added = await this.send('PUT', '/_mapping', { properties: { hash: MAPPING.mappings.properties.hash } })
+      const { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent } = MAPPING.mappings.properties
+      const added = await this.send('PUT', '/_mapping', { properties: { hash, action, actor, actorName, comment, doc, alertTitle, alertSource, alertSeverity, alertAt, agent } })
       if (added.status >= 300) this.fail('updating the monitoring index', added.status, added.json)
     }
     this.ensured = true
@@ -381,6 +440,83 @@ export class MonitorHistoryStore {
     if (status >= 300 && status !== 404) this.fail('taking back a shared alert feed', status, json)
   }
 
+  /** Actions on alerts, recorded together: each created once under an id of its own (two people never collide). */
+  async recordAlertActions(actions: AlertActionRecord[]): Promise<number> {
+    if (actions.length === 0) return 0
+    await this.ensureIndex()
+    let written = 0
+    for (const action of actions.slice(0, 500)) {
+      if (!ALERT_ACTIONS.includes(action.action)) continue
+      const record: AlertActionRecord = { ...action, comment: action.comment?.slice(0, 2000) }
+      const id = docId('action', action.feed, action.key, action.at, randomBytes(4).toString('hex'))
+      const { status, json } = await this.send('PUT', `/_create/${encodeURIComponent(id)}`, {
+        kind: 'action',
+        monitor: action.feed,
+        by: this.by,
+        at: action.at,
+        action: action.action,
+        actor: action.byId.toLowerCase(),
+        actorName: action.by,
+        ...(record.comment !== undefined && record.comment.length > 0 ? { comment: record.comment } : {}),
+        doc: action.doc,
+        alertKeys: [action.key],
+        ...(action.title !== undefined ? { alertTitle: action.title } : {}),
+        ...(action.source !== undefined ? { alertSource: action.source } : {}),
+        ...(action.severity !== undefined ? { alertSeverity: action.severity } : {}),
+        ...(action.alertAt !== undefined ? { alertAt: action.alertAt } : {}),
+        agent: action.agent === true,
+        payload: { action: record },
+      })
+      if (status >= 300 && status !== 409) this.fail(`recording what was done with an alert of ${action.feed}`, status, json)
+      written += 1
+    }
+    return written
+  }
+
+  /** A feed's actions at or after `since` (epoch seconds), oldest first - what colleagues did, read on every round. */
+  async alertActions(feed: string, since: number, limit = 1000): Promise<AlertActionRecord[]> {
+    await this.ensureIndex()
+    const json = await this.search({
+      size: Math.min(Math.max(limit, 1), 2000),
+      sort: [{ at: 'asc' }],
+      _source: ['payload'],
+      query: { bool: { filter: [{ term: { kind: 'action' } }, { term: { monitor: feed } }, { range: { at: { gte: Math.floor(since) } } }] } },
+    })
+    return actionHits(json)
+  }
+
+  /** Actions matching the alert search's filters on what people did, newest first. */
+  async searchAlertActions(feed: string, filters: AlertActionFilters): Promise<AlertActionRecord[]> {
+    await this.ensureIndex()
+    const filter: unknown[] = [{ term: { kind: 'action' } }, { term: { monitor: feed } }]
+    const actions = (filters.actions ?? []).filter((a) => ALERT_ACTIONS.includes(a as AlertActionKind))
+    if (actions.length > 0) filter.push({ terms: { action: actions } })
+    if (typeof filters.agent === 'boolean') filter.push({ term: { agent: filters.agent } })
+    const range: Record<string, number> = {}
+    if (typeof filters.from === 'number') range['gte'] = Math.floor(filters.from)
+    if (typeof filters.until === 'number') range['lte'] = Math.floor(filters.until)
+    if (Object.keys(range).length > 0) filter.push({ range: { at: range } })
+    const must: unknown[] = []
+    const who = filters.who?.trim() ?? ''
+    if (who.length > 0) {
+      must.push({
+        bool: {
+          should: [{ wildcard: { actor: { value: `*${who.toLowerCase().replace(/[*?\\]/g, '')}*` } } }, { match: { actorName: { query: who, operator: 'and' } } }],
+          minimum_should_match: 1,
+        },
+      })
+    }
+    const comment = filters.comment?.trim() ?? ''
+    if (comment.length > 0) must.push({ match: { comment: { query: comment, operator: 'and' } } })
+    const json = await this.search({
+      size: Math.min(Math.max(filters.size ?? 500, 1), 2000),
+      sort: [{ at: 'desc' }],
+      _source: ['payload'],
+      query: { bool: { filter, must } },
+    })
+    return actionHits(json)
+  }
+
   /** A monitor's changes, newest first, by anyone. */
   async revisions(monitor: string, limit = 200): Promise<MonitorRevision[]> {
     const json = await this.search({
@@ -401,10 +537,15 @@ export class MonitorHistoryStore {
     await this.ensureIndex()
     const filter: unknown[] = [{ term: { by: this.by } }, { range: { at: { lt: before } } }]
     if (monitor !== undefined) filter.push({ term: { monitor } })
-    // A shared group is the team's arrangement, not history: never pruned.
-    const query = { bool: { filter, must_not: [{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, ...(revisions ? [] : [{ term: { kind: 'revision' } }])] } }
+    // A shared group is the team's arrangement, not history: never pruned; nor what people did with alerts - the team's record of who looked.
+    const query = { bool: { filter, must_not: [{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, { term: { kind: 'action' } }, ...(revisions ? [] : [{ term: { kind: 'revision' } }])] } }
     const { status, json } = await this.send('POST', '/_delete_by_query?conflicts=proceed', { query })
     if (status >= 300) this.fail('cleaning up monitoring history', status, json)
     return Number(json['deleted'] ?? 0)
   }
+}
+
+function actionHits(json: Record<string, unknown>): AlertActionRecord[] {
+  const hits = ((json['hits'] as { hits?: unknown[] } | undefined)?.hits ?? []) as { _source: { payload?: { action?: AlertActionRecord } } }[]
+  return hits.map((h) => h._source.payload?.action).filter((a): a is AlertActionRecord => a !== undefined && typeof a.key === 'string')
 }

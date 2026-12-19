@@ -99,18 +99,24 @@ enum Pending {
     /// skill, which skills exist, the team's shared groups read, and a group shared or unshared.
     FeedPoll { feed: String, started: Instant },
     FeedTest { started: Instant },
+    /// The tools a feed's monitoring agent could be given (`agentTools`).
+    AgentTools { started: Instant },
     FeedExplain { feed: String, key: String, started: Instant },
     /// An alert's HTML repaired for display by the agent's model.
     FeedRepair { feed: String, key: String, started: Instant },
-    /// A feed's history: alerts just arrived recorded and asked about (`keys`: each alert's key and signature).
-    FeedHistory { feed: String, keys: Vec<(String, String)>, started: Instant },
-    /// The past alerts like one, for its window's History.
+    /// What came before one alert, from the feed's own index, for its window's History.
     FeedPast { feed: String, key: String, started: Instant },
+    /// What people did with a feed's alerts, read from the team's index since its cursor.
+    FeedActions { feed: String, started: Instant },
+    /// What was done here recorded in the team's index.
+    ActionWrite { feed: String, started: Instant },
+    /// The feed's monitoring agent deciding about these alerts.
+    FeedAgent { feed: String, keys: Vec<String>, earlier: Vec<(String, String)>, started: Instant },
+    /// The alert window's search.
+    FeedSearch { feed: String, started: Instant },
     /// The team's shared feeds read, or one shared or taken back.
     TeamFeeds { started: Instant },
     TeamFeedWrite { started: Instant },
-    /// A feed's history losing the days past what it keeps; its answer changes nothing on screen.
-    HistoryPrune { started: Instant },
     SkillCheck { feed: String, names: Vec<String>, started: Instant },
     Groups { started: Instant },
     GroupWrite { started: Instant },
@@ -126,10 +132,10 @@ impl Pending {
             Pending::Claim { started, .. } | Pending::Write { started } | Pending::Latest { started } => (started, 60),
             Pending::Prune { started } => (started, 300),
             Pending::SkillChange { started, .. } | Pending::Sync { started, .. } => (started, 180),
-            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } | Pending::FeedHistory { started, .. } => (started, 180),
-            Pending::FeedPast { started, .. } | Pending::TeamFeeds { started } | Pending::TeamFeedWrite { started } => (started, 60),
-            Pending::HistoryPrune { started } => (started, 600),
-            Pending::FeedTest { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
+            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } | Pending::FeedAgent { started, .. } => (started, 180),
+            Pending::FeedPast { started, .. } | Pending::TeamFeeds { started } | Pending::TeamFeedWrite { started } | Pending::FeedActions { started, .. } | Pending::ActionWrite { started, .. } => (started, 60),
+            Pending::FeedSearch { started, .. } => (started, 120),
+            Pending::FeedTest { started } | Pending::AgentTools { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
             Pending::Probe { started, .. } | Pending::FileHistory { started, .. } | Pending::Backfill { started, .. } | Pending::TeamGrid { started, .. } | Pending::PastGrid { started, .. } => (started, 60),
         };
         started.elapsed() > Duration::from_secs(limit)
@@ -733,8 +739,7 @@ impl App {
         self.search_stores().into_iter().filter(|(_, _, kind)| kind == "opensearch").map(|(id, label, _)| (id, label)).collect()
     }
 
-    /// Every search connection in the executor codebase's settings - id, label, kind - for an alert feed's history
-    /// (any kind will do there; the local Qdrant Fire Code carries is the usual one).
+    /// Every search connection in the executor codebase's settings - id, label, kind.
     fn search_stores(&self) -> Vec<(String, String, String)> {
         let Some(project) = self.executor_project() else { return Vec::new() };
         let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) else { return Vec::new() };
@@ -750,6 +755,27 @@ impl App {
                         let local = s.get("local").and_then(Value::as_bool) == Some(true);
                         let label = s.get("label").and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(id).to_string();
                         (id.clone(), if local { format!("{label} (local Qdrant)") } else { label }, kind)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The provider profiles in the executor codebase's settings - id, label, model - for a feed's monitoring agent.
+    fn agent_profiles(&self) -> Vec<(String, String, String)> {
+        let Some(project) = self.executor_project() else { return Vec::new() };
+        let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) else { return Vec::new() };
+        let Ok(config) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+        config
+            .get("profiles")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|p| {
+                        let id = p.get("id").and_then(Value::as_str)?.to_string();
+                        let label = p.get("label").or_else(|| p.get("name")).and_then(Value::as_str).filter(|l| !l.is_empty()).unwrap_or(&id).to_string();
+                        let model = p.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+                        Some((id, label, model))
                     })
                     .collect()
             })
@@ -1062,7 +1088,7 @@ impl App {
     pub fn answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some(pending) = self.monitoring.pending.remove(id) else { return };
         match pending {
-            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::FeedHistory { .. } | Pending::FeedPast { .. } | Pending::TeamFeeds { .. } | Pending::TeamFeedWrite { .. } | Pending::HistoryPrune { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
+            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::AgentTools { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::FeedPast { .. } | Pending::FeedActions { .. } | Pending::ActionWrite { .. } | Pending::FeedAgent { .. } | Pending::FeedSearch { .. } | Pending::TeamFeeds { .. } | Pending::TeamFeedWrite { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
                 self.feed_answered(p, result, webview)
             }
             Pending::Check { name, started, at, .. } => self.finish_check(&name, at, started, result, webview),
@@ -2024,7 +2050,9 @@ impl App {
             "teamProblem": problem,
             "teamError": self.monitoring.team_error,
             "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
-            "searchStores": self.search_stores().into_iter().map(|(id, label, kind)| json!({ "id": id, "label": label, "kind": kind })).collect::<Vec<_>>(),
+            "profiles": self.agent_profiles().into_iter().map(|(id, label, model)| json!({ "id": id, "label": label, "model": model })).collect::<Vec<_>>(),
+            "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "defaultAgentPrompt": crate::alerts::DEFAULT_AGENT_PROMPT,
             "levels": monitor::LEVELS.iter().map(|l| json!({ "level": l, "meaning": l.meaning() })).collect::<Vec<_>>(),
             "feeds": self.feeds_view(),
             "groups": self.groups_view(),

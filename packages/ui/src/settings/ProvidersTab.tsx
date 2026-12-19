@@ -48,7 +48,7 @@ export interface ProvidersTabProps {
         error?: string
       }
     | undefined
-  onConfirmShare?: ((selected: string[]) => void) | undefined
+  onConfirmShare?: ((selected: string[], seatProviders: Record<string, string>) => void) | undefined
   onCancelShare?: (() => void) | undefined
   onRequestModels: (input: ProfileInput) => void
   onTestConnection: (input: ProfileInput) => void
@@ -275,7 +275,7 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
             initialSelected={props.share.selected}
             {...(props.share.path !== undefined ? { path: props.share.path } : {})}
             {...(props.share.error !== undefined ? { error: props.share.error } : {})}
-            onConfirm={(selected) => props.onConfirmShare?.(selected)}
+            onConfirm={(selected, seatProviders) => props.onConfirmShare?.(selected, seatProviders)}
             onCancel={() => props.onCancelShare?.()}
           />
         )}

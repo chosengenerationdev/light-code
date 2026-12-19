@@ -1648,6 +1648,8 @@ export const configSchema = z
     visionModel: z
       .object({
         profileId: z.string().min(1).optional(),
+        /** In an exported file only: the provider this seat uses, never its key (config/share.ts, its own section). */
+        profile: providerProfileSchema.optional(),
         model: z.string().min(1).max(200).optional(),
         observerCheck: z.boolean().optional(),
         checksPerTurn: z.number().int().min(1).max(20).optional(),
@@ -1693,6 +1695,8 @@ export const configSchema = z
     speechModel: z
       .object({
         profileId: z.string().min(1).optional(),
+        /** In an exported file only: the provider this seat uses, never its key (config/share.ts, its own section). */
+        profile: providerProfileSchema.optional(),
         model: z.string().min(1).max(200).optional(),
         endpoint: z.enum(['auto', 'transcriptions', 'chat']).optional(),
         language: z.string().max(20).optional(),

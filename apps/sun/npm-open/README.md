@@ -20,6 +20,9 @@ fire-opencode --cli       # OpenCode in this terminal, with the window's setup f
 - **Approvals show what will happen.** A tool that changes something waits for a yes in the Fire Code panel beside
   the terminal, showing the literal command, diff or request. "Always allow" works there as it does in Fire Code.
 - **Tabs.** Several chats per codebase, several codebases in one window, each OpenCode in its own terminal.
+- **Monitoring and alert feeds.** Fire Code's dashboard is here too: checks you describe, and alerts from an
+  OpenSearch index - searchable, explained by your skills, triaged by an optional monitoring agent, and the team sees
+  who acknowledged or dismissed each one and why.
 - **Local search included.** Qdrant ships in the package for local indexing; nothing is downloaded at install.
 
 ## Requirements

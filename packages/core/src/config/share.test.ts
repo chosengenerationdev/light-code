@@ -7,6 +7,7 @@ import {
   defaultSelection,
   describeSections,
   NEVER_SHARED,
+  seatChoices,
   SHARE_SECTIONS,
   type ShareSectionId,
 } from './share.js'
@@ -362,7 +363,7 @@ describe('the decision model and reranker, with the providers they use', () => {
   } as unknown as LightCodeConfig
 
   it('exports both setups with their providers and addresses, never the whole provider list', () => {
-    const exported = buildExport(config, ['modelSeats'])
+    const exported = buildExport(config, ['decisionModel', 'reranker'])
     expect(exported.profiles).toBeUndefined()
     expect(exported.decisionModel?.profile?.baseUrl).toBe('https://gateway.example.internal/ai/d3')
     expect(exported.decisionModel?.format).toEqual(format)
@@ -372,15 +373,15 @@ describe('the decision model and reranker, with the providers they use', () => {
     expect((config.decisionModel as { profile?: unknown }).profile).toBeUndefined()
     // It survives being read back.
     expect(configSchema.parse(JSON.parse(JSON.stringify(exported))).decisionModel?.profile?.id).toBe('d3')
-    const section = describeSections(config).find((s) => s.id === 'modelSeats')!
-    expect(section.detail).toContain('decision model Office D3 (https://gateway.example.internal/ai/d3)')
+    const section = describeSections(config).find((s) => s.id === 'decisionModel')!
+    expect(section.detail).toBe('Office D3 · vllm-sr-d3 (https://gateway.example.internal/ai/d3)')
     expect(section.secretRefs).toEqual(['Office D3: API key'])
   })
 
   it("adds the providers to the importer's own, replacing only the same id", () => {
-    const exported = JSON.parse(JSON.stringify(buildExport(config, ['modelSeats']))) as LightCodeConfig
+    const exported = JSON.parse(JSON.stringify(buildExport(config, ['decisionModel', 'reranker']))) as LightCodeConfig
     const theirs = { profiles: [{ ...mine, id: 'theirs', label: 'Theirs' }, { ...d3, baseUrl: 'https://old.example.internal' }], activeProfileId: 'theirs' } as unknown as LightCodeConfig
-    const after = applyImport(theirs, exported, ['modelSeats'])
+    const after = applyImport(theirs, exported, ['decisionModel', 'reranker'])
     expect(after.profiles?.map((p) => [p.id, p.baseUrl])).toEqual([
       ['theirs', 'https://llm.example.internal/v1'],
       ['d3', 'https://gateway.example.internal/ai/d3'],
@@ -390,6 +391,35 @@ describe('the decision model and reranker, with the providers they use', () => {
     expect(after.decisionModel).toMatchObject({ profileId: 'd3', routing: true, format })
     expect((after.decisionModel as { profile?: unknown }).profile).toBeUndefined()
     // The importer's sections are listed by the file: this one only.
-    expect(describeSections(exported).filter((s) => s.present).map((s) => s.id)).toEqual(['modelSeats'])
+    expect(describeSections(exported).filter((s) => s.present).map((s) => s.id)).toEqual(['decisionModel', 'reranker'])
+  })
+
+  it('exports the decision model alone, with the request format worked out here and its model named', () => {
+    const exported = JSON.parse(JSON.stringify(buildExport(config, ['decisionModel']))) as LightCodeConfig
+    expect(exported.reranker).toBeUndefined()
+    expect(exported.decisionModel?.format).toEqual(format)
+    expect(exported.decisionModel?.model).toBe('vllm-sr-d3')
+    expect(describeSections(exported).filter((s) => s.present).map((s) => s.id)).toEqual(['decisionModel'])
+  })
+
+  it("lets the importer hold the seat with a provider of their own, keeping the exported model and format", () => {
+    const exported = JSON.parse(JSON.stringify(buildExport(config, ['decisionModel']))) as LightCodeConfig
+    const gateway = { ...mine, id: 'gw', label: 'My gateway', model: 'glm' }
+    const theirs = { profiles: [gateway] } as unknown as LightCodeConfig
+    const choices = seatChoices(theirs, exported)
+    expect(choices['decisionModel']?.carried?.id).toBe('d3')
+    expect(choices['decisionModel']?.model).toBe('vllm-sr-d3')
+    expect(choices['decisionModel']?.mine.map((p) => p.id)).toEqual(['gw'])
+    const after = applyImport(theirs, exported, ['decisionModel'], { decisionModel: 'gw' })
+    expect(after.profiles?.map((p) => p.id)).toEqual(['gw'])
+    expect(after.decisionModel).toMatchObject({ profileId: 'gw', model: 'vllm-sr-d3', format })
+    expect((after.decisionModel as { profile?: unknown }).profile).toBeUndefined()
+  })
+
+  it('offers only OpenAI-wire providers for the decision model and the reranker', () => {
+    const exported = JSON.parse(JSON.stringify(buildExport(config, ['decisionModel']))) as LightCodeConfig
+    const claude = { ...mine, id: 'claude', wireFormat: 'anthropic' }
+    const choices = seatChoices({ profiles: [mine, claude] } as unknown as LightCodeConfig, exported)
+    expect(choices['decisionModel']?.mine.map((p) => p.id)).toEqual(['main'])
   })
 })

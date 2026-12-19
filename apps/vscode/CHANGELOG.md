@@ -1,5 +1,11 @@
 # light-code-vscode
 
+## 0.275.0
+
+- **Each special agent exports on its own.** Share settings → Export now lists the **decision model**, the **reranker**, the **vision model** and the **speech model** as separate sections, each carrying the provider it uses (address, never its key) and its model name. So a decision model whose request format the assistant worked out on one machine can be passed on alone, and colleagues need not work it out again. On import each asks which provider holds it - the one in the file, or one of your own - and keeps the model name as exported either way.
+- Fixed: importing a decision model or reranker setup never saved the provider it carried, so the seat pointed at a provider that was not there.
+- The built-in help describes Fire Code's alert search, who looked at an alert, a feed's codebase and its monitoring agent (including clearing problems that are over and snoozing usual ones), and the per-agent export; the monitoring agent's skill and tools.
+
 ## 0.274.0
 
 - **Screenshots for tutorials.** Two new tools. `screen_capture` takes a screenshot of a window (by its title), the whole screen or a region and saves it as a PNG; for a window it also records every named control - buttons, tabs, fields - and where it is, read from Windows UI Automation. `annotate_image` marks a screenshot up: a red (or any colour) box around a button, numbered steps, arrows, text callouts, darkening everything else, blurring private details, cropping - each marker placed on a control by its name, so it lands exactly. Badges and callouts go where they cover the fewest other controls. Windows only; each capture asks first; never in scheduled runs.

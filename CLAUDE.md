@@ -4260,6 +4260,12 @@ freezing whole.
   minidump (dbghelp `MiniDumpWriteDump`, declared directly) after `STALL` (8 s), and a flood log when short pieces filled
   8.5 s of 10; skipped while a #32770 dialog of ours is open; the page gets a notice when it answers again; newest ten
   kept. **Release builds are stripped, so the dump's stacks have no names** - the log's step label is the evidence.
+- **Split per seat** (VS Code 0.275.0, asked for: the decision model's format, worked out on one machine, exported alone):
+  sections `decisionModel`, `reranker`, `visionModel`, `speechModel` replace `modelSeats`, each `carriesProfiles` (`profile`
+  on all four blocks), the export naming `model` explicitly. Import offers `seatChoices` (the carried provider, or the
+  importer's own - OpenAI-wire only where `seatWire` says) and `applyImport`'s `seatProviders` keeps the model name and
+  drops the carried profile. **Found with it**: `handleImportConfig` never saved `profiles` for a carried provider, so the
+  imported seat pointed at nothing. The paragraph below is the original.
 - **Exported with its providers** (VS Code 0.267.0): share section `modelSeats` ("Decision model and reranker") owns
   `decisionModel` and `reranker` (moved out of Agents and Search) and has `carriesProfiles`: the export adds each block's
   profile as `profile` (schema field, export-only), and an import upserts it into `profiles` by id - never the whole
@@ -5264,18 +5270,57 @@ right-click → create a skill **with the agent**.
   - **Row acks follow the row's content**: `Ack.fingerprint` = `row_fingerprint(row, rule_index)` (non-numeric cell
     texts, numbers and number-only text left out); `Ack::holds(level, fingerprint, now)` - a different fingerprint is a
     new alert. Absent fingerprint (older acks) or an empty one asked about holds as before.
-  - **History** (`packages/core/src/monitoring/alertHistory.ts`, executor `kind: 'alertHistory'` op record/similar/prune,
-    `Pending::FeedHistory`/`FeedPast`/`HistoryPrune`): `Feed.history {enabled, storeId, threshold 0.88, keepDays 365}`,
-    any search connection (`searchStores` in the monitors message; the local Qdrant first), collection
-    `fire-code-alerts-<feed>`, one point per (signature, UTC day), the signature (`alerts::signature`: source as written
-    bar case/spacing - **db1 and db2 differ** - plus title with digits as `#`) stored as `project` so the same-alert count
-    is an engine filter on every backend. Searched **before** the upsert, so the stored counts are earlier alerts only.
-    `Alert.past {same, more, first, last, similar}`. Needs `config.embedder`; a width change rebuilds the collection.
-    Verified against the bundled qdrant.exe (`alertHistoryQdrant.test.ts`, stand-in embedder).
+  - ~~History in a vector store~~ (0.153.0) - **removed in 0.156.0**, see the next bullet.
   - **Sharing feeds**: kind `feed` documents `feed:<name>` in the team history index (`saveFeed`/`feeds`/`removeFeed`,
     `prune` never deletes them), `storeId` and `history.storeId` blanked. `feedsShare {names}` shares the ticked and takes
     back **only what this computer shared** (a colleague's feed added here is not withdrawn); `feedsAddTeam {names,
-    storeId, historyStoreId}`. Dialog `teamFeedsDialog` (dashboard team button). Team feeds read with groups.
+    storeId}`. Dialog `teamFeedsDialog` (dashboard team button). Team feeds read with groups.
+- **The index is the history; actions, search, a codebase and an agent per feed** (VS Code 0.275.0, host 0.255.0, Fire Code
+  0.156.0, Fire Open Code 0.3.32; asked for: "we don't need local qdrant for history, as all the alerts are in opensearch
+  already"; "track snoozing or dismissing ... in opensearch ... who did that action (user name with his user id in
+  parenthesis), also action time and also related comment"; "a default codebase to start this conversation"; "agentic
+  monitoring ... default can be dismiss information and success messages with agentic comment").
+  - **Past alerts** (`alertFeed.ts` `pastFromFeed`, executor `alertFeed` op `past`, `Pending::FeedPast`): asked of the
+    feed's own index when an alert is opened - same = `match_phrase` on the title fields (the named one, else the usual
+    names plus the message field) and the source fields, before the alert's time, not its own id; alike = `multi_match`
+    75% minus the same. Kept as `Alert.past`. The vector-store history (`alertHistory.ts`, `FeedHistory`, `searchStores`,
+    `alerts::signature`) is deleted; an old feed's `history` key is ignored on load.
+  - **Actions** (`history.ts` `recordAlertActions` / `alertActions` / `searchAlertActions`, store ops `recordActions` /
+    `actions`): `kind: action` documents in the team monitoring index, created once under random ids, indexed fields
+    `action actor actorName comment doc alertTitle alertSource alertSeverity alertAt agent` (added to existing indexes by
+    `PUT _mapping`), never pruned. **Who is filled by the executor** (`alertActor`: directory display name, else
+    `identity.owner` when it is not the id, as "Name (id)"; the id is `windowsUserId()`). Rust records ack/unack/snooze/
+    unsnooze/dismiss/restore (`action_word`, `record_actions`, only with `team_ready`), reads each feed's actions every
+    60 s from a cursor (`actions_read`, `alerts::add_action`, 20 per alert) and **shows** colleagues' actions - it never
+    applies them to this person's state. Dismiss takes an optional `comment` (the window's reason picker).
+  - **Search** (`searchAlertFeed`, executor op `search`, bridge `searchAlerts`): the feed index with words
+    (`simple_query_string`), severities, sources, time; with action filters, the team index first and its doc ids as an
+    `ids` filter. Results carry their actions; Rust adds `key` and `local`. The window's search dialog (`#a-find`) opens a
+    local alert or shows an older one's message as text (`DOMParser`, never HTML).
+  - **`Feed.codebase`**: chat/createSkill use args, else it, else the first; blanked when shared or added from the team.
+  - **`Feed.agent`** (`FeedAgent {enabled, profileId, model, prompt, levels}`, default prompt `DEFAULT_AGENT_PROMPT` in
+    Rust, sent as `defaultAgentPrompt`; levels blue/green/grey): `run_agent` sends up to 20 alerts that arrived after
+    `agent_since`, untriaged, at an allowed level, nobody having acted (`triaged` set when sent); executor `alertAgent`
+    (`alertAgent.ts`: the user's prompt + a fixed reply format; `parseAlertDecisions` keeps only sent keys); Rust
+    `apply_decisions` acts only at allowed levels on untouched alerts, keeps `agent_note` either way, records `agent: true`
+    actions with the comment. Profiles listed from the executor config (`agent_profiles`). **Recovery and usual times**
+    (`FeedAgent.resolve_problems`/`snooze_usual`, both on): each sent alert carries `earlier` (`open_earlier`: same source,
+    problem level, last 24 h, up to 5) and, where a snooze is allowed, `usual` (`sameAlertTimes` over 14 days →
+    `usualAtThisTime`, ±60 min of the UTC clock time); `allowed` says which actions Rust will apply (`agent_allows`: a
+    problem outside `levels` may only be snoozed or kept). The agent answers `resolves` (earlier keys) and `minutes`; with a
+    decision model each resolve and snooze is a yes/no (`resolvedQuestion`/`usualQuestion`: both alerts' full text, the
+    day-by-day times, the proposal and reason) and only a yes at `loopThreshold` stands - an unconfirmed snooze becomes keep.
+    `FeedAgent.skill` (shared with the feed): the host reads that skill and puts it between the instructions and
+    `REPLY_FORMAT`; a skill not found here is an error the window shows, never a silent run without it.
+    `FeedAgent.tools` (each person's own; blanked when shared, with `toolsChosen`): with any, `alertAgentDecide` runs
+    `runAgentTurn` over `registryForSchedule(all, {allowedTools: tools})` with `ScheduledApprovalGate` - exactly a
+    scheduled run's boundary - 15 steps, 5 minutes, and reads the decisions from `attempt_completion`
+    (`answerFromConversation`). `agentTools` lists `filterToolsForSchedule` of every tool, marking `scheduled` (in any
+    schedule's `allowedTools`) - the dialog ticks those first - and `always`.
+    An agent's action is recorded with `by` = `"<Name>'s agent (<id>)"` (`alertActor().agentBy`, the user running
+    that Fire Code), `byId` the owner, `agent: true`; older records are shown the same way by `actorName` in alerts.js.
+    Shared feeds carry the prompt
+    with `enabled` false and no profile.
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

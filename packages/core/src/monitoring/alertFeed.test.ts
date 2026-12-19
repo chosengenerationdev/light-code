@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { OpenSearchClient } from '../rag/opensearch/client.js'
-import { alertFeedSpec, feedQuery, flattenDocument, looksLikeHtml, messageHtml, parseAlertTime, pollAlertFeed, suggestMapping, testAlertFeed, toAlert, valueAt, type AlertFeedSpec } from './alertFeed.js'
+import { alertFeedSpec, feedQuery, flattenDocument, looksLikeHtml, messageHtml, parseAlertTime, pastFromFeed, pollAlertFeed, searchAlertFeed, suggestMapping, testAlertFeed, toAlert, valueAt, type AlertFeedSpec } from './alertFeed.js'
 
 const spec: AlertFeedSpec = { index: 'alerts-*', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', sourceField: 'source' }
 
@@ -100,5 +100,56 @@ describe('alert feeds', () => {
     expect(alertFeedSpec({ index: ' alerts ', sourceField: 'src', titleField: '' })).toMatchObject({ index: 'alerts', timeField: '@timestamp', sourceField: 'src', titleField: undefined, messageFormat: 'auto' })
     expect(alertFeedSpec({ index: 'a', messageFormat: 'text' }).messageFormat).toBe('text')
     expect(() => alertFeedSpec({})).toThrow(/Name the index/)
+  })
+})
+
+describe('the past and the search, from the feed\'s own index', () => {
+  const recorded = (answer: (body: Record<string, unknown>) => { hits: { id: string; source: Record<string, unknown> }[]; total: number }) => {
+    const bodies: Record<string, unknown>[] = []
+    const client = {
+      async search(_index: string, body: Record<string, unknown>, options: { size?: number }) {
+        bodies.push({ ...body, size: options.size })
+        return { ...answer(body), tookMs: 1 }
+      },
+    } as unknown as OpenSearchClient
+    return { client, bodies }
+  }
+
+  it('counts the same alert before this one - same title and source - and the ones alike, never itself or later ones', async () => {
+    const doc = (id: string, at: string, title: string) => ({ id, source: { '@timestamp': at, html: 'x', severity: 'critical', source: 'db1', title } })
+    const { client, bodies } = recorded((body) => {
+      const sorted = JSON.stringify(body['sort'])
+      const alike = JSON.stringify(body).includes('multi_match')
+      if (alike) return { hits: [doc('l1', '2026-12-10T00:00:00Z', 'Disk 91% full')], total: 3 }
+      return sorted.includes('asc') ? { hits: [doc('f1', '2026-11-01T00:00:00Z', 'Disk full')], total: 7 } : { hits: [doc('s1', '2026-12-17T00:00:00Z', 'Disk full')], total: 7 }
+    })
+    const past = await pastFromFeed(client, { ...spec, titleField: 'title', query: 'env:prod' }, { id: 'now1', at: Date.parse('2026-12-18T10:00:00Z'), title: 'Disk full', source: 'db1' })
+    expect(past).toMatchObject({ same: 7, similar: 3, more: false, first: Date.parse('2026-11-01T00:00:00Z'), last: Date.parse('2026-12-17T00:00:00Z') })
+    expect(past.list.map((p) => [p.id, p.same])).toEqual([['s1', true], ['l1', false]])
+    const same = bodies[0] as { query: { bool: { filter: unknown[]; must_not: unknown[] } } }
+    expect(same.query.bool.filter).toContainEqual({ range: { '@timestamp': { lt: Date.parse('2026-12-18T10:00:00Z'), format: 'epoch_millis' } } })
+    expect(same.query.bool.filter).toContainEqual({ query_string: { query: 'env:prod' } })
+    expect(same.query.bool.filter).toContainEqual({ bool: { should: [{ match_phrase: { source: 'db1' } }], minimum_should_match: 1 } })
+    expect(same.query.bool.filter).toContainEqual({ bool: { should: [{ match_phrase: { title: 'Disk full' } }], minimum_should_match: 1 } })
+    expect(same.query.bool.must_not).toEqual([{ ids: { values: ['now1'] } }])
+  })
+
+  it('searches by words, severities, sources and time, newest first, and by the documents people acted on', async () => {
+    const { client, bodies } = recorded(() => ({ hits: [{ id: 'a', source: { '@timestamp': 1_766_000_000_000, html: '<p>x</p>'.repeat(2000), severity: 'warning', source: 'api' } }], total: 41 }))
+    const found = await searchAlertFeed(client, spec, { words: 'disk -test', severities: ['critical', ' '], sources: ['db1', 'db2'], from: 1, until: 2, size: 9999 })
+    expect(found.total).toBe(41)
+    expect(found.alerts[0]?.html.length).toBe(4000)
+    const body = bodies[0] as { size: number; sort: unknown; query: { bool: { filter: unknown[]; must: unknown[] } } }
+    expect(body.size).toBe(500)
+    expect(body.sort).toEqual([{ '@timestamp': { order: 'desc', unmapped_type: 'date' } }])
+    expect(body.query.bool.must).toEqual([{ simple_query_string: { query: 'disk -test', default_operator: 'and', lenient: true } }])
+    expect(body.query.bool.filter).toContainEqual({ range: { '@timestamp': { gte: 1, lte: 2, format: 'epoch_millis' } } })
+    expect(JSON.stringify(body.query.bool.filter)).toContain('"severity":"critical"')
+    expect(JSON.stringify(body.query.bool.filter)).not.toContain('"severity":" "')
+    // People acted on nothing that matched: nothing is asked of the index.
+    expect(await searchAlertFeed(client, spec, { ids: [] })).toEqual({ total: 0, alerts: [] })
+    expect(bodies).toHaveLength(1)
+    await searchAlertFeed(client, spec, { ids: ['d1', 'd2'] })
+    expect(JSON.stringify(bodies[1])).toContain('"ids":{"values":["d1","d2"]}')
   })
 })

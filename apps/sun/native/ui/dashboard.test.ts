@@ -478,30 +478,68 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(document.querySelector('.modal')).toBeNull()
   })
 
-  it('keeps a feed\'s history where the user chooses, the local Qdrant first', () => {
-    withFeeds([], { searchStores: [{ id: 'os', label: 'Team OpenSearch', kind: 'opensearch' }, { id: 'lq', label: 'Mine (local Qdrant)', kind: 'qdrant' }] })
+  it('sets a feed\'s codebase for the agent, and its monitoring agent with the default instructions the user may change', () => {
+    const prompt = 'You watch an alert feed. Dismiss information and success messages.'
+    withFeeds([], { codebases: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }], profiles: [{ id: 'gw', label: 'Gateway', model: 'big-model' }], defaultAgentPrompt: prompt })
     open()
     document.querySelector<HTMLButtonElement>('[aria-label="Add an alert feed"]')?.click()
-    const conn = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.modal select[aria-label="History connection"]')!
-    expect(conn().disabled).toBe(true)
-    document.querySelector<HTMLButtonElement>('.modal [role="switch"][aria-label="Keep a history of its alerts"]')?.click()
-    expect(conn().disabled).toBe(false)
-    expect(conn().value).toBe('lq')
-    const keep = document.querySelector<HTMLInputElement>('.modal input[aria-label="Keep for"]')!
-    keep.value = '90'
-    keep.dispatchEvent(new Event('input'))
+    const codebase = document.querySelector<HTMLSelectElement>('.modal select[aria-label="Codebase for the agent"]')!
+    codebase.value = 'p2'
+    codebase.dispatchEvent(new Event('change'))
+    const instructions = (): HTMLTextAreaElement => document.querySelector<HTMLTextAreaElement>('.modal textarea[aria-label="Instructions for the monitoring agent"]')!
+    expect(instructions().disabled).toBe(true)
+    expect(instructions().value).toBe(prompt)
+    document.querySelector<HTMLButtonElement>('.modal [role="switch"][aria-label="Monitoring agent"]')?.click()
+    expect(instructions().disabled).toBe(false)
+    // Switched on, it asks for the tools it could be given; a scheduled job's tools arrive ticked.
+    expect(ops().some((o) => (o as { op: string }).op === 'feedAgentTools')).toBe(true)
+    receive({
+      type: 'monitorReply',
+      op: 'feedAgentTools',
+      ok: true,
+      data: {
+        tools: [
+          { name: 'autosys_status', group: 'read', description: 'Job status', scheduled: true, always: false },
+          { name: 'notify', group: 'always', description: 'A toast', scheduled: false, always: true },
+          { name: 'jira_get_issue', group: 'read', description: 'Read an issue', scheduled: false, always: false },
+        ],
+      },
+    })
+    const tool = (name: string): HTMLInputElement => document.querySelector<HTMLInputElement>(`.modal input[aria-label="May use ${name}"]`)!
+    expect(tool('autosys_status').checked).toBe(true)
+    expect(tool('notify').checked && tool('notify').disabled).toBe(true)
+    expect(tool('jira_get_issue').checked).toBe(false)
+    tool('jira_get_issue').click()
+    const profile = document.querySelector<HTMLSelectElement>('.modal select[aria-label="Provider for the monitoring agent"]')!
+    profile.value = 'gw'
+    profile.dispatchEvent(new Event('change'))
+    instructions().value = 'Dismiss only backup-finished messages.'
+    const agentSkill = document.querySelector<HTMLInputElement>('.modal input[aria-label="Skill for the monitoring agent"]')!
+    agentSkill.value = ' alert-basics '
+    agentSkill.dispatchEvent(new Event('input'))
+    instructions().dispatchEvent(new Event('input'))
+    // Letting it decide for warnings is said plainly.
+    document.querySelector<HTMLInputElement>('.modal input[aria-label="May decide for amber"]')?.click()
+    expect(document.querySelector('.modal')?.textContent).toContain('It may now dismiss problems too')
+    // Recovery and usual-time snoozes are on unless unticked.
+    const usual = document.querySelector<HTMLInputElement>('.modal input[aria-label="Snooze problems that are usual at this time"]')!
+    expect(usual.checked).toBe(true)
+    usual.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Add the feed')?.click()
-    expect(ops().at(-1)).toMatchObject({ op: 'feedSave', args: { feed: { history: { enabled: true, storeId: 'lq', keepDays: 90, threshold: 0.88 } } } })
+    const saved = ops().at(-1) as { args: { feed: Record<string, unknown> } }
+    expect(saved.args.feed).toMatchObject({ codebase: 'p2', agent: { enabled: true, profileId: 'gw', prompt: 'Dismiss only backup-finished messages.' } })
+    expect(saved.args.feed['agent']).toMatchObject({ resolveProblems: true, snoozeUsual: false, skill: 'alert-basics', tools: ['autosys_status', 'jira_get_issue'], toolsChosen: true })
+    expect((saved.args.feed['agent'] as { levels: string[] }).levels.sort()).toEqual(['amber', 'blue', 'green', 'grey'])
+    expect(saved.args.feed['history']).toBeUndefined()
   })
 
   it('shares the ticked feeds with the team and adds the ticked colleagues\' feeds with this computer\'s connection', () => {
     withFeeds([], {
       feeds: [feed('payments', 'red'), feed('orders', 'amber', { feed: { ...feed('orders', 'amber').feed, shared: true } })],
       teamFeeds: [
-        { name: 'billing', title: 'Billing alerts', index: 'billing-*', by: 'ana', at: 1, history: true, here: false },
-        { name: 'orders', title: 'Orders', index: 'orders-*', by: 'me', at: 1, history: false, here: true },
+        { name: 'billing', title: 'Billing alerts', index: 'billing-*', by: 'ana', at: 1, agent: true, here: false },
+        { name: 'orders', title: 'Orders', index: 'orders-*', by: 'me', at: 1, agent: false, here: true },
       ],
-      searchStores: [{ id: 'lq', label: 'Mine (local Qdrant)', kind: 'qdrant' }],
     })
     open()
     document.querySelector<HTMLButtonElement>('[aria-label="Alert feeds and the team"]')?.click()
@@ -519,11 +557,9 @@ describe('alert feeds and groups on the dashboard', () => {
     button('Share the ticked').click()
     expect(ops().at(-1)).toMatchObject({ op: 'feedsShare', args: { names: ['payments'] } })
     boxes()[2]!.click()
-    const history = document.querySelector<HTMLSelectElement>('.modal select[aria-label="Keep their history in"]')!
-    history.value = 'lq'
-    history.dispatchEvent(new Event('change'))
+    expect(document.querySelector('.modal')?.textContent).toContain('with a monitoring agent’s instructions')
     button('Add').click()
-    expect(ops().at(-1)).toMatchObject({ op: 'feedsAddTeam', args: { names: ['billing'], storeId: 'os', historyStoreId: 'lq' } })
+    expect(ops().at(-1)).toMatchObject({ op: 'feedsAddTeam', args: { names: ['billing'], storeId: 'os' } })
     receive({ type: 'monitorReply', op: 'feedsAddTeam', ok: true, data: { added: ['billing'], skipped: [] } })
     expect(document.querySelector('.modal')).toBeNull()
   })

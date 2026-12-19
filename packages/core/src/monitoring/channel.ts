@@ -58,18 +58,23 @@ export type MonitorRequest =
   | { kind: 'history'; id: string; file: string }
   /**
    * An alert feed (`alertFeed.ts`): `poll` the alerts at or after `args.after` (epoch ms) from the index another process
-   * records them in; `test` the feed's settings (count, newest three, the index's fields). Read only.
+   * records them in; `test` the feed's settings (count, newest three, the index's fields); `past` what came before one
+   * alert (`args.alert`), from the same index; `search` the index with the alert search's filters (`args.filters`), and
+   * with `args.team` (the team's history connection and index) the filters on what people did too. Read only.
    */
-  | { kind: 'alertFeed'; id: string; op: 'poll' | 'test'; storeId: string; args: Record<string, unknown> }
+  | { kind: 'alertFeed'; id: string; op: 'poll' | 'test' | 'past' | 'search'; storeId: string; args: Record<string, unknown> }
+  /**
+   * A feed's monitoring agent (`alertAgent.ts`): decisions on the alerts sent, from the model of `profileId` (else the
+   * active one) and `model`; `storeId`/`spec` name the feed's index, read for how usual an alert is at this time. `data` is
+   * `AlertDecision[]`.
+   */
+  | { kind: 'alertAgent'; id: string; feed: string; prompt: string; skill?: string; tools?: string[]; profileId?: string; model?: string; alerts: Record<string, unknown>[]; storeId?: string; spec?: Record<string, unknown> }
   /** An alert's HTML repaired for display by the model (`explain.ts` `REPAIR_HTML_SYSTEM`); `data` is the HTML. */
   | { kind: 'repairHtml'; id: string; html: string; problem?: string }
-  /**
-   * A feed's history in a vector store (`alertHistory.ts`): `record` the days counted (and answer what came before each
-   * signature), `similar` the past alerts like one, `prune` days older than kept. `storeId` names a search connection.
-   */
-  | { kind: 'alertHistory'; id: string; op: 'record' | 'similar' | 'prune'; storeId: string; args: Record<string, unknown> }
   /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */
   | { kind: 'skillCheck'; id: string; names: string[] }
+  /** The tools a feed's monitoring agent could be given, each marked where a scheduled job here may already use it. */
+  | { kind: 'agentTools'; id: string }
 
 export type MonitorAnswer = { ok: true; data: unknown } | { ok: false; error: string }
 

@@ -37,7 +37,37 @@ pub struct FeedState {
     /// The team's shared feeds, as last read (`Share with the team…` / `Add from the team…`).
     pub team_feeds: Vec<Value>,
     team_feeds_read: Option<Instant>,
-    history_pruned: HashMap<String, Instant>,
+    /// When what people did with each feed's alerts was last read from the team's index.
+    actions_read: HashMap<String, Instant>,
+    /// Feeds whose monitoring agent is deciding now (one request per feed at a time).
+    agent_busy: std::collections::HashSet<String>,
+}
+
+/// How often what colleagues did with a feed's alerts is read.
+const ACTIONS_EVERY: Duration = Duration::from_secs(60);
+/// Alerts sent to a monitoring agent at once.
+const AGENT_BATCH: usize = 20;
+
+/// What a window's operation is called in the team's record.
+fn action_word(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "ack" => "acknowledge",
+        "unack" => "unacknowledge",
+        "snooze" => "snooze",
+        "unsnooze" => "unsnooze",
+        "dismiss" => "dismiss",
+        "restore" => "restore",
+        _ => return None,
+    })
+}
+
+/// One action as the executor's `recordActions` takes it (who is filled there).
+fn action_record(feed: &str, a: &Alert, action: &str, now: i64, comment: Option<&str>, until: Option<i64>, agent: bool) -> Value {
+    json!({
+        "feed": feed, "doc": a.doc, "key": a.key, "action": action, "at": now,
+        "comment": comment.map(str::trim).filter(|c| !c.is_empty()), "until": until, "agent": agent,
+        "title": a.title, "source": a.source, "severity": a.severity, "alertAt": a.at,
+    })
 }
 
 /// The thread that writes feeds' alerts to disk, newest copy first, and removes the message files of alerts no longer
@@ -73,7 +103,8 @@ impl FeedState {
             writer: spawn_writer(store.clone()),
             team_feeds: Vec::new(),
             team_feeds_read: None,
-            history_pruned: HashMap::new(),
+            actions_read: HashMap::new(),
+            agent_busy: Default::default(),
             store,
             data: HashMap::new(),
             polling: Default::default(),
@@ -122,7 +153,7 @@ fn alert_view(feed: &Feed, a: &Alert, now: i64, known: &HashMap<String, bool>) -
         "key": a.key, "at": a.at, "severity": a.severity, "level": a.level, "title": a.title, "source": a.source,
         "fields": a.fields, "seen": a.seen, "ackedAt": a.acked_at, "ackedUntil": a.acked_until, "dismissed": a.dismissed,
         "snoozedUntil": a.snoozed_until, "text": text, "format": a.format, "hidden": a.hidden, "repaired": a.repaired,
-        "repairMissing": a.repair_missing, "past": a.past,
+        "repairMissing": a.repair_missing, "past": a.past, "actions": a.actions, "agentNote": a.agent_note,
         "state": alert_state(a, now, feed.open_hours),
         "skillName": skill,
         "skillKnown": skill.as_ref().and_then(|s| known.get(s).copied()),
@@ -184,14 +215,23 @@ impl App {
             self.monitoring.feeds.team_feeds_read = Some(Instant::now());
             let _ = self.store_request("feeds", json!({}), Pending::TeamFeeds { started: Instant::now() });
         }
-        // Each feed's history loses the days past what it keeps, once a day.
-        for feed in self.monitoring.feeds.file.feeds.clone().iter().filter(|f| f.enabled && f.history.enabled) {
-            if self.monitoring.feeds.history_pruned.get(&feed.name).map(|t| t.elapsed() < Duration::from_secs(86_400)).unwrap_or(false) {
-                continue;
+        // What colleagues did with each feed's alerts, from the team's index.
+        if shared_wanted {
+            let names: Vec<String> = self.monitoring.feeds.file.feeds.iter().filter(|f| f.enabled).map(|f| f.name.clone()).collect();
+            for name in names {
+                let busy = self.monitoring.pending.values().any(|p| matches!(p, Pending::FeedActions { feed, .. } if *feed == name));
+                if busy || self.monitoring.feeds.actions_read.get(&name).map(|t| t.elapsed() < ACTIONS_EVERY).unwrap_or(false) {
+                    continue;
+                }
+                self.monitoring.feeds.actions_read.insert(name.clone(), Instant::now());
+                let since = self.monitoring.feeds.data(&name).actions_cursor.unwrap_or(now - 30 * 86_400);
+                let _ = self.store_request("actions", json!({ "feed": name, "since": since }), Pending::FeedActions { feed: name.clone(), started: Instant::now() });
             }
-            self.monitoring.feeds.history_pruned.insert(feed.name.clone(), Instant::now());
-            let request = json!({ "kind": "alertHistory", "op": "prune", "storeId": feed.history.store_id, "args": { "feed": feed.name, "keepDays": feed.history.keep_days } });
-            let _ = self.exec_request(request, Pending::HistoryPrune { started: Instant::now() });
+        }
+        // A monitoring agent that has alerts waiting (a batch left over, or a request that failed to go).
+        let agents: Vec<Feed> = self.monitoring.feeds.file.feeds.iter().filter(|f| f.enabled && f.agent.enabled).cloned().collect();
+        for feed in agents {
+            self.run_agent(&feed);
         }
     }
 
@@ -221,6 +261,13 @@ impl App {
     pub(super) fn feed_answered(&mut self, pending: Pending, result: Result<Value, String>, webview: &WebView) {
         match pending {
             Pending::FeedPoll { feed, .. } => self.feed_polled(&feed, result, webview),
+            Pending::AgentTools { .. } => {
+                let reply = match result {
+                    Ok(data) => json!({ "type": "monitorReply", "op": "feedAgentTools", "ok": true, "data": data }),
+                    Err(error) => json!({ "type": "monitorReply", "op": "feedAgentTools", "ok": false, "error": error }),
+                };
+                self.monitoring.shell_out_quiet.push(reply);
+            }
             Pending::FeedTest { .. } => {
                 let reply = match result {
                     Ok(data) => json!({ "type": "monitorReply", "op": "feedTest", "ok": true, "data": data }),
@@ -291,37 +338,58 @@ impl App {
                 Ok(_) => {}
                 Err(error) => self.monitoring.feeds.groups_error = Some(error),
             },
-            Pending::FeedHistory { feed, keys, .. } => {
-                let window = format!("{FEED_PREFIX}{feed}");
-                match result {
-                    Ok(Value::Object(answers)) => {
-                        let data = self.monitoring.feeds.data(&feed);
-                        data.history_error = None;
-                        let by_key: HashMap<&String, &String> = keys.iter().map(|(k, s)| (k, s)).collect();
-                        let mut changed = Vec::new();
-                        for a in data.alerts.iter_mut() {
-                            if let Some(past) = by_key.get(&a.key).and_then(|s| answers.get(s.as_str())).and_then(|v| serde_json::from_value::<alerts::Past>(v.clone()).ok()) {
-                                a.past = Some(past);
-                                changed.push(a.key.clone());
-                            }
-                        }
-                        self.monitoring.feeds.save(&feed);
-                        let message = self.feed_patch(&feed, &changed, &[]);
-                        self.monitoring.grid_out.push((window, message));
-                    }
-                    Ok(_) => {}
-                    Err(error) => {
-                        self.monitoring.feeds.data(&feed).history_error = Some(error);
-                        self.monitoring.feeds.save(&feed);
-                        let message = self.feed_patch(&feed, &[], &[]);
-                        self.monitoring.grid_out.push((window, message));
-                    }
-                }
-            }
             Pending::FeedPast { feed, key, .. } => {
                 let message = match result {
-                    Ok(list) => json!({ "type": "pastAlerts", "key": key, "ok": true, "list": list }),
+                    Ok(data) => {
+                        let past = alerts::Past {
+                            same: data.get("same").and_then(Value::as_u64).unwrap_or(0) as u32,
+                            more: data.get("more").and_then(Value::as_bool).unwrap_or(false),
+                            first: data.get("first").and_then(Value::as_i64),
+                            last: data.get("last").and_then(Value::as_i64),
+                            similar: data.get("similar").and_then(Value::as_u64).unwrap_or(0) as u32,
+                        };
+                        if let Some(a) = self.monitoring.feeds.data(&feed).alerts.iter_mut().find(|a| a.key == key) {
+                            a.past = Some(past);
+                        }
+                        self.monitoring.feeds.save(&feed);
+                        json!({ "type": "pastAlerts", "key": key, "ok": true, "data": data })
+                    }
                     Err(error) => json!({ "type": "pastAlerts", "key": key, "ok": false, "error": error }),
+                };
+                self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
+                let patch = self.feed_patch(&feed, &[key], &[]);
+                self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), patch));
+            }
+            Pending::FeedActions { feed, .. } => self.actions_read(&feed, result),
+            Pending::ActionWrite { feed, .. } => {
+                let data = self.monitoring.feeds.data(&feed);
+                match result {
+                    Ok(_) => {
+                        data.actions_error = None;
+                        // Read back soon, so what was just done shows with who did it.
+                        self.monitoring.feeds.actions_read.remove(&feed);
+                    }
+                    Err(error) => data.actions_error = Some(format!("What was done here was not recorded for the team: {error}")),
+                }
+                self.monitoring.feeds.save(&feed);
+                let message = self.feed_patch(&feed, &[], &[]);
+                self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
+            }
+            Pending::FeedAgent { feed, keys, earlier, .. } => self.agent_decided(&feed, &keys, &earlier, result, webview),
+            Pending::FeedSearch { feed, .. } => {
+                let message = match result {
+                    Ok(mut data) => {
+                        let local: std::collections::HashSet<String> = self.monitoring.feeds.data_ref(&feed).alerts.iter().map(|a| a.key.clone()).collect();
+                        if let Some(list) = data.get_mut("alerts").and_then(Value::as_array_mut) {
+                            for item in list.iter_mut() {
+                                let key = alerts::alert_key(&feed, item.get("id").and_then(Value::as_str).unwrap_or(""));
+                                item["local"] = json!(local.contains(&key));
+                                item["key"] = json!(key);
+                            }
+                        }
+                        json!({ "type": "searchResults", "ok": true, "data": data })
+                    }
+                    Err(error) => json!({ "type": "searchResults", "ok": false, "error": error }),
                 };
                 self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
             }
@@ -394,54 +462,164 @@ impl App {
         self.push_monitors(webview);
         let message = self.feed_patch(name, &added, &removed);
         self.monitoring.grid_out.push((format!("{FEED_PREFIX}{name}"), message));
-        if !added.is_empty() {
-            self.record_history(&feed, &added);
+        if !added.is_empty() && !first {
+            self.run_agent(&feed);
         }
     }
 
-    /// The alerts that just arrived, recorded in the feed's history - each alert and day as one entry with that day's
-    /// whole count from what is kept here - and asked what came before (the answer becomes each alert's `past`).
-    fn record_history(&mut self, feed: &Feed, added: &[String]) {
-        if !feed.history.enabled || feed.history.store_id.trim().is_empty() {
-            return;
-        }
-        let day_of = |ms: i64| iso(ms).chars().take(10).collect::<String>();
-        let added: std::collections::HashSet<&String> = added.iter().collect();
-        let (entries, keys) = {
-            let data = self.monitoring.feeds.data_ref(&feed.name);
-            let mut wanted: std::collections::HashSet<(String, String)> = Default::default();
-            let mut keys: Vec<(String, String)> = Vec::new();
-            for a in data.alerts.iter().filter(|a| added.contains(&a.key)) {
-                let signature = alerts::signature(a);
-                wanted.insert((signature.clone(), day_of(a.at)));
-                keys.push((a.key.clone(), signature));
+    /// What colleagues (and this computer) did with a feed's alerts, read from the team's index: added to each alert.
+    fn actions_read(&mut self, name: &str, result: Result<Value, String>) {
+        let window = format!("{FEED_PREFIX}{name}");
+        let list = match result {
+            Ok(Value::Array(list)) => list,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                self.monitoring.feeds.data(name).actions_error = Some(format!("What colleagues did could not be read: {error}"));
+                self.monitoring.feeds.save(name);
+                let message = self.feed_patch(name, &[], &[]);
+                self.monitoring.grid_out.push((window, message));
+                return;
             }
-            let days: std::collections::HashSet<&String> = wanted.iter().map(|(_, d)| d).collect();
-            let mut entries: BTreeMap<(String, String), Value> = BTreeMap::new();
-            for a in data.alerts.iter() {
-                let day = day_of(a.at);
-                if !days.contains(&day) {
-                    continue;
-                }
-                let signature = alerts::signature(a);
-                let id = (signature.clone(), day.clone());
-                if !wanted.contains(&id) {
-                    continue;
-                }
-                let entry = entries.entry(id).or_insert_with(|| json!({ "signature": signature, "day": day, "count": 0, "first": a.at, "last": a.at, "title": a.title, "source": a.source, "severity": a.severity, "text": a.text.chars().take(400).collect::<String>() }));
-                entry["count"] = json!(entry["count"].as_u64().unwrap_or(0) + 1);
-                entry["first"] = json!(entry["first"].as_i64().unwrap_or(a.at).min(a.at));
-                entry["last"] = json!(entry["last"].as_i64().unwrap_or(a.at).max(a.at));
-            }
-            (entries.into_values().collect::<Vec<_>>(), keys)
         };
-        if entries.is_empty() {
+        let full = list.len() >= 1000;
+        let data = self.monitoring.feeds.data(name);
+        data.actions_error = None;
+        let mut changed: Vec<String> = Vec::new();
+        for raw in list {
+            let at = raw.get("at").and_then(Value::as_i64).unwrap_or(0);
+            data.actions_cursor = Some(data.actions_cursor.unwrap_or(0).max(at));
+            let Some(key) = raw.get("key").and_then(Value::as_str) else { continue };
+            let Some(alert) = data.alerts.iter_mut().find(|a| a.key == key) else { continue };
+            let note = alerts::ActionNote {
+                action: raw.get("action").and_then(Value::as_str).unwrap_or("").to_string(),
+                by: raw.get("by").and_then(Value::as_str).unwrap_or("").to_string(),
+                by_id: raw.get("byId").and_then(Value::as_str).unwrap_or("").to_string(),
+                at,
+                comment: raw.get("comment").and_then(Value::as_str).map(String::from).filter(|c| !c.is_empty()),
+                agent: raw.get("agent").and_then(Value::as_bool).unwrap_or(false),
+                until: raw.get("until").and_then(Value::as_i64),
+            };
+            if alerts::add_action(alert, note) && !changed.contains(&alert.key) {
+                changed.push(alert.key.clone());
+            }
+        }
+        if full {
+            self.monitoring.feeds.actions_read.remove(name);
+        }
+        self.monitoring.feeds.save(name);
+        if !changed.is_empty() {
+            let message = self.feed_patch(name, &changed, &[]);
+            self.monitoring.grid_out.push((window, message));
+        }
+    }
+
+    /// Records what was done here with these alerts in the team's index; nothing when there is no team history.
+    fn record_actions(&mut self, feed: &str, actions: Vec<Value>) {
+        if actions.is_empty() || self.team_ready().is_err() {
             return;
         }
-        let request = json!({ "kind": "alertHistory", "op": "record", "storeId": feed.history.store_id, "args": { "feed": feed.name, "entries": entries, "threshold": feed.history.threshold, "keepDays": feed.history.keep_days } });
-        if let Err(error) = self.exec_request(request, Pending::FeedHistory { feed: feed.name.clone(), keys, started: Instant::now() }) {
-            self.monitoring.feeds.data(&feed.name).history_error = Some(error);
+        if let Err(error) = self.store_request("recordActions", json!({ "actions": actions }), Pending::ActionWrite { feed: feed.to_string(), started: Instant::now() }) {
+            self.monitoring.feeds.data(feed).actions_error = Some(format!("What was done here was not recorded for the team: {error}"));
         }
+    }
+
+    /// Sends the feed's monitoring agent the alerts it has not seen - arrived since it was switched on, at a level it may
+    /// decide for, nobody having done anything with them yet - a batch at a time.
+    fn run_agent(&mut self, feed: &Feed) {
+        if !feed.agent.enabled || self.monitoring.feeds.agent_busy.contains(&feed.name) {
+            return;
+        }
+        let now = monitor::now_secs();
+        let data = self.monitoring.feeds.data(&feed.name);
+        let since = *data.agent_since.get_or_insert(now);
+        let mut keys: Vec<String> = Vec::new();
+        for a in data.alerts.iter_mut() {
+            if keys.len() >= AGENT_BATCH {
+                break;
+            }
+            if a.triaged || a.first_seen < since || a.hidden || a.dismissed || a.acked_at.is_some() || !a.actions.is_empty() || alerts::agent_allows(&feed.agent, a.level).is_none() {
+                continue;
+            }
+            a.triaged = true;
+            keys.push(a.key.clone());
+        }
+        if keys.is_empty() {
+            return;
+        }
+        // The whole message, not the kept excerpt, for each alert sent.
+        let root = self.monitoring.feeds.store.root.clone();
+        let mut earlier_pairs: Vec<(String, String)> = Vec::new();
+        let batch: Vec<Value> = {
+            let data = self.monitoring.feeds.data_ref(&feed.name);
+            keys.iter()
+                .filter_map(|k| data.alerts.iter().find(|a| &a.key == k))
+                .map(|a| {
+                    // Problems still open from the same source: a recovery message may say they are over.
+                    let earlier: Vec<Value> = if feed.agent.resolve_problems {
+                        alerts::open_earlier(&data.alerts, a)
+                            .into_iter()
+                            .map(|e| {
+                                earlier_pairs.push((a.key.clone(), e.key.clone()));
+                                json!({ "key": e.key, "title": e.title, "severity": e.severity, "source": e.source, "at": iso(e.at), "text": alerts::full_text(&root, &feed.name, e).chars().take(800).collect::<String>() })
+                            })
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let allowed = alerts::agent_allows(&feed.agent, a.level).unwrap_or_default();
+                    json!({
+                        "key": a.key, "title": a.title, "severity": a.severity, "level": a.level.meaning(), "source": a.source, "at": iso(a.at), "atMs": a.at,
+                        "text": alerts::full_text(&root, &feed.name, a).chars().take(1500).collect::<String>(),
+                        "allowed": allowed, "earlier": earlier,
+                    })
+                })
+                .collect()
+        };
+        self.monitoring.feeds.save(&feed.name);
+        let request = json!({ "kind": "alertAgent", "feed": feed.shown_title(), "prompt": feed.agent.prompt_to_send(), "skill": feed.agent.skill.trim(), "tools": feed.agent.tools, "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch, "storeId": feed.store_id, "spec": feed.spec() });
+        match self.exec_request(request, Pending::FeedAgent { feed: feed.name.clone(), keys, earlier: earlier_pairs, started: Instant::now() }) {
+            Ok(_) => {
+                self.monitoring.feeds.agent_busy.insert(feed.name.clone());
+            }
+            Err(error) => {
+                self.monitoring.feeds.data(&feed.name).agent_error = Some(error);
+                self.monitoring.feeds.save(&feed.name);
+            }
+        }
+    }
+
+    /// The monitoring agent's decisions applied - only to alerts it was sent, only at levels it may decide for, only
+    /// where nobody has acted meanwhile - and each recorded for the team as the agent's, with its comment.
+    fn agent_decided(&mut self, name: &str, keys: &[String], earlier: &[(String, String)], result: Result<Value, String>, webview: &WebView) {
+        self.monitoring.feeds.agent_busy.remove(name);
+        let Some(feed) = self.monitoring.feeds.feed(name).cloned() else { return };
+        let window = format!("{FEED_PREFIX}{name}");
+        let now = monitor::now_secs();
+        let decisions = match result {
+            Ok(Value::Array(list)) => list,
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                self.monitoring.feeds.data(name).agent_error = Some(error);
+                self.monitoring.feeds.save(name);
+                let message = self.feed_patch(name, &[], &[]);
+                self.monitoring.grid_out.push((window, message));
+                return;
+            }
+        };
+        let (changed, actions) = alerts::apply_decisions(&feed, self.monitoring.feeds.data(name), keys, earlier, &decisions, now);
+        let actions: Vec<Value> = actions.iter().map(|(key, action, comment, until)| {
+            let data = self.monitoring.feeds.data_ref(name);
+            let a = data.alerts.iter().find(|a| &a.key == key).cloned().unwrap_or_default();
+            action_record(name, &a, action, now, Some(comment), *until, true)
+        }).collect();
+        self.monitoring.feeds.data(name).agent_error = None;
+        self.monitoring.feeds.save(name);
+        self.record_actions(name, actions);
+        self.push_monitors(webview);
+        let message = self.feed_patch(name, &changed, &[]);
+        self.monitoring.grid_out.push((window, message));
+        // More waiting: the next batch.
+        self.run_agent(&feed);
     }
 
     /// The Windows notification for alerts that just arrived, in the mode their worst level has in Settings → Monitoring
@@ -618,7 +796,7 @@ impl App {
             .iter()
             .map(|f| {
                 let name = f.get("name").and_then(Value::as_str).unwrap_or("");
-                json!({ "name": name, "title": f.get("title"), "index": f.get("index"), "by": f.get("by"), "at": f.get("at"), "history": f.get("history").and_then(|h| h.get("enabled")), "here": self.monitoring.feeds.feed(name).is_some() })
+                json!({ "name": name, "title": f.get("title"), "index": f.get("index"), "by": f.get("by"), "at": f.get("at"), "agent": f.get("agent").and_then(|g| g.get("prompt")).and_then(Value::as_str).map(|p| !p.trim().is_empty() && p != crate::alerts::DEFAULT_AGENT_PROMPT).unwrap_or(false), "here": self.monitoring.feeds.feed(name).is_some() })
             })
             .collect::<Vec<_>>())
     }
@@ -650,6 +828,9 @@ impl App {
             "now": now,
             "groups": self.monitoring.feeds.file.groups.iter().filter(|g| g.members.iter().any(|m| m == &format!("f:{name}"))).map(|g| g.name.clone()).collect::<Vec<_>>(),
             "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "actionsError": data.actions_error,
+            "agentError": data.agent_error,
+            "teamShared": self.team_ready().is_ok(),
             "appearance": { "theme": self.state.settings.theme, "accent": self.state.settings.accent },
         })
     }
@@ -675,7 +856,9 @@ impl App {
             "paused": data.paused,
             "snoozeUntil": data.snooze_until.filter(|u| *u > now),
             "now": now,
-            "historyError": data.history_error,
+            "actionsError": data.actions_error,
+            "agentError": data.agent_error,
+            "teamShared": self.team_ready().is_ok(),
         })
     }
 
@@ -716,9 +899,15 @@ impl App {
                     Some(existing) => {
                         // Sharing changes only through "Share with the team…" - the dialog does not carry it.
                         feed.shared = existing.shared;
+                        let agent_now_on = feed.agent.enabled && !existing.agent.enabled;
                         // Read from somewhere else now: what was read before no longer says where to read from.
                         let moved = existing.store_id != feed.store_id || existing.index != feed.index || existing.query != feed.query || existing.time_field != feed.time_field;
                         *existing = feed.clone();
+                        if agent_now_on {
+                            // Switched on now: it decides about what arrives from here on, not what is already there.
+                            self.monitoring.feeds.data(&feed.name).agent_since = Some(now);
+                            self.monitoring.feeds.save(&feed.name);
+                        }
                         if moved {
                             let data = self.monitoring.feeds.data(&feed.name);
                             data.cursor = None;
@@ -729,6 +918,10 @@ impl App {
                     None => file.feeds.push(feed.clone()),
                 }
                 self.monitoring.feeds.store.save_feeds(&self.monitoring.feeds.file)?;
+                if feed.agent.enabled && self.monitoring.feeds.data(&feed.name).agent_since.is_none() {
+                    self.monitoring.feeds.data(&feed.name).agent_since = Some(now);
+                    self.monitoring.feeds.save(&feed.name);
+                }
                 self.monitoring.feeds.last_poll.remove(&feed.name);
                 if feed.shared {
                     self.share_feed(&feed);
@@ -747,6 +940,12 @@ impl App {
                 self.monitoring.feeds.store.forget(&name);
                 self.monitoring.feeds.data.remove(&name);
                 Ok(json!({ "deleted": name }))
+            }
+            // The tools a feed's monitoring agent could be given, from the executor's own registry, marked where a
+            // scheduled job may already use them.
+            "feedAgentTools" => {
+                self.exec_request(json!({ "kind": "agentTools" }), Pending::AgentTools { started: Instant::now() })?;
+                Ok(json!({ "pending": true }))
             }
             "feedTest" => {
                 let feed: Feed = serde_json::from_value(args.get("feed").cloned().unwrap_or(Value::Null)).map_err(|e| format!("The feed's settings could not be read: {e}"))?;
@@ -801,8 +1000,10 @@ impl App {
                     "ack" => args.get("minutes").and_then(Value::as_u64).filter(|m| *m > 0).map(|m| now + m.min(30 * 1440) as i64 * 60),
                     _ => None,
                 };
+                let comment = args.get("comment").and_then(Value::as_str).map(|c| c.chars().take(2000).collect::<String>());
                 let data = self.monitoring.feeds.data(&name);
                 let mut changed = 0;
+                let mut actions: Vec<Value> = Vec::new();
                 let wanted: std::collections::HashSet<&String> = keys.iter().collect();
                 for a in data.alerts.iter_mut().filter(|a| wanted.contains(&a.key)) {
                     // Only problems are acknowledged or snoozed: information and all-clear wait for nobody.
@@ -831,9 +1032,14 @@ impl App {
                         "unhide" => a.hidden = false,
                         _ => a.seen = true,
                     }
+                    if let Some(action) = action_word(op) {
+                        actions.push(action_record(&name, a, action, now, comment.as_deref(), until, false));
+                    }
                     changed += 1;
                 }
                 self.monitoring.feeds.save(&name);
+                // The team sees who looked: every acknowledgement, snooze, dismissal and their undoing, with the comment.
+                self.record_actions(&name, actions);
                 Ok(json!({ "changed": changed, "patch": keys }))
             }
             "explain" => {
@@ -868,14 +1074,24 @@ impl App {
             "past" => {
                 let name = feed_name()?;
                 let feed = self.monitoring.feeds.feed(&name).cloned().ok_or("No such alert feed.")?;
-                if !feed.history.enabled {
-                    return Err("This feed keeps no history. Switch it on in the feed's settings (History).".into());
-                }
                 let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
                 let alert = self.monitoring.feeds.data(&name).alerts.iter().find(|a| a.key == key).cloned().ok_or("That alert is no longer kept.")?;
-                let entry = json!({ "signature": alerts::signature(&alert), "source": alert.source, "title": alert.title, "text": alert.text.chars().take(400).collect::<String>() });
-                let request = json!({ "kind": "alertHistory", "op": "similar", "storeId": feed.history.store_id, "args": { "feed": name, "alert": entry, "threshold": feed.history.threshold, "keepDays": feed.history.keep_days } });
-                self.exec_request(request, Pending::FeedPast { feed: name, key, started: Instant::now() })?;
+                // Asked of the feed's own index: every alert is there already.
+                let mut spec = feed.spec();
+                spec["alert"] = json!({ "id": alert.doc, "at": alert.at, "title": alert.title, "source": alert.source });
+                self.exec_request(json!({ "kind": "alertFeed", "op": "past", "storeId": feed.store_id, "args": spec }), Pending::FeedPast { feed: name, key, started: Instant::now() })?;
+                Ok(json!({ "pending": true }))
+            }
+            "search" => {
+                let name = feed_name()?;
+                let feed = self.monitoring.feeds.feed(&name).cloned().ok_or("No such alert feed.")?;
+                let mut spec = feed.spec();
+                spec["feed"] = json!(name);
+                spec["filters"] = args.get("filters").cloned().unwrap_or_else(|| json!({}));
+                if let Ok((store, index)) = self.team_ready() {
+                    spec["team"] = json!({ "storeId": store, "index": index });
+                }
+                self.exec_request(json!({ "kind": "alertFeed", "op": "search", "storeId": feed.store_id, "args": spec }), Pending::FeedSearch { feed: name, started: Instant::now() })?;
                 Ok(json!({ "pending": true }))
             }
             "feedsShare" => {
@@ -913,7 +1129,6 @@ impl App {
             "feedsAddTeam" => {
                 // Colleagues' shared feeds, added here with this person's own connection (connections are personal).
                 let store = args.get("storeId").and_then(Value::as_str).filter(|s| !s.is_empty()).ok_or("Choose the OpenSearch connection the alerts are in.")?.to_string();
-                let history_store = args.get("historyStoreId").and_then(Value::as_str).unwrap_or("").to_string();
                 let names: Vec<String> = args.get("names").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
                 if names.is_empty() {
                     return Err("Tick the feeds to add.".into());
@@ -930,13 +1145,9 @@ impl App {
                     feed.store_id = store.clone();
                     feed.shared = false;
                     feed.enabled = true;
-                    if feed.history.enabled {
-                        if history_store.is_empty() {
-                            feed.history.enabled = false;
-                        } else {
-                            feed.history.store_id = history_store.clone();
-                        }
-                    }
+                    feed.codebase = String::new();
+                    feed.agent.enabled = false;
+                    feed.agent.profile_id = String::new();
                     if let Some(problem) = feed.problem() {
                         return Err(format!("{name}: {problem}"));
                     }
@@ -963,7 +1174,8 @@ impl App {
                 let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
                 let mut feed = self.monitoring.feeds.feed(&name).cloned().ok_or("No such alert feed.")?;
                 let alert = self.monitoring.feeds.data(&name).alerts.iter().find(|a| a.key == key).cloned().ok_or("That alert is no longer kept.")?;
-                let codebase = args.get("codebase").and_then(Value::as_str).map(String::from);
+                // The codebase asked for, else the feed's own (set in its settings), else the first.
+                let codebase = args.get("codebase").and_then(Value::as_str).filter(|c| !c.is_empty()).map(String::from).or_else(|| Some(feed.codebase.clone()).filter(|c| !c.is_empty()));
                 let project = codebase.as_deref().and_then(|id| self.state.project(id)).or_else(|| self.state.projects.first()).cloned().ok_or("Add a codebase first: a chat runs in one.")?;
                 let facts = [
                     format!("Feed: {} (index {})", feed.shown_title(), feed.index),
@@ -1085,7 +1297,7 @@ impl App {
                         let keys: Vec<String> = keys.iter().filter_map(Value::as_str).map(String::from).collect();
                         self.feed_patch(&name, &keys, &[])
                     }
-                    None if matches!(op, "explain" | "repair" | "past" | "chat" | "createSkill" | "feedOpen" | "feedsShare" | "feedsAddTeam") => Value::Null,
+                    None if matches!(op, "explain" | "repair" | "past" | "search" | "chat" | "createSkill" | "feedOpen" | "feedsShare" | "feedsAddTeam") => Value::Null,
                     None => self.feed_message(&name),
                 };
                 if !message.is_null() {
@@ -1101,7 +1313,13 @@ impl App {
         let mut payload = serde_json::to_value(feed).unwrap_or(Value::Null);
         payload["storeId"] = json!("");
         payload["shared"] = json!(false);
-        payload["history"]["storeId"] = json!("");
+        // Each person's own: their codebase, their provider - and whether an agent decides on their computer.
+        payload["codebase"] = json!("");
+        payload["agent"]["profileId"] = json!("");
+        payload["agent"]["enabled"] = json!(false);
+        // A tool grant is each person's decision, as a schedule's is: a shared feed never grants anybody a tool.
+        payload["agent"]["tools"] = json!([]);
+        payload["agent"]["toolsChosen"] = json!(false);
         if let Err(error) = self.store_request("saveFeed", json!({ "feed": payload }), Pending::TeamFeedWrite { started: Instant::now() }) {
             self.monitoring.feeds.groups_error = Some(format!("The feed was saved here but not shared: {error}"));
         }
@@ -1143,6 +1361,10 @@ pub fn feed_command(app: &mut App, feed: &str, body: &str, webview: &WebView) ->
         "explain" => match app.feed_op("explain", &args, webview) {
             Ok(_) => None,
             Err(error) => Some(json!({ "type": "explanation", "key": args["key"], "ok": false, "error": error })),
+        },
+        "search" => match app.feed_op("search", &args, webview) {
+            Ok(_) => None,
+            Err(error) => Some(json!({ "type": "searchResults", "ok": false, "error": error })),
         },
         "past" => match app.feed_op("past", &args, webview) {
             Ok(_) => None,

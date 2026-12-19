@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { HttpClient } from '../platform/http.js'
-import { MonitorHistoryStore, type MonitorRevision } from './history.js'
+import { MonitorHistoryStore, type AlertActionRecord, type MonitorRevision } from './history.js'
 
 /**
  * The team's monitoring index as a fake cluster: `_create` succeeds once per id and is a 409 after, which is
@@ -55,10 +55,34 @@ describe('the team monitoring index', () => {
 
     await store(http, 'ana').prune(2_000_000_000, 'disks')
     const prune = bodies.filter((b) => b.url.includes('_delete_by_query')).at(-1)?.body as { query: { bool: { must_not?: unknown[] } } }
-    expect(prune.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, { term: { kind: 'revision' } }])
+    expect(prune.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, { term: { kind: 'action' } }, { term: { kind: 'revision' } }])
     // Deleting the monitor itself takes this person's record of it too - never the team's groups.
     await store(http, 'ana').prune(2_000_000_000, 'disks', true)
     const gone = bodies.filter((b) => b.url.includes('_delete_by_query')).at(-1)?.body as { query: { bool: { must_not?: unknown[] } } }
-    expect(gone.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }])
+    expect(gone.query.bool.must_not).toEqual([{ term: { kind: 'group' } }, { term: { kind: 'feed' } }, { term: { kind: 'action' } }])
+  })
+
+  it('records what each person did with an alert under ids nobody shares, searchable by who, what, when and the comment', async () => {
+    const { http, created, bodies } = cluster()
+    const action: AlertActionRecord = { feed: 'ops', doc: 'd1', key: 'k1', action: 'dismiss', at: 1_800_000_000, by: 'Ann Lee (alee)', byId: 'ALee', comment: 'Known issue.', title: 'Disk full', source: 'db1', severity: 'critical', alertAt: 1_800_000_000_000 }
+    expect(await store(http, 'ana').recordAlertActions([action, { ...action, action: 'bogus' as never }])).toBe(1)
+    // Two people dismissing the same alert in the same second: two documents, neither lost.
+    await store(http, 'bo').recordAlertActions([{ ...action, by: 'Bo (bo)', byId: 'bo' }])
+    const docs = [...created.values()].filter((d) => d['kind'] === 'action')
+    expect(docs).toHaveLength(2)
+    expect(docs[0]).toMatchObject({ kind: 'action', monitor: 'ops', action: 'dismiss', actor: 'alee', actorName: 'Ann Lee (alee)', comment: 'Known issue.', doc: 'd1', alertKeys: ['k1'], agent: false, payload: { action } })
+
+    await store(http, 'ana').searchAlertActions('ops', { actions: ['dismiss', 'nonsense'], who: 'ann*', comment: 'known', agent: false, from: 10, until: 20 })
+    const search = bodies.filter((b) => b.url.endsWith('/_search')).at(-1)?.body as { query: { bool: { filter: unknown[]; must: unknown[] } } }
+    expect(search.query.bool.filter).toEqual([
+      { term: { kind: 'action' } },
+      { term: { monitor: 'ops' } },
+      { terms: { action: ['dismiss'] } },
+      { term: { agent: false } },
+      { range: { at: { gte: 10, lte: 20 } } },
+    ])
+    // A wildcard typed in a name is taken as text, never as a pattern of the user's.
+    expect(JSON.stringify(search.query.bool.must)).toContain('"value":"*ann*"')
+    expect(JSON.stringify(search.query.bool.must)).toContain('"comment":{"query":"known"')
   })
 })

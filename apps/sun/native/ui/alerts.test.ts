@@ -162,16 +162,93 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('#a-count')?.textContent).toBe('1200 shown')
   })
 
-  it('shows what the feed\'s history says, and the past alerts like this one on request', () => {
-    receive(data([alert('a1', 'red', 'db1', { past: { same: 14, more: false, first: now - 30 * 86_400_000, last: now - 86_400_000, similar: 2 } })], { feed: { name: 'ops', title: 'Ops alerts', index: 'ops-*', everySecs: 60, openHours: 24, history: { enabled: true } } }))
+  it('says what came before an alert, asked of the feed\'s own index when it is opened', () => {
+    receive(data([alert('a1', 'red', 'db1', { past: { same: 14, more: false, first: now - 30 * 86_400_000, last: now - 86_400_000, similar: 2 } }), alert('a2', 'amber', 'api')]))
     expect(document.querySelector('.a-card[data-key="a1"] .a-past')?.textContent).toBe('14\u00d7 before')
     const history = document.querySelector('#a-detail .a-history')
     expect(history?.textContent).toContain('The same alert came 14 times before')
     expect(history?.textContent).toContain('2 alike alerts')
-    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes('Show past alerts'))?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes('Show them'))?.click()
     expect(sent.at(-1)).toMatchObject({ cmd: 'past', key: 'a1' })
-    receive({ type: 'pastAlerts', key: 'a1', ok: true, list: [{ signature: 's', day: '2026-12-17', count: 3, first: now, last: now, title: 'Disk full', source: 'db1', severity: 'critical', score: 1, same: true }] })
+    receive({ type: 'pastAlerts', key: 'a1', ok: true, data: { same: 14, similar: 2, more: false, list: [{ id: 'x', at: now - 86_400_000, title: 'Disk full', source: 'db1', severity: 'critical', same: true }] } })
     expect(document.querySelector('.a-past-table')?.textContent).toContain('same alert')
+    // An alert never looked up is asked about the moment it is opened - no vector store, the index has every alert.
+    document.querySelector<HTMLElement>('.a-card[data-key="a2"]')?.click()
+    expect(sent.some((m) => m.cmd === 'past' && m.key === 'a2')).toBe(true)
+    expect(document.querySelector('#a-detail .a-history')?.textContent).toContain('Looking in the feed')
+  })
+
+  it('shows who did what with an alert - colleagues and monitoring agents - with their comments', () => {
+    const actions = [
+      { action: 'dismiss', by: 'Ann Lee (alee)', byId: 'alee', at: Math.floor(now / 1000) - 60, comment: 'Known issue, fixed tonight.', agent: false },
+      { action: 'acknowledge', by: "Bob Roe's agent (broe)", byId: 'broe', at: Math.floor(now / 1000) - 600, agent: true, comment: 'Information only.' },
+      // Recorded before the agent was named after its owner.
+      { action: 'snooze', by: 'Cy Doe (cdoe)', byId: 'cdoe', at: Math.floor(now / 1000) - 900, agent: true },
+    ]
+    receive(data([alert('a1', 'red', 'db1', { actions, agentNote: { action: 'keep', comment: 'A failure needs a person.', at: Math.floor(now / 1000) } })], { teamShared: true }))
+    expect(document.querySelector('.a-card[data-key="a1"] .a-who')?.textContent).toBe('Dismissed · Ann Lee')
+    // An agent's decision shows its owner's user id too.
+    receive(data([alert('a2', 'red', 'db1', { actions: [actions[1]!] })], { teamShared: true }))
+    expect(document.querySelector('.a-card[data-key="a2"] .a-who')?.textContent).toBe("Acknowledged · Bob Roe's agent (broe)")
+    receive(data([alert('a1', 'red', 'db1', { actions, agentNote: { action: 'keep', comment: 'A failure needs a person.', at: Math.floor(now / 1000) } })], { teamShared: true }))
+    const detail = document.querySelector('#a-detail')?.textContent ?? ''
+    expect(detail).toContain('Dismissed by Ann Lee (alee)')
+    expect(detail).toContain('“Known issue, fixed tonight.”')
+    expect(detail).toContain("Acknowledged by Bob Roe's agent (broe)")
+    expect(detail).toContain("Cy Doe's agent (cdoe)")
+    expect(detail).toContain('Your agent kept it for a person')
+    expect(detail).toContain('A failure needs a person.')
+    // Without the team history, what is done here is said to stay here.
+    receive(data([alert('a1', 'red', 'db1')], { teamShared: false }))
+    expect(document.querySelector('#a-detail .a-actions')?.textContent).toContain('kept on this computer only')
+  })
+
+  it('searches the feed\'s index with filters on the alert and on what was done with it, and opens what it found', () => {
+    document.querySelector<HTMLButtonElement>('#a-actions [aria-label^="Search the alerts"]')?.click()
+    const find = document.querySelector('#a-find')!
+    const input = (label: string): HTMLInputElement => find.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!
+    input('Words').value = 'disk'
+    input('Words').dispatchEvent(new Event('input'))
+    input('Source').value = 'db1, db2'
+    input('Source').dispatchEvent(new Event('input'))
+    input('Dismissed').click()
+    input('Who').value = 'alee'
+    input('Who').dispatchEvent(new Event('input'))
+    input('Comment').value = 'known'
+    input('Comment').dispatchEvent(new Event('input'))
+    const by = find.querySelector<HTMLSelectElement>('[aria-label="Done by"]')!
+    by.value = 'people'
+    by.dispatchEvent(new Event('change'))
+    ;[...find.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Search')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'search', filters: { words: 'disk', sources: ['db1', 'db2'], action: { actions: ['dismiss'], who: 'alee', comment: 'known', agent: false } } })
+    receive({
+      type: 'searchResults',
+      ok: true,
+      data: {
+        total: 2,
+        alerts: [
+          { id: 'old', key: 'k-old', local: false, at: now - 90 * 86_400_000, severity: 'critical', title: 'Disk full long ago', source: 'db1', html: '<p>Disk <b>was</b> full</p>', actions: [{ action: 'dismiss', by: 'Ann Lee (alee)', at: 1, comment: 'known' }] },
+          { id: 'a3', key: 'a3', local: true, at: now, severity: 'warning', title: 'a3 title', source: 'db1', html: '', actions: [] },
+        ],
+      },
+    })
+    const rows = [...document.querySelectorAll<HTMLButtonElement>('#a-find .a-find-hit')]
+    expect(rows.map((r) => r.querySelector('.a-find-title')?.textContent)).toEqual(['Disk full long ago', 'a3 title'])
+    // One not kept here shows its message as text, never as HTML.
+    rows[0]!.click()
+    expect(document.querySelector('#a-find .a-find-text')?.textContent).toBe('Disk was full')
+    expect(document.querySelector('#a-find .a-find-text b')).toBeNull()
+    // One kept here opens it, whatever tab it is on.
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-find .a-find-hit')][1]!.click()
+    expect(document.querySelector('#a-find')).toBeNull()
+    expect(document.querySelector('#a-detail h2')?.textContent).toBe('a3 title')
+  })
+
+  it('opens its chats in the codebase the feed\'s settings name, without asking', () => {
+    receive(data([alert('a1', 'red', 'db1')], { feed: { name: 'ops', title: 'Ops alerts', index: 'ops-*', everySecs: 60, codebase: 'p2' }, codebases: [{ id: 'p1', name: 'One' }, { id: 'p2', name: 'Two' }] }))
+    expect(document.querySelector('#a-detail select[aria-label="Codebase for the chat"]')).toBeNull()
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail button')].find((b) => b.textContent?.includes('Ask the agent'))?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'chat', key: 'a1', codebase: 'p2' })
   })
 
   it('filters by words, by name:value, by severity and by source', () => {
@@ -217,8 +294,16 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('.a-format')?.textContent).toBe('Plain text')
     button('Acknowledge')?.click()
     expect(sent.at(-1)).toMatchObject({ cmd: 'ack', keys: ['a2'] })
+    // Dismissing asks for an optional reason; the team sees it with the name.
     button('Dismiss')?.click()
-    expect(sent.at(-1)).toMatchObject({ cmd: 'dismiss', keys: ['a2'] })
+    const reason = document.querySelector<HTMLTextAreaElement>('.a-reason textarea')!
+    reason.value = 'Known: the nightly job restarts it.'
+    ;[...document.querySelectorAll<HTMLButtonElement>('.a-reason button')].find((b) => b.textContent === 'Dismiss')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'dismiss', keys: ['a2'], comment: 'Known: the nightly job restarts it.' })
+    expect(document.querySelector('.a-reason')).toBeNull()
+    button('Dismiss')?.click()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.a-reason button')].find((b) => b.textContent === 'Dismiss')?.click()
+    expect(sent.at(-1)).toEqual({ cmd: 'dismiss', keys: ['a2'] })
     button('Snooze')?.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('1 hour'))?.click()
     expect(sent.at(-1)).toMatchObject({ cmd: 'snooze', keys: ['a2'], minutes: 60 })

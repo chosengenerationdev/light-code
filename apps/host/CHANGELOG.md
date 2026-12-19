@@ -1,5 +1,15 @@
 # @chosengeneration/light-code
 
+## 0.255.0
+
+- Fire Code's alert feeds: the monitoring host reads what came before an alert and searches alerts in the feed's own index (`alertFeed` ops `past` and `search`), records and reads what people did with alerts in the team monitoring history (`recordActions`, `actions`) with "Name (user id)", and answers a feed's monitoring agent (`alertAgent`). The vector-store alert history (`alertHistory`) is gone.
+- The monitoring agent may be given `tools`: it then runs as a scheduled run does - those tools plus what every unattended run has, through the scheduled-run gate, its decisions handed in through `attempt_completion`. `agentTools` lists what it could be given, marking the tools scheduled jobs may already use.
+- The monitoring agent request takes `skill`: that skill's text is given to the agent after its instructions; a missing skill is reported.
+- An action the monitoring agent took is recorded as "<Name>'s agent (<user id>)" for whoever runs that Fire Code.
+- The monitoring agent is told each alert's open earlier problems and how often it came near this hour, and the decision model confirms a dismissal by recovery or a snooze by usual time before it is acted on.
+- **Each special agent exports on its own.** Share settings → Export now lists the **decision model**, the **reranker**, the **vision model** and the **speech model** as separate sections, each carrying the provider it uses (address, never its key) and its model name. So a decision model whose request format the assistant worked out on one machine can be passed on alone, and colleagues need not work it out again. On import each asks which provider holds it - the one in the file, or one of your own - and keeps the model name as exported either way.
+- Fixed: importing a decision model or reranker setup never saved the provider it carried, so the seat pointed at a provider that was not there.
+
 ## 0.254.0
 
 - **Screenshots for tutorials.** Two new tools. `screen_capture` takes a screenshot of a window (by its title), the whole screen or a region and saves it as a PNG; for a window it also records every named control - buttons, tabs, fields - and where it is, read from Windows UI Automation. `annotate_image` marks a screenshot up: a red (or any colour) box around a button, numbered steps, arrows, text callouts, darkening everything else, blurring private details, cropping - each marker placed on a control by its name, so it lands exactly. Badges and callouts go where they cover the fewest other controls. Windows only; each capture asks first; never in scheduled runs.

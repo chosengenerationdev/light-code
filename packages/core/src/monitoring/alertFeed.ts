@@ -274,3 +274,165 @@ export function alertFeedSpec(args: Record<string, unknown>): AlertFeedSpec {
     messageFormat: args['messageFormat'] === 'html' || args['messageFormat'] === 'text' ? args['messageFormat'] : 'auto',
   }
 }
+
+// ─── The past, and searching, from the feed's own index ─────────────────────────────────────────────────────────────
+//
+// Asked for: "we don't need local qdrant for history, as all the alerts are in opensearch already". The index another
+// process records alerts in *is* the history: whether an alert came before, and searching alerts, are both read from it
+// - still read only, still through `OpenSearchClient`.
+
+const USUAL_TITLE = ['title', 'subject', 'summary', 'name'] as const
+const USUAL_SOURCE = ['source', 'system', 'application', 'host'] as const
+const USUAL_SEVERITY = ['severity', 'level', 'priority'] as const
+
+function fieldsFor(named: string | undefined, usual: readonly string[]): string[] {
+  const own = named?.trim() ?? ''
+  return own.length > 0 ? [own] : [...usual]
+}
+
+/** One of `fields` holds `phrase` - `match_phrase`, so it works on text and keyword fields alike. */
+function phraseIn(fields: string[], phrase: string): Record<string, unknown> {
+  return { bool: { should: fields.map((f) => ({ match_phrase: { [f]: phrase } })), minimum_should_match: 1 } }
+}
+
+/** The fields an alert's title may be in: the named one, else the usual names - and the message, when the title was cut from it. */
+function titleFields(spec: AlertFeedSpec): string[] {
+  const named = spec.titleField?.trim() ?? ''
+  return named.length > 0 ? [named] : [...USUAL_TITLE, spec.htmlField]
+}
+
+export interface PastAlert {
+  id: string
+  at: number
+  severity: string
+  title: string
+  source: string
+  /** The same title (and source) as the alert asked about; otherwise only alike. */
+  same: boolean
+}
+
+export interface PastAlerts {
+  /** Earlier alerts with the same title and source. */
+  same: number
+  /** The counts reached what the index counts exactly (10,000): "at least". */
+  more: boolean
+  first?: number | undefined
+  last?: number | undefined
+  /** Earlier alerts alike - most of the title's words, same source - but not the same. */
+  similar: number
+  /** The newest of both, newest first. */
+  list: PastAlert[]
+}
+
+function brief(hit: { id: string; source: Record<string, unknown> }, spec: AlertFeedSpec, same: boolean): PastAlert | undefined {
+  const alert = toAlert(hit.id, hit.source, spec)
+  if (typeof alert === 'string') return undefined
+  return { id: alert.id, at: alert.at, severity: alert.severity, title: alert.title, source: alert.source, same }
+}
+
+/**
+ * What came before an alert, from the feed's index: earlier alerts with the same title from the same source (how many,
+ * first and last), and earlier ones alike. Never the alert itself, never anything after it.
+ */
+export async function pastFromFeed(
+  client: OpenSearchClient,
+  spec: AlertFeedSpec,
+  alert: { id: string; at: number; title: string; source: string },
+  signal?: AbortSignal,
+): Promise<PastAlerts> {
+  const base: unknown[] = [{ range: { [spec.timeField]: { lt: Math.floor(alert.at), format: 'epoch_millis' } } }]
+  const query = spec.query?.trim() ?? ''
+  if (query.length > 0) base.push({ query_string: { query } })
+  const source = alert.source.trim()
+  if (source.length > 0) base.push(phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), source))
+  const notThis = alert.id.length > 0 ? [{ ids: { values: [alert.id] } }] : []
+  const title = alert.title.trim()
+  const sameQuery = { bool: { filter: [...base, phraseIn(titleFields(spec), title)], must_not: notThis } }
+  const alikeQuery = {
+    bool: {
+      filter: base,
+      must: [{ multi_match: { query: title, fields: titleFields(spec), minimum_should_match: '75%' } }],
+      must_not: [...notThis, phraseIn(titleFields(spec), title)],
+    },
+  }
+  const sorted = (order: 'asc' | 'desc') => [{ [spec.timeField]: { order, unmapped_type: 'date' } }]
+  const options = (size: number) => ({ size, ...(signal !== undefined ? { signal } : {}) })
+  const [same, oldest, alike] = await Promise.all([
+    client.search(spec.index, { query: sameQuery, sort: sorted('desc'), track_total_hits: true }, options(20)),
+    client.search(spec.index, { query: sameQuery, sort: sorted('asc') }, options(1)),
+    title.length > 0 ? client.search(spec.index, { query: alikeQuery, sort: sorted('desc'), track_total_hits: true }, options(10)) : Promise.resolve({ hits: [], total: 0, tookMs: 0 }),
+  ])
+  const list = [...same.hits.map((h) => brief(h, spec, true)), ...alike.hits.map((h) => brief(h, spec, false))]
+    .filter((p): p is PastAlert => p !== undefined)
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 25)
+  const newest = same.hits.length > 0 ? brief(same.hits[0]!, spec, true)?.at : undefined
+  const first = oldest.hits.length > 0 ? brief(oldest.hits[0]!, spec, true)?.at : undefined
+  return { same: same.total, more: same.total >= 10_000 || alike.total >= 10_000, first, last: newest, similar: alike.total, list }
+}
+
+/** What the alert search filters on - the alert's own fields; what people did is filtered in the team's index. */
+export interface AlertSearchFilters {
+  /** Words anywhere in the alert (OpenSearch's simple query syntax: `disk -test "out of space"`). */
+  words?: string | undefined
+  severities?: string[] | undefined
+  sources?: string[] | undefined
+  /** Epoch ms, inclusive. */
+  from?: number | undefined
+  until?: number | undefined
+  /** Only these documents (from what people did). */
+  ids?: string[] | undefined
+  size?: number | undefined
+}
+
+/** The search: newest first, narrowed by the feed's own query string as always. */
+export function searchQuery(spec: AlertFeedSpec, filters: AlertSearchFilters): Record<string, unknown> {
+  const filter: unknown[] = []
+  const query = spec.query?.trim() ?? ''
+  if (query.length > 0) filter.push({ query_string: { query } })
+  const range: Record<string, unknown> = {}
+  if (typeof filters.from === 'number') range['gte'] = Math.floor(filters.from)
+  if (typeof filters.until === 'number') range['lte'] = Math.floor(filters.until)
+  if (Object.keys(range).length > 0) filter.push({ range: { [spec.timeField]: { ...range, format: 'epoch_millis' } } })
+  const severities = (filters.severities ?? []).map((s) => s.trim()).filter((s) => s.length > 0)
+  if (severities.length > 0) filter.push({ bool: { should: severities.map((s) => phraseIn(fieldsFor(spec.severityField, USUAL_SEVERITY), s)), minimum_should_match: 1 } })
+  const sources = (filters.sources ?? []).map((s) => s.trim()).filter((s) => s.length > 0)
+  if (sources.length > 0) filter.push({ bool: { should: sources.map((s) => phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), s)), minimum_should_match: 1 } })
+  if (filters.ids !== undefined) filter.push({ ids: { values: filters.ids.slice(0, 1000) } })
+  const words = filters.words?.trim() ?? ''
+  const must = words.length > 0 ? [{ simple_query_string: { query: words, default_operator: 'and', lenient: true } }] : []
+  return {
+    query: { bool: { filter, must } },
+    sort: [{ [spec.timeField]: { order: 'desc', unmapped_type: 'date' } }],
+    track_total_hits: true,
+  }
+}
+
+export interface AlertSearchAnswer {
+  total: number
+  /** Newest first; each message cut to 4,000 characters (the whole one is shown when the alert is opened). */
+  alerts: FeedAlert[]
+}
+
+export async function searchAlertFeed(client: OpenSearchClient, spec: AlertFeedSpec, filters: AlertSearchFilters, signal?: AbortSignal): Promise<AlertSearchAnswer> {
+  if (filters.ids !== undefined && filters.ids.length === 0) return { total: 0, alerts: [] }
+  const size = Math.max(1, Math.min(MAX_PAGE, Math.floor(filters.size ?? 100)))
+  const result = await client.search(spec.index, searchQuery(spec, filters), { size, ...(signal !== undefined ? { signal } : {}) })
+  const alerts: FeedAlert[] = []
+  for (const hit of result.hits) {
+    const alert = toAlert(hit.id, hit.source, spec)
+    if (typeof alert !== 'string') alerts.push({ ...alert, html: alert.html.slice(0, 4000) })
+  }
+  return { total: result.total, alerts }
+}
+
+/** When the same alert (title and source) came in the `days` before `at`, epoch ms, newest first, at most 500. */
+export async function sameAlertTimes(client: OpenSearchClient, spec: AlertFeedSpec, alert: { title: string; source: string; at: number }, days = 14, signal?: AbortSignal): Promise<number[]> {
+  const filter: unknown[] = [{ range: { [spec.timeField]: { gte: Math.floor(alert.at - days * 86_400_000), lt: Math.floor(alert.at), format: 'epoch_millis' } } }]
+  const query = spec.query?.trim() ?? ''
+  if (query.length > 0) filter.push({ query_string: { query } })
+  if (alert.source.trim().length > 0) filter.push(phraseIn(fieldsFor(spec.sourceField, USUAL_SOURCE), alert.source.trim()))
+  filter.push(phraseIn(titleFields(spec), alert.title.trim()))
+  const result = await client.search(spec.index, { query: { bool: { filter } }, sort: [{ [spec.timeField]: { order: 'desc', unmapped_type: 'date' } }] }, { size: 500, ...(signal !== undefined ? { signal } : {}) })
+  return result.hits.map((h) => parseAlertTime(valueAt(h.source, spec.timeField))).filter((t): t is number => t !== undefined)
+}
