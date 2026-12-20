@@ -159,6 +159,26 @@ pub fn open_in_vscode_at(path: &str, line: u64) -> bool {
 }
 
 /// Node: the one npm used to install Fire Code when the launcher says so, otherwise whatever is on PATH.
+/**
+ * Windows' own region (Settings → Time & language → Region), as its two-letter code - "HK" on a Hong Kong machine.
+ * Used to name the time zone: Windows' "China Standard Time" is Hong Kong's zone as well as Beijing's, and the browser
+ * reports it as Asia/Shanghai, which reads as CST (reported: "it shows CST where it is supposed to show HKT").
+ */
+pub fn home_region() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultGeoName(name: *mut u16, len: i32) -> i32;
+    }
+    let mut buffer = [0u16; 16];
+    // SAFETY: the length passed is the buffer's own, and Windows writes at most that many characters with the terminator.
+    let n = unsafe { GetUserDefaultGeoName(buffer.as_mut_ptr(), buffer.len() as i32) };
+    if n <= 1 {
+        return None;
+    }
+    let code = String::from_utf16_lossy(&buffer[..(n as usize - 1)]);
+    (code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic())).then(|| code.to_ascii_uppercase())
+}
+
 pub fn node_executable() -> PathBuf {
     std::env::var_os("FIRE_CODE_NODE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("node.exe"))
 }

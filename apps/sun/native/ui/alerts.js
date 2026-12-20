@@ -146,13 +146,22 @@ function ago(ms) {
  * first, then a few English ones that know other zones' names, then a table; "GMT+8" if none does.
  */
 const ZONE_NAMES = { 'Asia/Hong_Kong': 'HKT', 'Asia/Singapore': 'SGT', 'Asia/Kuala_Lumpur': 'MYT', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST', 'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST', 'Asia/Calcutta': 'IST', 'Asia/Manila': 'PHT', 'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST' }
+/**
+ * The zone's name in Windows' own region, when the region has one at this offset (reported: "it shows CST where it is
+ * supposed to show HKT"): Windows' "China Standard Time" is Hong Kong's zone as well as Beijing's, and the browser calls
+ * it Asia/Shanghai. Fire Code reads the region (Settings → Time & language → Region) and sends it with the feed.
+ * Kept the same as core's `monitoring/localTime.ts` REGION_ZONES.
+ */
+const REGION_ZONES = { HK: [480, 'HKT'], MO: [480, 'CST'], CN: [480, 'CST'], TW: [480, 'CST'], SG: [480, 'SGT'], MY: [480, 'MYT'], PH: [480, 'PHT'], IN: [330, 'IST'], LK: [330, 'IST'], JP: [540, 'JST'], KR: [540, 'KST'], ID: [420, 'WIB'], TH: [420, 'ICT'], VN: [420, 'ICT'], AE: [240, 'GST'], PK: [300, 'PKT'], BD: [360, 'BST'] }
 const zoneNames = new Map()
 function zoneName(d) {
-  const key = d.getTimezoneOffset()
+  const key = `${d.getTimezoneOffset()}|${state.data?.region ?? ''}`
   if (!zoneNames.has(key)) zoneNames.set(key, findZoneName(d))
   return zoneNames.get(key)
 }
 function findZoneName(d) {
+  const byRegion = REGION_ZONES[state.data?.region ?? '']
+  if (byRegion !== undefined && byRegion[0] === -d.getTimezoneOffset()) return byRegion[1]
   let zone = ''
   try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { /* none */ }
   const nameIn = (locale) => {

@@ -269,6 +269,10 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     if let Some(rg) = &spec.ripgrep {
         command.env("LIGHT_CODE_RIPGREP", rg);
     }
+    // Windows' region, for naming the time zone in local times (core monitoring/localTime.ts).
+    if let Some(region) = crate::system::home_region() {
+        command.env("LIGHT_CODE_REGION", region);
+    }
     // More of Node's background threads (file reads and name lookups share 4 by default, and one slow network path can
     // hold them all - reported as a chat taking minutes to load its skills and Python tools). Kept if already set.
     let pool_set = std::env::var_os("UV_THREADPOOL_SIZE").is_some() || spec.env.iter().any(|(name, _)| name.eq_ignore_ascii_case("UV_THREADPOOL_SIZE"));

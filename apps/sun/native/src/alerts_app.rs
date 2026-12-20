@@ -851,6 +851,7 @@ impl App {
             "agentError": data.agent_error,
             "teamShared": self.team_ready().is_ok(),
             "appearance": { "theme": self.state.settings.theme, "accent": self.state.settings.accent },
+            "region": crate::system::home_region(),
         })
     }
 

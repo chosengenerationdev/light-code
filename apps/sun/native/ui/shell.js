@@ -4706,7 +4706,11 @@ function groupPath(groups, id) {
 function groupDescendants(groups, id) {
   const found = new Set()
   const walk = (parent) => {
-    for (const g of groups) if (!found.has(g.id) && groupParentOf(groups, g.id) === parent) (found.add(g.id), walk(g.id))
+    for (const g of groups) {
+      if (found.has(g.id) || groupParentOf(groups, g.id) !== parent) continue
+      found.add(g.id)
+      walk(g.id)
+    }
   }
   walk(id)
   return found

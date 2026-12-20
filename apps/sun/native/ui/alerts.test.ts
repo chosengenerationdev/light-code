@@ -121,6 +121,20 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('#a-detail')?.textContent).toContain('The model replied with nothing.')
   })
 
+  // Reported: "it shows CST where it is supposed to show HKT" - Windows' China Standard Time is Hong Kong's zone too.
+  it("names the time zone by Windows' region, the same table core uses", async () => {
+    const core = await import('../../../../packages/core/src/monitoring/localTime.js')
+    const page = fs.readFileSync(path.join(__dirname, 'alerts.js'), 'utf8')
+    const table = JSON.parse(`{${/const REGION_ZONES = \{([^}]*)\}/.exec(page)![1]!.replace(/(\w+): \[/g, '"$1": [').replace(/'/g, '"')}}`) as Record<string, [number, string]>
+    expect(table).toEqual(JSON.parse(JSON.stringify(core.REGION_ZONES)))
+    // A region whose zone is the one in use here names it, whatever the browser would call it.
+    const here = -new Date().getTimezoneOffset()
+    const region = Object.entries(table).find(([, [offset]]) => offset === here)
+    if (region === undefined) return
+    receive(data([alert('a1', 'red', 'db1')], { region: region[0] }))
+    expect(document.querySelector('#a-detail .a-detail-time')?.textContent).toContain(` ${region[1][1]} · `)
+  })
+
   it('shows when each alert came, and asks nothing of an information alert', () => {
     // The time it came is on the card, to the second when hovered.
     const time = document.querySelector<HTMLElement>('.a-card[data-key="a1"] .a-time')

@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.163.0 (Fire Open Code 0.3.39)
+
+- **Hong Kong time shows as HKT, not CST.** Windows has one zone, "China Standard Time", for Hong Kong and Beijing alike, and the browser reports it as Asia/Shanghai. Fire Code now names the zone from Windows' own region (Settings → Time & language → Region): Hong Kong is HKT, Singapore SGT, mainland China CST, and so on - only when that region's zone is the one in use, so a laptop set to another zone keeps that zone's name. The agent's alert tools use the same rule.
+
 ## 0.162.0 (Fire Open Code 0.3.38)
 
 - **Groups inside groups** on the monitoring dashboard, as many levels as you need. A group's **Inside** setting puts it in another group (right-click a folder → **New group inside…**, or the + on an opened folder). An opened folder shows the folders inside it, then its own monitors and feeds; a folder's colour and counts include everything below it; the trail **Groups / Payments / Nightly** goes back to any level, and **‹**, Esc or Backspace go up one. Deleting a group moves the groups inside it up a level. A shared group inside a group kept only on your computer shows at the top level for colleagues.
