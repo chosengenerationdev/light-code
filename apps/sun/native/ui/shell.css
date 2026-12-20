@@ -3122,3 +3122,7 @@ input[type='password']:focus {
 .group-crumbs .folder-icon svg { width: 18px; height: 18px; fill: color-mix(in srgb, var(--group, var(--text-2)) 22%, transparent); stroke: currentColor; }
 .group-crumb-sep { color: var(--text-3); }
 .group-crumbs .icon-btn { margin-left: auto; }
+.group-crumbs .icon-btn + .icon-btn { margin-left: 0; }
+.group-crumb { background: none; border: 0; padding: 0; font: inherit; color: var(--text-2); cursor: pointer; }
+.group-crumb:hover { color: var(--accent); text-decoration: underline; }
+.group-back { min-width: 28px; }

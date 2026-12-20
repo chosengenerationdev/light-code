@@ -544,6 +544,54 @@ pub struct Group {
     pub shared: bool,
     pub by: Option<String>,
     pub at: Option<i64>,
+    /// The group it sits in (asked for: "group groups ... like folder inside a folder, more levels if needed"); none at
+    /// the top. A parent that is not here - a colleague's shared group inside a group only they keep - counts as none.
+    pub parent: Option<String>,
+}
+
+/**
+ * The group `id` sits in, as the dashboard shows it: its `parent` when that group exists and following parents up from
+ * it never comes back to `id`; otherwise none - the top level.
+ */
+pub fn group_parent<'a>(groups: &'a [Group], id: &str) -> Option<&'a str> {
+    let parent = groups.iter().find(|g| g.id == id)?.parent.as_deref()?;
+    let mut seen = vec![id];
+    let mut at = parent;
+    loop {
+        if seen.contains(&at) {
+            return None;
+        }
+        let g = groups.iter().find(|g| g.id == at)?;
+        seen.push(at);
+        match g.parent.as_deref() {
+            Some(next) => at = next,
+            None => return Some(parent),
+        }
+    }
+}
+
+/** Why `id` cannot be put inside `parent`: not a group here, itself, or one of the groups inside it. */
+pub fn group_parent_problem(groups: &[Group], id: &str, parent: &str) -> Option<String> {
+    if parent == id {
+        return Some("A group cannot sit inside itself.".into());
+    }
+    let Some(target) = groups.iter().find(|g| g.id == parent) else {
+        return Some("That group is not here any more.".into());
+    };
+    // Walking up from the new parent must not reach the group being moved: that would put it inside its own folder.
+    let mut at = Some(target.id.as_str());
+    let mut steps = 0;
+    while let Some(current) = at {
+        if current == id {
+            return Some(format!("\"{}\" is inside this group, so this group cannot go inside it.", target.name));
+        }
+        steps += 1;
+        if steps > groups.len() {
+            break;
+        }
+        at = group_parent(groups, current);
+    }
+    None
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -1765,4 +1813,30 @@ mod tests {
         std::fs::write(format!("{dir}/dark.html"), alert_page(sample, true, Some("f26b1d"))).unwrap();
         std::fs::write(format!("{dir}/light.html"), alert_page(sample, false, Some("f26b1d"))).unwrap();
     }
+
+    fn group(id: &str, parent: Option<&str>) -> Group {
+        Group { id: id.into(), name: id.to_uppercase(), parent: parent.map(String::from), ..Group::default() }
+    }
+
+    #[test]
+    fn groups_sit_inside_groups_as_deep_as_needed_and_never_inside_themselves() {
+        // Payments / Nightly / Batch, and Infra at the top.
+        let groups = vec![group("pay", None), group("night", Some("pay")), group("batch", Some("night")), group("infra", None)];
+        assert_eq!(group_parent(&groups, "batch"), Some("night"));
+        assert_eq!(group_parent(&groups, "night"), Some("pay"));
+        assert_eq!(group_parent(&groups, "pay"), None);
+        // Moves that are fine, and the ones that would make a loop.
+        assert_eq!(group_parent_problem(&groups, "infra", "batch"), None);
+        assert_eq!(group_parent_problem(&groups, "batch", "infra"), None);
+        assert!(group_parent_problem(&groups, "pay", "pay").unwrap().contains("itself"));
+        assert!(group_parent_problem(&groups, "pay", "batch").unwrap().contains("BATCH"));
+        assert!(group_parent_problem(&groups, "night", "batch").is_some());
+        assert!(group_parent_problem(&groups, "pay", "gone").is_some());
+        // A parent that is not here, or a loop already in the file (two hands editing), is the top level.
+        let odd = vec![group("a", Some("missing")), group("b", Some("c")), group("c", Some("b"))];
+        assert_eq!(group_parent(&odd, "a"), None);
+        assert_eq!(group_parent(&odd, "b"), None);
+        assert_eq!(group_parent(&odd, "c"), None);
+    }
+
 }

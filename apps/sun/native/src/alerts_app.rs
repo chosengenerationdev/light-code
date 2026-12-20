@@ -1256,6 +1256,12 @@ impl App {
                     self.monitoring.next_id += 1;
                 }
                 group.members.dedup();
+                group.parent = group.parent.filter(|p| !p.trim().is_empty());
+                if let Some(parent) = &group.parent {
+                    if let Some(problem) = alerts::group_parent_problem(&self.monitoring.feeds.file.groups, &group.id, parent) {
+                        return Err(problem);
+                    }
+                }
                 let was_shared = self.monitoring.feeds.file.groups.iter().any(|g| g.id == group.id && g.shared);
                 if group.shared {
                     self.team_ready().map_err(|e| format!("Sharing a group with the team uses the team's history index: {e}"))?;
@@ -1272,12 +1278,24 @@ impl App {
             "groupDelete" => {
                 let id = args.get("id").and_then(Value::as_str).ok_or("Choose the group.")?.to_string();
                 let shared = self.monitoring.feeds.file.groups.iter().any(|g| g.id == id && g.shared);
+                // The groups inside it are kept: they move up to where it was.
+                let up = alerts::group_parent(&self.monitoring.feeds.file.groups, &id).map(String::from);
+                let mut moved = Vec::new();
+                for g in &mut self.monitoring.feeds.file.groups {
+                    if g.parent.as_deref() == Some(id.as_str()) {
+                        g.parent = up.clone();
+                        moved.push(g.clone());
+                    }
+                }
                 self.monitoring.feeds.file.groups.retain(|g| g.id != id);
                 self.monitoring.feeds.store.save_feeds(&self.monitoring.feeds.file)?;
                 if shared {
                     let _ = self.store_request("removeGroup", json!({ "id": id }), Pending::GroupWrite { started: Instant::now() });
                 }
-                Ok(json!({}))
+                for g in moved.iter().filter(|g| g.shared) {
+                    self.share_group(g, true);
+                }
+                Ok(json!({ "movedUp": moved.len() }))
             }
             "groupAssign" => {
                 // A monitor (`m:<name>`) or feed (`f:<name>`) put in one group, or taken out of all of them.

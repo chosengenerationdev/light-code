@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.162.0 (Fire Open Code 0.3.38)
+
+- **Groups inside groups** on the monitoring dashboard, as many levels as you need. A group's **Inside** setting puts it in another group (right-click a folder → **New group inside…**, or the + on an opened folder). An opened folder shows the folders inside it, then its own monitors and feeds; a folder's colour and counts include everything below it; the trail **Groups / Payments / Nightly** goes back to any level, and **‹**, Esc or Backspace go up one. Deleting a group moves the groups inside it up a level. A shared group inside a group kept only on your computer shows at the top level for colleagues.
+- **One click opens a group's folder** (it was a double-click).
+
 ## 0.161.0 (Fire Open Code 0.3.37)
 
 - **"The monitoring executor stopped" can be started again from the banner.** The background host that reads alert feeds and runs tool monitors was already tried again a minute after it stopped; the dashboard's banner now has **Start again** (at once, letting go of whatever was waiting for it) and **Open its log** (`monitoring\\executor.log`, which says why it stopped), and names alert feeds when you have them.

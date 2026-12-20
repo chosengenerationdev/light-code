@@ -98,6 +98,8 @@ export interface SharedGroup {
   members: string[]
   by?: string | undefined
   at?: number | undefined
+  /** The group it sits in (Fire Code's nested groups); kept as given. */
+  parent?: string | null | undefined
 }
 
 /** One saved version of a monitor skill, as Fire Code saw it arrive (`monitor.rs` `Revision`). */

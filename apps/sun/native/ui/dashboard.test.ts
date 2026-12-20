@@ -396,11 +396,8 @@ describe('alert feeds and groups on the dashboard', () => {
     ])
     expect(folder?.classList.contains('lv-red')).toBe(true)
     expect(document.querySelector('.group-section')).toBeNull()
-    // One click selects nothing; two on the same folder open it, even when the dashboard is drawn again in between.
+    // One click opens it (asked for: "single click instead of double click").
     folder?.click()
-    expect(document.querySelector('.group-section')).toBeNull()
-    withFeeds([{ id: 'g1', name: 'Payments', color: '#3b82f6', members: ['f:payments', 'm:disks'], shared: true, by: 'ana', at: 1 }])
-    document.querySelector<HTMLElement>('.folder-tile[data-group="g1"]')?.click()
     const section = document.querySelector<HTMLElement>('.group-section')
     expect(section?.textContent).toContain('Payments')
     expect(section?.textContent).toContain('shared with the team · last saved by ana')
@@ -420,6 +417,57 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(sources.map((s) => s.dataset['source'])).toEqual(['db1', 'api'])
     sources[0]?.click()
     expect(ops().at(-1)).toMatchObject({ op: 'feedOpen', args: { name: 'payments', source: 'db1' } })
+    localStorage.removeItem('dash-arrange')
+  })
+
+  // Asked for: "group groups under monitoring, like folder inside a folder (it can go more levels if needed)".
+  it('shows groups inside groups as folders inside folders, with the colour of everything below, and a way back up', () => {
+    withFeeds([
+      { id: 'pay', name: 'Payments', color: '#3b82f6', members: [], shared: false, by: null, at: null },
+      { id: 'night', name: 'Nightly', color: null, members: ['m:disks'], shared: false, by: null, at: null, parent: 'pay' },
+      { id: 'batch', name: 'Batch', color: null, members: ['f:payments'], shared: false, by: null, at: null, parent: 'night' },
+    ])
+    open()
+    const arrange = document.querySelector<HTMLSelectElement>('.dash-arrange')
+    arrange!.value = 'groups'
+    arrange!.dispatchEvent(new Event('change'))
+    // Only the top level at first; its folder shows the worst of everything inside it, at every level.
+    const top = () => [...document.querySelectorAll<HTMLElement>('.folder-tile')].map((f) => f.dataset['group'])
+    expect(top()).toEqual(['pay'])
+    const pay = document.querySelector<HTMLElement>('.folder-tile[data-group="pay"]')
+    expect(pay?.classList.contains('lv-red')).toBe(true)
+    expect(pay?.textContent).toContain('1 group')
+    pay?.click()
+    expect(top()).toEqual(['night'])
+    document.querySelector<HTMLElement>('.folder-tile[data-group="night"]')?.click()
+    // Inside Nightly: Batch as a folder and the disks monitor as a tile, and the trail back up.
+    expect(top()).toEqual(['batch'])
+    expect(document.querySelector('.group-section .tile[data-name="disks"]')).not.toBeNull()
+    expect(document.querySelector('.group-crumbs')?.textContent).toContain('Groups/Payments/')
+    document.querySelector<HTMLElement>('.folder-tile[data-group="batch"]')?.click()
+    expect(document.querySelector('.group-section .feed-tile[data-feed="payments"]')).not.toBeNull()
+    // Backspace goes up one level; a crumb jumps straight to its level.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace' }))
+    expect(document.querySelector('.group-head')?.textContent).toBe('Nightly')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.group-crumb')].find((b) => b.textContent === 'Groups')?.click()
+    expect(top()).toEqual(['pay'])
+    // New group inside, from a folder: the dialog starts inside it, and saves the parent.
+    document.querySelector('.folder-tile[data-group="pay"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('New group inside'))?.click()
+    const inside = document.querySelector<HTMLSelectElement>('select[aria-label="Inside"]')
+    expect(inside?.value).toBe('pay')
+    expect([...(inside?.options ?? [])].map((o) => o.text)).toEqual(['Top level - not inside another group', 'Payments', 'Payments / Nightly', 'Payments / Nightly / Batch'])
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Group name"]')!
+    name.value = 'Cards'
+    name.dispatchEvent(new Event('input'))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal button')].find((b) => b.textContent === 'Save')?.click()
+    expect(ops().at(-1)).toMatchObject({ op: 'groupSave', args: { group: { name: 'Cards', parent: 'pay' } } })
+    // Editing a group never offers itself or a group inside it as its parent.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    document.querySelector('.folder-tile[data-group="pay"]')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.menu button')].find((b) => b.textContent?.includes('Edit the group'))?.click()
+    expect([...(document.querySelector<HTMLSelectElement>('select[aria-label="Inside"]')?.options ?? [])].map((o) => o.text)).toEqual(['Top level - not inside another group'])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     localStorage.removeItem('dash-arrange')
   })
 

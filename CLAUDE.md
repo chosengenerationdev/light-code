@@ -5277,8 +5277,12 @@ right-click → create a skill **with the agent**.
   (asked for: "treated like folders, when double click on group, it should show underlying alerts ... grouped status
   indicator on group folder"): `folderTile` (colour strip, worst level's glow, a bar and chips by level, open alerts),
   plus a "Not in a group" folder (`LOOSE_GROUP`); `dash.openGroup` shows one with **‹ Groups**, Esc or Backspace back.
-  The double-click is two clicks on the same group within 500 ms remembered in `dash.folderClick`, not `dblclick`:
-  the dashboard is redrawn whenever a check finishes, which would swallow the second click of a real double-click.
+  **One click opens it** (Fire Code 0.162.0, asked for; it was a remembered double-click). **Groups nest**
+  (`Group.parent`; asked for: "folder inside a folder, more levels if needed"): `alerts::group_parent` (Rust) and
+  `groupParentOf` (shell.js) agree - a parent that is missing or would loop counts as the top level, so a colleague's
+  shared group inside a group only they keep shows at the top. `group_parent_problem` refuses a save into itself or a
+  descendant; deleting a group moves its children up (shared ones re-shared). A folder's colour and counts are its whole
+  subtree (`groupAllMembers`); crumbs and Esc/Backspace go up one level (`groupUp`).
 - **Setup export** carries feeds and local groups (`SetupFile.alert_feeds`); import adds only names not here.
 - **Scale, history, sharing, timestamps** (Fire Code 0.153.0, asked for: "even when there are 10000 alerts in one day";
   "local history of alerts using local qdrant ... configurable"; sharing "on selection basis"; "no need to acknowledge
