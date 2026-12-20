@@ -1596,6 +1596,7 @@ still change files by hand.
       'something dangerous', 'does something dangerous', 'dangerous command', 'not allowed to', 'from hallucinating', 'is hallucinating', 'hallucinates', 'makes things up', 'keep the agent focused', 'audit log',
       'which models', 'which roles', 'roles report', 'report on this chat', 'who worked on', 'models used',
       'behind the scenes', 'what happened', 'task report', 'audit report', 'how the reranker was used', 'how the decision model was used',
+      'audit index name', 'audit alias', 'choose the audit index', 'audit monitoring agent', 'audit agentic workspace', 'audit specialists', 'audit sub-agents', 'every agent',
     ],
     body: `
 **Settings → Project → Auditor** and **Anti Hallucinator**, saved for the open project (\`observers\` in
@@ -1607,7 +1608,20 @@ shown, every result, and how each turn ended. The record is written by Light Cod
 even with no model chosen. It goes to a journal on this machine (one file per session and day, under Light
 Code's storage folder, outside the repository; kept 90 days, \`observers.auditor.retentionDays\`), with
 secrets removed, and - when an OpenSearch connection exists - also to **your own index**,
-\`light-code-audit-<your name>\` (untick "Also record in my own OpenSearch index" to stop that).
+\`light-code-audit-<your name>\` (untick "Also record in my own OpenSearch index" to stop that). **Choose another index or
+an alias** under that box: type to search the connection's indexes and aliases (aliases are marked), or pick one; with
+several OpenSearch connections, choose which. Blank is your own. A name that does not exist yet is created; an alias
+takes the records through its write index (\`is_write_index\`), and says so if it has none.
+
+**Every agent's work is recorded, not only the chat's** - each under its own name: specialists and sub-agents (what
+they were asked, what they answered, every tool they called with its approval and result), the **monitoring agent** of
+an alert feed (the alerts it was given, each step, its tools, its decisions and the decision model's confirmations),
+each **monitor's check** (the tool it ran and what came back), monitoring explanations and triage, and the **agentic
+workspace** (Jira's queue whenever it changes, each issue given to the agent, work orders, messages between issue
+chats, the setup checked before Turn On) - alongside the agentic chats' own turns, which are recorded as every chat's
+are. The rules below apply to all of them. The Anti Hallucinator watches only the chat's own agent. Monitoring and the
+agentic workspace run in the chat of the codebase they belong to (monitoring: the codebase chosen in Fire Code's
+monitoring settings), so switch the Auditor on for that project.
 
 **It tells you at once when the agent does something dangerous or not allowed**: runs a command marked risky,
 changes a file outside the workspace, is refused a path on the deny list or outside the workspace, or calls a
@@ -2279,7 +2293,7 @@ always asks you).
       'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
       'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
       'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
-      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
+      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'alert time', 'time zone', 'local time', 'utc', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2368,8 +2382,10 @@ list by source, severity or day. Each alert can be **acknowledged** (for good or
 tomorrow, a week, until a date), **dismissed** and restored - one, several ticked, or all from one source from its
 right-click menu. Keys: arrows or j/k, a acknowledge, d dismiss, e explain, / search.
 
-**When it came**: every card and tile shows the time the alert came (hover for the full date and time), and the open alert
-shows it in full with how long ago. **Only problems wait for you**: red, amber and purple alerts are open until handled;
+**When it came**: every card and tile shows the time the alert came, and the open alert shows it in full with how long
+ago - **in this computer's time zone, as 12-Dec-2026 6:50 AM HKT** (hover the open alert's time for the UTC it was
+recorded at). The index keeps UTC, and a time written in it without a zone is read as UTC. The alert tools give the
+agent both, the UTC and the local time, so it quotes your local time. **Only problems wait for you**: red, amber and purple alerts are open until handled;
 **information** (blue) and **all clear** (green) are listed under the **Information** tab and are never acknowledged or
 snoozed, so they never count as waiting.
 

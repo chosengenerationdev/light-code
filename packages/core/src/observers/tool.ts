@@ -56,6 +56,7 @@ export function auditRow(record: AuditRecord): Record<string, unknown> {
   if (record.task !== undefined) row['task'] = record.task
   if (e !== undefined) {
     row['kind'] = e.kind
+    if (e.agent !== undefined) row['agent'] = e.agent
     if ('tool' in e) row['tool'] = e.tool
     if (e.kind === 'approval') {
       row['decision'] = e.decision

@@ -2247,7 +2247,7 @@ export type HostToUiMessage =
   | { type: 'subAgentRuns'; runs: SubAgentRun[] }
   | { type: 'readOnlySkills'; folders: string[]; indexes: ReadOnlySkillIndexView[]; stores: { id: string; label: string; kind: string }[] }
   /** `error` with an empty list is normal on a cluster that denies listing: the name can still be typed. */
-  | { type: 'readOnlySkillIndexes'; storeId: string; indexes: string[]; error?: string }
+  | { type: 'readOnlySkillIndexes'; storeId: string; indexes: string[]; aliases?: string[]; error?: string }
   | { type: 'handoffProgress'; phase: 'gathering' | 'writing' | 'starting' | 'done' | 'failed' | 'cancelled'; written?: number; message?: string; continuing?: boolean }
   /** The answer to `saveEditorFile`. `conflict` means the file changed on disk after it was opened. */
   | { type: 'editorSaved'; path: string; ok: boolean; mtimeMs?: number; conflict?: boolean; message?: string }
@@ -3068,6 +3068,11 @@ export interface ObserversMessage {
   helper: boolean
   /** Whether any OpenSearch connection is configured. */
   opensearch: boolean
+  /** The OpenSearch connections the record may go to, for the panel's picker. */
+  stores?: { id: string; label: string }[]
+  /** The connection and index (or alias) it goes to when none is chosen: the active OpenSearch one, light-code-audit-<user>. */
+  defaultStoreId?: string
+  defaultIndex?: string
 }
 
 export interface ProjectMessage {

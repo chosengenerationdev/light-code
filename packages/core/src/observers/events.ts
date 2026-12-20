@@ -8,7 +8,17 @@ import { matchRiskyCommand, type RiskyCommandRule } from '../approval/riskyComma
  * result carries what the tool returned. Text is capped here, once, so the journal, the index and the
  * observer processes all get the same record.
  */
-export type ObservedEvent =
+export type ObservedEvent = ObservedKind & {
+  /**
+   * Who did it, when it was not this chat's own agent (asked for: "make sure it taps into all agent works, including
+   * agentic workspace work and agentic monitoring work"): a specialist or sub-agent ("Tester", "Sub-agent reviewer"),
+   * the monitoring agent of an alert feed, a monitor's check, the agentic workspace. Recorded and checked like the rest;
+   * never sent to the Anti Hallucinator, which keeps one agent on course.
+   */
+  agent?: string
+}
+
+type ObservedKind =
   | { kind: 'turnStart'; at: number; text: string; mode: string; model: string; participants?: Record<string, string> }
   /**
    * Something Light Code did behind the scenes for the request - the reranker reordering a search, the memory kept or

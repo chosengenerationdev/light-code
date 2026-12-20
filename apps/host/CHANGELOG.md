@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.257.0
+
+- **Choose the Auditor's index, or an alias**: Settings → Project → Auditor, under "Also record in my own OpenSearch index" - type to search the connection's indexes and aliases (aliases marked) or pick one, and choose the connection when there are several. Blank is your own `light-code-audit-<you>`. An existing alias is written through its write index, and one with none says so.
+- **The Auditor records every agent's work, not only the chat's**, each under its own name: specialists and sub-agents (question, answer, every tool call with its approval and result), the monitoring agent of an alert feed (its batch, steps, tools, decisions and the decision model's confirmations), each monitor's check, monitoring explanations and triage, and the agentic workspace (Jira's queue when it changes, issues given to the agent, work orders, messages between issue chats, the setup checked before Turn On). The danger rules apply to all of them; the Anti Hallucinator still watches only the chat's own agent.
+- Fire Code's alert feeds: a time in the index written without a zone is read as UTC (it was read as local time), and the alert tools give the agent each time in UTC and in local time.
+
 ## 0.256.0
 
 - Fire Code's alert feeds: one same-alert rule (`alertSignature`: a mapped key, else source and normalised title), shared with Fire Code's Rust by test cases; past alerts grouped into alike kinds by words and, with a feed's meanings cache (embeddings in a chosen vector store, filled on poll and a 30-day backfill), by meaning; the decision model judges "same problem".

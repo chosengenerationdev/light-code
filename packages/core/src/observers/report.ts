@@ -65,6 +65,23 @@ export function rolesReport(records: readonly AuditRecord[]): RolesReport {
     }
     const e = record.event
     if (e === undefined) continue
+    // Another agent's work (a specialist, the monitoring agent, the agentic workspace): on the timeline, by name.
+    if (e.agent !== undefined) {
+      if (e.kind === 'toolCall') {
+        tools.set(e.tool, (tools.get(e.tool) ?? 0) + 1)
+        line(record.at, `${e.agent} called ${e.tool}`)
+      } else if (e.kind === 'assistant' || e.kind === 'behind') {
+        line(record.at, `${e.agent}: ${(e.kind === 'assistant' ? e.text : e.summary).replace(/\s+/g, ' ').slice(0, 200)}`)
+      } else if (e.kind === 'approval' && e.decision === 'denied') {
+        line(record.at, `You denied ${e.agent} ${e.tool}`)
+      } else if (e.kind === 'refused') {
+        line(record.at, `Refused ${e.agent}: ${e.tool} - ${e.reason.slice(0, 160)}`)
+      } else if (e.kind === 'decision') {
+        decisions.set(e.purpose, (decisions.get(e.purpose) ?? 0) + 1)
+        line(record.at, `Decision model for ${e.agent} - ${e.purpose}: ${e.outcome}`)
+      }
+      continue
+    }
     if (e.kind === 'turnStart') {
       requests += 1
       const key = `${e.model}|${e.mode}`

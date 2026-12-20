@@ -140,19 +140,63 @@ function ago(ms) {
   if (d < 86400) return `${Math.round(d / 3600)} h ago`
   return `${Math.round(d / 86400)} d ago`
 }
-const stamp = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-/** The full time an alert came, to the second. */
-const fullStamp = (ms) => new Date(ms).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
-/** When an alert came, short (asked for: a timestamp on each alert): the time today; the date and time before that. */
+/**
+ * This computer's time zone as a short name - "HKT", "IST", "SGT" - for "12-Dec-2026 6:50 AM HKT" (asked for: the
+ * index keeps UTC, show local time). Windows' locale alone mostly gives "GMT+8", so the user's own language is tried
+ * first, then a few English ones that know other zones' names, then a table; "GMT+8" if none does.
+ */
+const ZONE_NAMES = { 'Asia/Hong_Kong': 'HKT', 'Asia/Singapore': 'SGT', 'Asia/Kuala_Lumpur': 'MYT', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST', 'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST', 'Asia/Calcutta': 'IST', 'Asia/Manila': 'PHT', 'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST' }
+const zoneNames = new Map()
+function zoneName(d) {
+  const key = d.getTimezoneOffset()
+  if (!zoneNames.has(key)) zoneNames.set(key, findZoneName(d))
+  return zoneNames.get(key)
+}
+function findZoneName(d) {
+  let zone = ''
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { /* none */ }
+  const nameIn = (locale) => {
+    try {
+      return new Intl.DateTimeFormat(locale, { timeZoneName: 'short' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? ''
+    } catch {
+      return ''
+    }
+  }
+  const numeric = (n) => !n || /^(GMT|UTC)([+-]|$)/.test(n)
+  for (const locale of [typeof navigator !== 'undefined' ? navigator.language : undefined, 'en-US', 'en-GB', 'en-HK', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA', 'en-SG']) {
+    const n = nameIn(locale)
+    if (!numeric(n)) return n
+  }
+  return ZONE_NAMES[zone] ?? (nameIn('en-US') || 'UTC')
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "6:50 AM" in this computer's time (`seconds`: "6:50:12 AM"). */
+function timeOf(d, seconds = false) {
+  const h = d.getHours() % 12 || 12
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${h}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ''} ${d.getHours() < 12 ? 'AM' : 'PM'}`
+}
+/** "12-Dec-2026" in this computer's time. */
+const dateOf = (d) => `${String(d.getDate()).padStart(2, '0')}-${MONTHS[d.getMonth()]}-${d.getFullYear()}`
+/** "12-Dec-2026 6:50 AM HKT": every time an alert window shows, in local time with the zone named. */
+function localStamp(ms, seconds = false) {
+  const d = new Date(ms)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${dateOf(d)} ${timeOf(d, seconds)} ${zoneName(d)}`
+}
+const stamp = (ms) => localStamp(ms)
+/** The full time an alert came (its exact UTC time, to the second, is the hover). */
+const fullStamp = (ms) => localStamp(ms)
+/** When an alert came, short, in a row: "6:50 AM HKT" today, "Yesterday 6:50 AM HKT", else the whole date. */
 function clock(ms) {
   const d = new Date(ms)
   const now = new Date()
-  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const time = `${timeOf(d)} ${zoneName(d)}`
   if (d.toDateString() === now.toDateString()) return time
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
   if (d.toDateString() === yesterday.toDateString()) return `Yesterday ${time}`
-  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }), hour: '2-digit', minute: '2-digit' })
+  return localStamp(ms)
 }
 
 /** A problem - failure, warning, cannot tell. Only these are acknowledged or snoozed (asked for); information and all clear ask nothing. */
@@ -735,7 +779,7 @@ function renderDetail() {
         { class: 'a-detail-meta' },
         el('span', { class: `a-sev big lv-${a.level}`, text: a.severity }),
         a.source ? el('button', { class: 'a-src link', text: a.source, title: 'Only alerts from this source', onclick: () => ((state.source = a.source), render()) }) : null,
-        el('span', { class: 'a-detail-time', text: `${fullStamp(a.at)} · ${ago(a.at)}`, title: `Came at ${new Date(a.at).toISOString()} (UTC)` }),
+        el('span', { class: 'a-detail-time', text: `${fullStamp(a.at)} · ${ago(a.at)}`, title: `Came at ${new Date(a.at).toISOString().replace('T', ' ').replace(/\.\d+Z$/, '')} UTC` }),
         a.format ? el('span', { class: 'muted a-format', text: a.format === 'text' ? 'Plain text' : 'HTML', title: 'What the message was in the index' }) : null,
         badge(a),
         a.ackedUntil ? el('span', { class: 'muted', text: `until ${stamp(a.ackedUntil * 1000)}` }) : null,

@@ -1,3 +1,4 @@
+import type { ObservedEvent } from '../observers/events.js'
 import type { ChatMessage, ChatProvider, ToolDefinition } from '../providers/types.js'
 import { ALWAYS_ASK_TOOLS } from '../approval/policy.js'
 import type { Tool, ToolExecutionContext } from '../tools/types.js'
@@ -81,6 +82,8 @@ export interface ConsultationOptions {
    * Deliberately not on `ToolExecutionContext`: it belongs to *this* consultation, and putting it
    * on the shared context would hand an approver to every other caller of these tools.
    */
+  /** Each tool call, its approval and result, for the Auditor (`ObserverHub.event`), labelled by the caller. */
+  observe?: (event: ObservedEvent) => void
   approve?: (tool: Tool, args: unknown) => Promise<boolean>
   provider: ChatProvider
   prompt: string
@@ -176,8 +179,20 @@ export async function runConsultTool(
   name: string,
   argumentsText: string,
   byName: ReadonlyMap<string, Tool>,
-  options: Pick<ConsultationOptions, 'approve' | 'context'>,
+  options: Pick<ConsultationOptions, 'approve' | 'context' | 'observe'>,
 ): Promise<string> {
+  const content = await runConsultToolInner(name, argumentsText, byName, options)
+  options.observe?.({ kind: 'toolResult', at: Date.now(), tool: name, ok: !/^(That failed:|You have no "|The user did not approve|Those arguments are not valid)/.test(content), text: content })
+  return content
+}
+
+async function runConsultToolInner(
+  name: string,
+  argumentsText: string,
+  byName: ReadonlyMap<string, Tool>,
+  options: Pick<ConsultationOptions, 'approve' | 'context' | 'observe'>,
+): Promise<string> {
+  options.observe?.({ kind: 'toolCall', at: Date.now(), tool: name, args: argumentsText })
   const tool = byName.get(name)
   if (tool === undefined) {
     // A specialist reaching for a tool it lacks has misjudged what it has: said so, with what it can use.
@@ -191,9 +206,11 @@ export async function runConsultTool(
      * definition - a tool added to the read group later stays free, one added anywhere else is gated. With no
      * approver it is refused, the direction `requestPathAccess` fails in when there is nobody to answer.
      */
-    const permitted =
-      (tool.group === 'read' && !ALWAYS_ASK_TOOLS.has(tool.name)) ||
-      (options.approve !== undefined && (await options.approve(tool, parsed.data)))
+    const free = tool.group === 'read' && !ALWAYS_ASK_TOOLS.has(tool.name)
+    const permitted = free || (options.approve !== undefined && (await options.approve(tool, parsed.data)))
+    // The approval itself is recorded by the gate (`approveForAgent` -> the loop's onApproval path) only for the chat's
+    // agent; a specialist's is said here, so the record shows who was refused or allowed what.
+    if (!free) options.observe?.({ kind: 'approval', at: Date.now(), tool: tool.name, decision: permitted ? 'approved' : 'denied', preview: argumentsText })
     const result = !permitted
       ? { content: `The user did not approve ${tool.name}. Say what you would have done and why, and let the assistant put it to them instead.` }
       : parsed.success

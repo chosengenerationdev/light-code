@@ -493,7 +493,7 @@ import {
   type UiToHostMessage,
   type WorkspaceApprovals,
 } from '../index.js'
-import { runToolCallOutsideTurn } from '../agent/loop.js'
+import { runToolCallOutsideTurn, type AgentTurnEvents } from '../agent/loop.js'
 import { truncateToolResult } from '../agent/truncate.js'
 import { CODE_MODE } from '../modes/builtin.js'
 import { openCodeModelSees } from '../opencode/vision.js'
@@ -6440,6 +6440,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     outcome: (decision: Decision) => string,
     signal?: AbortSignal,
     timeoutMs = 10_000,
+    /** Whose decision it confirms, when it is not this chat's agent's (the monitoring agent of a feed). */
+    agent?: string,
   ): Promise<Decision | undefined> {
     const found = decisionModelFrom(await loadSettings())
     if (found === undefined) return undefined
@@ -6452,6 +6454,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       question: question.question,
       outcome: outcome(decision),
       ...(decision.probabilities !== undefined ? { probabilities: decision.probabilities } : {}),
+      ...(agent !== undefined ? { agent } : {}),
     })
     return decision
   }
@@ -6700,6 +6703,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return { tls: out, ...(warning !== undefined ? { warning } : {}) }
   }
 
+  /** The connection `observerIndex` writes to, so choosing another connection with the same index name is noticed. */
+  let observerIndexStore: string | undefined
   async function resolveAuditIndex(config: LightCodeConfig): Promise<AuditIndex | undefined> {
     const auditor = config.observers?.auditor
     if (auditor?.enabled !== true || auditor.opensearch === false) return undefined
@@ -6708,8 +6713,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const id = auditor.storeId ?? active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
     const store = id !== undefined ? stores[id] : undefined
     if (id === undefined || store === undefined || store.kind !== 'opensearch') return undefined
-    const name = auditIndexName(cachedAttribution.author ?? os.userInfo().username)
-    if (observerIndex !== undefined && observerIndex.index === name) return observerIndex
+    // The index or alias chosen in the panel, else this user's own.
+    const name = auditor.indexName?.trim() || auditIndexName(cachedAttribution.author ?? os.userInfo().username)
+    if (observerIndex !== undefined && observerIndex.index === name && observerIndexStore === id) return observerIndex
+    observerIndexStore = id
     try {
       return new AuditIndex(httpClient, await vectorStoreConnectionFor(store, id), name)
     } catch (error) {
@@ -6921,7 +6928,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       profiles: (config.profiles ?? []).map((p) => ({ id: p.id, label: p.label, model: p.model, usable: p.wireFormat !== 'vscode-lm' })),
       helper: services.fastFs !== undefined && ops !== undefined && ops.has('watch'),
       opensearch: Object.values(config.vectorStores ?? {}).some((store) => store.kind === 'opensearch'),
+      ...auditIndexChoices(config),
     })
+  }
+
+  /** The OpenSearch connections the Auditor's record may go to, and what it uses when none is chosen. */
+  function auditIndexChoices(config: LightCodeConfig): { stores: { id: string; label: string }[]; defaultStoreId?: string; defaultIndex: string } {
+    const stores = Object.entries(config.vectorStores ?? {}).filter(([, store]) => store.kind === 'opensearch').map(([id, store]) => ({ id, label: store.label ?? id }))
+    const active = config.activeVectorStoreId !== undefined && config.vectorStores?.[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : stores[0]?.id
+    return { stores, ...(active !== undefined ? { defaultStoreId: active } : {}), defaultIndex: auditIndexName(cachedAttribution.author ?? os.userInfo().username) }
   }
 
   async function handleSaveObservers(input: unknown): Promise<void> {
@@ -7907,6 +7922,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       void services.agentic?.ask('settled', { key }).catch(() => undefined)
     })
   }
+  /**
+   * What the agentic workspace does here besides the chat's own turns (which are recorded as every turn is): Jira's
+   * queue as it changes, each issue given to the agent, another issue's chat writing to this one, a verified setup -
+   * for the Auditor, under "Agentic workspace" (asked for: the Auditor "taps into all agent works, including agentic
+   * workspace work").
+   */
+  const agenticNote = (summary: string): void => observerHub.event({ kind: 'behind', at: Date.now(), agent: 'Agentic workspace', area: 'agentic', summary })
+  let lastAgenticQueue = ''
   services.agentic?.onRequest(async (op, args) => {
     const config = args['config'] as AgenticConfig | undefined
     switch (op) {
@@ -7963,7 +7986,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // Everything needed before Turn On, checked against the settings being saved.
       case 'verify': {
         if (config === undefined || typeof config.jiraProject !== 'string') throw new Error('No settings were sent to check.')
-        return verifyAgenticSetup({ clients: agenticClients, skillProblem: agenticSkillProblem, strategies: agenticStrategies, model: agenticModelCheck }, config)
+        const verified = await verifyAgenticSetup({ clients: agenticClients, skillProblem: agenticSkillProblem, strategies: agenticStrategies, model: agenticModelCheck }, config)
+        agenticNote(`Checked the setup for Jira project ${config.jiraProject} before it is turned on.`)
+        return verified
       }
       // Another issue's chat wrote about files you both change (or Fire Code saw from git that you do, or the user decided).
       case 'message': {
@@ -7984,6 +8009,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             : [],
           talk: (typeof args['talk'] === 'object' && args['talk'] !== null ? args['talk'] : { status: 'open' }) as TalkState,
         })
+        agenticNote(`A message for ${item.key} from ${typeof args['from'] === 'string' ? args['from'] : 'another issue'} (${typeof args['kind'] === 'string' ? args['kind'] : 'message'}): ${text}`)
         if (agenticBusy()) {
           // Mid-turn: given at its next step; if the turn ends first, a turn of its own.
           agenticInbox.push(text)
@@ -8004,7 +8030,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               .filter((entry): entry is { key: string; branch: string } => typeof entry === 'object' && entry !== null && typeof (entry as { key?: unknown }).key === 'string' && typeof (entry as { branch?: unknown }).branch === 'string')
               .slice(0, 50)
           : []
-        return agenticPoll(agenticClients, config, branches)
+        const polled = await agenticPoll(agenticClients, config, branches)
+        // Every few seconds: recorded only when the queue or a pull request changed, not on every look.
+        const queue = JSON.stringify([polled.issues.map((i) => `${i.key}:${i.status}`), polled.prs.map((p) => `${p.key}:${p.state}${p.conflicted ? ':conflicted' : ''}`)])
+        if (queue !== lastAgenticQueue) {
+          lastAgenticQueue = queue
+          agenticNote(`Jira's queue (${polled.jql}): ${polled.issues.length === 0 ? 'nothing ready' : polled.issues.map((i) => `${i.key} ${i.status}`).join(', ')}${polled.prs.length > 0 ? `; pull requests: ${polled.prs.map((p) => `${p.key} ${p.state}${p.conflicted ? ' (conflicts)' : ''}`).join(', ')}` : ''}${polled.prError !== undefined ? `; Bitbucket not read: ${polled.prError}` : ''}`)
+        }
+        return polled
       }
       case 'assess': {
         const item = args['item'] as AgenticItem | undefined
@@ -8013,6 +8046,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         // What other branches are changing, so the assessment and the form can see an overlap coming.
         const inflight = inflightFrom(args['inflight'])
         agenticContext = { role: 'master', config, inflight }
+        agenticNote(`${item.key} given to the master chat to assess.`)
         startAgenticTurn(composeAssessMessage(item, config, inflight), item.key)
         return { started: true }
       }
@@ -8025,6 +8059,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         if (agenticBusy()) return { started: false, busy: true }
         agenticContext = { role: 'item', config, item }
         void postSettings().catch(() => undefined)
+        agenticNote(`${item.key}'s chat asked to resolve pull request ${String(pr.id)}'s conflict with ${base}.`)
         startAgenticTurn(composeConflictMessage({ item, config, base, pr: { id: pr.id, url: typeof pr.url === 'string' ? pr.url : '' } }), item.key)
         return { started: true }
       }
@@ -8041,6 +8076,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           const chosen = ((await configManager.load()).config.strategies ?? []).find((each) => each.id === strategyId)
           if (chosen !== undefined) await useStrategy(chosen)
         }
+        agenticNote(`${item.key}'s work order given to this chat${strategyId !== undefined ? `, with strategy ${strategyId}` : ''}.`)
         startAgenticTurn(text, item.key)
         return { started: true }
       }
@@ -13788,19 +13824,43 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       })(),
     }
     let failure: string | undefined
+    // Its work is recorded as a chat's is, under its own name (asked for: the Auditor "taps into all agent works").
+    const who = `Monitoring agent (${request.feed})`
+    observerHub.event({
+      kind: 'turnStart',
+      at: Date.now(),
+      agent: who,
+      text: `${String(alerts.length)} alert(s) to decide: ${alerts.map((a) => `${a.key} "${a.title}" (${a.level})`).join('; ')}`,
+      mode: 'monitoring',
+      model: profile.model,
+    })
     await runAgentTurn(
       provider,
       conversation,
       String(user?.content ?? ''),
       registry,
       context,
-      { onTextChunk: () => undefined, onToolCall: () => undefined, onToolResult: () => undefined, onDone: () => undefined, onError: (message) => (failure = message) },
+      observedTurnEvents(who, (message) => (failure = message)),
       { approvalGate: gate, maxIterations: 15, signal: AbortSignal.timeout(5 * 60_000), timeoutForTool: toolTimeout },
     )
     const answer = answerFromConversation(conversation.toArray())
     if (failure !== undefined && !answer.text.includes('[')) throw new Error(failure)
     const decisions = parseAlertDecisions(answer.text, alerts)
-    if (cachedDecision?.profileId === undefined) return decisions
+    const recordDecisions = (final: readonly AlertDecision[]): readonly AlertDecision[] => {
+      observerHub.event({
+        kind: 'behind',
+        at: Date.now(),
+        agent: who,
+        area: 'monitoring',
+        summary: final.length === 0 ? 'Decided nothing.' : final.map((d) => `${d.action} ${byKeyTitle(d.key)}${d.minutes !== undefined ? ` for ${String(d.minutes)} min` : ''}${d.resolves !== undefined ? `, resolving ${d.resolves.join(', ')}` : ''}: ${d.comment}`).join('\n'),
+      })
+      return final
+    }
+    const byKeyTitle = (key: string): string => {
+      const a = alerts.find((x) => x.key === key)
+      return a !== undefined ? `"${a.title}" (${key})` : key
+    }
+    if (cachedDecision?.profileId === undefined) return recordDecisions(decisions)
     /*
      * The decision model's calibrated check (asked for: "make sure agent uses decision model if configured for all the
      * decisions"): every decision that changes an alert - a recovery that dismisses an earlier one, a snooze, a dismissal or
@@ -13821,7 +13881,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         for (const key of decision.resolves) {
           const earlier = alert.earlier?.find((e) => e.key === key)
           if (earlier === undefined) continue
-          const answer = await askDecisionModel('Alert recovery', resolvedQuestion(alert, earlier, decision), (d) => `recovers "${earlier.title}": ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+          const answer = await askDecisionModel('Alert recovery', resolvedQuestion(alert, earlier, decision), (d) => `recovers "${earlier.title}": ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`, undefined, undefined, who)
           const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
           if (yes !== undefined && yes >= sure) kept.push(key)
         }
@@ -13830,14 +13890,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         if (kept.length < decision.resolves.length) next.comment = `${next.comment} (The decision model did not confirm every earlier alert as fixed; those are left open.)`
       }
       if (decision.action === 'snooze') {
-        const answer = await askDecisionModel('Alert snooze', usualQuestion(alert, decision), (d) => `usual at this time: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+        const answer = await askDecisionModel('Alert snooze', usualQuestion(alert, decision), (d) => `usual at this time: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`, undefined, undefined, who)
         const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
         if (yes === undefined || yes < sure) {
           next = { ...next, action: 'keep', comment: `${decision.comment} (Not snoozed: the decision model did not confirm it is usual at this time${yes !== undefined ? ` - ${yes.toFixed(2)}` : ''}.)` }
           delete next.minutes
         } else next.comment = `${next.comment} (Confirmed usual at this time by the decision model: ${yes.toFixed(2)}.)`
       } else if (decision.action === 'dismiss' || decision.action === 'acknowledge') {
-        const answer = await askDecisionModel('Alert left for nobody', leaveAlertQuestion(alert, decision, isProblem(alert)), (d) => `safe to leave: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`)
+        const answer = await askDecisionModel('Alert left for nobody', leaveAlertQuestion(alert, decision, isProblem(alert)), (d) => `safe to leave: ${(d.probabilities?.['yes'] ?? 0).toFixed(2)}`, undefined, undefined, who)
         const yes = answer?.ok === true ? answer.probabilities?.['yes'] : undefined
         if (yes === undefined || yes < sure) {
           next = { ...next, action: 'keep', comment: `${decision.comment} (Kept for a person: the decision model did not confirm it is safe to leave${yes !== undefined ? ` - ${yes.toFixed(2)}` : ''}.)` }
@@ -13845,7 +13905,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
       checked.push(next)
     }
-    return checked
+    return recordDecisions(checked)
   }
 
   /** An alert's HTML repaired for display, by the model monitoring explains with. Secrets are taken out first, as for an explanation. */
@@ -13868,15 +13928,25 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     try {
       switch (request.kind) {
         case 'fetch': {
+          // A monitor's check: an approved tool run unattended, recorded for the Auditor under the monitor's name.
+          const who = `Monitor "${request.monitor ?? request.tool}"`
+          observerHub.event({ kind: 'toolCall', at: Date.now(), agent: who, tool: request.tool, args: JSON.stringify(request.args) })
           const result = await executeForMonitor(request.tool, request.args, undefined, AbortSignal.timeout(Math.max(5000, request.timeoutMs)))
+          observerHub.event({ kind: 'toolResult', at: Date.now(), agent: who, tool: request.tool, ok: result.isError !== true, text: String(result.content) })
           return result.isError === true ? { ok: false, error: result.content.slice(0, 4000) } : { ok: true, data: result.content }
         }
         case 'store':
           return { ok: true, data: await answerMonitorStore(request.op, await monitorStore(request.storeId, request.index), request.args) }
-        case 'explain':
-          return { ok: true, data: await explainForMonitor(request.context) }
-        case 'triage':
-          return { ok: true, data: await triageAlert(request.context) }
+        case 'explain': {
+          const explained = await explainForMonitor(request.context)
+          observerHub.event({ kind: 'assistant', at: Date.now(), agent: 'Monitoring explanation', text: explained })
+          return { ok: true, data: explained }
+        }
+        case 'triage': {
+          const triaged = await triageAlert(request.context)
+          observerHub.event({ kind: 'behind', at: Date.now(), agent: 'Monitoring triage', area: 'monitoring', summary: triaged === null ? 'No decision on how urgent the alert is.' : `Chance a person is needed now: ${triaged.needsHuman.toFixed(2)}.` })
+          return { ok: true, data: triaged }
+        }
         case 'probe': {
           const here = await monitorToolHere(request.tool)
           return { ok: true, data: 'refusal' in here ? { ready: false, reason: here.refusal } : { ready: true } }
@@ -14880,6 +14950,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const store = config.vectorStores?.[storeId]
       if (store === undefined) throw new Error('That search connection no longer exists.')
       const writer = createVectorIndexWriter(httpClient, store, await vectorStoreConnectionFor(store, storeId))
+      if (writer.listNames !== undefined) {
+        const { all, aliases } = await writer.listNames()
+        post({ type: 'readOnlySkillIndexes', storeId, indexes: all, aliases })
+        return
+      }
       const indexes = writer.listCollections !== undefined ? await writer.listCollections() : []
       post({ type: 'readOnlySkillIndexes', storeId, indexes })
     } catch (error) {
@@ -19956,12 +20031,55 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       observerHub.event({ kind: 'consultation', at: Date.now(), role: resolved.role, name: resolved.name, model, ms: Date.now() - started, ok, ...(readOnly ? { readOnly: true } : {}) })
     try {
       const answer = await consultAgentInner(resolved, request, readOnly)
+      // What it was asked and what it said, by name: its work is the Auditor's too, not only that it ran.
+      observerHub.event({ kind: 'assistant', at: Date.now(), agent: resolved.name, text: `Asked: ${request.question}\n\nAnswered: ${answer.advice}` })
       record(true)
       return answer
     } catch (error) {
       record(false)
       throw error
     }
+  }
+
+  /**
+   * A turn run by another agent (the monitoring agent of a feed), observed like a chat's turn: what it said and thought
+   * at each step, every tool call with its approval and result, refusals, and how it ended - labelled with who.
+   */
+  function observedTurnEvents(agent: string, onError: (message: string) => void): AgentTurnEvents {
+    let text = ''
+    let reasoning = ''
+    const step = (): void => {
+      if (reasoning.trim().length > 0) observerHub.event({ kind: 'reasoning', at: Date.now(), agent, text: reasoning })
+      if (text.trim().length > 0) observerHub.event({ kind: 'assistant', at: Date.now(), agent, text })
+      text = ''
+      reasoning = ''
+    }
+    return {
+      onTextChunk: (chunk) => (text += chunk),
+      onReasoningChunk: (chunk) => (reasoning += chunk),
+      onToolCall: (call) => {
+        step()
+        observerHub.event({ kind: 'toolCall', at: Date.now(), agent, tool: call.name, args: call.arguments })
+      },
+      onToolResult: (call, result) => observerHub.event({ kind: 'toolResult', at: Date.now(), agent, tool: call.name, ok: result.isError !== true, text: String(result.content) }),
+      onApproval: (_call, info) =>
+        observerHub.event({ kind: 'approval', at: Date.now(), agent, tool: info.toolName, decision: info.decision === 'approve' ? 'approved' : 'denied', preview: previewText(info.preview) }),
+      onToolRefused: (call, reason) => observerHub.event({ kind: 'refused', at: Date.now(), agent, tool: call.name, reason }),
+      onDone: (ending) => {
+        step()
+        observerHub.event({ kind: 'turnEnd', at: Date.now(), agent, ending: ending === 'question' ? 'question' : 'done' })
+      },
+      onError: (message) => {
+        step()
+        observerHub.event({ kind: 'turnEnd', at: Date.now(), agent, ending: 'error', error: message })
+        onError(message)
+      },
+    }
+  }
+
+  /** Events another agent produced, labelled with who, for the Auditor (never the Anti Hallucinator: `ObserverHub.event`). */
+  function observeAs(agent: string): (event: ObservedEvent) => void {
+    return (event) => observerHub.event({ ...event, agent })
   }
 
   async function consultAgentInner(
@@ -20197,7 +20315,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         maxSteps: agent.maxSteps ?? CONSULT_MAX_STEPS,
         tools: context !== undefined && allowedTools.length > 0,
         runTool: (name, argumentsText) =>
-          runConsultTool(name, argumentsText, byName, { approve: approveForAgent, context: context ?? ({} as ToolExecutionContext) }),
+          runConsultTool(name, argumentsText, byName, { approve: approveForAgent, context: context ?? ({} as ToolExecutionContext), observe: observeAs(agent.name) }),
         onStep: (name) => {
           logger.info(`${agent.role} looked up ${name}`)
           subAgentRuns.step(agent.role, name)
@@ -20228,6 +20346,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * always-ask rule. A second approval path would be a second place for the rule to be wrong.
        */
       approve: approveForAgent,
+      observe: observeAs(agent.name),
       ...(agent.maxSteps !== undefined ? { maxSteps: agent.maxSteps } : {}),
       ...(request.signal !== undefined ? { signal: request.signal } : {}),
       onStep: (name) => {

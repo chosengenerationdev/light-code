@@ -12,6 +12,7 @@ import { ObserverHub, type ObserverHubDeps } from './hub.js'
 import { AuditJournal, pruneAudit, readAudit, workspaceAuditFolder } from './journal.js'
 import { ObserverAgent, type ObserverStatus } from './process.js'
 import { createReadAuditTool } from './tool.js'
+import { rolesReport } from './report.js'
 
 let dir: string
 beforeEach(async () => {
@@ -375,6 +376,48 @@ describe('hub', () => {
     ])
     expect(asked[0]).toEqual({ kinds: ['turnStart', 'toolCall', 'toolResult'], goal: 'fix the parser' })
     expect(h.firstPassCounts).toEqual({ passed: 2, reviewed: 1 })
+    await h.dispose()
+  })
+})
+
+describe('every agent, not only the chat\'s own', () => {
+  // Asked for: the Auditor "taps into all agent works, including agentic workspace work and agentic monitoring work".
+  it("records another agent's work under its name, checks it against the rules, and keeps it from the Anti Hallucinator", async () => {
+    const sent: string[] = []
+    const fake = { start: () => undefined, stop: () => undefined, send: (event: { kind: string; agent?: string }) => sent.push(`${event.agent ?? 'chat'}:${event.kind}`), flush: () => undefined, remember: () => undefined } as unknown as ObserverAgent
+    const notified: string[] = []
+    const h = new ObserverHub({
+      storageDir: dir,
+      workspace: 'D:/agents',
+      workspaceId: workspaceAuditFolder('D:/agents'),
+      session: 'sess',
+      user: () => 'alice',
+      project: () => 'proj',
+      task: () => undefined,
+      secretValues: () => [],
+      riskyRules: () => DEFAULT_RISKY_COMMANDS,
+      notify: (m) => notified.push(m),
+      log: () => undefined,
+      changed: () => undefined,
+      index: () => undefined,
+      startAgent: () => Promise.resolve(fake),
+    })
+    await h.configure({ auditor: { enabled: true, recordReasoning: true, notify: true }, guard: { enabled: true } })
+    h.event({ kind: 'turnStart', at, agent: 'Monitoring agent (Ops)', text: '2 alerts to decide', mode: 'monitoring', model: 'm' })
+    h.event({ kind: 'toolCall', at, agent: 'Tester', tool: 'read_file', args: '{}' })
+    h.event({ kind: 'toolResult', at, agent: 'Tester', tool: 'read_file', ok: false, text: 'Access to "C:/k.pem" is denied.' })
+    h.event({ kind: 'behind', at, agent: 'Agentic workspace', area: 'agentic', summary: 'PROJ-1 given to the master chat to assess.' })
+    h.event({ kind: 'assistant', at, text: 'the chat itself' })
+    await h.flushed()
+    const records = (await readAudit(dir, 'D:/agents', {})).records.filter((r) => r.type === 'event')
+    expect(records.map((r) => r.event?.agent ?? 'chat').sort()).toEqual(['Agentic workspace', 'Monitoring agent (Ops)', 'Tester', 'Tester', 'chat'])
+    expect(notified).toHaveLength(1)
+    // The Auditor's process gets them all; the Anti Hallucinator only the chat's own.
+    expect(sent.filter((k) => k !== 'chat:assistant')).toEqual(expect.arrayContaining(['Monitoring agent (Ops):turnStart', 'Tester:toolCall', 'Tester:toolResult', 'Agentic workspace:behind']))
+    expect(sent.filter((k) => k === 'chat:assistant').length).toBe(2)
+    const report = rolesReport(await (await readAudit(dir, 'D:/agents', {})).records)
+    expect(report.timeline.flatMap((t) => t.lines).join('\n')).toContain('Tester called read_file')
+    expect(report.requests).toBe(0)
     await h.dispose()
   })
 })

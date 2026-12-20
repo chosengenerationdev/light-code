@@ -18,6 +18,19 @@ describe('alert feeds', () => {
     expect(parseAlertTime('1766000000')).toBe(1_766_000_000_000)
     expect(parseAlertTime('yesterday-ish')).toBeUndefined()
     expect(parseAlertTime(null)).toBeUndefined()
+    // A time with no zone is UTC, as the index keeps it - never this computer's local time.
+    const utc = Date.UTC(2026, 11, 12, 22, 50, 0)
+    expect(parseAlertTime('2026-12-12 22:50:00')).toBe(utc)
+    expect(parseAlertTime('2026-12-12T22:50:00')).toBe(utc)
+    expect(parseAlertTime('2026-12-12T22:50')).toBe(utc)
+    expect(parseAlertTime('2026-12-12 22:50:00,250')).toBe(utc + 250)
+    expect(parseAlertTime('12/12/2026 22:50:00')).toBe(utc)
+    expect(parseAlertTime('Dec 12, 2026 10:50:00 PM')).toBe(utc)
+    // A zone written in the text wins.
+    expect(parseAlertTime('2026-12-12T22:50:00+08:00')).toBe(utc - 8 * 3600_000)
+    expect(parseAlertTime('2026-12-12T22:50:00.000Z')).toBe(utc)
+    expect(parseAlertTime('Sat, 12 Dec 2026 22:50:00 GMT')).toBe(utc)
+    expect(parseAlertTime('2026-12-12')).toBe(Date.UTC(2026, 11, 12))
   })
 
   it('turns a document into an alert with its source, severity, HTML and other fields', () => {

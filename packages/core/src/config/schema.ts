@@ -879,6 +879,11 @@ export const observersConfigSchema = z
         opensearch: z.boolean(),
         /** Which OpenSearch connection; absent: the active one if OpenSearch, else the first OpenSearch one. */
         storeId: z.string().min(1),
+        /**
+         * The index - or alias - the record goes to (asked for: "index name should be searchable and selectable", "it
+         * should include alias too"); absent: light-code-audit-<user>. An alias must have a write index.
+         */
+        indexName: z.string().trim().min(1).max(255).regex(/^[a-z0-9][a-z0-9._-]*$/, 'lowercase letters, digits, ".", "-" and "_", not starting with one of those signs'),
         /** How long the journal on this machine is kept (default 90 days). The index is the cluster's to manage. */
         retentionDays: z.number().int().min(1).max(3650),
       })

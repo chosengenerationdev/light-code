@@ -47,7 +47,13 @@ export class OpenSearchIndexWriter implements VectorIndexWriter {
   }
 
   async listCollections(signal?: AbortSignal): Promise<string[]> {
+    return (await this.listNames(signal)).all
+  }
+
+  /** The indexes and the aliases apart (asked for: the Auditor's index picker "should include alias too"). */
+  async listNames(signal?: AbortSignal): Promise<{ all: string[]; aliases: string[] }> {
     const names = new Set<string>()
+    const aliases = new Set<string>()
     let failure: unknown
     for (const [path, field] of [
       ['/_cat/indices?format=json&h=index', 'index'],
@@ -57,14 +63,17 @@ export class OpenSearchIndexWriter implements VectorIndexWriter {
         const rows = await this.request<Record<string, unknown>[]>(path, 'GET', undefined, signal)
         for (const row of Array.isArray(rows) ? rows : []) {
           const name = row[field]
-          if (typeof name === 'string' && !name.startsWith('.')) names.add(name)
+          if (typeof name === 'string' && !name.startsWith('.')) {
+            names.add(name)
+            if (field === 'alias') aliases.add(name)
+          }
         }
       } catch (error) {
         failure ??= error
       }
     }
     if (names.size === 0 && failure !== undefined) throw failure
-    return [...names].sort()
+    return { all: [...names].sort(), aliases: [...aliases].sort() }
   }
 
   private headers(): Record<string, string> {

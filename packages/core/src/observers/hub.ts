@@ -203,7 +203,7 @@ export class ObserverHub {
       }
     }
     // The decision model's own records are for the audit, not for the Anti Hallucinator to review.
-    if (guard.enabled && event.kind !== 'decision' && event.kind !== 'behind') this.toGuard(event)
+    if (guard.enabled && event.kind !== 'decision' && event.kind !== 'behind' && event.agent === undefined) this.toGuard(event)
     // The end of a turn is when the auditor's batch is due and the guard has the whole step.
     if (event.kind === 'turnEnd') this.auditor?.flush()
   }

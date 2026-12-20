@@ -1065,7 +1065,14 @@ impl App {
 
     fn fetch(&mut self, source: &Source, timeout: u64, pending: Pending) -> Result<(), String> {
         match source {
-            Source::Tool { tool, args } => self.exec_request(json!({ "kind": "fetch", "tool": tool, "args": args, "timeoutMs": timeout * 1000 }), pending).map(|_| ()),
+            Source::Tool { tool, args } => {
+                // Named, so the executor's Auditor records the check under its monitor.
+                let monitor = match &pending {
+                    Pending::Check { name, .. } | Pending::Details { name, .. } => Some(name.clone()),
+                    _ => None,
+                };
+                self.exec_request(json!({ "kind": "fetch", "tool": tool, "args": args, "timeoutMs": timeout * 1000, "monitor": monitor }), pending).map(|_| ())
+            }
             other => {
                 let helper = system::fast_fs().ok_or("The Rust helper (fire-fs.exe) is not beside Fire Code, so SQLite and file monitors cannot read. Reinstall Fire Code.")?;
                 let id = self.monitoring.id();

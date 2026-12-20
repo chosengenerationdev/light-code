@@ -80,14 +80,34 @@ const text = (value: unknown): string =>
 /**
  * Epoch milliseconds from a date field: ISO text, epoch seconds or milliseconds (a number or digits).
  * Undefined when it is none of those - such a document cannot be placed in time and is skipped, said in the answer.
+ *
+ * **A time written without a zone is UTC** (asked for: "time come from opensearch index will be in UTC"). OpenSearch
+ * itself keeps dates in UTC and a zone-less date in an index means UTC; JavaScript reads "2026-12-12 22:50:00" and
+ * "2026-12-12T22:50:00" as *local* time, which put every such alert hours away from when it came.
  */
 export function parseAlertTime(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value < 1e11 ? Math.round(value * 1000) : Math.round(value)
   if (typeof value !== 'string' || value.trim().length === 0) return undefined
   const trimmed = value.trim()
   if (/^\d+(\.\d+)?$/.test(trimmed)) return parseAlertTime(Number(trimmed))
+  const iso = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?)$/.exec(trimmed)
+  if (iso) {
+    const parsed = Date.parse(`${iso[1]}T${iso[2]!.replace(',', '.')}Z`)
+    if (!Number.isNaN(parsed)) return parsed
+  }
+  // Other wordings with no zone of their own ("12/12/2026 22:50", "Dec 12, 2026 22:50"): read as UTC too.
+  if (!hasZone(trimmed)) {
+    const parsed = Date.parse(`${trimmed} UTC`)
+    if (!Number.isNaN(parsed)) return parsed
+  }
   const parsed = Date.parse(trimmed)
   return Number.isNaN(parsed) ? undefined : parsed
+}
+
+/** Whether date text names its zone: Z, an offset after the time, or a zone word (UTC, GMT, HKT, EST...). A date alone counts as zoned - JavaScript reads it as UTC. */
+function hasZone(text: string): boolean {
+  if (!/\d:\d/.test(text)) return true
+  return /(?:\d(?:Z|z)|[+-]\d{2}:?\d{2}|\b(?!AM\b|PM\b)[A-Z]{2,5}\b)\s*\)?$/.test(text) || /\b(?:UTC|GMT)\b/.test(text)
 }
 
 /** The first present of the named field, then the usual names. */

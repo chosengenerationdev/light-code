@@ -26,7 +26,7 @@ export interface MonitoringChannel {
 /** What the engine asks the executor for. */
 export type MonitorRequest =
   /** Run a monitor's tool once; the answer's `data` is the tool's text. */
-  | { kind: 'fetch'; id: string; tool: string; args: Record<string, unknown>; timeoutMs: number }
+  | { kind: 'fetch'; id: string; tool: string; args: Record<string, unknown>; timeoutMs: number; monitor?: string }
   /** The team's history in OpenSearch (`history.ts`): claim, write, latest, history, prune. */
   | { kind: 'store'; id: string; op: string; storeId: string; index: string; args: Record<string, unknown> }
   /** Explain an alert from the facts Fire Code gathered (`explain.ts`); `data` is Markdown. */

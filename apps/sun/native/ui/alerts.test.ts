@@ -126,6 +126,11 @@ describe('an alert feed\'s window', () => {
     const time = document.querySelector<HTMLElement>('.a-card[data-key="a1"] .a-time')
     expect(time?.textContent).toMatch(/\d{1,2}:\d{2}/)
     expect(document.querySelector('#a-detail .a-detail-time')?.textContent).toContain('ago')
+    // In this computer's time, as 12-Dec-2026 6:50 AM HKT; the index's UTC time is the hover.
+    const detail = document.querySelector<HTMLElement>('#a-detail .a-detail-time')
+    expect(detail?.textContent).toMatch(/^\d{2}-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{4} \d{1,2}:\d{2} (AM|PM) [A-Za-z]+[+\-0-9:]* · /)
+    expect(detail?.title).toMatch(/^Came at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/)
+    expect(time?.textContent).toMatch(/\d{1,2}:\d{2} (AM|PM) \S+/)
     receive(data([alert('ok1', 'green', 'db1', { state: 'open' }), alert('i1', 'blue', 'db1'), alert('p1', 'red', 'db1')]))
     // Information and all clear are under Information, never open, with no Acknowledge or Snooze.
     expect(cards()).toEqual(['p1'])

@@ -8,6 +8,7 @@ import { badgeStyle, colors, labelStyle, monospaceFamily, primaryButtonStyle, se
 import { Panel } from './Panel.js'
 import { MarkdownView } from '../MarkdownView.js'
 import { SeatModelPicker } from './SeatModelPicker.js'
+import { IndexPicker } from './IndexPicker.js'
 
 /**
  * Settings → Project: the Auditor and the Anti Hallucinator (`observers/` in core).
@@ -17,7 +18,7 @@ import { SeatModelPicker } from './SeatModelPicker.js'
  */
 
 type Draft = {
-  auditor: { enabled: boolean; profileId: string; model: string; recordReasoning: boolean; notify: boolean; opensearch: boolean; prompt: string }
+  auditor: { enabled: boolean; profileId: string; model: string; recordReasoning: boolean; notify: boolean; opensearch: boolean; storeId: string; indexName: string; prompt: string }
   guard: { enabled: boolean; profileId: string; model: string; prompt: string }
 }
 
@@ -25,12 +26,12 @@ function draftFrom(message: ObserversMessage): Draft {
   const a = message.config.auditor ?? {}
   const g = message.config.antiHallucination ?? {}
   return {
-    auditor: { enabled: a.enabled === true, profileId: a.profileId ?? '', model: a.model ?? '', recordReasoning: a.recordReasoning !== false, notify: a.notify !== false, opensearch: a.opensearch !== false, prompt: a.prompt ?? DEFAULT_AUDITOR_INSTRUCTIONS },
+    auditor: { enabled: a.enabled === true, profileId: a.profileId ?? '', model: a.model ?? '', recordReasoning: a.recordReasoning !== false, notify: a.notify !== false, opensearch: a.opensearch !== false, storeId: a.storeId ?? '', indexName: a.indexName ?? '', prompt: a.prompt ?? DEFAULT_AUDITOR_INSTRUCTIONS },
     guard: { enabled: g.enabled === true, profileId: g.profileId ?? '', model: g.model ?? '', prompt: g.prompt ?? DEFAULT_GUARD_INSTRUCTIONS },
   }
 }
 
-/** Written back whole, keeping any field this panel does not edit (storeId, retentionDays). */
+/** Written back whole, keeping any field this panel does not edit (retentionDays). */
 function toConfig(draft: Draft, stored: ObserversMessage['config']): unknown {
   const a = draft.auditor
   const g = draft.guard
@@ -43,6 +44,8 @@ function toConfig(draft: Draft, stored: ObserversMessage['config']): unknown {
       recordReasoning: a.recordReasoning,
       notify: a.notify,
       opensearch: a.opensearch,
+      storeId: a.storeId !== '' ? a.storeId : undefined,
+      indexName: a.indexName.trim() !== '' ? a.indexName.trim() : undefined,
       // The shipped text is stored as absence, so a later improvement to it reaches everyone who never edited it.
       prompt: a.prompt.trim() === DEFAULT_AUDITOR_INSTRUCTIONS || a.prompt.trim().length === 0 ? undefined : a.prompt,
     },
@@ -232,6 +235,29 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
         >
           Also record in my own OpenSearch index{message.state.index !== undefined ? <> (<code style={{ fontFamily: monospaceFamily }}>{message.state.index.name}</code>)</> : null}
         </Check>
+        {draft.auditor.opensearch && message.opensearch && (message.stores ?? []).length > 0 ? (
+          <div data-testid="audit-index-choice" style={{ display: 'flex', flexDirection: 'column', gap: 4, margin: '2px 0 8px 22px' }}>
+            {(message.stores ?? []).length > 1 ? (
+              <Select
+                ariaLabel="Connection for the audit record"
+                value={draft.auditor.storeId !== '' ? draft.auditor.storeId : (message.defaultStoreId ?? '')}
+                options={(message.stores ?? []).map((store) => ({ value: store.id, label: store.label, ...(store.id === message.defaultStoreId ? { detail: 'the active one' } : {}) }))}
+                onChange={(v) => set((d) => ({ ...d, auditor: { ...d.auditor, storeId: v === message.defaultStoreId ? '' : v } }))}
+              />
+            ) : null}
+            <IndexPicker
+              transport={transport}
+              storeId={draft.auditor.storeId !== '' ? draft.auditor.storeId : message.defaultStoreId}
+              value={draft.auditor.indexName}
+              onChange={(v) => set((d) => ({ ...d, auditor: { ...d.auditor, indexName: v } }))}
+              placeholder={`${message.defaultIndex ?? 'light-code-audit-<you>'} (your own, made for you)`}
+              ariaLabel="Audit index or alias"
+            />
+            <span style={{ ...hint, margin: 0 }}>
+              Type to search this connection&apos;s indexes and aliases, or pick one. Blank: your own index. An alias takes records through its write index; a name that does not exist yet is created.
+            </span>
+          </div>
+        ) : null}
         <div style={{ fontSize: fs(12), lineHeight: 1.7, marginTop: 6 }}>
           <div>
             Status: <span style={badgeStyle(auditor.tone)}>{auditor.text}</span>

@@ -161,7 +161,7 @@ export class StdioControl {
       const args = (message['args'] ?? {}) as Record<string, unknown>
       const request: MonitorRequest | undefined =
         kind === 'fetch'
-          ? { kind, id, tool: String(message['tool'] ?? ''), args, timeoutMs: Number(message['timeoutMs'] ?? 120_000) }
+          ? { kind, id, tool: String(message['tool'] ?? ''), args, timeoutMs: Number(message['timeoutMs'] ?? 120_000), ...(typeof message['monitor'] === 'string' ? { monitor: message['monitor'] } : {}) }
           : kind === 'store'
             ? { kind, id, op: String(message['op'] ?? ''), storeId: String(message['storeId'] ?? ''), index: String(message['index'] ?? ''), args }
             : kind === 'explain'

@@ -3618,6 +3618,20 @@ Then, mid-build: **tools for agents to read the audit record later** (`read_audi
 - **The Node host now carries the slim helper too** (`dist/bin/fire-fs.exe`, asked for: "at least let the Windows
   Light Code have Rust tools"), used on Windows when Fire Code's is not found; the npm smoke test checks it answers
   with `watch`. `--export-pkg` still copies the bundle alone, without it.
+- **Every agent, not only the chat's** (VS Code 0.277.0, host 0.257.0, Fire Code 0.160.0; asked for: "taps into all agent
+  works, including agentic workspace work and agentic monitoring work"). `ObservedEvent.agent` labels who: specialists and
+  sub-agents (`consultAgentNow` records question + answer; `runConsultTool`'s `observe` records toolCall/approval/
+  toolResult, both the Rust and in-process paths), the monitoring agent (`alertAgentDecide` runs with
+  `observedTurnEvents(who)`, its decisions as a `behind` and the decision model's confirmations labelled through
+  `askDecisionModel`'s `agent`), monitor checks (executor `fetch`, now carrying `monitor`), explain/triage, and the
+  agentic workspace (`agenticNote`: poll only when the queue or a PR changed, assess, work, resolve, messages, verify). The
+  hub never sends an `agent` event to the Anti Hallucinator; `rolesReport` puts them on the timeline by name and does not
+  count them as requests. They are recorded by the hub of the host that ran them, so monitoring needs the Auditor on in
+  the executor's codebase.
+- **The index or alias is chosen** (`auditor.indexName`, blank = `light-code-audit-<user>`; `auditor.storeId` now in the
+  panel): `ui/settings/IndexPicker.tsx` reuses `requestReadOnlySkillIndexes`, whose answer now carries `aliases` (OpenSearch
+  writer `listNames`). `AuditIndex.ensureIndex` HEADs first - PUT over an alias name is refused - and an alias with no
+  write index names `is_write_index`.
 - **Not verified against a live gateway** - against a loopback stand-in model and the real binary only. A team
   member's machine reading another's index is not offered: the index is the user's own.
 

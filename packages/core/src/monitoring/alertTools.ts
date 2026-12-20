@@ -4,6 +4,7 @@
  * investigating an alert; `alertAnalysis.ts` does the work, `AlertAccess` says where the feeds and connections come from.
  */
 
+import { localAlertTime } from './localTime.js'
 import { z } from 'zod'
 
 import type { Tool, ToolPreview, ToolResult } from '../tools/types.js'
@@ -31,7 +32,8 @@ function timeOf(value: number | string | undefined): number | undefined {
   if (Number.isNaN(parsed)) throw new Error(`"${value}" is not a time (write it like 2026-12-19T03:00:00Z).`)
   return parsed
 }
-const iso = (ms: number | undefined): string => (ms === undefined || ms === 0 ? '-' : new Date(ms).toISOString().replace('.000Z', 'Z'))
+/** UTC, which every tool here takes back, with this computer's local time beside it - the one to quote to the person. */
+const iso = (ms: number | undefined): string => (ms === undefined || ms === 0 ? '-' : `${new Date(ms).toISOString().replace('.000Z', 'Z')} (${localAlertTime(ms)})`)
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const alertRef = {

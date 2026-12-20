@@ -101,12 +101,29 @@ export class AuditIndex {
 
   private fail(doing: string, status: number, json: Record<string, unknown>): never {
     const reason = (json['error'] as { reason?: string } | undefined)?.reason ?? JSON.stringify(json).slice(0, 300)
-    const hint = status === 401 ? ' - the sign-in was refused' : status === 403 ? ' - this account may not create or write that index; ask whoever runs the cluster' : ''
+    const hint =
+      status === 401
+        ? ' - the sign-in was refused'
+        : status === 403
+          ? ' - this account may not create or write that index; ask whoever runs the cluster'
+          : /write index/i.test(reason)
+            ? ' - an alias takes records only when one of its indexes is its write index (is_write_index); choose that index, or ask whoever runs the cluster to set one'
+            : ''
     throw new Error(`OpenSearch refused ${doing} on ${this.index} (${String(status)}${hint}): ${reason}`)
   }
 
+  /**
+   * Creates the index the first time, unless the name is already there - an index, or an **alias** (asked for: an alias
+   * may be chosen), whose write index takes the records. Creating over an alias name is refused by OpenSearch, so it is
+   * looked up first.
+   */
   async ensureIndex(): Promise<void> {
     if (this.ensured) return
+    const there = await this.send('HEAD', '')
+    if (there.status === 200) {
+      this.ensured = true
+      return
+    }
     const { status, json } = await this.send('PUT', '', JSON.stringify(MAPPING))
     const type = (json['error'] as { type?: string } | undefined)?.type
     if (status >= 300 && type !== 'resource_already_exists_exception') this.fail('creating the audit index', status, json)

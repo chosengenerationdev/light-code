@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.277.0
+
+- **Choose the Auditor's index, or an alias**: Settings → Project → Auditor, under "Also record in my own OpenSearch index" - type to search the connection's indexes and aliases (aliases marked) or pick one, and choose the connection when there are several. Blank is your own `light-code-audit-<you>`. An existing alias is written through its write index, and one with none says so.
+- **The Auditor records every agent's work, not only the chat's**, each under its own name: specialists and sub-agents (question, answer, every tool call with its approval and result), the monitoring agent of an alert feed (its batch, steps, tools, decisions and the decision model's confirmations), each monitor's check, monitoring explanations and triage, and the agentic workspace (Jira's queue when it changes, issues given to the agent, work orders, messages between issue chats, the setup checked before Turn On). The danger rules apply to all of them; the Anti Hallucinator still watches only the chat's own agent.
+
 ## 0.276.0
 
 - The built-in help guides setting up Fire Code's alert monitoring - what is required, what a decision model, a local Qdrant meanings cache, the team history and skills each add, why, and what works without them - and describes the alert tools, the same-alert rule and the decision model confirming every monitoring-agent change.

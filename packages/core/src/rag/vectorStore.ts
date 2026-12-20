@@ -127,6 +127,8 @@ export interface VectorIndexWriter {
    * existing index rather than typing one. Optional: a stand-in in a test has none.
    */
   listCollections?(signal?: AbortSignal): Promise<string[]>
+  /** OpenSearch: the names with the aliases among them told apart. */
+  listNames?(signal?: AbortSignal): Promise<{ all: string[]; aliases: string[] }>
   /**
    * Deletes a whole collection - **only one Light Code created** (each backend's ownership mark is checked first, so a
    * name pointing at somebody else's collection is refused). Used only to rebuild a derived index whose width no longer

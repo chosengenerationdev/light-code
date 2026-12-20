@@ -1,5 +1,11 @@
 # @chosengeneration/fire-code
 
+## 0.160.0 (Fire Open Code 0.3.36)
+
+- **Alert times in your time zone**, as 12-Dec-2026 6:50 AM HKT, on every card, tile and the open alert (hover the open alert's time for the UTC it was recorded at). A time the index holds without a zone is read as UTC - before, it was read as this computer's time, which put such alerts hours off. The agent gets both, and quotes local time.
+- **The Auditor records every agent's work, not only the chat's**, each under its own name: specialists and sub-agents (question, answer, every tool call with its approval and result), the monitoring agent of an alert feed (its batch, steps, tools, decisions and the decision model's confirmations), each monitor's check, monitoring explanations and triage, and the agentic workspace (Jira's queue when it changes, issues given to the agent, work orders, messages between issue chats, the setup checked before Turn On). The danger rules apply to all of them; the Anti Hallucinator still watches only the chat's own agent.
+- **Choose the Auditor's index, or an alias**: Settings → Project → Auditor, under "Also record in my own OpenSearch index" - type to search the connection's indexes and aliases (aliases marked) or pick one, and choose the connection when there are several. Blank is your own `light-code-audit-<you>`. An existing alias is written through its write index, and one with none says so.
+
 ## 0.159.0 (Fire Open Code 0.3.35)
 
 - **Switching on one settings file for every codebase no longer prepares alongside the chats.** Idle chats - including one still starting and the chat kept ready - are stopped first, Fire Code prepares, and they start again from what it found ("Waiting for Fire Code to prepare…"). Before, they were restarted before preparing began and all did the same checks at once. A chat that was working is left to finish and switches over by itself once it is idle and not on screen, instead of keeping the old settings until restarted by hand.
