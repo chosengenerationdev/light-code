@@ -4219,7 +4219,7 @@ function renderDashboard() {
     el('div', { class: 'dash-levels' }, ...MON_LEVELS.map(levelChip)),
     reviewBanner(all),
     schedulerBar(data.scheduler),
-    executor.error ? el('div', { class: 'dash-banner lv-purple' }, el('span', { class: 'orb lv-purple' }), el('span', { text: `Monitors that use a tool cannot run: ${executor.error}` })) : null,
+    executor.error ? executorBanner(executor.error, feeds.length > 0) : null,
     el('div', { class: 'dash-body' }, body),
     el('footer', { class: 'dash-legend' }, ...MON_LEVELS.map((l) => el('span', {}, el('span', { class: `orb small lv-${l}` }), (data.levels ?? []).find((x) => x.level === l)?.meaning ?? MON_LABEL[l]))),
   )
@@ -4235,6 +4235,22 @@ function renderDashboard() {
  * user can start it", and to stop it). Rust looks every 3 seconds and the dashboard hears it at least every 30;
  * not heard from for 90 seconds is not working.
  */
+/**
+ * The monitoring executor stopped (asked for: "monitor tool stopped error on alert feed, how to start it back?"). It is
+ * tried again by itself a minute after it stops; **Start again** does it now, and its log says why it stopped.
+ */
+function executorBanner(error, hasFeeds) {
+  return el(
+    'div',
+    { class: 'dash-banner lv-purple', role: 'alert' },
+    el('span', { class: 'orb lv-purple' }),
+    el('span', { text: `${hasFeeds ? 'Alert feeds and monitors that use a tool' : 'Monitors that use a tool'} cannot run: ${error} It is tried again by itself within a minute.` }),
+    el('span', { class: 'spacer' }),
+    el('button', { class: 'primary small', text: 'Start again', title: 'Start the monitoring executor now, letting go of anything that was waiting for it', onclick: () => monitorOp('executorRestart') }),
+    el('button', { class: 'secondary small', text: 'Open its log', title: 'monitoring\\executor.log in Fire Code\u2019s data folder - why it stopped', onclick: () => monitorOp('executorLog') }),
+  )
+}
+
 function schedulerBar(s) {
   if (!s) return null
   const stale = !s.stopped && (s.lastTick == null || Date.now() / 1000 - s.lastTick > 90)

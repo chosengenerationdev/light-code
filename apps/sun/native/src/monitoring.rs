@@ -2158,6 +2158,33 @@ impl App {
                 self.monitor_scan();
                 Ok(json!({ "monitors": self.monitoring.found.len() }))
             }
+            // Asked for: "monitor tool stopped error on alert feed, how to start it back?" - at once, instead of waiting
+            // for the minute it otherwise waits before trying again; and its log, which says why it stopped.
+            "executorRestart" => {
+                if origin == Origin::Agent {
+                    return Err("Only the user starts the monitoring executor again, from the dashboard.".into());
+                }
+                self.stop_executor();
+                self.monitoring.executor_retry_at = None;
+                self.monitoring.executor_error = None;
+                self.monitoring.pending.retain(|_, p| !matches!(p, Pending::Check { .. } | Pending::Claim { .. } | Pending::Probe { .. }));
+                self.monitoring.running.clear();
+                self.monitoring.readiness.clear();
+                self.ensure_executor()?;
+                self.monitor_tick(webview);
+                Ok(json!({ "message": "Starting the monitoring executor again - alert feeds and tool monitors resume as soon as it is up." }))
+            }
+            "executorLog" => {
+                if origin == Origin::Agent {
+                    return Err("Only the user opens the executor's log.".into());
+                }
+                let log = self.paths.root.join("monitoring").join("executor.log");
+                if !log.is_file() {
+                    return Err("No log yet - the monitoring executor has not been started on this computer.".into());
+                }
+                system::open_with_default_app(&log.to_string_lossy());
+                Ok(json!({}))
+            }
             "schedulerStop" | "schedulerStart" => {
                 // Asked for: see whether the scheduler is working, start it when it is not, and stop it.
                 if origin == Origin::Agent {

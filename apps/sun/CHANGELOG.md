@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.161.0 (Fire Open Code 0.3.37)
+
+- **"The monitoring executor stopped" can be started again from the banner.** The background host that reads alert feeds and runs tool monitors was already tried again a minute after it stopped; the dashboard's banner now has **Start again** (at once, letting go of whatever was waiting for it) and **Open its log** (`monitoring\\executor.log`, which says why it stopped), and names alert feeds when you have them.
+
 ## 0.160.0 (Fire Open Code 0.3.36)
 
 - **Alert times in your time zone**, as 12-Dec-2026 6:50 AM HKT, on every card, tile and the open alert (hover the open alert's time for the UTC it was recorded at). A time the index holds without a zone is read as UTC - before, it was read as this computer's time, which put such alerts hours off. The agent gets both, and quotes local time.

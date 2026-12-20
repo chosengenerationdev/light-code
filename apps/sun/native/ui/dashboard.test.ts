@@ -291,6 +291,19 @@ describe('the monitoring dashboard', () => {
     expect(tip).toContain('by bo')
   })
 
+  // Asked for: "monitor tool stopped error on alert feed, how to start it back?"
+  it('starts a stopped monitoring executor again at once, and opens its log', () => {
+    receive({ type: 'monitors', enabled: true, settings: { enabled: true, extraFolders: [] }, monitors: [monitor('disks', 'green')], feeds: [], codebases: [], executor: { running: false, starting: false, error: 'The monitoring executor stopped. out of memory' }, levels: [] })
+    document.querySelector<HTMLButtonElement>('#monitoring-btn')?.click()
+    const banner = document.querySelector<HTMLElement>('.dash-banner[role="alert"]')
+    expect(banner?.textContent).toContain('out of memory')
+    expect(banner?.textContent).toContain('tried again by itself')
+    ;[...(banner?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Start again')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'monitor', op: 'executorRestart' })
+    ;[...(banner?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent === 'Open its log')?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'monitor', op: 'executorLog' })
+  })
+
   // Asked for: a way to see whether the scheduler is working, start it when it is not, and stop it.
   it('shows whether the scheduler is working, and stops and starts it', () => {
     const show = (scheduler: Record<string, unknown>): void =>
