@@ -3,9 +3,15 @@
 
 .a-app {
   display: grid;
-  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   height: 100%;
+}
+/* Always the last row, which fills the window. The bulk bar above it is usually hidden, and a hidden item takes no
+   row - so the body used to land in a row sized to its content, leaving the alert's message and the tile drawer half
+   the window high (reported). */
+.a-app > .a-body {
+  grid-row: 5;
 }
 .a-app > * {
   min-width: 0;
@@ -156,13 +162,44 @@
 
 .a-body {
   display: grid;
-  grid-template-columns: minmax(300px, 38%) minmax(0, 1fr);
+  /* The list's width is the divider's (--a-list-w, dragged and remembered); the usual width otherwise. */
+  grid-template-columns: var(--a-list-w, minmax(300px, 38%)) 7px minmax(0, 1fr);
   min-height: 0;
   border-top: 1px solid var(--line);
 }
+.a-split {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.a-split::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
+  transition: background 0.12s, width 0.12s, left 0.12s;
+}
+.a-split:hover::before,
+.a-split:focus-visible::before,
+.a-split.dragging::before {
+  left: 2px;
+  width: 3px;
+  background: var(--accent);
+}
+body.a-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+/* The alert's frame takes no pointer while dragging, or the drag stops at its edge. */
+body.a-resizing .a-frame {
+  pointer-events: none;
+}
 .a-list {
   overflow: auto;
-  border-right: 1px solid var(--line);
   padding: 6px 8px 24px;
   outline: none;
 }
@@ -519,6 +556,9 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 40% 60%;
   }
+  .a-split {
+    display: none;
+  }
   .a-list {
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -534,6 +574,7 @@
 .a-hidden-tab { font-style: italic; }
 
 .layout-tiles .a-body { grid-template-columns: minmax(0, 1fr); position: relative; }
+.layout-tiles .a-split { display: none; }
 .layout-tiles .a-list {
   border-right: 0;
   display: grid;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useState, type ReactElement } from 'react'
 
 import type { DecisionModelSettings, DecisionTestResult, HostToUiMessage, Transport, UiToHostMessage } from '@light-code/core/browser'
 
@@ -6,6 +6,7 @@ import { Select } from '../Select.js'
 import { colors, labelStyle, monospaceFamily, primaryButtonStyle, secondaryButtonStyle, textFieldStyle, fs } from '../theme.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { Panel } from './Panel.js'
+import { SeatShare } from './SeatShare.js'
 import { SeatModelPicker } from './SeatModelPicker.js'
 
 /**
@@ -46,6 +47,7 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
     transport.post({ type: 'saveDecisionModel', settings: next } satisfies UiToHostMessage)
   }
 
+  const reread = useCallback(() => transport.post({ type: 'requestDecisionModel' } satisfies UiToHostMessage), [transport])
   const current = settings ?? {}
   const chosen = current.profileId !== undefined && profiles.some((profile) => profile.id === current.profileId)
   const threshold = (value: number | undefined, fallback: number, apply: (v: number) => void): ReactElement => (
@@ -209,6 +211,14 @@ export function DecisionModelSection(props: { transport: Transport }): ReactElem
             )}
           </div>
         )}
+        <div style={{ marginTop: 12 }}>
+          <label style={labelStyle()}>Share these settings</label>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 6px' }}>
+            Export the decision model settings with the provider they use (never its key), or import a colleague's. On import you can
+            keep the provider from the file or use one of yours; the model name stays the one exported.
+          </p>
+          <SeatShare transport={transport} section="decisionModel" onImported={reread} />
+        </div>
       </Panel>
     </div>
   )

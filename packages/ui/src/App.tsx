@@ -1087,7 +1087,8 @@ export function App(props: AppProps): ReactElement {
          * inspection: `App.tsx` unpacked the expert message field by field, so every field added
          * to the protocol was silently dropped on the way to the panel.
          */
-        setShare(message)
+        // A panel's own export or import (the decision model's, the reranker's) is shown in that panel.
+        if (message.only === undefined) setShare(message)
       } else if (message.type === 'embedderSaved') {
         setEmbedderSavedTick((tick) => tick + 1)
       } else if (message.type === 'indexProgress') {

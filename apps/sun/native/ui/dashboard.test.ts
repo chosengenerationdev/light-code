@@ -603,7 +603,7 @@ describe('alert feeds and groups on the dashboard', () => {
       ],
     })
     open()
-    document.querySelector<HTMLButtonElement>('[aria-label="Alert feeds and the team"]')?.click()
+    document.querySelector<HTMLButtonElement>('[aria-label^="Alert feeds and the team"]')?.click()
     const boxes = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.modal .team-feed input')]
     // Yours, ticked as shared now; the team's, only what is not here already.
     expect(boxes().map((b) => [b.getAttribute('aria-label'), b.checked])).toEqual([
@@ -623,6 +623,39 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(ops().at(-1)).toMatchObject({ op: 'feedsAddTeam', args: { names: ['billing'], storeId: 'os' } })
     receive({ type: 'monitorReply', op: 'feedsAddTeam', ok: true, data: { added: ['billing'], skipped: [] } })
     expect(document.querySelector('.modal')).toBeNull()
+  })
+
+  // Reported: "sharing the feed setup with the team, it was not really visible for the team".
+  it('says on the dashboard when colleagues shared feeds not added here, and Add… opens the team dialog with them ticked', () => {
+    withFeeds([], {
+      feeds: [feed('payments', 'red')],
+      teamFeeds: [
+        { name: 'billing', title: 'Billing alerts', index: 'billing-*', by: 'Ann Lee (alee)', at: 1, agent: false, here: false },
+        { name: 'payments', title: 'Payments', index: 'payments-*', by: 'Ann Lee (alee)', at: 1, agent: false, here: true },
+      ],
+    })
+    open()
+    const banner = (): HTMLElement | null => document.querySelector<HTMLElement>('.team-feeds-banner')
+    expect(banner()?.textContent).toContain('An alert feed was shared by Ann Lee (alee): Billing alerts.')
+    // The team button carries the count, and says it.
+    const team = document.querySelector<HTMLButtonElement>('[aria-label^="Alert feeds and the team"]')!
+    expect(team.getAttribute('aria-label')).toBe('Alert feeds and the team, 1 not added here')
+    expect(team.querySelector('.icon-count')?.textContent).toBe('1')
+    ;[...banner()!.querySelectorAll('button')].find((b) => b.textContent === 'Add…')!.click()
+    const ticked = [...document.querySelectorAll<HTMLInputElement>('.modal .team-feed input')].filter((b) => b.checked).map((b) => b.getAttribute('aria-label'))
+    expect(ticked).toContain('billing')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal footer button')].find((b) => b.textContent === 'Close')!.click()
+    // Not now hides it until another feed is shared.
+    ;[...banner()!.querySelectorAll('button')].find((b) => b.textContent === 'Not now')!.click()
+    expect(banner()).toBeNull()
+    withFeeds([], {
+      feeds: [feed('payments', 'red')],
+      teamFeeds: [
+        { name: 'billing', title: 'Billing alerts', index: 'billing-*', by: 'Ann Lee (alee)', at: 1, agent: false, here: false },
+        { name: 'orders', title: 'Orders', index: 'orders-*', by: 'Bo Chan (bchan)', at: 2, agent: false, here: false },
+      ],
+    })
+    expect(banner()?.textContent).toContain('shared by Bo Chan (bchan): Orders.')
   })
 
   it('lets one person\'s actions apply to everyone, agents only with a second tick', () => {

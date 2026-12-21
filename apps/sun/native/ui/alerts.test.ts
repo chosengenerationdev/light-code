@@ -425,3 +425,66 @@ describe('an alert feed\'s window', () => {
     expect(sent.at(-1)).toMatchObject({ cmd: 'unhide' })
   })
 })
+
+describe('the alert window fills the window, and its list can be resized', () => {
+  // Reported: the alert's message used half the height, and so did the tile drawer. The bulk bar above the body is
+  // usually hidden, and a hidden item takes no grid row - so the body landed in a row sized to its content.
+  it('puts the body in the last row, the one that fills the window, whether the bulk bar shows or not', () => {
+    const css = fs.readFileSync(path.join(ui, 'alerts.css'), 'utf8')
+    expect(css).toMatch(/\.a-app\s*\{[^}]*grid-template-rows:\s*auto auto auto auto minmax\(0, 1fr\)/)
+    expect(css).toMatch(/\.a-app > \.a-body\s*\{\s*grid-row:\s*5;/)
+    // The rows before it: header, banner, toolbar and the bulk bar - so the body is always the fifth child.
+    const children = [...document.querySelector('#a-app')!.children].map((c) => c.className.split(' ')[0])
+    expect(children.indexOf('a-body')).toBe(4)
+    // The drawer and the message frame take the body's height.
+    expect(css).toMatch(/\.layout-tiles \.a-detail\s*\{[^}]*top:\s*0;[^}]*bottom:\s*0;/)
+    expect(css).toMatch(/\.a-frame-wrap\s*\{[^}]*flex:\s*1;/)
+  })
+
+  // Reported: "the vertical separator should be adjustable, it seems to be fixed now".
+  it('moves the divider by dragging and with the arrow keys, remembers it, and a double-click puts it back', () => {
+    const body = document.querySelector<HTMLElement>('.a-body')!
+    Object.defineProperty(body, 'clientWidth', { configurable: true, value: 1200 })
+    const split = document.querySelector<HTMLElement>('#a-split')!
+    expect(split.getAttribute('role')).toBe('separator')
+    split.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 380 }))
+    expect(document.body.classList.contains('a-resizing')).toBe(true)
+    split.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 500 }))
+    expect(body.style.getPropertyValue('--a-list-w')).toBe('500px')
+    split.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 520 }))
+    expect(body.style.getPropertyValue('--a-list-w')).toBe('520px')
+    expect(localStorage.getItem('alerts-list-width')).toBe('520')
+    expect(document.body.classList.contains('a-resizing')).toBe(false)
+    // Never so wide the alert has no room, never so narrow the list is gone.
+    split.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 520 }))
+    split.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 5000 }))
+    expect(body.style.getPropertyValue('--a-list-w')).toBe('880px')
+    split.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 520 }))
+    split.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 10 }))
+    expect(body.style.getPropertyValue('--a-list-w')).toBe('220px')
+    split.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(body.style.getPropertyValue('--a-list-w')).toBe('')
+    expect(localStorage.getItem('alerts-list-width')).toBeNull()
+    // The list uses the divider's width.
+    const css = fs.readFileSync(path.join(ui, 'alerts.css'), 'utf8')
+    expect(css).toMatch(/grid-template-columns:\s*var\(--a-list-w, minmax\(300px, 38%\)\) 7px minmax\(0, 1fr\)/)
+    expect(css).toMatch(/\.layout-tiles \.a-split \{ display: none; \}/)
+  })
+
+  // Asked for: select all and select none for alerts.
+  it('selects every shown alert and none, from beside the count before anything is picked', () => {
+    const button = (): HTMLButtonElement | undefined => document.querySelector<HTMLButtonElement>('#a-select-all button') ?? undefined
+    expect(button()?.textContent).toBe('Select all')
+    button()!.click()
+    const picked = (): string[] => [...document.querySelectorAll<HTMLInputElement>('.a-pick')].filter((box) => box.checked).map((box) => box.closest<HTMLElement>('[data-key]')?.dataset['key'] ?? '')
+    expect(picked().length).toBe(cards().length)
+    expect(document.querySelector<HTMLElement>('#a-bulk')?.hidden).toBe(false)
+    expect(document.querySelector('#a-bulk')?.textContent).toContain(`${cards().length} selected`)
+    // The same choice in the bar, worded the same.
+    expect([...document.querySelectorAll('#a-bulk .a-link')].map((b) => b.textContent)).toEqual(['Select all', 'Select none'])
+    expect(button()?.textContent).toBe('Select none')
+    button()!.click()
+    expect(picked()).toEqual([])
+    expect(document.querySelector<HTMLElement>('#a-bulk')?.hidden).toBe(true)
+  })
+})

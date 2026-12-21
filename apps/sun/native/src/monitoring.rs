@@ -240,6 +240,10 @@ pub struct Monitoring {
     /// Alert feeds and dashboard groups (`alerts_app.rs`).
     pub feeds: alerts_app::FeedState,
     pub show_dashboard: bool,
+    /// When each shared setup file was last seen changed (`reload_shared_setup`).
+    pub setup_seen: HashMap<PathBuf, std::time::SystemTime>,
+    /// Whether Fire Code is open, asked now and then - Fire Open Code then leaves notifying and the agent to it.
+    pub fire_code_open: Option<(Instant, bool)>,
     /// Flash the taskbar button: a notification that wanted attention went out while Fire Code was not in front.
     pub flash: bool,
 }
@@ -247,6 +251,7 @@ pub struct Monitoring {
 impl Monitoring {
     pub fn new(root: PathBuf) -> Monitoring {
         let store = monitor::Store::new(root.clone());
+        store.adopt_own_setup();
         let offline_queue = store.offline_queue();
         // A scheduler stopped from the dashboard starts again with Fire Code (asked for: "when Fire Code starts,
         // if the scheduler is down, it should be started automatically"). Stop lasts until the next launch.
@@ -294,6 +299,8 @@ impl Monitoring {
             shell_out_quiet: Vec::new(),
             feeds: alerts_app::FeedState::new(root.clone()),
             show_dashboard: false,
+            setup_seen: HashMap::new(),
+            fire_code_open: None,
             flash: false,
         }
     }
@@ -733,7 +740,81 @@ impl App {
 
     /// The codebase whose settings the executor runs with.
     fn executor_project(&self) -> Option<crate::state::Project> {
-        self.monitoring.settings.executor.as_deref().and_then(|id| self.state.project(id)).or_else(|| self.state.projects.first()).cloned()
+        self.monitoring.settings.executor.as_deref().and_then(|id| self.state.shared_project(id)).or_else(|| self.state.projects.first()).cloned()
+    }
+
+    /// The monitoring setup shared with the other app (Fire Code and Fire Open Code, `monitor::setup_root`) read again
+    /// when the other one changed it: settings, each monitor's state (approvals, pauses, notification choices,
+    /// acknowledged rows), and the alert feeds and groups. Asked at every tick: three file times. Unchanged contents
+    /// (this app's own save) change nothing.
+    pub(crate) fn reload_shared_setup(&mut self, webview: &WebView) {
+        let mut changed = false;
+        let settings_file = self.monitoring.store.settings_file();
+        if self.seen_changed(&settings_file) {
+            let read = self.monitoring.store.settings();
+            if settings_file.exists() && serde_json::to_value(&read).ok() != serde_json::to_value(&self.monitoring.settings).ok() {
+                let executor_changed = read.executor != self.monitoring.settings.executor;
+                let team_changed = read.team_store != self.monitoring.settings.team_store || read.team_index != self.monitoring.settings.team_index;
+                self.monitoring.settings = read;
+                if executor_changed {
+                    self.stop_executor();
+                }
+                if team_changed {
+                    self.monitoring.team_error = None;
+                    self.monitoring.last_latest = None;
+                    self.monitoring.last_claim.clear();
+                }
+                changed = true;
+            }
+        }
+        let states_file = self.monitoring.store.states_file();
+        if self.seen_changed(&states_file) {
+            let read = self.monitoring.store.states();
+            if states_file.exists() && serde_json::to_value(&read).ok() != serde_json::to_value(&self.monitoring.states).ok() {
+                self.monitoring.states = read;
+                changed = true;
+            }
+        }
+        let feeds_file = self.monitoring.feeds.store.feeds_file();
+        if self.seen_changed(&feeds_file) {
+            let read = self.monitoring.feeds.store.feeds();
+            if feeds_file.exists() && serde_json::to_value(&read).ok() != serde_json::to_value(&self.monitoring.feeds.file).ok() {
+                self.monitoring.feeds.file = read;
+                changed = true;
+            }
+        }
+        if changed {
+            self.push_monitors(webview);
+        }
+    }
+
+    fn seen_changed(&mut self, file: &std::path::Path) -> bool {
+        let now = monitor::modified(file);
+        let before = self.monitoring.setup_seen.get(file).copied();
+        match now {
+            Some(t) if Some(t) != before => {
+                // The first look reads it too: contents equal to what is held change nothing.
+                self.monitoring.setup_seen.insert(file.to_path_buf(), t);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// True in Fire Open Code while Fire Code is open on the same setup: it watches the same monitors and feeds, so it
+    /// notifies and runs the monitoring agent; this one shows them and keeps quiet (one notification, one decision).
+    pub(crate) fn fire_code_does_the_telling(&mut self) -> bool {
+        if crate::edition::fire_code_root().is_none() {
+            return false;
+        }
+        if let Some((at, open)) = self.monitoring.fire_code_open {
+            if at.elapsed() < Duration::from_secs(10) {
+                return open;
+            }
+        }
+        let open = crate::edition::fire_code_root().map(|root| system::instance_running(&root)).unwrap_or(false);
+        self.monitoring.fire_code_open = Some((Instant::now(), open));
+        open
     }
 
     /// The OpenSearch connections in the executor codebase's settings: id and label.
@@ -913,6 +994,8 @@ impl App {
 
     /// Every 3 seconds, from `tick`: rescan now and then, start what is due, read the team's newest, prune.
     pub fn monitor_tick(&mut self, webview: &WebView) {
+        // Before anything else: switching monitoring on in the other app is a change to the shared settings.
+        self.reload_shared_setup(webview);
         if !self.monitoring.settings.enabled {
             if self.monitoring.executor.is_some() {
                 self.stop_executor();
@@ -1623,7 +1706,7 @@ impl App {
 
     /// The Windows notification for an alert, in the mode decided (`maybe_notify`, after triage when there was one).
     fn announce(&mut self, name: &str, level: Level, mode: Mode, telling: monitor::Telling, note: Option<String>) {
-        if mode <= Mode::Dashboard {
+        if mode <= Mode::Dashboard || self.fire_code_does_the_telling() {
             return;
         }
         let Some(f) = self.monitoring.found.iter().find(|f| f.name == name).cloned() else { return };
@@ -1909,7 +1992,7 @@ impl App {
     /// A chat about an alert: named after it, on the codebase chosen (the first by default), its box holding
     /// what is known - the facts and the dashboard's explanation - for the user to send.
     fn start_chat(&mut self, name: &str, row: usize, codebase: Option<&str>, webview: &WebView) -> Result<Value, String> {
-        let project = codebase.and_then(|id| self.state.project(id)).or_else(|| self.state.projects.first()).cloned().ok_or("Add a codebase first: a chat runs in one.")?;
+        let project = codebase.and_then(|id| self.state.shared_project(id)).or_else(|| self.state.projects.first()).cloned().ok_or("Add a codebase first: a chat runs in one.")?;
         let (context, explanation) = match self.monitoring.explanations.get(name) {
             Some((r, text, context)) if *r == row => (context.clone(), Some(text.clone())),
             _ => (self.alert_context(name, row, &self.monitoring.store.history_since(name, monitor::now_secs() - 14 * 86_400))?, None),
@@ -2049,7 +2132,7 @@ impl App {
             "enabled": s.enabled,
             "settings": s,
             "monitors": monitors,
-            "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "codebases": self.state.projects.iter().map(|p| json!({ "id": self.state.shared_id(&p.id), "name": p.name })).collect::<Vec<_>>(),
             // Whether checks are being started on time: stopped by the user, or when it last looked (every 3 s).
             "scheduler": {
                 "stopped": s.scheduler_stopped,
@@ -2069,7 +2152,7 @@ impl App {
             // Every search connection, for a feed's meanings cache (a local Qdrant first, then the rest).
             "vectorStores": self.vector_store_choices(),
             "profiles": self.agent_profiles().into_iter().map(|(id, label, model)| json!({ "id": id, "label": label, "model": model })).collect::<Vec<_>>(),
-            "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "codebases": self.state.projects.iter().map(|p| json!({ "id": self.state.shared_id(&p.id), "name": p.name })).collect::<Vec<_>>(),
             "defaultAgentPrompt": crate::alerts::DEFAULT_AGENT_PROMPT,
             "levels": monitor::LEVELS.iter().map(|l| json!({ "level": l, "meaning": l.meaning() })).collect::<Vec<_>>(),
             "feeds": self.feeds_view(),
@@ -2122,7 +2205,7 @@ impl App {
             // When each alert's acknowledgement or snooze ends (absent: while the alert lasts).
             "acks": self.monitoring.states.get(name).map(|s| s.acks.iter().map(|(id, a)| (id.clone(), json!({ "until": a.until, "note": a.note }))).collect::<Map<String, Value>>()),
             "hasDetails": m.map(|m| m.details.is_some()).unwrap_or(false),
-            "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "codebases": self.state.projects.iter().map(|p| json!({ "id": self.state.shared_id(&p.id), "name": p.name })).collect::<Vec<_>>(),
             "appearance": { "theme": self.state.settings.theme, "accent": self.state.settings.accent },
         })
     }
@@ -2390,7 +2473,7 @@ impl App {
                     for (k, v) in patch.as_object().into_iter().flatten() {
                         current[k] = v.clone();
                     }
-                    let next: monitor::Settings = serde_json::from_value(current).map_err(|e| format!("Those settings are not valid: {e}"))?;
+                    let mut next: monitor::Settings = serde_json::from_value(current).map_err(|e| format!("Those settings are not valid: {e}"))?;
                     if let Some(q) = next.quiet_hours.as_deref().filter(|q| !q.is_empty()) {
                         if !q.contains('-') {
                             return Err("Quiet hours are written \"22:00-07:00\".".into());
@@ -2399,6 +2482,8 @@ impl App {
                     if next.team_index.trim().is_empty() || !next.team_index.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
                         return Err("The team index name is lowercase letters, digits, - and _ - and everyone in the team must use the same one.".into());
                     }
+                    // Kept as Fire Code knows the codebase, so the setup shared with it names the same one.
+                    next.executor = next.executor.map(|id| self.state.shared_id(&id));
                     let executor_changed = next.executor != self.monitoring.settings.executor;
                     let team_changed = next.team_store != self.monitoring.settings.team_store || next.team_index != self.monitoring.settings.team_index;
                     self.monitoring.settings = next;

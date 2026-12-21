@@ -1690,7 +1690,8 @@ export type UiToHostMessage =
   | { type: 'previewBucketSkillDelete'; name: string; sourceDir: string }
   /** Deletes exactly the keys the user was shown. See `s3/remove.ts`. */
   | { type: 'deleteSkillFromBucket'; name: string; sourceDir: string; keys: string[] }
-  | { type: 'requestShareSections' }
+  /** `only`: just these sections - a panel exporting its own (the decision model's, the reranker's). */
+  | { type: 'requestShareSections'; only?: string[] }
   /** `sections` omitted means every section, which is what the old whole-file export did. */
   | { type: 'exportConfig'; sections?: string[] }
   /** Save the project's source archive (the header button). */
@@ -1702,7 +1703,8 @@ export type UiToHostMessage =
    * contained was the settings already changed. Splitting it is the whole of the "show what is
    * going to be imported" half of the request.
    */
-  | { type: 'previewImport' }
+  /** `only`: just these sections of the file, for a panel importing its own. */
+  | { type: 'previewImport'; only?: string[] }
   /**
    * Applies a previewed file. `path` names the file the preview opened, so the user is not asked
    * to find it twice — and `sections` is what they ticked.
@@ -2640,6 +2642,8 @@ export type HostToUiMessage =
       path?: string
       /** Set when the chosen file could not be read or did not validate. */
       error?: string
+      /** Asked for by a panel for its own sections only: that panel shows it, the Providers tab does not. */
+      only?: string[]
     }
   /**
    * What a bucket skill delete would remove, for the confirmation.

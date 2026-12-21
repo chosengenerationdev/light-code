@@ -255,11 +255,7 @@ pub fn hand_over_to_running_instance(home: &Path) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
     // Per data folder: a second Fire Code with its own FIRE_CODE_HOME (a test, a second profile)
     // shares nothing with the first and may run beside it.
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in home.to_string_lossy().to_lowercase().bytes() {
-        hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
-    }
-    let name: Vec<u16> = format!("Local\\FireCode.{hash:016x}").encode_utf16().chain(std::iter::once(0)).collect();
+    let name = instance_name(home);
     unsafe {
         // Deliberately never closed: it must live exactly as long as this process.
         let mutex = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
@@ -274,6 +270,31 @@ pub fn hand_over_to_running_instance(home: &Path) -> bool {
             }
             SetForegroundWindow(window);
         }
+        true
+    }
+}
+
+/// The single-instance name for a data folder (`hand_over_to_running_instance`).
+fn instance_name(home: &Path) -> Vec<u16> {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in home.to_string_lossy().to_lowercase().bytes() {
+        hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+    }
+    format!("Local\\FireCode.{hash:016x}").encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// True while a Fire Code (or Fire Open Code) is running on that data folder - asked of its single-instance mutex,
+/// which goes with its process.
+pub fn instance_running(home: &Path) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = instance_name(home);
+    unsafe {
+        let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if handle.is_null() {
+            return false;
+        }
+        CloseHandle(handle);
         true
     }
 }
@@ -325,6 +346,20 @@ mod tests {
         assert_eq!(super::base64_decode("aGVsbG8=").as_deref(), Some(&b"hello"[..]));
         assert_eq!(super::base64_decode("AAEC/w==").as_deref(), Some(&[0u8, 1, 2, 255][..]));
         assert_eq!(super::base64_decode("**"), None);
+    }
+
+    // Fire Open Code leaves notifying and the monitoring agent to Fire Code while Fire Code is open on the same setup.
+    #[test]
+    fn a_running_instance_is_seen_by_its_data_folder_and_no_other() {
+        let home = std::env::temp_dir().join(format!("fire-instance-{}", std::process::id()));
+        let other = std::env::temp_dir().join(format!("fire-instance-other-{}", std::process::id()));
+        assert!(!super::instance_running(&home));
+        // The first instance takes the name (and is not handed over to anything).
+        assert!(!super::hand_over_to_running_instance(&home));
+        assert!(super::instance_running(&home));
+        // Case does not matter on Windows, as for the folder itself.
+        assert!(super::instance_running(std::path::Path::new(&home.to_string_lossy().to_uppercase())));
+        assert!(!super::instance_running(&other));
     }
 }
 

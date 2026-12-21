@@ -1942,7 +1942,9 @@ one with an \`ac:image\` element naming the attachment.
 **Export** writes a JSON file of the sections you tick — providers, MCP servers, search, skills,
 Python, buckets, DevOps (Confluence, Jira, Bitbucket, Jenkins), AutoSys on its own, and more. The **decision model**,
 **reranker**, **vision model** and **speech model** are each a section of their own, carrying the provider they use, so one can
-be passed on alone - for example a decision model whose request format was worked out on one machine. On import each asks
+be passed on alone - for example a decision model whose request format was worked out on one machine - and the decision
+model and reranker panels have their own **Export…** and **Import…** for exactly that. **Select all** and **Select none** tick
+or clear every section, on the way out and in. On import each asks
 which provider holds it - the one from the file or one of the importer's own - and keeps the model name as exported. The assistant can write the same file with
 \`light_code_export_config\` for a guide or a page.
 
@@ -2293,7 +2295,7 @@ always asks you).
       'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
       'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
       'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
-      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'group inside a group', 'subgroup', 'nested groups', 'folder inside a folder', 'groups of groups', 'executor stopped', 'monitoring executor stopped', 'start it back', 'start the executor', 'alert time', 'time zone', 'local time', 'utc', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
+      'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'group inside a group', 'subgroup', 'nested groups', 'folder inside a folder', 'groups of groups', 'executor stopped', 'monitoring executor stopped', 'feeds in fire open code', 'fire open code monitoring', 'sync monitoring', 'colleagues cannot see shared feed', 'shared feed not visible', 'select all alerts', 'select none', 'resize list', 'list width', 'divider', 'start it back', 'start the executor', 'alert time', 'time zone', 'local time', 'utc', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
     ],
     body: `
 **What it is**: alerts another process records in an OpenSearch index - each document with the alert as **HTML**, a
@@ -2376,8 +2378,10 @@ wrong if you like, and the monitoring agent's model rewrites the alert's HTML so
 table of text that is plainly one, undoing double escaping. The words stay as recorded: Fire Code checks the repair
 against the recorded alert and names any word or number missing from it. It is labelled **Shown as repaired by the
 agent**; **Show as recorded** switches back, **Forget the repair** removes it. The recorded alert is never changed.
-**Selecting several**: tick the box on a card or tile, Ctrl+click, Shift+click for a range, or Ctrl+A for all shown; in
-tiles, once one is picked a plain click picks more. The bar then acknowledges, snoozes, dismisses or **hides** them.
+**Selecting several**: tick the box on a card or tile, Ctrl+click, Shift+click for a range, Ctrl+A, or **Select all** beside the
+count (then **Select none**) for every alert shown with the filters as they are; in tiles, once one is picked a plain click
+picks more. **The list's width**: drag the line between the list and the alert (or focus it and use the arrow keys); it is
+remembered, and a double-click puts it back. The bar then acknowledges, snoozes, dismisses or **hides** them.
 **Hidden** alerts leave every view and count nothing; the **Hidden** tab lists them, where **Make visible** brings them
 back (one, several, or a whole group). Filter by **words** (every
 word must appear; \`source:db1\`, \`severity:p1\` or any field name for one field; \`-word\` leaves out), by **severity**
@@ -2518,6 +2522,17 @@ and the "happened before" counts. Colleagues' actions are read from the last 30 
 to the team's monitoring history in OpenSearch - index, field mapping, severity words, skills, notification choices and
 the monitoring agent's instructions - **never your connections, codebase or provider**. Untick one to take it back. Colleagues tick the ones they want
 under **Shared by the team**, choose the OpenSearch connection the alerts are in, and **Add**. Only what you tick is shared - not your monitors, groups or other settings.
+Colleagues see it without looking for it: their dashboard says a feed was shared, by whom, with **Add…** (it opens the team
+dialog with the feed ticked) and **Not now**, and the team button shows how many are not added yet. They need the same team
+history (Settings → Monitoring → Team history: the same OpenSearch connection and index name) and monitoring switched on;
+shared feeds are read every few minutes.
+
+**Fire Code and Fire Open Code share the monitoring setup**: with Fire Code installed, Fire Open Code reads and writes Fire
+Code's - alert feeds, groups, monitoring settings, which monitors are approved and how each notifies - so nothing is set up
+twice, and a change in one shows in the other within seconds. The first time, what Fire Open Code had set up alone is added
+(Fire Code's own is kept). Each keeps its own alerts and results. While Fire Code is open, Fire Open Code shows the same
+monitors and feeds but leaves the notifications and the monitoring agent to Fire Code, so nothing is told or decided
+twice.
 
 **Help from the agent**: **Explain** asks the agent, using the skill that explains this kind of alert - the one the
 alert names, else the one set for its source, else the feed's. With none, it says plainly that **no skill is
@@ -2821,7 +2836,10 @@ re-runs it after you change MCP servers or Python. Choosing a file restarts idle
 until they are idle. Off (the default), each codebase uses its own file as before. Preparing does not sign in to the
 model gateway or look for the expert (neither is shared), stops waiting for any part after two minutes and says which,
 and the shared Python environment is created by one process at a time - chats starting together wait for it rather
-than each creating it again.
+than each creating it again. What preparing found stays valid while what it depends on is unchanged - uv's own file, the
+environment's packages - rather than for a day, so a chat started days after Fire Code opened does not check again; and a
+chat reads each skill folder a couple of times at most when it starts. To see every step a slow start took, start Fire
+Code with the environment variable LIGHT_CODE_STARTUP_TRACE=1: each chat's log names each step and its time.
 **While it prepares, chats wait for it** - a chat opened or woken then shows "Waiting for Fire Code to prepare…" and starts
 the moment preparing is done, from its answers, instead of every chat doing the same checks at once in the same folders
 (which made all of them slow). A chat waits at most a minute and a half; then it starts and finishes for itself whatever

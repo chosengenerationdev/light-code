@@ -1301,6 +1301,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * connections and a Python worker for the sake of a list of names.
    */
   let agentBriefingTools: (() => readonly Tool[]) | undefined
+  /*
+   * The team roster and skills a specialist is briefed with, fixed when the turn starts - as its tools are. The roster
+   * comes from a background check (is the Claude command line here?), and when that check finished between two
+   * questions of one turn the briefing changed, the specialist's process was replaced, and its context with it (found by
+   * strategyEndToEnd.test.ts once skills loaded faster and the first question came sooner). A newly found expert joins
+   * from the next turn.
+   */
+  let turnBriefing: { team: ResolvedAgent[]; skills: Skill[] } | undefined
+  const briefingTeam = (): ResolvedAgent[] => turnBriefing?.team ?? cachedTeam
+  const briefingSkills = (): Skill[] => turnBriefing?.skills ?? skills
   /**
    * The execution context a specialist's read-only lookups run in.
    *
@@ -1310,7 +1320,38 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    */
   let consultationContext: (() => ToolExecutionContext) | undefined
   let skillIssues: { filePath: string; detail: string }[] = []
-  const refreshSkills = async (): Promise<void> => {
+  /*
+   * One read at a time, and callers during a read share a single read after it (reported: every chat still "checks"
+   * at start - measured, a start read every skill folder about ten times, which on a bucket mirror or a share is ten
+   * slow walks). A caller that changed a skill still sees it: the follow-up read starts after its change.
+   */
+  let skillsReading: Promise<void> | undefined
+  let skillsQueued: Promise<void> | undefined
+  const refreshSkills = (): Promise<void> => {
+    if (skillsReading === undefined) {
+      skillsReading = readSkillsNow().finally(() => {
+        skillsReading = undefined
+      })
+      return skillsReading
+    }
+    skillsQueued ??= skillsReading
+      .catch(() => undefined)
+      .then(() => {
+        skillsQueued = undefined
+        return refreshSkills()
+      })
+    return skillsQueued
+  }
+  /** When the last read finished: with the folders watched, a read this recent is what is on disk now. */
+  let skillsReadAt = 0
+  /**
+   * The skills as they are on disk, without reading again when the folders are watched and were read within `maxAgeMs`.
+   * For callers that only show the list (the schedule picker), which run on every MCP and tool change: each was a full
+   * read of every skill folder (measured: six to eight reads in one start).
+   */
+  const skillsCurrent = (maxAgeMs: number): Promise<void> =>
+    skillWatchers.length > 0 && Date.now() - skillsReadAt < maxAgeMs ? Promise.resolve() : refreshSkills()
+  const readSkillsNow = async (): Promise<void> => {
     const dirs = skillSearchPath()
     if (dirs.length === 0) return
     const io = await libraryReader.snapshot(dirs.map((dir) => ({ dir, kind: 'skills' as const }))).catch(() => undefined)
@@ -1319,6 +1360,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       else noteSlowStep(`Skills: reading ${dir}`, tookMs)
     }, io)
     startupStep('Skills', undefined)
+    skillsReadAt = Date.now()
     skills = loaded.skills
     skillIssues = loaded.issues
     // Logged when the list changes, not on every reload: a bucket sync reloads every few minutes,
@@ -4272,7 +4314,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
   /** One step that took long enough to matter, named in the log so a slow start can be traced to its cause. */
   function noteSlowStep(step: string, tookMs: number): void {
-    if (tookMs >= 2_000) logger.info(`[startup] ${step} took ${(tookMs / 1000).toFixed(1)}s`)
+    // LIGHT_CODE_STARTUP_TRACE=1 names every step with its time, not only the slow ones - for a report of a slow start.
+    if (tookMs >= 2_000 || process.env['LIGHT_CODE_STARTUP_TRACE'] === '1') logger.info(`[startup] ${step} took ${(tookMs / 1000).toFixed(1)}s`)
   }
   const mcpStartingSince = new Map<string, number>()
   let lastStartupPosted = ''
@@ -9021,6 +9064,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * briefing then changed between two questions in one turn, its process was replaced, and its context with it.
        */
       agentBriefingTools = () => fullRegistry.list()
+      turnBriefing = { team: cachedTeam, skills }
 
       /*
        * The security boundary for an unattended run is the *registry*, not the approval gate.
@@ -19383,14 +19427,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /** What this machine has to offer, so the chooser shows counts rather than category names. */
-  async function handleRequestShareSections(): Promise<void> {
+  async function handleRequestShareSections(only?: string[]): Promise<void> {
+    const scope = onlyScope(only)
     try {
       const { config } = await configManager.load()
+      const sections = describeSections(config).filter(scope.keep)
       post({
         type: 'shareSections',
         direction: 'export',
-        sections: describeSections(config),
-        selected: defaultSelection(config),
+        sections,
+        // A panel exporting its own section ticks it whenever there is something to send.
+        selected: scope.only !== undefined ? sections.filter((s) => s.present).map((s) => s.id) : defaultSelection(config),
+        ...scope.tag,
       })
     } catch (error) {
       post({
@@ -19399,6 +19447,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         sections: [],
         selected: [],
         error: error instanceof Error ? error.message : String(error),
+        ...scope.tag,
       })
     }
   }
@@ -19411,9 +19460,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * is the "show what is going to be imported" half, and it is also what makes the section
    * chooser possible on the way in as well as out.
    */
-  async function handlePreviewImport(): Promise<void> {
+  async function handlePreviewImport(only?: string[]): Promise<void> {
+    const scope = onlyScope(only)
     const fail = (message: string): void => {
-      post({ type: 'shareSections', direction: 'import', sections: [], selected: [], error: message })
+      post({ type: 'shareSections', direction: 'import', sections: [], selected: [], error: message, ...scope.tag })
     }
     try {
       const source = await ui.showOpenDialog({ kind: 'file', extensions: ['json'] })
@@ -19427,7 +19477,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({
         type: 'shareSections',
         direction: 'import',
-        sections: describeSections(imported).map((section) => {
+        sections: describeSections(imported).filter(scope.keep).map((section) => {
           const seat = seats[section.id]
           return seat === undefined ? section : { ...section, seat }
         }),
@@ -19437,9 +19487,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
          * exported their schedules and sent them expects to see them offered.
          */
         selected: describeSections(imported)
-          .filter((section) => section.present)
+          .filter((section) => section.present && scope.keep(section))
           .map((section) => section.id),
         path: source,
+        ...scope.tag,
       })
     } catch (error) {
       fail(error instanceof Error ? error.message : String(error))
@@ -19515,6 +19566,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
+  /** A panel's own sections (`only`), or every section; `tag` goes back on the answer so that panel shows it. */
+  function onlyScope(only?: string[]): { only?: string[]; keep: (section: { id: string }) => boolean; tag: { only?: string[] } } {
+    const known = only?.filter((id) => SHARE_SECTIONS.some((section) => section.id === id))
+    if (known === undefined || known.length === 0) return { keep: () => true, tag: {} }
+    return { only: known, keep: (section) => known.includes(section.id), tag: { only: known } }
+  }
+
   async function handleExportConfig(sections?: string[]): Promise<void> {
     try {
       const { config } = await configManager.load()
@@ -19522,8 +19580,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         sections ?? SHARE_SECTIONS.map((section) => section.id)
       const exported = buildExport(config, chosen as ShareSectionId[])
 
+      // One section alone (a panel's own export) is named after it: light-code-decisionModel.json.
+      const single = sections?.length === 1 ? sections[0] : undefined
       const target = await ui.showSaveDialog({
-        defaultName: 'light-code-config.json',
+        defaultName: single !== undefined ? `light-code-${single}.json` : 'light-code-config.json',
         extensions: ['json'],
       })
       if (target === undefined) return
@@ -20115,7 +20175,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        */
       briefing: buildAgentBriefing({
         tools: agentBriefingTools?.() ?? [],
-        skills,
+        skills: briefingSkills(),
         /*
          * Who else exists, so a plan cannot name a specialist nobody set up.
          *
@@ -20125,7 +20185,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
          * because the two paths diverging is invisible until somebody switches expert and gets a
          * worse plan for no reason they could name.
          */
-        team: cachedTeam,
+        team: briefingTeam(),
         self: agent.role,
       }),
     })
@@ -20305,7 +20365,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         question: '',
         usesTools: agent.usesTools,
         canWrite: agent.canWrite,
-        briefing: buildAgentBriefing({ tools: agentBriefingTools?.() ?? [], skills, team: cachedTeam, self: agent.role }),
+        briefing: buildAgentBriefing({ tools: agentBriefingTools?.() ?? [], skills: briefingSkills(), team: briefingTeam(), self: agent.role }),
       })
       const question = prompt.startsWith(system) ? prompt.slice(system.length).trimStart() : prompt
       const process = await roleProcessFor(agent, seatProfile, config, exe, system, context === undefined ? [] : allowedTools)
@@ -22231,9 +22291,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         handleDeleteSkillFromBucket(message.name, message.sourceDir, message.keys),
       )
     } else if (message.type === 'requestShareSections') {
-      reportFailure('handleRequestShareSections', handleRequestShareSections())
+      reportFailure('handleRequestShareSections', handleRequestShareSections(message.only))
     } else if (message.type === 'previewImport') {
-      reportFailure('handlePreviewImport', handlePreviewImport())
+      reportFailure('handlePreviewImport', handlePreviewImport(message.only))
     } else if (message.type === 'exportSource') {
       reportFailure('handleExportSource', handleExportSource())
     } else if (message.type === 'exportConfig') {
@@ -22292,7 +22352,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const timed = (label: string, work: Promise<unknown>, shown = true): Promise<unknown> =>
         (shown ? trackStartup(label, work) : work).finally(() => {
           const seconds = (Date.now() - startedAt) / 1000
-          if (seconds >= 2) logger.info(`[startup] ${label} ready after ${seconds.toFixed(1)}s`)
+          if (seconds >= 2 || process.env['LIGHT_CODE_STARTUP_TRACE'] === '1') logger.info(`[startup] ${label} ready after ${seconds.toFixed(1)}s`)
         })
       /*
        * Fire Code's preparing host only works out what chats share - skills, Python, MCP tools - so it does not sign in
@@ -22654,8 +22714,8 @@ ${contents}
 
   async function postSchedules(): Promise<void> {
     // The picker lists real skills, so it has to reflect what is on disk now rather than
-    // whatever the last turn happened to load.
-    await refreshSkills()
+    // whatever the last turn happened to load - which a watched folder read in the last minute does.
+    await skillsCurrent(60_000)
     const schedules = await loadSchedules()
     post({
       type: 'schedules',

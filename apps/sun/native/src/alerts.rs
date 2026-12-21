@@ -953,17 +953,58 @@ fn write_json(file: &Path, value: &impl Serialize) -> Result<(), String> {
 #[derive(Clone)]
 pub struct AlertStore {
     pub root: PathBuf,
+    /// Where alert-feeds.json is kept (`monitor::setup_root`): shared with Fire Code from Fire Open Code.
+    pub setup: PathBuf,
 }
 
 impl AlertStore {
     pub fn new(root: PathBuf) -> AlertStore {
-        AlertStore { root }
+        let setup = crate::monitor::setup_root(&root);
+        AlertStore { root, setup }
+    }
+    /// With the setup folder named: tests, and anything that must not depend on which app this is.
+    pub fn with_setup(root: PathBuf, setup: PathBuf) -> AlertStore {
+        AlertStore { root, setup }
+    }
+    pub fn feeds_file(&self) -> PathBuf {
+        self.setup.join("alert-feeds.json")
     }
     pub fn feeds(&self) -> FeedsFile {
-        std::fs::read_to_string(self.root.join("alert-feeds.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(self.feeds_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
     pub fn save_feeds(&self, file: &FeedsFile) -> Result<(), String> {
-        write_json(&self.root.join("alert-feeds.json"), file)
+        write_json(&self.feeds_file(), file)
+    }
+    /// Once, when Fire Open Code first shares Fire Code's setup: feeds and groups only it had join Fire Code's (by name
+    /// and id); Fire Code's own are kept as they are.
+    pub fn adopt_own_feeds(&self) {
+        if self.setup == self.root {
+            return;
+        }
+        let marker = self.root.join("feeds-shared-with-fire-code");
+        if marker.exists() {
+            return;
+        }
+        let own: FeedsFile = std::fs::read_to_string(self.root.join("alert-feeds.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut shared = self.feeds();
+        let mut added = false;
+        for feed in own.feeds {
+            if !shared.feeds.iter().any(|f| f.name == feed.name) {
+                shared.feeds.push(feed);
+                added = true;
+            }
+        }
+        for group in own.groups {
+            if !shared.groups.iter().any(|g| g.id == group.id) {
+                shared.groups.push(group);
+                added = true;
+            }
+        }
+        if added {
+            let _ = self.save_feeds(&shared);
+        }
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(&marker, "Fire Open Code reads its alert feeds from Fire Code's monitoring folder.\n");
     }
     fn data_file(&self, feed: &str) -> PathBuf {
         self.root.join("alerts").join(format!("{}.json", safe(feed)))
@@ -1839,4 +1880,36 @@ mod tests {
         assert_eq!(group_parent(&odd, "c"), None);
     }
 
+
+    #[test]
+    fn alert_feeds_and_groups_are_shared_with_fire_code_and_the_ones_only_fire_open_code_had_join_once() {
+        let base = std::env::temp_dir().join(format!("fire-alerts-shared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let own = base.join("fire-open-code").join("monitoring");
+        let shared = base.join("fire-code").join("monitoring");
+        let feed = |name: &str, index: &str| Feed { name: name.into(), index: index.into(), ..Feed::default() };
+        // Fire Open Code had set one up alone, and one with a name Fire Code also has.
+        AlertStore::with_setup(own.clone(), own.clone())
+            .save_feeds(&FeedsFile { feeds: vec![feed("payments", "mine-*"), feed("ops", "theirs-too-*")], groups: vec![Group { id: "g1".into(), name: "Mine".into(), ..Group::default() }] })
+            .unwrap();
+        let fire_code = AlertStore::with_setup(shared.clone(), shared.clone());
+        fire_code.save_feeds(&FeedsFile { feeds: vec![feed("ops", "ops-*")], groups: vec![] }).unwrap();
+
+        let open_code = AlertStore::with_setup(own.clone(), shared.clone());
+        open_code.adopt_own_feeds();
+        let file = fire_code.feeds();
+        let names: Vec<&str> = file.feeds.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["ops", "payments"]);
+        // Fire Code's own feed is kept as it is.
+        assert_eq!(file.feeds[0].index, "ops-*");
+        assert_eq!(file.groups.len(), 1);
+        // What one saves the other reads.
+        let mut changed = open_code.feeds();
+        changed.feeds.push(feed("batch", "batch-*"));
+        open_code.save_feeds(&changed).unwrap();
+        assert!(fire_code.feeds().feeds.iter().any(|f| f.name == "batch"));
+        // Each feed's alerts stay each app's own.
+        assert_ne!(open_code.root, fire_code.root);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -1,5 +1,16 @@
 # @chosengeneration/fire-code
 
+## 0.166.0 (Fire Open Code 0.3.42)
+
+- **The alert's message and the tile drawer use the whole height.** Both stopped about halfway with a scroll bar: the window's last row, meant to fill it, was left empty whenever the bulk-action bar was hidden. Checked in headless Edge before and after.
+- **The divider between the list and the alert can be dragged** (or moved with the arrow keys), is remembered, and a double-click puts it back.
+- **Select all and Select none for alerts**, beside the count - before anything is picked.
+- **Shared alert feeds reach the team.** A colleague's dashboard now says a feed was shared, by whom, with **Add…** (the team dialog opens with it ticked) and **Not now**; the team button shows how many are not added yet, and a failed read of the team's feeds is shown in that dialog. Before, they were listed only inside the team dialog.
+- **Fire Open Code shares Fire Code's monitoring setup**: alert feeds, groups, monitoring settings, which monitors are approved and how each notifies - read and written in Fire Code's monitoring folder, and picked up within seconds when the other app changes them. What Fire Open Code had set up alone is added once; each keeps its own alerts and results. While Fire Code is open, Fire Open Code leaves notifications and the monitoring agent to it.
+- **Select all and Select none** in Settings' export and import chooser (Settings → Providers → Share settings).
+- **Export and import in the Decision model and Reranker sections themselves**: **Export…** saves just that seat's settings with the provider it uses (never its key); **Import…** takes a colleague's, and you can keep the provider from the file or use one of yours - the model name stays the one exported.
+- **Chats start without checking again**: measured with a real preparation and chats on one shared folder, a chat read every skill folder six to eight times as it started (the schedule list reloaded skills on every MCP and tool change); now a couple of times at most. And what was found about uv and the environment's packages stays valid while uv's file and the packages are unchanged, instead of expiring after a day - so a chat started days after Fire Code opened does not check again. `LIGHT_CODE_STARTUP_TRACE=1` names every start-up step with its time in the log.
+
 ## 0.165.0 (Fire Open Code 0.3.41)
 
 - **Time zones are named the same way for every country**, not from a list: Windows' region gives that country's own time zones, the one at the current offset is used, and it is named as people there write it (Hong Kong HKT, Sydney AEST/AEDT, Johannesburg SAST, Nairobi EAT, Berlin CET/CEST, London GMT/BST, ...). Names no system carries (Tokyo JST, Seoul KST, China CST, São Paulo BRT, ...) come from a short table. A laptop set to another country's time keeps that time's name.

@@ -415,7 +415,7 @@ export class McpRegistry {
       await this.refreshTools(name)
       // Named in the log when slow, so "the chat takes minutes to start" points at the server responsible.
       const seconds = (Date.now() - startedAt) / 1000
-      if (seconds >= 2) this.logger?.info(`[startup] MCP server "${name}" took ${seconds.toFixed(1)}s to start and list its tools`)
+      if (seconds >= 2 || process.env['LIGHT_CODE_STARTUP_TRACE'] === '1') this.logger?.info(`[startup] MCP server "${name}" took ${seconds.toFixed(1)}s to start and list its tools`)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // Remembered tools of a server that cannot start are withdrawn, so the next turn does not offer them.

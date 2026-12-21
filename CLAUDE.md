@@ -4280,6 +4280,9 @@ freezing whole.
   importer's own - OpenAI-wire only where `seatWire` says) and `applyImport`'s `seatProviders` keeps the model name and
   drops the carried profile. **Found with it**: `handleImportConfig` never saved `profiles` for a carried provider, so the
   imported seat pointed at nothing. The paragraph below is the original.
+- **Export and import in the seat's own panel** (VS Code 0.278.0): `requestShareSections` / `previewImport` take `only`, the
+  host answers with those sections tagged `only` (`onlyScope`), App's chooser ignores tagged answers and `SeatShare.tsx`
+  shows them in the Decision model / Reranker panel. The chooser has Select all / Select none.
 - **Exported with its providers** (VS Code 0.267.0): share section `modelSeats` ("Decision model and reranker") owns
   `decisionModel` and `reranker` (moved out of Agents and Search) and has `carriesProfiles`: the export adds each block's
   profile as `profile` (schema field, export-only), and an import upserts it into `profiles` by id - never the whole
@@ -5207,6 +5210,16 @@ right-click → create a skill **with the agent**.
   over when its pid is gone or past 150 s; waiters give up after 3 min), re-checking once it holds it
   (`venvLock.test.ts`). The preparer skips the gateway sign-in, git and the expert (nothing shared), caps the warm-up at
   2 minutes and reports `unfinished` parts. **Any new "create if missing" in a shared folder needs the same lock.**
+  **Still "checking uv and tools" (VS Code 0.278.0, host 0.258.0, Fire Code 0.166.0)**, measured this time
+  (`apps/host/src/chatAfterPrepare.test.ts`: a real preparer then chats on one shared folder, every step logged with
+  `LIGHT_CODE_STARTUP_TRACE=1`): a chat read every skill folder 6-8 times (`postSchedules` reloaded skills on every MCP state
+  and tool change); `refreshSkills` is single-flight now and `postSchedules` uses `skillsCurrent(60s)` (no read while the
+  folders are watched and were read within a minute). And `envCache.ts` answers expired after a day, so after a day open
+  every chat checked again: uv is now kept while its file (found on PATH for a bare `uv`) is unchanged, packages while the
+  interpreter and site-packages are, 30 days at most. **Found by the faster start**: a specialist's briefing read the live
+  roster, which a background check (the Claude command line) can change mid-turn - the process was replaced and its
+  context lost (`strategyEndToEnd.test.ts`, Rust process). The roster and skills are fixed per turn now (`turnBriefing`,
+  beside `agentBriefingTools`).
   **Still "preparing forever"** (Fire Code 0.158.0, reported again): chats started with the preparer still did its work at the
   same moment in the same folders. Chats on the shared file now **wait for the preparer** (`Preparer.hold`/`holds_chats`,
   `start()` in main.rs; at most `HOLD_CHATS_SECS` = 90 s, released by `release_held_chats` on exit, launch failure, the 4-min
@@ -5380,6 +5393,19 @@ right-click → create a skill **with the agent**.
   offset in use pick the zone (this computer's when listed), named in `en-<region>` first, then other English locales,
   then `ZONE_NAMES`, then "GMT+8". No country list - do not add one back. Outside Fire Code there is no region, so the
   machine's own zone is named.
+- **Fire Open Code shares Fire Code's monitoring setup** (Fire Code 0.166.0; asked: "keep them in sync"). `monitor::setup_root`
+  is Fire Code's `monitoring` folder when `edition::fire_code_root()` is set: `settings.json`, `state.json` (approvals,
+  pauses, notification choices, row acks) and `alert-feeds.json` (feeds, groups) live there (`Store.setup`,
+  `AlertStore.setup`); results, history and each feed's alerts stay each app's own (`root`). `reload_shared_setup` (top of
+  `monitor_tick`, before the enabled check) stats the three files and adopts changed contents. `adopt_own_setup` /
+  `adopt_own_feeds` merge what Fire Open Code had alone, once (marker files). Codebase ids are Fire Code's in the shared
+  setup (`State::shared_id`, lookups `shared_project`; every codebase list sent to monitoring UIs uses them). While Fire
+  Code runs (`system::instance_running`, its single-instance mutex) Fire Open Code does not notify or run the monitoring
+  agent (`fire_code_does_the_telling`).
+- **Colleagues' shared feeds are on their dashboard** (reported: not visible): `teamFeedsBanner` (Add… opens
+  `teamFeedsDialog(names)` ticked; Not now in localStorage) and a count on the team button. The window's body is pinned to
+  the last grid row (`.a-app > .a-body { grid-row: 5 }`): a hidden bulk bar takes no row, which left the message frame and the
+  tile drawer half height. List divider `#a-split` (`--a-list-w`, localStorage `alerts-list-width`).
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

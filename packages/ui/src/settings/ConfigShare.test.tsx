@@ -120,6 +120,28 @@ describe('the share chooser', () => {
     expect(container.textContent).toContain('paths from this machine')
   })
 
+  // Asked for: select all and select none, for import and export.
+  it('selects every section that holds something, and none', () => {
+    const { confirmed } = render({ initialSelected: [] })
+    act(() => buttonSaying('Select all')?.click())
+    // The empty section stays unticked: there is nothing in it to send.
+    expect(boxes().map((box) => box.checked)).toEqual([true, true, false])
+    act(() => buttonSaying('Select none')?.click())
+    expect(boxes().map((box) => box.checked)).toEqual([false, false, false])
+    expect(buttonSaying('Export')?.disabled).toBe(true)
+    act(() => buttonSaying('Select all')?.click())
+    act(() => buttonSaying('Export 2')?.click())
+    expect(confirmed).toEqual([['profiles', 'python']])
+  })
+
+  it('offers them on the way in too, and not for a single section', () => {
+    render({ direction: 'import' })
+    expect(buttonSaying('Select all')).toBeDefined()
+    expect(buttonSaying('Select none')).toBeDefined()
+    act(() => root.render(<ConfigShare direction="export" sections={SECTIONS.slice(0, 1)} initialSelected={['profiles']} onConfirm={() => undefined} onCancel={() => undefined} />))
+    expect(buttonSaying('Select all')).toBeUndefined()
+  })
+
   it('hands back exactly what is ticked', () => {
     const { confirmed } = render()
     act(() => {

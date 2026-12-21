@@ -1959,6 +1959,24 @@ pub fn should_notify(
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
+    /// Where the setup is kept - settings and each monitor's state (`setup_root`): Fire Code's, when this is Fire Open
+    /// Code and Fire Code is installed.
+    pub setup: PathBuf,
+}
+
+/// The monitoring setup's folder: this app's own, or - in Fire Open Code with Fire Code installed - Fire Code's, so feeds,
+/// groups, settings and approvals done in one are there in the other (asked for: "when I open Fire Open Code, it doesn't
+/// know anything about the feed setup I did in Fire Code ... keep them in sync"). Alerts and results stay each app's own.
+pub fn setup_root(own: &Path) -> PathBuf {
+    match crate::edition::fire_code_root() {
+        Some(fire_code) => fire_code.join("monitoring"),
+        None => own.to_path_buf(),
+    }
+}
+
+/// A file's last change, for seeing that the other app changed a shared file.
+pub fn modified(file: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
 }
 
 fn safe_file(name: &str) -> String {
@@ -1980,19 +1998,55 @@ fn write_json(file: &Path, value: &impl Serialize) -> Result<(), String> {
 
 impl Store {
     pub fn new(root: PathBuf) -> Store {
-        Store { root }
+        let setup = setup_root(&root);
+        Store { root, setup }
+    }
+    /// With the setup folder named: tests, and anything that must not depend on which app this is.
+    pub fn with_setup(root: PathBuf, setup: PathBuf) -> Store {
+        Store { root, setup }
+    }
+    pub fn settings_file(&self) -> PathBuf {
+        self.setup.join("settings.json")
+    }
+    pub fn states_file(&self) -> PathBuf {
+        self.setup.join("state.json")
     }
     pub fn settings(&self) -> Settings {
-        std::fs::read_to_string(self.root.join("settings.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(self.settings_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
     pub fn save_settings(&self, settings: &Settings) -> Result<(), String> {
-        write_json(&self.root.join("settings.json"), settings)
+        write_json(&self.settings_file(), settings)
     }
     pub fn states(&self) -> HashMap<String, MonitorState> {
-        std::fs::read_to_string(self.root.join("state.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        std::fs::read_to_string(self.states_file()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
     pub fn save_states(&self, states: &HashMap<String, MonitorState>) -> Result<(), String> {
-        write_json(&self.root.join("state.json"), states)
+        write_json(&self.states_file(), states)
+    }
+    /// Once, when this app first shares Fire Code's setup: its own earlier settings and monitor states join it - what is
+    /// in Fire Code's stays, what only this app had is added. The own files are left as they were.
+    pub fn adopt_own_setup(&self) {
+        if self.setup == self.root {
+            return;
+        }
+        let marker = self.root.join("setup-shared-with-fire-code");
+        if marker.exists() {
+            return;
+        }
+        let own = Store { root: self.root.clone(), setup: self.root.clone() };
+        if !self.settings_file().exists() && own.settings_file().exists() {
+            let _ = self.save_settings(&own.settings());
+        }
+        let mut shared = self.states();
+        let before = shared.len();
+        for (name, state) in own.states() {
+            shared.entry(name).or_insert(state);
+        }
+        if shared.len() != before {
+            let _ = self.save_states(&shared);
+        }
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(&marker, "Fire Open Code reads its monitoring setup from Fire Code's monitoring folder.\n");
     }
     fn result_file(&self, name: &str) -> PathBuf {
         self.root.join("results").join(format!("{}.json", safe_file(name)))
@@ -2732,5 +2786,64 @@ mod tests {
         let record = RunRecord { at: 1, duration_ms: 2, level: Level::Red, error: None, headline: "x".into(), evaluation: None, last_success_at: Some(1), by: None, partial: false };
         store.save_result("a/b", &record).unwrap();
         assert_eq!(store.result("a/b").unwrap().level, Level::Red);
+    }
+
+    // Asked for: "when I open Fire Open Code, it doesn't know anything about the feed setup I did in Fire Code ... keep
+    // them in sync". Fire Open Code's store reads and writes the setup in Fire Code's monitoring folder.
+    #[test]
+    fn the_setup_saved_in_one_app_is_the_setup_the_other_reads() {
+        let base = temp("shared-setup");
+        let fire_code = Store::with_setup(base.join("fire-code").join("monitoring"), base.join("fire-code").join("monitoring"));
+        let open_code = Store::with_setup(base.join("fire-open-code").join("monitoring"), base.join("fire-code").join("monitoring"));
+        let mut settings = fire_code.settings();
+        settings.enabled = true;
+        settings.team_index = "team-history".into();
+        fire_code.save_settings(&settings).unwrap();
+        assert!(open_code.settings().enabled);
+        assert_eq!(open_code.settings().team_index, "team-history");
+        // And back: an approval given in Fire Open Code is Fire Code's too.
+        let mut states = open_code.states();
+        states.insert("disk".into(), MonitorState { approved: Some("abc".into()), ..MonitorState::default() });
+        open_code.save_states(&states).unwrap();
+        assert_eq!(fire_code.states().get("disk").and_then(|s| s.approved.clone()).as_deref(), Some("abc"));
+        // Results stay each app's own.
+        let record = RunRecord { at: 1, duration_ms: 2, level: Level::Red, error: None, headline: "x".into(), evaluation: None, last_success_at: Some(1), by: None, partial: false };
+        open_code.save_result("disk", &record).unwrap();
+        assert!(fire_code.result("disk").is_none());
+        // A change is seen by its file time.
+        assert!(modified(&fire_code.settings_file()).is_some());
+    }
+
+    #[test]
+    fn what_fire_open_code_had_set_up_alone_joins_fire_codes_setup_once_and_fire_codes_wins() {
+        let base = temp("adopt-setup");
+        let own = base.join("fire-open-code").join("monitoring");
+        let shared = base.join("fire-code").join("monitoring");
+        let alone = Store::with_setup(own.clone(), own.clone());
+        let mut settings = alone.settings();
+        settings.team_index = "mine-only".into();
+        alone.save_settings(&settings).unwrap();
+        let mut states = HashMap::new();
+        states.insert("only-here".to_string(), MonitorState { approved: Some("h1".into()), ..MonitorState::default() });
+        states.insert("both".to_string(), MonitorState { approved: Some("open-code".into()), ..MonitorState::default() });
+        alone.save_states(&states).unwrap();
+        let fire_code = Store::with_setup(shared.clone(), shared.clone());
+        let mut theirs = HashMap::new();
+        theirs.insert("both".to_string(), MonitorState { approved: Some("fire-code".into()), ..MonitorState::default() });
+        fire_code.save_states(&theirs).unwrap();
+
+        let joined = Store::with_setup(own.clone(), shared.clone());
+        joined.adopt_own_setup();
+        // No settings in Fire Code's folder yet: this app's become them.
+        assert_eq!(fire_code.settings().team_index, "mine-only");
+        let states = fire_code.states();
+        assert_eq!(states.get("only-here").and_then(|s| s.approved.clone()).as_deref(), Some("h1"));
+        assert_eq!(states.get("both").and_then(|s| s.approved.clone()).as_deref(), Some("fire-code"));
+        // Once only: a later change in Fire Open Code's own old file is not brought in again.
+        let mut later = alone.states();
+        later.insert("later".into(), MonitorState::default());
+        alone.save_states(&later).unwrap();
+        joined.adopt_own_setup();
+        assert!(!fire_code.states().contains_key("later"));
     }
 }

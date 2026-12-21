@@ -262,6 +262,31 @@ kbd {
   transition: background 120ms, color 120ms;
 }
 
+/* A count over an icon button: colleagues' alert feeds not added here. */
+.icon-btn.has-count {
+  position: relative;
+}
+.icon-btn.has-count > span:first-child {
+  display: inline-grid;
+  place-items: center;
+}
+.icon-count {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-fg, #fff);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
 .icon-btn.small {
   width: 24px;
   height: 24px;

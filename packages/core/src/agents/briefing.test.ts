@@ -188,7 +188,14 @@ describe('the expert is told the same thing whichever model it is', () => {
 
   it('passes the team and the role being consulted', () => {
     const call = body.slice(briefingAt, branchAt)
-    expect(call).toContain('team: cachedTeam')
+    // The roster as it stood when the turn started: fixed for the turn, so a specialist keeps one process and its context.
+    expect(call).toContain('team: briefingTeam()')
     expect(call).toContain('self: agent.role')
+  })
+
+  it('fixes the roster and skills for the turn where it fixes the tools', () => {
+    const at = bridge.indexOf('agentBriefingTools = () => fullRegistry.list()')
+    expect(at).toBeGreaterThan(-1)
+    expect(bridge.slice(at, at + 200)).toContain('turnBriefing = { team: cachedTeam, skills }')
   })
 })

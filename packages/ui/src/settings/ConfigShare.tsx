@@ -118,6 +118,21 @@ export function ConfigShare(props: ConfigShareProps): ReactElement {
         </div>
       )}
 
+      {props.sections.length > 1 && (
+        <div style={{ display: 'flex', gap: 10, marginBottom: 6, fontSize: fs(11) }}>
+          {/* Asked for: select all and select none, on the way out and in. Only sections that hold something. */}
+          <button
+            type="button"
+            style={linkButtonStyle()}
+            onClick={() => setSelected(props.sections.filter((section) => section.present).map((section) => section.id))}
+          >
+            Select all
+          </button>
+          <button type="button" style={linkButtonStyle()} onClick={() => setSelected([])}>
+            Select none
+          </button>
+        </div>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         {props.sections.map((section) => (
           <label
@@ -261,6 +276,10 @@ function SeatPicker(props: { seat: SeatView; value: string; onChange: (value: st
 }
 
 const monospaceish = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
+
+function linkButtonStyle(): React.CSSProperties {
+  return { background: 'none', border: 'none', padding: 0, color: colors.accent, cursor: 'pointer', fontFamily, fontSize: 'inherit', textDecoration: 'underline' }
+}
 
 function panelStyle(): React.CSSProperties {
   return {

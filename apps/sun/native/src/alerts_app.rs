@@ -100,6 +100,7 @@ fn spawn_writer(store: alerts::AlertStore) -> std::sync::mpsc::Sender<(String, F
 impl FeedState {
     pub fn new(root: PathBuf) -> FeedState {
         let store = alerts::AlertStore::new(root);
+        store.adopt_own_feeds();
         let _ = alerts::ROOT.set(store.root.clone());
         FeedState {
             file: store.feeds(),
@@ -542,7 +543,7 @@ impl App {
     /// Sends the feed's monitoring agent the alerts it has not seen - arrived since it was switched on, at a level it may
     /// decide for, nobody having done anything with them yet - a batch at a time.
     fn run_agent(&mut self, feed: &Feed) {
-        if !feed.agent.enabled || self.monitoring.feeds.agent_busy.contains(&feed.name) {
+        if !feed.agent.enabled || self.monitoring.feeds.agent_busy.contains(&feed.name) || self.fire_code_does_the_telling() {
             return;
         }
         let now = monitor::now_secs();
@@ -644,6 +645,9 @@ impl App {
     /// The Windows notification for alerts that just arrived, in the mode their worst level has in Settings → Monitoring
     /// (or the feed's own), quiet hours applied. One notification per poll, however many arrived.
     fn announce_feed(&mut self, feed: &Feed, added: &[String]) {
+        if self.fire_code_does_the_telling() {
+            return;
+        }
         let now = monitor::now_secs();
         let added: std::collections::HashSet<&String> = added.iter().collect();
         // Only the alerts that arrived are copied out, never the feed's whole list.
@@ -846,7 +850,7 @@ impl App {
             "snoozeUntil": data.snooze_until.filter(|u| *u > now),
             "now": now,
             "groups": self.monitoring.feeds.file.groups.iter().filter(|g| g.members.iter().any(|m| m == &format!("f:{name}"))).map(|g| g.name.clone()).collect::<Vec<_>>(),
-            "codebases": self.state.projects.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect::<Vec<_>>(),
+            "codebases": self.state.projects.iter().map(|p| json!({ "id": self.state.shared_id(&p.id), "name": p.name })).collect::<Vec<_>>(),
             "actionsError": data.actions_error,
             "agentError": data.agent_error,
             "teamShared": self.team_ready().is_ok(),
@@ -909,6 +913,10 @@ impl App {
                 feed.index = feed.index.trim().to_string();
                 feed.severity_map = feed.severity_map.into_iter().map(|(k, v)| (k.trim().to_ascii_lowercase(), v)).filter(|(k, _)| !k.is_empty()).collect();
                 feed.source_skills.retain(|k, v| !k.trim().is_empty() && !v.trim().is_empty());
+                // The codebase as Fire Code knows it, so the setup shared with it names the same one.
+                if !feed.codebase.is_empty() {
+                    feed.codebase = self.state.shared_id(&feed.codebase);
+                }
                 if let Some(problem) = feed.problem() {
                     return Err(problem);
                 }
@@ -1197,7 +1205,7 @@ impl App {
                 let alert = self.monitoring.feeds.data(&name).alerts.iter().find(|a| a.key == key).cloned().ok_or("That alert is no longer kept.")?;
                 // The codebase asked for, else the feed's own (set in its settings), else the first.
                 let codebase = args.get("codebase").and_then(Value::as_str).filter(|c| !c.is_empty()).map(String::from).or_else(|| Some(feed.codebase.clone()).filter(|c| !c.is_empty()));
-                let project = codebase.as_deref().and_then(|id| self.state.project(id)).or_else(|| self.state.projects.first()).cloned().ok_or("Add a codebase first: a chat runs in one.")?;
+                let project = codebase.as_deref().and_then(|id| self.state.shared_project(id)).or_else(|| self.state.projects.first()).cloned().ok_or("Add a codebase first: a chat runs in one.")?;
                 let facts = [
                     format!("Feed: {} (index {})", feed.shown_title(), feed.index),
                     format!("Alert: {}", alert.title),

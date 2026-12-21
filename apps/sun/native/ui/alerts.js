@@ -428,6 +428,7 @@ function renderToolbar() {
     filtering ? el('button', { class: 'a-link', text: 'Clear filters', onclick: () => ((state.search = ''), ($('#a-search').value = ''), state.levels.clear(), (state.source = ''), (state.status = 'open'), render()) }) : null,
   )
   $('#a-count').textContent = `${shown().length} shown`
+  renderSelectAll()
   renderBulk()
 }
 
@@ -458,8 +459,31 @@ function renderBulk() {
     anyHidden ? el('button', { class: 'a-btn primary', onclick: () => act('unhide') }, svg('eye'), 'Make visible') : null,
     allHidden ? null : el('button', { class: 'a-btn', onclick: () => act('restore') }, svg('undo'), 'Restore'),
     el('span', { class: 'spacer' }),
-    el('button', { class: 'a-link', text: 'Select every one shown', onclick: () => (shown().forEach((a) => state.picked.add(a.key)), renderList(), renderBulk()) }),
-    el('button', { class: 'a-link', text: 'Clear', onclick: () => (state.picked.clear(), renderList(), renderBulk()) }),
+    el('button', { class: 'a-link', text: 'Select all', title: 'Every alert shown, with the filters as they are', onclick: selectAllShown }),
+    el('button', { class: 'a-link', text: 'Select none', onclick: selectNone }),
+  )
+  renderSelectAll()
+}
+
+/** Asked for: select all and select none for alerts - offered beside the count, before anything is picked. */
+function selectAllShown() {
+  shown().forEach((a) => state.picked.add(a.key))
+  renderList()
+  renderBulk()
+}
+function selectNone() {
+  state.picked.clear()
+  renderList()
+  renderBulk()
+}
+function renderSelectAll() {
+  const box = $('#a-select-all')
+  if (!box) return
+  const n = shown().length
+  const all = n > 0 && shown().every((a) => state.picked.has(a.key))
+  put(
+    box,
+    n === 0 ? null : all ? el('button', { class: 'a-link', text: 'Select none', onclick: selectNone }) : el('button', { class: 'a-link', text: 'Select all', title: 'Every alert shown, with the filters as they are - then act on them together', onclick: selectAllShown }),
   )
 }
 
@@ -1577,5 +1601,69 @@ setInterval(() => {
   renderToolbar()
   renderList()
 }, 30_000)
+/**
+ * The divider between the list and the alert (asked for: "the vertical separator should be adjustable"). Dragged, or
+ * moved with the arrow keys; the width is kept for every feed's window; a double-click goes back to the usual width.
+ */
+const LIST_WIDTH_KEY = 'alerts-list-width'
+const LIST_MIN = 220
+const DETAIL_MIN = 320
+function listWidthLimit(width) {
+  const body = $('.a-body')
+  const max = Math.max(LIST_MIN, (body?.clientWidth ?? 0) - DETAIL_MIN)
+  return Math.round(Math.min(Math.max(width, LIST_MIN), max))
+}
+function setListWidth(width, keep = true) {
+  const body = $('.a-body')
+  if (!body) return
+  if (width === undefined) {
+    body.style.removeProperty('--a-list-w')
+    if (keep) localStorage.removeItem(LIST_WIDTH_KEY)
+    return
+  }
+  const w = listWidthLimit(width)
+  body.style.setProperty('--a-list-w', `${w}px`)
+  if (keep) localStorage.setItem(LIST_WIDTH_KEY, String(w))
+}
+function wireListSplit() {
+  const split = $('#a-split')
+  const body = $('.a-body')
+  if (!split || !body) return
+  const saved = Number(localStorage.getItem(LIST_WIDTH_KEY))
+  if (saved > 0) setListWidth(saved, false)
+  split.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    split.setPointerCapture?.(event.pointerId)
+    split.classList.add('dragging')
+    document.body.classList.add('a-resizing')
+    const left = body.getBoundingClientRect().left
+    const move = (e) => setListWidth(e.clientX - left, false)
+    const up = (e) => {
+      split.removeEventListener('pointermove', move)
+      split.removeEventListener('pointerup', up)
+      split.removeEventListener('pointercancel', up)
+      split.classList.remove('dragging')
+      document.body.classList.remove('a-resizing')
+      setListWidth(e.clientX - left)
+    }
+    split.addEventListener('pointermove', move)
+    split.addEventListener('pointerup', up)
+    split.addEventListener('pointercancel', up)
+  })
+  split.addEventListener('dblclick', () => setListWidth(undefined))
+  split.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const now = $('#a-list')?.getBoundingClientRect().width ?? 300
+    setListWidth(now + (event.key === 'ArrowRight' ? 24 : -24))
+  })
+  // A narrower window keeps room for the alert.
+  window.addEventListener('resize', () => {
+    const w = Number(localStorage.getItem(LIST_WIDTH_KEY))
+    if (w > 0) setListWidth(w, false)
+  })
+}
+wireListSplit()
 applyAppearance()
 send('ready')

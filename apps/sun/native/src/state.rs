@@ -482,6 +482,18 @@ impl State {
         let id = project_of(key);
         self.projects.iter().find(|p| p.id == id)
     }
+    /// A codebase named in the monitoring setup shared with Fire Code (`monitor::setup_root`): by this app's id, or by
+    /// Fire Code's for a codebase taken from Fire Code (`Project::fire_code`).
+    pub fn shared_project(&self, id: &str) -> Option<&Project> {
+        self.project(id).or_else(|| self.projects.iter().find(|p| p.fire_code.as_deref() == Some(id)))
+    }
+    /// The id the shared setup keeps for one of this app's codebases: Fire Code's own, for one taken from Fire Code.
+    pub fn shared_id(&self, id: &str) -> String {
+        match self.shared_project(id) {
+            Some(p) => p.fire_code.clone().filter(|_| crate::edition::fire_code_root().is_some()).unwrap_or_else(|| p.id.clone()),
+            None => id.to_string(),
+        }
+    }
     pub fn project_mut(&mut self, key: &str) -> Option<&mut Project> {
         let id = project_of(key);
         self.projects.iter_mut().find(|p| p.id == id)
@@ -603,6 +615,22 @@ mod tests {
             last_chat: 0,
             fire_code: None,
         }
+    }
+
+    // The monitoring setup shared by Fire Code and Fire Open Code names codebases as Fire Code does; a codebase taken
+    // from Fire Code remembers that id (`fire_code`), so either id finds it.
+    #[test]
+    fn a_codebase_named_in_the_shared_setup_is_found_by_its_own_id_or_by_fire_codes() {
+        let mut taken = project("oc1", &[]);
+        taken.fire_code = Some("fc7".into());
+        let state = State { projects: vec![project("own", &[]), taken], ..State::default() };
+        assert_eq!(state.shared_project("oc1").map(|p| p.id.as_str()), Some("oc1"));
+        assert_eq!(state.shared_project("fc7").map(|p| p.id.as_str()), Some("oc1"));
+        assert_eq!(state.shared_project("own").map(|p| p.id.as_str()), Some("own"));
+        assert!(state.shared_project("unknown").is_none());
+        // In Fire Code itself (no Fire Code folder to share), an id stays as it is.
+        assert_eq!(state.shared_id("own"), "own");
+        assert_eq!(state.shared_id("nobody"), "nobody");
     }
 
     #[test]

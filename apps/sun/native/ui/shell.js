@@ -4214,10 +4214,11 @@ function renderDashboard() {
       el('label', { class: 'dash-search' }, el('span', { html: svg('<circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" />') }), search),
       el('div', { class: 'segmented dash-tabs' }, tab('all', 'All', all.length + feeds.length), tab('team', 'Team', count((m) => m.team)), tab('personal', 'Personal', count((m) => !m.team)), tab('feeds', 'Alert feeds', feeds.length)),
       arrangeSelect(),
-      el('div', { class: 'dash-tools' }, el('button', { class: 'icon-btn', title: 'Add an alert feed - alerts another process records in an OpenSearch index', 'aria-label': 'Add an alert feed', onclick: () => feedDialog(), html: svg(ICONS.plus) }), el('button', { class: 'icon-btn', title: 'Groups - bundle monitors and alert feeds, kept here or shared with the team', 'aria-label': 'Groups', onclick: groupsDialog, html: svg(ICONS.folder) }), el('button', { class: 'icon-btn', title: 'Alert feeds and the team - share the ones you choose, add the ones colleagues shared', 'aria-label': 'Alert feeds and the team', onclick: () => teamFeedsDialog(), html: svg(ICONS.team) }), el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
+      el('div', { class: 'dash-tools' }, el('button', { class: 'icon-btn', title: 'Add an alert feed - alerts another process records in an OpenSearch index', 'aria-label': 'Add an alert feed', onclick: () => feedDialog(), html: svg(ICONS.plus) }), el('button', { class: 'icon-btn', title: 'Groups - bundle monitors and alert feeds, kept here or shared with the team', 'aria-label': 'Groups', onclick: groupsDialog, html: svg(ICONS.folder) }), teamFeedsButton(data), el('button', { class: `icon-btn${dash.refreshing ? ' spinning' : ''}`, title: dash.refreshing ? 'Refreshing…' : 'Refresh - sync the team\u2019s skills and show monitors added or deleted since', 'aria-label': 'Refresh', disabled: dash.refreshing, onclick: refreshMonitors, html: svg(ICONS.restart) }), el('button', { class: 'icon-btn', title: 'Monitoring settings', 'aria-label': 'Monitoring settings', onclick: openMonitorSettings, html: svg('cog') }), el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', onclick: closeDashboard, html: svg(ICONS.close) })),
     ),
     el('div', { class: 'dash-levels' }, ...MON_LEVELS.map(levelChip)),
     reviewBanner(all),
+    teamFeedsBanner(data),
     schedulerBar(data.scheduler),
     executor.error ? executorBanner(executor.error, feeds.length > 0) : null,
     el('div', { class: 'dash-body' }, body),
@@ -4270,6 +4271,56 @@ function schedulerBar(s) {
     state === 'ok'
       ? act('schedulerStop', 'Stop', 'secondary small', 'Stop starting checks by themselves - until you start it again, also after a restart')
       : act('schedulerStart', state === 'stale' ? 'Start again' : 'Start', 'primary small', 'Start checks when they are due again, letting go of anything stuck'),
+  )
+}
+
+/**
+ * Colleagues' shared alert feeds not set up here (reported: "sharing the feed setup with the team, it was not really
+ * visible for the team"). They were listed only inside the team dialog behind an icon; now the dashboard says so, and
+ * Add… opens that dialog with them ticked. Not now hides the ones shown until another is shared.
+ */
+const TEAM_FEEDS_SEEN = 'monitoring-team-feeds-not-now'
+function teamFeedsNew(data) {
+  const notNow = new Set(JSON.parse(localStorage.getItem(TEAM_FEEDS_SEEN) ?? '[]'))
+  return (data.teamFeeds ?? []).filter((f) => !f.here && !notNow.has(f.name))
+}
+function teamFeedsButton(data) {
+  const waiting = (data.teamFeeds ?? []).filter((f) => !f.here).length
+  return el(
+    'button',
+    {
+      class: 'icon-btn has-count',
+      title: waiting ? `Alert feeds and the team - ${waiting} shared by colleagues not added here` : 'Alert feeds and the team - share the ones you choose, add the ones colleagues shared',
+      'aria-label': waiting ? `Alert feeds and the team, ${waiting} not added here` : 'Alert feeds and the team',
+      onclick: () => teamFeedsDialog(),
+    },
+    el('span', { html: svg(ICONS.team) }),
+    waiting ? el('span', { class: 'icon-count', text: String(waiting) }) : null,
+  )
+}
+function teamFeedsBanner(data) {
+  const fresh = teamFeedsNew(data)
+  if (fresh.length === 0) return null
+  const names = fresh.slice(0, 3).map((f) => f.title || f.name).join(', ') + (fresh.length > 3 ? ` and ${fresh.length - 3} more` : '')
+  const by = [...new Set(fresh.map((f) => f.by).filter(Boolean))]
+  return el(
+    'div',
+    { class: 'dash-banner lv-blue team-feeds-banner' },
+    el('span', { class: 'orb lv-blue' }),
+    el('span', { text: `${fresh.length === 1 ? 'An alert feed was' : `${fresh.length} alert feeds were`} shared by ${by.length ? by.join(', ') : 'the team'}: ${names}. Add ${fresh.length === 1 ? 'it' : 'them'} to see ${fresh.length === 1 ? 'its' : 'their'} alerts here.` }),
+    el('span', { class: 'spacer' }),
+    el('button', { class: 'primary small', text: 'Add…', onclick: () => teamFeedsDialog(fresh.map((f) => f.name)) }),
+    el('button', {
+      class: 'secondary small',
+      text: 'Not now',
+      title: 'Hide this until a colleague shares another feed - they stay in Alert feeds and the team',
+      onclick: () => {
+        const notNow = new Set(JSON.parse(localStorage.getItem(TEAM_FEEDS_SEEN) ?? '[]'))
+        fresh.forEach((f) => notNow.add(f.name))
+        localStorage.setItem(TEAM_FEEDS_SEEN, JSON.stringify([...notNow]))
+        renderDashboard()
+      },
+    }),
   )
 }
 
@@ -5414,8 +5465,8 @@ function feedDialog(existing) {
  * in OpenSearch without the connections, which are each person's own - and a colleague's shared feed is ticked to add
  * it here with this computer's connection.
  */
-function teamFeedsDialog() {
-  const pick = { share: new Set((model.monitoring?.feeds ?? []).filter((f) => f.feed?.shared).map((f) => f.name)), add: new Set(), storeId: '' }
+function teamFeedsDialog(adding = []) {
+  const pick = { share: new Set((model.monitoring?.feeds ?? []).filter((f) => f.feed?.shared).map((f) => f.name)), add: new Set(adding), storeId: '' }
   showModal('teamFeeds', (scrim, modal) => {
     const card = el('div', { class: 'modal', style: 'width: min(640px, calc(100vw - 48px))' })
     scrim.append(card)
@@ -5440,6 +5491,7 @@ function teamFeedsDialog() {
           'div',
           { class: 'body' },
           data.teamReady ? null : el('p', { class: 'hint error', text: `Sharing needs the team’s monitoring history (Settings → Monitoring). ${data.teamProblem ?? ''}` }),
+          data.groupsError ? el('p', { class: 'hint error', text: data.groupsError }) : null,
           el('h3', { class: 'group', text: 'Yours' }),
           mine.length
             ? el('div', { class: 'team-feed-list' }, ...mine.map((f) => el('label', { class: 'team-feed' }, box(pick.share, f.name), el('b', { text: f.feed.title || f.name }), el('span', { class: 'muted', text: ` ${f.feed.index}${f.feed.shared ? ' · shared' : ''}` }))))
