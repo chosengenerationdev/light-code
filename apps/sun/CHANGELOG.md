@@ -1,5 +1,13 @@
 # @chosengeneration/fire-code
 
+## 0.165.0 (Fire Open Code 0.3.41)
+
+- **Time zones are named the same way for every country**, not from a list: Windows' region gives that country's own time zones, the one at the current offset is used, and it is named as people there write it (Hong Kong HKT, Sydney AEST/AEDT, Johannesburg SAST, Nairobi EAT, Berlin CET/CEST, London GMT/BST, ...). Names no system carries (Tokyo JST, Seoul KST, China CST, São Paulo BRT, ...) come from a short table. A laptop set to another country's time keeps that time's name.
+
+## 0.164.0 (Fire Open Code 0.3.40)
+
+- **Singapore, Tokyo and London times are named as people there expect**: SGT, JST, and for London GMT in winter and BST in summer (Ireland: GMT and IST). A region can now have a winter and a summer name, each matched to the offset in use, so the name follows the clock change.
+
 ## 0.163.0 (Fire Open Code 0.3.39)
 
 - **Hong Kong time shows as HKT, not CST.** Windows has one zone, "China Standard Time", for Hong Kong and Beijing alike, and the browser reports it as Asia/Shanghai. Fire Code now names the zone from Windows' own region (Settings → Time & language → Region): Hong Kong is HKT, Singapore SGT, mainland China CST, and so on - only when that region's zone is the one in use, so a laptop set to another zone keeps that zone's name. The agent's alert tools use the same rule.

@@ -26,6 +26,36 @@ describe('an alert time in local time', () => {
     expect(localAlertTime(at, 'Asia/Kolkata', 'in')).toBe('12-Dec-2026 4:20 AM IST')
   })
 
+  // Asked for: the same for Singapore, Tokyo and London machines. London has two names a year.
+  it('names Singapore SGT, Tokyo JST and London GMT or BST, with or without the region', () => {
+    const summer = Date.UTC(2026, 6, 1, 9, 0)
+    for (const region of ['SG', undefined]) expect(localAlertTime(at, 'Asia/Singapore', region)).toBe('12-Dec-2026 6:50 AM SGT')
+    for (const region of ['JP', undefined]) expect(localAlertTime(at, 'Asia/Tokyo', region)).toBe('12-Dec-2026 7:50 AM JST')
+    for (const region of ['GB', undefined]) {
+      expect(localAlertTime(at, 'Europe/London', region)).toBe('11-Dec-2026 10:50 PM GMT')
+      expect(localAlertTime(summer, 'Europe/London', region)).toBe('01-Jul-2026 10:00 AM BST')
+    }
+    expect(localAlertTime(summer, 'Europe/Dublin', 'IE')).toBe('01-Jul-2026 10:00 AM IST')
+    // A Singapore-region machine whose zone reads as another UTC+8 one is still SGT.
+    expect(localAlertTime(at, 'Asia/Shanghai', 'SG')).toBe('12-Dec-2026 6:50 AM SGT')
+  })
+
+  // Asked for: "follow the same logic for any machine" - no country list; the region's own zones and English.
+  it('names any country from its region, by its own zones and its own English', () => {
+    const summer = Date.UTC(2026, 6, 1, 9, 0)
+    expect(localAlertTime(at, 'Africa/Johannesburg', 'ZA')).toBe('12-Dec-2026 12:50 AM SAST')
+    expect(localAlertTime(at, 'Australia/Sydney', 'AU')).toBe('12-Dec-2026 9:50 AM AEDT')
+    expect(localAlertTime(summer, 'Australia/Sydney', 'AU')).toBe('01-Jul-2026 7:00 PM AEST')
+    expect(localAlertTime(at, 'Africa/Nairobi', 'KE')).toBe('12-Dec-2026 1:50 AM EAT')
+    expect(localAlertTime(at, 'Europe/Berlin', 'DE')).toBe('11-Dec-2026 11:50 PM CET')
+    expect(localAlertTime(at, 'America/Sao_Paulo', 'BR')).toBe('11-Dec-2026 7:50 PM BRT')
+    expect(localAlertTime(at, 'Asia/Seoul', 'KR')).toBe('12-Dec-2026 7:50 AM KST')
+    // A region with several zones keeps this computer's own; one whose zones are all elsewhere changes nothing.
+    expect(localAlertTime(at, 'America/Chicago', 'US')).toBe('11-Dec-2026 4:50 PM CST')
+    expect(localAlertTime(at, 'Asia/Kolkata', 'US')).toBe('12-Dec-2026 4:20 AM IST')
+    expect(localAlertTime(at, 'Asia/Shanghai', 'XX')).toBe('12-Dec-2026 6:50 AM CST')
+  })
+
   it('writes noon and midnight as 12', () => {
     expect(localAlertTime(Date.UTC(2026, 0, 1, 0, 5), 'UTC')).toBe('01-Jan-2026 12:05 AM UTC')
     expect(localAlertTime(Date.UTC(2026, 0, 1, 12, 5), 'UTC')).toBe('01-Jan-2026 12:05 PM UTC')

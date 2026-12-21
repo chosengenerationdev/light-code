@@ -1,25 +1,27 @@
 /**
  * "12-Dec-2026 6:50 AM HKT": a time in this computer's zone, with the zone named (asked for: the alert index keeps UTC,
- * show local time). Fire Code's alert window writes the same shape (\`ui/alerts.js\` \`localStamp\`).
+ * show local time). Fire Code's alert window writes the same shape and names zones the same way (\`ui/alerts.js\`).
  *
- * The zone's short name depends on the locale asked, and most give only "GMT+8", so several English locales are tried,
- * then a table; the numeric form when none knows it.
+ * How the zone is named, the same for every country (asked for: "follow the same logic for any machine"):
+ * 1. The zone. Windows' region (Fire Code gives every host LIGHT_CODE_REGION) lists that country's zones; the one at
+ *    the offset in use is taken - this computer's own when it is among them. Reported: Windows' "China Standard Time" is
+ *    Hong Kong's zone as well as Beijing's and reads as Asia/Shanghai, so a Hong Kong machine showed CST. A region with
+ *    no zone at this offset (a laptop set to another country's time) changes nothing.
+ * 2. Its name in that country's own English ("en-HK" says HKT, "en-ZA" SAST, "en-AU" AEDT), then a few other English
+ *    locales, then \`ZONE_NAMES\` for names no locale carries (JST, KST, China's CST), then the offset ("GMT+8").
  */
-const ZONE_NAMES: Record<string, string> = {
-  'Asia/Hong_Kong': 'HKT', 'Asia/Singapore': 'SGT', 'Asia/Kuala_Lumpur': 'MYT', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST',
-  'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST', 'Asia/Calcutta': 'IST', 'Asia/Manila': 'PHT',
-  'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST',
+export const ZONE_NAMES: Record<string, string> = {
+  'Asia/Hong_Kong': 'HKT', 'Asia/Macau': 'CST', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST', 'Asia/Singapore': 'SGT',
+  'Asia/Kuala_Lumpur': 'MYT', 'Asia/Manila': 'PHT', 'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST',
+  'Asia/Calcutta': 'IST', 'Asia/Colombo': 'IST', 'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Ho_Chi_Minh': 'ICT',
+  'Asia/Saigon': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST', 'Asia/Kathmandu': 'NPT',
+  'Asia/Katmandu': 'NPT', 'Asia/Riyadh': 'AST', 'Asia/Qatar': 'AST', 'Asia/Bahrain': 'AST', 'Asia/Kuwait': 'AST',
+  'Europe/Moscow': 'MSK', 'Europe/Istanbul': 'TRT', 'America/Sao_Paulo': 'BRT', 'America/Argentina/Buenos_Aires': 'ART',
+  'America/Buenos_Aires': 'ART', 'America/Bogota': 'COT', 'America/Lima': 'PET', 'America/Caracas': 'VET',
 }
-/**
- * The zone's name in Windows' own region, when the region has one at the offset in use (reported: "it shows CST where it
- * is supposed to show HKT" - Windows' "China Standard Time" is Hong Kong's zone as well as Beijing's, read as
- * Asia/Shanghai). Fire Code gives every host the region as LIGHT_CODE_REGION. Kept the same as ui/alerts.js.
- */
-export const REGION_ZONES: Record<string, readonly [number, string]> = {
-  HK: [480, 'HKT'], MO: [480, 'CST'], CN: [480, 'CST'], TW: [480, 'CST'], SG: [480, 'SGT'], MY: [480, 'MYT'], PH: [480, 'PHT'],
-  IN: [330, 'IST'], LK: [330, 'IST'], JP: [540, 'JST'], KR: [540, 'KST'], ID: [420, 'WIB'], TH: [420, 'ICT'], VN: [420, 'ICT'],
-  AE: [240, 'GST'], PK: [300, 'PKT'], BD: [360, 'BST'],
-}
+
+const LOCALES = ['en-US', 'en-GB', 'en-HK', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA', 'en-SG', 'en-IE']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** The zone's offset from UTC in minutes at that moment (480 for UTC+8). */
 function offsetMinutes(d: Date, timeZone?: string): number {
@@ -29,8 +31,15 @@ function offsetMinutes(d: Date, timeZone?: string): number {
   return Math.round((local - Math.floor(d.getTime() / 60_000) * 60_000) / 60_000)
 }
 
-const LOCALES = ['en-US', 'en-GB', 'en-HK', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA', 'en-SG']
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** The country's zones, as the runtime knows them (`getTimeZones()`, or the older `timeZones`); none for an unknown one. */
+export function regionZones(region: string): string[] {
+  try {
+    const locale = new Intl.Locale(`und-${region.toUpperCase()}`) as Intl.Locale & { getTimeZones?: () => string[]; timeZones?: string[] }
+    return locale.getTimeZones?.() ?? locale.timeZones ?? []
+  } catch {
+    return []
+  }
+}
 
 function nameIn(locale: string, d: Date, timeZone?: string): string {
   try {
@@ -40,16 +49,23 @@ function nameIn(locale: string, d: Date, timeZone?: string): string {
   }
 }
 
+const numeric = (n: string) => !n || /^(GMT|UTC)([+-]|$)/.test(n)
+
 /** The zone's short name at that moment ("HKT"; "BST" in a British summer). `region`: Windows' own, else LIGHT_CODE_REGION. */
 export function zoneShortName(d: Date, timeZone?: string, region: string | undefined = process.env['LIGHT_CODE_REGION']): string {
-  const byRegion = region !== undefined ? REGION_ZONES[region.toUpperCase()] : undefined
-  if (byRegion !== undefined && byRegion[0] === offsetMinutes(d, timeZone)) return byRegion[1]
-  const zone = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  for (const locale of LOCALES) {
-    const n = nameIn(locale, d, timeZone)
-    if (n && !/^(GMT|UTC)([+-]|$)/.test(n)) return n
+  const here = timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? ''
+  const code = /^[A-Za-z]{2}$/.test(region ?? '') ? region!.toUpperCase() : undefined
+  let zone = here
+  if (code !== undefined) {
+    const offset = offsetMinutes(d, timeZone)
+    const theirs = regionZones(code)
+    if (!theirs.includes(here)) zone = theirs.find((z) => offsetMinutes(d, z) === offset) ?? here
   }
-  return ZONE_NAMES[zone ?? ''] ?? (nameIn('en-US', d, timeZone) || 'UTC')
+  for (const locale of [...(code !== undefined ? [`en-${code}`] : []), ...LOCALES]) {
+    const n = nameIn(locale, d, zone || undefined)
+    if (!numeric(n)) return n
+  }
+  return ZONE_NAMES[zone] ?? (nameIn('en-US', d, zone || undefined) || 'UTC')
 }
 
 /** "12-Dec-2026 6:50 AM HKT"; \`timeZone\` for tests, else this computer's. Empty for an impossible time. */

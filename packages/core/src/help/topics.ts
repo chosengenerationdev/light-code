@@ -2388,8 +2388,11 @@ right-click menu. Keys: arrows or j/k, a acknowledge, d dismiss, e explain, / se
 
 **When it came**: every card and tile shows the time the alert came, and the open alert shows it in full with how long
 ago - **in this computer's time zone, as 12-Dec-2026 6:50 AM HKT** (hover the open alert's time for the UTC it was
-recorded at). The zone's name comes from Windows' region setting (Settings → Time & language → Region), so a Hong Kong
-machine shows HKT although Windows calls its zone China Standard Time. The index keeps UTC, and a time written in it without a zone is read as UTC. The alert tools give the
+recorded at). The zone's name comes from Windows' region setting (Settings → Time & language → Region), the same way in every
+country: the region's own time zone at the current offset, named as people there write it. So a Hong Kong machine shows
+HKT although Windows calls its zone China Standard Time; Singapore shows SGT, Tokyo JST, Sydney AEST or AEDT, Johannesburg
+SAST, and London GMT in winter and BST in summer. A region whose zones are all at another offset (a laptop set to another
+country's time) leaves the computer's own zone; with no short name anywhere it shows the offset, such as GMT+3. The index keeps UTC, and a time written in it without a zone is read as UTC. The alert tools give the
 agent both, the UTC and the local time, so it quotes your local time. **Only problems wait for you**: red, amber and purple alerts are open until handled;
 **information** (blue) and **all clear** (green) are listed under the **Information** tab and are never acknowledged or
 snoozed, so they never count as waiting.

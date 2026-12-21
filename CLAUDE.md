@@ -5373,6 +5373,13 @@ right-click → create a skill **with the agent**.
   (`leaveAlertQuestion`), snooze and recovery confirmed at `loopThreshold`, else kept with the reason; "keep" is not asked.
   The help topic opens with a numbered "what you need" list (required vs optional, why, what works without).
 
+- **Alert times are local, the zone named by Windows' region** (Fire Code 0.163-0.165; reported: HKT showed as CST).
+  The index keeps UTC (a zone-less time is read as UTC). `monitoring/localTime.ts` and `ui/alerts.js` share one rule
+  and one `ZONE_NAMES` table (a test holds them equal): Rust `system::home_region()` (`GetUserDefaultGeoName`) reaches
+  hosts as `LIGHT_CODE_REGION` and the window as `region`; the region's zones (`Intl.Locale(...).getTimeZones()`) at the
+  offset in use pick the zone (this computer's when listed), named in `en-<region>` first, then other English locales,
+  then `ZONE_NAMES`, then "GMT+8". No country list - do not add one back. Outside Fire Code there is no region, so the
+  machine's own zone is named.
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

@@ -142,37 +142,57 @@ function ago(ms) {
 }
 /**
  * This computer's time zone as a short name - "HKT", "IST", "SGT" - for "12-Dec-2026 6:50 AM HKT" (asked for: the
- * index keeps UTC, show local time). Windows' locale alone mostly gives "GMT+8", so the user's own language is tried
- * first, then a few English ones that know other zones' names, then a table; "GMT+8" if none does.
+ * index keeps UTC, show local time). The same rule as core's `monitoring/localTime.ts`, for every country: Windows'
+ * region (Fire Code sends it with the feed) lists that country's zones, and the one at the offset in use is named - so a
+ * Hong Kong machine, whose Windows zone reads as Asia/Shanghai, is HKT. Its name in that country's English ("en-HK"),
+ * then the user's language and a few English ones, then ZONE_NAMES (kept the same as core's), then "GMT+8".
  */
-const ZONE_NAMES = { 'Asia/Hong_Kong': 'HKT', 'Asia/Singapore': 'SGT', 'Asia/Kuala_Lumpur': 'MYT', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST', 'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST', 'Asia/Calcutta': 'IST', 'Asia/Manila': 'PHT', 'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST' }
-/**
- * The zone's name in Windows' own region, when the region has one at this offset (reported: "it shows CST where it is
- * supposed to show HKT"): Windows' "China Standard Time" is Hong Kong's zone as well as Beijing's, and the browser calls
- * it Asia/Shanghai. Fire Code reads the region (Settings → Time & language → Region) and sends it with the feed.
- * Kept the same as core's `monitoring/localTime.ts` REGION_ZONES.
- */
-const REGION_ZONES = { HK: [480, 'HKT'], MO: [480, 'CST'], CN: [480, 'CST'], TW: [480, 'CST'], SG: [480, 'SGT'], MY: [480, 'MYT'], PH: [480, 'PHT'], IN: [330, 'IST'], LK: [330, 'IST'], JP: [540, 'JST'], KR: [540, 'KST'], ID: [420, 'WIB'], TH: [420, 'ICT'], VN: [420, 'ICT'], AE: [240, 'GST'], PK: [300, 'PKT'], BD: [360, 'BST'] }
+const ZONE_NAMES = {'Asia/Hong_Kong': 'HKT', 'Asia/Macau': 'CST', 'Asia/Shanghai': 'CST', 'Asia/Taipei': 'CST', 'Asia/Singapore': 'SGT', 'Asia/Kuala_Lumpur': 'MYT', 'Asia/Manila': 'PHT', 'Asia/Tokyo': 'JST', 'Asia/Seoul': 'KST', 'Asia/Kolkata': 'IST', 'Asia/Calcutta': 'IST', 'Asia/Colombo': 'IST', 'Asia/Jakarta': 'WIB', 'Asia/Bangkok': 'ICT', 'Asia/Ho_Chi_Minh': 'ICT', 'Asia/Saigon': 'ICT', 'Asia/Dubai': 'GST', 'Asia/Karachi': 'PKT', 'Asia/Dhaka': 'BST', 'Asia/Kathmandu': 'NPT', 'Asia/Katmandu': 'NPT', 'Asia/Riyadh': 'AST', 'Asia/Qatar': 'AST', 'Asia/Bahrain': 'AST', 'Asia/Kuwait': 'AST', 'Europe/Moscow': 'MSK', 'Europe/Istanbul': 'TRT', 'America/Sao_Paulo': 'BRT', 'America/Argentina/Buenos_Aires': 'ART', 'America/Buenos_Aires': 'ART', 'America/Bogota': 'COT', 'America/Lima': 'PET', 'America/Caracas': 'VET' }
 const zoneNames = new Map()
 function zoneName(d) {
   const key = `${d.getTimezoneOffset()}|${state.data?.region ?? ''}`
   if (!zoneNames.has(key)) zoneNames.set(key, findZoneName(d))
   return zoneNames.get(key)
 }
+/** The country's zones, as the runtime knows them; none for an unknown one. */
+function regionZones(region) {
+  try {
+    const locale = new Intl.Locale(`und-${region}`)
+    return (locale.getTimeZones ? locale.getTimeZones() : locale.timeZones) ?? []
+  } catch {
+    return []
+  }
+}
+/** The zone's offset from UTC in minutes at that moment (480 for UTC+8). */
+function offsetIn(d, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(d)
+    const part = (t) => Number(parts.find((p) => p.type === t)?.value ?? 0)
+    return Math.round((Date.UTC(part('year'), part('month') - 1, part('day'), part('hour') % 24, part('minute')) - Math.floor(d.getTime() / 60000) * 60000) / 60000)
+  } catch {
+    return NaN
+  }
+}
 function findZoneName(d) {
-  const byRegion = REGION_ZONES[state.data?.region ?? '']
-  if (byRegion !== undefined && byRegion[0] === -d.getTimezoneOffset()) return byRegion[1]
-  let zone = ''
-  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { /* none */ }
+  let here = ''
+  try { here = Intl.DateTimeFormat().resolvedOptions().timeZone || '' } catch { /* none */ }
+  const raw = state.data?.region ?? ''
+  const code = /^[A-Za-z]{2}$/.test(raw) ? raw.toUpperCase() : ''
+  let zone = here
+  if (code) {
+    const theirs = regionZones(code)
+    if (!theirs.includes(here)) zone = theirs.find((z) => offsetIn(d, z) === -d.getTimezoneOffset()) ?? here
+  }
   const nameIn = (locale) => {
     try {
-      return new Intl.DateTimeFormat(locale, { timeZoneName: 'short' }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? ''
+      return new Intl.DateTimeFormat(locale, { timeZoneName: 'short', ...(zone ? { timeZone: zone } : {}) }).formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? ''
     } catch {
       return ''
     }
   }
   const numeric = (n) => !n || /^(GMT|UTC)([+-]|$)/.test(n)
-  for (const locale of [typeof navigator !== 'undefined' ? navigator.language : undefined, 'en-US', 'en-GB', 'en-HK', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA', 'en-SG']) {
+  for (const locale of [code ? `en-${code}` : undefined, typeof navigator !== 'undefined' ? navigator.language : undefined, 'en-US', 'en-GB', 'en-HK', 'en-IN', 'en-AU', 'en-NZ', 'en-ZA', 'en-SG', 'en-IE']) {
+    if (!locale) continue
     const n = nameIn(locale)
     if (!numeric(n)) return n
   }
