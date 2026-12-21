@@ -5455,6 +5455,59 @@ rectangle around the button". `packages/core/src/tools/screenshots.ts`, `apps/su
   91 named controls read, boxes exactly on the buttons. The help topic is `tutorials` (an id of `screenshots` stems to
   "screenshot" and pulled the vision-model questions).
 
+## 12ca. Walking our own screens, and pictures in the chat and in skills (VS Code 0.279.0, host 0.259.0, Fire Code 0.167.0, Fire Open Code 0.3.43, fire-fs 1.10.0)
+
+Asked for: "tools for fire code or light code to click and traverse through its own buttons and tabs like rpa so that i
+can capture pictures and annotate the same for tutorial purposes", the ability "to display images ... when a screen is
+captured if it wants to show it to me", then "show images with in skills and ... add images to the skills". The user's
+choices when asked: **only Fire Code, Fire Open Code and VS Code windows** ("i just need to build tutorial about firecode
+or light code" - general RPA was put to them and declined); **ask per action, Always allow available**; **a real mouse
+click as a checked fallback**.
+
+- **`fire-fs screen` actions `controls` and `act`** (`screen.rs`; capability `screenAct`, so an older helper is never
+  offered the tools). `allowed_process` compares the window's **executable name**, never the title (a title is whatever a
+  page says) - fire-code, fire-opencode, fire-open-code, code, code - insiders; anything else is refused by name.
+  `pick_window` now refuses **two windows with the very same title** (it took the first): a second Fire Code with
+  the same title would otherwise have been clicked in silently - this affects `screen_capture` too.
+  `choose_control` (pure, tested): exact name then containing, `role` narrows, `index` counts top to bottom, a button
+  preferred to the text inside it, several left refused with candidates. Act: UI Automation first (Invoke, Toggle,
+  SelectionItem, ExpandCollapse, a non-empty default action); the mouse only when none applies or click/rightClick/hover
+  is asked, after `to_front` (AttachThreadInput, **never a synthesised Alt** - in VS Code a lone Alt focuses the menu bar),
+  `WindowFromPoint` belonging to the window, and `ElementFromPoint` being the control or inside it (RawViewWalker up to
+  40 levels, CompareElements). The pointer goes back after a click. `dry` returns the chosen control without acting, for
+  the approval. **Nothing is ever typed** - no text action exists.
+- **`ui_controls`** (read) and **`ui_action`** (command; preview = the window and control the helper found, by the same
+  rule - invariant 8) in `tools/uiAction.ts`; offered where the Windows helper reports `screenAct`, never `--server`;
+  both in `NEVER_AVAILABLE_TO_SCHEDULES`; offload family "Screenshots for tutorials". Verified: 209 controls read from a
+  real VS Code window, Notepad refused by name. **Not verified clicking a live Fire Code** (the only running one was the
+  user's).
+- **Pictures in the chat** are a transcript entry `image` (`ShownImage`: `src` = a path or a `data:` URI, `caption`,
+  `skill`), derived like a chart so a reopened chat shows them: a successful `show_image` call (`shownImagesFromToolCall`,
+  through the dispatcher - **one owner**, used by the live path and `toTranscript`), and the loop's `[Images returned by
+  ...]` user message (`TOOL_IMAGES_PREFIX`/`toolImagesSource`, which now becomes pictures labelled with the tool, not a
+  user bubble). A user message keeps its attached pictures (`images` on the text entry). Live: `show_image`'s pictures
+  replace its tool block (`callId`); a tool's `result.images` are posted after its result.
+- **A picture on disk is read when drawn** (`requestLocalImage` -> `localImage` with a `data:` URI, the one image source
+  every host's page policy allows). `locateShownImage` is the one rule for the tool and the host: an image type, 25 MB,
+  `resolveToolPath` with the turn's read roots (skills, tools, siblings, drops, mail), the deny list, Fire Code's reach;
+  **nothing is asked** - the page cannot prompt. A path the user allowed once for `show_image` is remembered for the
+  session (`shownImagePaths`). A skill's picture is resolved in that skill's folder only (`requestPathAccess`/`reach`
+  removed). **A web address is never fetched** (invariant 4): the UI shows its alt text. Markdown gains `{kind:'image'}`
+  (`![alt](src)`, `<path with spaces>`, an optional title), the last regex alternative so no group moved; Confluence
+  writes its alt text. UI: `images/localImages.tsx` (one cache per page, `LocalImage`, `Lightbox`, `SkillPictures`).
+- **Pictures in skills**: `addImagesToSkill` (`skills/tools.ts`) - the save or personal folder only (a bucket's or the team
+  repository's copy is refused by name), never under owners' review or a shared server's review (both carry text only),
+  a flat `name.md` becomes `name/SKILL.md`, the frontmatter kept, `appendSkillImages`, `stampRevision`, `onSaved` (bucket
+  publish). Used by the **`add_skill_images`** tool (edit, `ALWAYS_ASK_TOOLS`, `NEVER_AVAILABLE_TO_SCHEDULES`, diff
+  preview) and by Settings -> Skills -> Add pictures (`addSkillImages`: bytes staged in the dropped-files folder, then the
+  registered tool is executed - the user's click is the approval). Preview: `requestSkillBody` -> `skillBody`, drawn with
+  `MarkdownView` inside `SkillPictures`. `annotateRead` tells the model which pictures a skill it read has.
+- **Found while doing it**: `history/transcript.ts` and `markdown/parse.ts` were CRLF in the working tree while HEAD is LF,
+  so search strings silently missed; both are LF again. Assert every scripted replacement.
+- Tests: `screen.rs` (allowed programs, choosing a control), `tools/showImage.test.ts`, `markdown/imageInline.test.ts`,
+  `ui/images/localImages.test.tsx`, `apps/host/src/localImage.test.ts` (a running host: workspace picture read, outside
+  refused, a skill's picture, `..` out of a skill refused).
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

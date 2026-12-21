@@ -10,8 +10,17 @@
 //! A window is drawn with `PrintWindow(PW_RENDERFULLCONTENT)`, which includes WebView2 content and works when the
 //! window is partly covered; it is cropped to the frame Windows shows (DWM's extended frame bounds), so the invisible
 //! resize borders are not in the picture. The screen is copied from the desktop. Everything is in physical pixels
-//! (the process is per-monitor DPI aware), so the controls' positions match the picture. Nothing is clicked, typed
-//! or changed: it only reads.
+//! (the process is per-monitor DPI aware), so the controls' positions match the picture.
+//!
+//! - `action: "controls"` lists a window's named controls without taking a picture.
+//! - `action: "act"` does one thing to one control - press, select, toggle, expand, collapse, scroll into view,
+//!   focus, or a mouse click, right-click or hover - so a tutorial can walk through Fire Code's or Light Code's own
+//!   screens (asked for: "click and traverse through its own buttons and tabs ... so that i can capture pictures and
+//!   annotate the same"). **Only in Fire Code, Fire Open Code and VS Code windows** (`allowed_process`; the user's
+//!   choice - every other program is refused, here and in the tool). Windows UI Automation's own action comes first
+//!   (Invoke, Toggle, SelectionItem, ExpandCollapse, the default action); a mouse click is used only when the control
+//!   has none, or when asked for, and then only after the window is in front and the point is checked to belong to
+//!   that window *and* that control - anything else on top is refused rather than clicked. Nothing is ever typed.
 
 use serde_json::Value;
 
@@ -86,6 +95,67 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(!crc).to_be_bytes());
 }
 
+/// Programs whose windows may be clicked: Fire Code, Fire Open Code and VS Code (Light Code's panel lives inside it).
+/// Compared on the executable's name, never the title - a title is whatever a page or document says it is.
+pub const CLICKABLE_PROGRAMS: &[&str] = &["fire-code", "fire-opencode", "fire-open-code", "code", "code - insiders", "code-insiders"];
+
+pub fn allowed_process(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    CLICKABLE_PROGRAMS.contains(&stem)
+}
+
+/// What `act` may be asked to do.
+pub const ACTIONS: &[&str] = &["press", "select", "toggle", "expand", "collapse", "scroll", "focus", "click", "rightClick", "hover"];
+
+/// Roles a person presses - preferred when a name matches a button and the text inside it.
+const PRESSABLE: &[&str] = &["button", "split button", "toggle button", "tab item", "menu item", "link", "check box", "radio button", "list item", "tree item", "combo box", "hyperlink"];
+
+/// Which control a request means. An exact name (case ignored) first, else names containing it; `role` narrows
+/// either; `index` (1 = the first, top to bottom) picks among several. Several left and nothing to tell them apart
+/// is refused with the candidates, so the wrong button is never pressed.
+pub fn choose_control(name: &str, role: Option<&str>, index: Option<usize>, controls: &[(String, String, i32, i32)]) -> Result<usize, String> {
+    let wanted = name.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Err("Name the control - its label as listed by screen_capture or ui_action list.".into());
+    }
+    let role = role.map(|r| r.trim().to_lowercase()).filter(|r| !r.is_empty());
+    let role_ok = |r: &str| role.as_deref().map(|want| r.to_lowercase() == want).unwrap_or(true);
+    let exact: Vec<usize> = controls.iter().enumerate().filter(|(_, c)| c.0.to_lowercase() == wanted && role_ok(&c.1)).map(|(i, _)| i).collect();
+    let mut found = if exact.is_empty() {
+        controls.iter().enumerate().filter(|(_, c)| c.0.to_lowercase().contains(&wanted) && role_ok(&c.1)).map(|(i, _)| i).collect()
+    } else {
+        exact
+    };
+    // Top to bottom, then left to right: what "the second one" means to a person looking at the window.
+    found.sort_by_key(|&i| (controls[i].3, controls[i].2));
+    if found.is_empty() {
+        let near: Vec<String> = controls.iter().filter(|c| role_ok(&c.1)).take(25).map(|c| format!("\"{}\" ({})", c.0, c.1)).collect();
+        return Err(format!(
+            "No control called \"{}\"{} in that window. Some that are there: {}.",
+            name.trim(),
+            role.as_deref().map(|r| format!(" with role {r}")).unwrap_or_default(),
+            if near.is_empty() { "none".to_string() } else { near.join(", ") }
+        ));
+    }
+    if let Some(n) = index {
+        return found.get(n.saturating_sub(1)).copied().ok_or_else(|| format!("Only {} control(s) match \"{}\"; index {n} is past the last.", found.len(), name.trim()));
+    }
+    if found.len() == 1 {
+        return Ok(found[0]);
+    }
+    let pressable: Vec<usize> = found.iter().copied().filter(|&i| PRESSABLE.contains(&controls[i].1.to_lowercase().as_str())).collect();
+    if pressable.len() == 1 {
+        return Ok(pressable[0]);
+    }
+    Err(format!(
+        "{} controls match \"{}\" - add its role or an index (1 = top): {}.",
+        found.len(),
+        name.trim(),
+        found.iter().take(12).enumerate().map(|(n, &i)| format!("{}. \"{}\" ({}) at {},{}", n + 1, controls[i].0, controls[i].1, controls[i].2, controls[i].3)).collect::<Vec<_>>().join("; ")
+    ))
+}
+
 /// Which window a title means: an exact title (case ignored) first, else the only one containing it; several
 /// containing it and none exact is refused with their titles, so the wrong window is never captured.
 pub fn pick_window<'a>(wanted: &str, titles: &'a [(isize, String)]) -> Result<&'a (isize, String), String> {
@@ -93,7 +163,12 @@ pub fn pick_window<'a>(wanted: &str, titles: &'a [(isize, String)]) -> Result<&'
     if wanted_lower.is_empty() {
         return Err("Name the window to capture - its title or part of it.".into());
     }
-    if let Some(exact) = titles.iter().find(|(_, t)| t.to_lowercase() == wanted_lower) {
+    let exact: Vec<&(isize, String)> = titles.iter().filter(|(_, t)| t.to_lowercase() == wanted_lower).collect();
+    // Two windows with the very same title cannot be told apart by it: refused, so the wrong one is never used.
+    if exact.len() > 1 {
+        return Err(format!("{} windows are titled \"{}\" - they cannot be told apart by title. Close the one you do not mean, or open something in the right one so its title differs.", exact.len(), exact[0].1));
+    }
+    if let Some(exact) = exact.first() {
         return Ok(exact);
     }
     let matching: Vec<&(isize, String)> = titles.iter().filter(|(_, t)| t.to_lowercase().contains(&wanted_lower)).collect();
@@ -105,11 +180,15 @@ pub fn pick_window<'a>(wanted: &str, titles: &'a [(isize, String)]) -> Result<&'
 }
 
 #[cfg(windows)]
-mod imp {
-    use super::{encode_png, pick_window, MAX_SIDE};
+pub(crate) mod imp {
+    use super::{allowed_process, encode_png, pick_window, MAX_SIDE};
     use serde_json::{json, Value};
     use std::path::Path;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT,
+    };
     use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows_sys::Win32::Graphics::Gdi::{
         BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
@@ -117,7 +196,7 @@ mod imp {
     use windows_sys::Win32::Storage::Xps::PrintWindow;
     use windows_sys::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetSystemMetrics, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        BringWindowToTop, EnumWindows, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowRect, SetCursorPos, SetForegroundWindow, ShowWindow, WindowFromPoint, GA_ROOT, SW_RESTORE, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
 
     const PW_RENDERFULLCONTENT: u32 = 2;
@@ -129,7 +208,9 @@ mod imp {
         match r.get("action").and_then(Value::as_str).unwrap_or("capture") {
             "windows" => Ok(json!({ "ok": true, "windows": windows_list() })),
             "capture" => capture(r),
-            other => Err(format!("Unknown screen action \"{other}\" - windows or capture.")),
+            "controls" => controls(r),
+            "act" => act(r),
+            other => Err(format!("Unknown screen action \"{other}\" - windows, capture, controls or act.")),
         }
     }
 
@@ -268,6 +349,131 @@ mod imp {
         }))
     }
 
+    /// The window `act` and `controls` mean, from the windows of the programs that may be clicked only. A title
+    /// that matches only some other program's window is refused by name, so it is plain why nothing happened.
+    fn clickable_window(r: &Value) -> Result<(Win, String), String> {
+        let wanted = r.get("window").and_then(Value::as_str).unwrap_or("");
+        let wins = visible_windows();
+        let named: Vec<(Win, String)> = wins.into_iter().map(|w| { let p = process_name(w.pid); (w, p) }).collect();
+        let allowed: Vec<(isize, String)> = named.iter().filter(|(_, p)| allowed_process(p)).map(|(w, _)| (w.hwnd as isize, w.title.clone())).collect();
+        match pick_window(wanted, &allowed) {
+            Ok((handle, _)) => {
+                let handle = *handle;
+                let (win, process) = named.into_iter().find(|(w, _)| w.hwnd as isize == handle).ok_or("The window went away.")?;
+                Ok((win, process))
+            }
+            Err(e) => {
+                let lower = wanted.trim().to_lowercase();
+                if let Some((w, p)) = named.iter().find(|(w, p)| !allowed_process(p) && !lower.is_empty() && w.title.to_lowercase().contains(&lower)) {
+                    return Err(format!("\"{}\" belongs to {}. Only Fire Code, Fire Open Code and VS Code windows can be clicked.", w.title, if p.is_empty() { "another program" } else { p.as_str() }));
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn controls(r: &Value) -> Result<Value, String> {
+        let (win, process) = clickable_window(r)?;
+        let rect = win.rect;
+        let list = super::uia::controls(win.hwnd as isize, (rect.left, rect.top), (rect.right - rect.left, rect.bottom - rect.top))?;
+        Ok(json!({ "ok": true, "window": { "title": win.title, "process": process, "x": rect.left, "y": rect.top, "width": rect.right - rect.left, "height": rect.bottom - rect.top, "minimized": win.minimized }, "elements": list }))
+    }
+
+    fn act(r: &Value) -> Result<Value, String> {
+        let (win, process) = clickable_window(r)?;
+        let action = r.get("do").and_then(Value::as_str).unwrap_or("press");
+        if !super::ACTIONS.contains(&action) {
+            return Err(format!("Unknown action \"{action}\" - one of {}.", super::ACTIONS.join(", ")));
+        }
+        if win.minimized {
+            unsafe { ShowWindow(win.hwnd, SW_RESTORE) };
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        let target = r.get("target").cloned().unwrap_or(Value::Null);
+        let name = target.get("name").and_then(Value::as_str).unwrap_or("");
+        let role = target.get("role").and_then(Value::as_str);
+        let index = target.get("index").and_then(Value::as_u64).map(|n| n as usize);
+        let settle = r.get("settleMs").and_then(Value::as_u64).unwrap_or(500).min(5000);
+        let dry = r.get("dry").and_then(Value::as_bool).unwrap_or(false);
+        let done = super::uia::act(win.hwnd as isize, name, role, index, action, dry)?;
+        if !dry {
+            std::thread::sleep(std::time::Duration::from_millis(settle));
+        }
+        // The title after the action: a press that opens another view usually changes it.
+        let title_now = visible_windows().into_iter().find(|w| w.hwnd == win.hwnd).map(|w| w.title).unwrap_or(win.title.clone());
+        let mut out = done;
+        out["ok"] = json!(true);
+        out["window"] = json!({ "title": title_now, "process": process });
+        Ok(out)
+    }
+
+    /// Puts the window in front. A helper started in the background may not take the foreground on its own, so the
+    /// input of the window now in front is joined for the moment it takes - the documented way, and no keystroke.
+    pub fn to_front(hwnd: isize) -> bool {
+        unsafe {
+            let hwnd = hwnd as HWND;
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let front = GetForegroundWindow();
+            if !front.is_null() && GetAncestor(front, GA_ROOT) == hwnd {
+                return true;
+            }
+            let theirs = GetWindowThreadProcessId(front, std::ptr::null_mut());
+            let ours = GetCurrentThreadId();
+            let joined = theirs != 0 && theirs != ours && AttachThreadInput(ours, theirs, 1) != 0;
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            if joined {
+                AttachThreadInput(ours, theirs, 0);
+            }
+            for _ in 0..10 {
+                let now = GetForegroundWindow();
+                if !now.is_null() && GetAncestor(now, GA_ROOT) == hwnd {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            false
+        }
+    }
+
+    /// Whether the topmost window at a screen point is this window (or one of its own child windows).
+    pub fn window_at_is(x: i32, y: i32, hwnd: isize) -> bool {
+        unsafe {
+            let at = WindowFromPoint(POINT { x, y });
+            !at.is_null() && GetAncestor(at, GA_ROOT) == hwnd as HWND
+        }
+    }
+
+    /// Moves the mouse to a point and, unless only hovering, clicks there; the pointer goes back where it was after
+    /// a click. Absolute over the whole virtual desktop, so it lands on the right monitor.
+    pub fn mouse(x: i32, y: i32, button: Option<bool>) -> Result<(), String> {
+        unsafe {
+            let mut before = POINT { x: 0, y: 0 };
+            GetCursorPos(&mut before);
+            let (vx, vy, vw, vh) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            let nx = (((x - vx) as i64 * 65535) / (vw.max(2) - 1) as i64) as i32;
+            let ny = (((y - vy) as i64 * 65535) / (vh.max(2) - 1) as i64) as i32;
+            let input = |flags: u32| INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx: nx, dy: ny, mouseData: 0, dwFlags: flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, time: 0, dwExtraInfo: 0 } } };
+            let mut inputs = vec![input(MOUSEEVENTF_MOVE)];
+            match button {
+                Some(false) => inputs.extend([input(MOUSEEVENTF_LEFTDOWN), input(MOUSEEVENTF_LEFTUP)]),
+                Some(true) => inputs.extend([input(MOUSEEVENTF_RIGHTDOWN), input(MOUSEEVENTF_RIGHTUP)]),
+                None => {}
+            }
+            let sent = SendInput(inputs.len() as u32, inputs.as_ptr(), std::mem::size_of::<INPUT>() as i32);
+            if sent as usize != inputs.len() {
+                return Err("Windows did not accept the mouse input (another program may be blocking it, or the screen is locked).".into());
+            }
+            if button.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                SetCursorPos(before.x, before.y);
+            }
+            Ok(())
+        }
+    }
+
     fn dib(width: i32, height: i32) -> BITMAPINFO {
         let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
         info.bmiHeader = BITMAPINFOHEADER {
@@ -359,7 +565,11 @@ pub mod uia {
     use serde_json::{json, Value};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::Foundation::{POINT, RECT};
     use windows::Win32::UI::Accessibility::{
+        ExpandCollapseState_Expanded, ExpandCollapseState_PartiallyExpanded, IUIAutomationElement, IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
+        IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, ToggleState_Off, ToggleState_On, UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+        UIA_LegacyIAccessiblePatternId, UIA_ScrollItemPatternId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
         CUIAutomation, IUIAutomation, TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_HelpTextPropertyId, UIA_IsOffscreenPropertyId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
     };
 
@@ -425,6 +635,227 @@ pub mod uia {
         }
         Ok(out)
     }
+    /// One action on one control. The control's own UI Automation action first; the mouse only when it has none or
+    /// a mouse action was asked for, and then only after the checks in `checked_mouse`.
+    /// With `dry`, only says which control it would be - for the approval, chosen by the same rule.
+    pub fn act(hwnd: isize, name: &str, role: Option<&str>, index: Option<usize>, action: &str, dry: bool) -> Result<Value, String> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(|e| format!("UI Automation is not available: {e}"))?;
+            let mut found = candidates(&automation, hwnd)?;
+            for _ in 0..3 {
+                if found.len() >= 8 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                found = candidates(&automation, hwnd)?;
+            }
+            let keys: Vec<(String, String, i32, i32)> = found.iter().map(|c| (c.label.clone(), c.role.clone(), c.rect.left, c.rect.top)).collect();
+            let chosen = &found[super::choose_control(name, role, index, &keys)?];
+            let element = &chosen.element;
+            if !chosen.enabled {
+                return Err(format!("\"{}\" ({}) is disabled, so it cannot be used now.", chosen.label, chosen.role));
+            }
+            if dry {
+                let r = chosen.rect;
+                return Ok(json!({ "dry": true, "control": { "name": chosen.label, "role": chosen.role, "enabled": chosen.enabled, "screen": { "x": r.left, "y": r.top, "width": r.right - r.left, "height": r.bottom - r.top } } }));
+            }
+            let mouse_only = matches!(action, "click" | "rightClick" | "hover");
+            let did: String = if mouse_only {
+                checked_mouse(&automation, hwnd, element, action)?
+            } else {
+                match pattern_action(element, action)? {
+                    Some(did) => did,
+                    None if action == "press" => checked_mouse(&automation, hwnd, element, "click")?,
+                    None => return Err(format!("\"{}\" ({}) cannot be {} - it does not offer that. Try press or click.", chosen.label, chosen.role, past(action))),
+                }
+            };
+            let r = element.CurrentBoundingRectangle().unwrap_or(chosen.rect);
+            Ok(json!({ "did": did, "control": { "name": chosen.label, "role": chosen.role, "screen": { "x": r.left, "y": r.top, "width": r.right - r.left, "height": r.bottom - r.top } } }))
+        }
+    }
+
+    fn past(action: &str) -> &'static str {
+        match action {
+            "select" => "selected",
+            "toggle" => "toggled",
+            "expand" => "expanded",
+            "collapse" => "collapsed",
+            "scroll" => "scrolled into view",
+            "focus" => "focused",
+            _ => "pressed",
+        }
+    }
+
+    struct Candidate {
+        element: IUIAutomationElement,
+        label: String,
+        role: String,
+        rect: RECT,
+        enabled: bool,
+    }
+
+    unsafe fn candidates(automation: &IUIAutomation, hwnd: isize) -> Result<Vec<Candidate>, String> {
+        let root = automation.ElementFromHandle(HWND(hwnd as *mut _)).map_err(|e| format!("The window's controls could not be read: {e}"))?;
+        let cache = automation.CreateCacheRequest().map_err(|e| e.to_string())?;
+        for property in [UIA_NamePropertyId, UIA_BoundingRectanglePropertyId, UIA_LocalizedControlTypePropertyId, UIA_HelpTextPropertyId, UIA_IsEnabledPropertyId] {
+            cache.AddProperty(property).map_err(|e| e.to_string())?;
+        }
+        let all = automation.CreateTrueCondition().map_err(|e| e.to_string())?;
+        let found = root.FindAllBuildCache(TreeScope_Descendants, &all, &cache).map_err(|e| format!("The window's controls could not be read: {e}"))?;
+        let mut out = Vec::new();
+        for i in 0..found.Length().unwrap_or(0) {
+            let Ok(element) = found.GetElement(i) else { continue };
+            let name = element.CachedName().map(|b| b.to_string()).unwrap_or_default();
+            let help = element.CachedHelpText().map(|b| b.to_string()).unwrap_or_default();
+            let label = if name.trim().is_empty() { help.trim().to_string() } else { name.trim().to_string() };
+            if label.is_empty() {
+                continue;
+            }
+            let rect = element.CachedBoundingRectangle().unwrap_or_default();
+            let role = element.CachedLocalizedControlType().map(|b| b.to_string()).unwrap_or_default();
+            let enabled = element.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true);
+            out.push(Candidate { element, label: label.chars().take(200).collect(), role, rect, enabled });
+        }
+        Ok(out)
+    }
+
+    /// The control's own action. `None` when it offers nothing for this request (the caller decides what then).
+    unsafe fn pattern_action(element: &IUIAutomationElement, action: &str) -> Result<Option<String>, String> {
+        let fail = |what: &str, e: windows::core::Error| format!("The control refused to be {what}: {}", e.message());
+        let invoke = || element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok();
+        let toggle = || element.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId).ok();
+        let select = || element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId).ok();
+        let expand = || element.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId).ok();
+        let legacy = || element.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId).ok();
+        let toggled = |p: &IUIAutomationTogglePattern| -> Result<String, String> {
+            p.Toggle().map_err(|e| fail("toggled", e))?;
+            let state = p.CurrentToggleState().map(|s| if s == ToggleState_On { "on" } else if s == ToggleState_Off { "off" } else { "mixed" }).unwrap_or("changed");
+            Ok(format!("toggled it {state}"))
+        };
+        let flip = |p: &IUIAutomationExpandCollapsePattern| -> Result<String, String> {
+            let open = p.CurrentExpandCollapseState().map(|s| s == ExpandCollapseState_Expanded || s == ExpandCollapseState_PartiallyExpanded).unwrap_or(false);
+            if open {
+                p.Collapse().map_err(|e| fail("collapsed", e))?;
+                Ok("collapsed it".into())
+            } else {
+                p.Expand().map_err(|e| fail("expanded", e))?;
+                Ok("expanded it".into())
+            }
+        };
+        Ok(match action {
+            "press" => {
+                if let Some(p) = invoke() {
+                    p.Invoke().map_err(|e| fail("pressed", e))?;
+                    Some("pressed it".into())
+                } else if let Some(p) = toggle() {
+                    Some(toggled(&p)?)
+                } else if let Some(p) = select() {
+                    p.Select().map_err(|e| fail("selected", e))?;
+                    Some("selected it".into())
+                } else if let Some(p) = expand() {
+                    Some(flip(&p)?)
+                } else if let Some(p) = legacy() {
+                    // Only a real default action: an empty one does nothing and would report success.
+                    let has = p.CurrentDefaultAction().map(|b| !b.to_string().trim().is_empty()).unwrap_or(false);
+                    if has {
+                        p.DoDefaultAction().map_err(|e| fail("pressed", e))?;
+                        Some("did its default action".into())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            "select" => match select() {
+                Some(p) => {
+                    p.Select().map_err(|e| fail("selected", e))?;
+                    Some("selected it".into())
+                }
+                None => None,
+            },
+            "toggle" => match toggle() {
+                Some(p) => Some(toggled(&p)?),
+                None => None,
+            },
+            "expand" | "collapse" => match expand() {
+                Some(p) => {
+                    if action == "expand" {
+                        p.Expand().map_err(|e| fail("expanded", e))?;
+                        Some("expanded it".into())
+                    } else {
+                        p.Collapse().map_err(|e| fail("collapsed", e))?;
+                        Some("collapsed it".into())
+                    }
+                }
+                None => None,
+            },
+            "scroll" => match element.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId).ok() {
+                Some(p) => {
+                    p.ScrollIntoView().map_err(|e| fail("scrolled into view", e))?;
+                    Some("scrolled it into view".into())
+                }
+                None => None,
+            },
+            "focus" => {
+                element.SetFocus().map_err(|e| fail("focused", e))?;
+                Some("focused it".into())
+            }
+            _ => None,
+        })
+    }
+
+    /// A real mouse action, checked first: the window is brought to the front, the point is inside the window, the
+    /// topmost window there is this one, and the control UI Automation finds there is this control (or inside it).
+    /// Any of those failing is refused - a click that lands on whatever happens to be on top is the one thing this
+    /// must never do.
+    unsafe fn checked_mouse(automation: &IUIAutomation, hwnd: isize, element: &IUIAutomationElement, action: &str) -> Result<String, String> {
+        if !super::imp::to_front(hwnd) {
+            return Err("The window could not be brought to the front, so it was not clicked. Click on it once, then ask again.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let rect = element.CurrentBoundingRectangle().map_err(|e| format!("Where the control is could not be read: {}", e.message()))?;
+        if rect.right - rect.left < 2 || rect.bottom - rect.top < 2 {
+            return Err("The control has no size on screen (it is hidden or scrolled away). Try action scroll first.".into());
+        }
+        let mut point = POINT { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+        let mut clickable = POINT { x: 0, y: 0 };
+        if element.GetClickablePoint(&mut clickable).map(|b| b.as_bool()).unwrap_or(false) && clickable.x >= rect.left && clickable.x < rect.right && clickable.y >= rect.top && clickable.y < rect.bottom {
+            point = clickable;
+        }
+        if !super::imp::window_at_is(point.x, point.y, hwnd) {
+            return Err("Something else is on top of that control, so it was not clicked. Close or move what covers it, then ask again.".into());
+        }
+        let hit = automation.ElementFromPoint(point).map_err(|e| format!("What is under the pointer could not be read: {}", e.message()))?;
+        let walker = automation.RawViewWalker().map_err(|e| e.to_string())?;
+        let mut current = Some(hit.clone());
+        let mut belongs = false;
+        for _ in 0..40 {
+            let Some(at) = current.take() else { break };
+            if automation.CompareElements(&at, element).map(|b| b.as_bool()).unwrap_or(false) {
+                belongs = true;
+                break;
+            }
+            current = walker.GetParentElement(&at).ok();
+        }
+        if !belongs {
+            let what = hit.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+            let kind = hit.CurrentLocalizedControlType().map(|b| b.to_string()).unwrap_or_default();
+            return Err(format!("The point the mouse would click belongs to \"{what}\" ({kind}), not to the control asked for, so it was not clicked."));
+        }
+        let button = match action {
+            "rightClick" => Some(true),
+            "hover" => None,
+            _ => Some(false),
+        };
+        super::imp::mouse(point.x, point.y, button)?;
+        Ok(match action {
+            "rightClick" => "right-clicked it with the mouse".into(),
+            "hover" => "moved the mouse over it".into(),
+            _ => "clicked it with the mouse".into(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -471,11 +902,44 @@ mod tests {
     }
 
     #[test]
+    fn only_fire_code_and_vs_code_windows_can_be_clicked() {
+        for ok in ["fire-code", "Fire-Code.exe", "fire-opencode", "fire-open-code", "Code", "Code - Insiders"] {
+            assert!(allowed_process(ok), "{ok}");
+        }
+        for no in ["chrome", "msedge", "OUTLOOK", "EXCEL", "explorer", "notepad", "codex", "vscode-helper", ""] {
+            assert!(!allowed_process(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_control_is_chosen_without_doubt() {
+        let c = |n: &str, r: &str, x: i32, y: i32| (n.to_string(), r.to_string(), x, y);
+        let list = vec![c("Settings", "button", 10, 5), c("Settings", "text", 12, 6), c("Alerts", "tab item", 50, 5), c("Alert feeds", "button", 90, 5), c("Save", "button", 10, 300), c("Save", "button", 10, 100)];
+        // A button and the text inside it: the button.
+        assert_eq!(choose_control("settings", None, None, &list).unwrap(), 0);
+        // Exact beats containing.
+        assert_eq!(choose_control("Alerts", None, None, &list).unwrap(), 2);
+        assert_eq!(choose_control("feeds", None, None, &list).unwrap(), 3);
+        // Two buttons: refused with both, then chosen top to bottom by index.
+        let e = choose_control("save", None, None, &list).unwrap_err();
+        assert!(e.contains("2 controls match") && e.contains("index"), "{e}");
+        assert_eq!(choose_control("save", None, Some(1), &list).unwrap(), 5);
+        assert_eq!(choose_control("save", None, Some(2), &list).unwrap(), 4);
+        assert!(choose_control("save", None, Some(3), &list).is_err());
+        // Role narrows.
+        assert_eq!(choose_control("settings", Some("Text"), None, &list).unwrap(), 1);
+        assert!(choose_control("nothing", None, None, &list).unwrap_err().contains("No control called"));
+        assert!(choose_control(" ", None, None, &list).is_err());
+    }
+
+    #[test]
     fn a_window_is_named_exactly_or_without_doubt() {
         let titles = vec![(1, "Fire Code".to_string()), (2, "Demo alerts — Fire Code monitoring".to_string()), (3, "notes.txt - Notepad".to_string())];
         assert_eq!(pick_window("fire code", &titles).unwrap().0, 1);
         assert_eq!(pick_window("notepad", &titles).unwrap().0, 3);
         assert!(pick_window("code", &titles).unwrap_err().contains("Several"));
         assert!(pick_window("excel", &titles).unwrap_err().contains("No visible window"));
+        let twins = vec![(1, "Fire Code".to_string()), (2, "Fire Code".to_string())];
+        assert!(pick_window("Fire Code", &twins).unwrap_err().contains("cannot be told apart"));
     }
 }

@@ -2,8 +2,17 @@ import { chartSpecSchema, type ChartSpec } from '../charts/types.js'
 import { CALL_TOOL_NAME } from '../tools/callTool.js'
 import { diagramSpecSchema, type DiagramSpec } from '../diagrams/types.js'
 import { ASK_CLAUDE_TOOL, LEGACY_ASK_EXPERT_TOOL } from '../tools/askExpert.js'
-import type { ToolCallSummary, TranscriptEntry } from '../agent/protocol.js'
+import type { ShownImage, ToolCallSummary, TranscriptEntry } from '../agent/protocol.js'
 import type { ChatMessage } from '../providers/types.js'
+import { imageEntriesFromToolCall } from '../tools/showImageCall.js'
+
+/** The label the loop puts on pictures a tool returned (`agent/loop.ts`), and the tool's name from it. */
+export const TOOL_IMAGES_PREFIX = '[Images returned by '
+export function toolImagesSource(content: string): string | undefined {
+  if (!content.startsWith(TOOL_IMAGES_PREFIX)) return undefined
+  const name = content.slice(TOOL_IMAGES_PREFIX.length).split(',')[0]?.trim()
+  return name !== undefined && name.length > 0 ? name : undefined
+}
 
 /**
  * Tools whose "result" is the model addressing the user rather than work performed. They
@@ -98,7 +107,20 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
     if (message.role === 'system' || message.role === 'tool') continue
 
     if (message.role === 'user') {
-      entries.push({ kind: 'text', role: 'user', content: message.content, ...(message.at !== undefined ? { at: message.at } : {}) })
+      const pictures = (message.images ?? []).map((image) => `data:${image.mediaType};base64,${image.data}`)
+      // Pictures a tool returned join the conversation as a user message the loop labels; nobody typed it.
+      const fromTool = toolImagesSource(message.content)
+      if (fromTool !== undefined) {
+        if (pictures.length > 0) entries.push({ kind: 'image', images: pictures.map((src) => ({ src })), from: fromTool })
+        continue
+      }
+      entries.push({
+        kind: 'text',
+        role: 'user',
+        content: message.content,
+        ...(message.at !== undefined ? { at: message.at } : {}),
+        ...(pictures.length > 0 ? { images: pictures } : {}),
+      })
       continue
     }
 
@@ -133,6 +155,12 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
               }
             : asChart,
         )
+        continue
+      }
+
+      const shown = shownImagesFromToolCall(toolCall.name, toolCall.arguments, result)
+      if (shown !== undefined) {
+        entries.push({ kind: 'image', images: shown, ...(informedBy !== undefined ? { expertInformed: true, informedBy } : {}) })
         continue
       }
 
@@ -270,6 +298,15 @@ export function diagramFromToolCall(
           .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
           .join('; '),
       }
+}
+
+/**
+ * A `show_image` call as pictures, seen through the dispatcher - the one owner of that question, for the chart's
+ * reason: the live turn and a reopened chat must draw the same thing. Undefined when it is not one or did not succeed.
+ */
+export function shownImagesFromToolCall(name: string, rawArguments: string, result: string | undefined): ShownImage[] | undefined {
+  const call = throughDispatch(name, rawArguments)
+  return imageEntriesFromToolCall(call.name, typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {}), result)
 }
 
 export function chartFromToolCall(

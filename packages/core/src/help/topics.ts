@@ -400,7 +400,7 @@ alert about.
   {
     id: 'skills',
     title: 'Skills: teaching it things it cannot work out',
-    keywords: ['skill', 'teach', 'instructions', 'standing', 'always', 'master skill', 'markdown', 'edit skill', 'editor', 'edit standing instructions', 'standing instructions', 'edit a skill', 'placeholder', 'placeholders', 'skill defaults', 'default values', 'skill inputs', 'stop asking', 'keep skill private', 'which skills to send', 'keep to myself', 'delete everywhere', 'force delete', 'delete a skill for the team', 'only me', 'personal skill', 'read-only skills', 'readonly skills', 'skills from an index', 'skills from opensearch', 'reference skills', 'shared folder of skills'],
+    keywords: ['skill', 'teach', 'instructions', 'standing', 'always', 'master skill', 'markdown', 'edit skill', 'editor', 'edit standing instructions', 'standing instructions', 'edit a skill', 'placeholder', 'placeholders', 'skill defaults', 'default values', 'skill inputs', 'stop asking', 'keep skill private', 'which skills to send', 'keep to myself', 'delete everywhere', 'force delete', 'delete a skill for the team', 'only me', 'personal skill', 'read-only skills', 'readonly skills', 'skills from an index', 'skills from opensearch', 'reference skills', 'shared folder of skills', 'images in a skill', 'pictures in a skill', 'add images to a skill', 'add pictures to a skill', 'add a screenshot to a skill', 'skill preview', 'preview a skill', 'show the skill images', 'add_skill_images'],
     body: `
 A skill is markdown with frontmatter (\`name\`, \`description\`), kept in the workspace so it lands
 in git and gets reviewed. **Settings → Skills.**
@@ -511,6 +511,17 @@ sent to the team pool, never "always" skills, and your own skills win a name the
 \`skills.readOnlyIndexes\` (connection id + index), user-scope only, exported with the Skills folders section.
 Each index is a card: choose the connection and its **existing indexes are listed** (OpenSearch indexes and aliases,
 Qdrant and Chroma collections) - type to filter and click one, or type a name when the cluster refuses listing.
+
+**Pictures in a skill.** A skill can carry screenshots and diagrams, kept in its own \`images\` folder (a skill with
+pictures is a folder, \`name/SKILL.md\`). In Settings -> Skills each skill has **Preview** - its text with the pictures
+where it puts them - and **Add pictures...**: choose files, paste one (Ctrl+V) or drop them, give each a caption and,
+better, a description of what it shows (written into the skill as text, so the skill is found by it and read by anyone
+whose copy cannot show pictures). They are listed at the end under "Images", the version goes up, and the skill is
+published wherever it is shared, as a save would. Only for a skill you can change (the save folder or your personal
+ones), not a bucket's or the team repository's copy. Ask the assistant to do it instead: \`add_skill_images\` adds
+pictures to an existing skill without resending its text (it asks first, showing the change), and \`write_skill\`'s
+\`images\` does it while writing. When the assistant reads a skill that has pictures it is told which, and can show
+them to you in the chat (\`show_image\` with the skill's name).
 `,
   },
   {
@@ -1793,12 +1804,14 @@ delete those from Settings → Skills or Python.
   },
   {
     id: 'tutorials',
-    title: 'Tutorials: capture a window and mark it up with boxes, numbers and arrows',
+    title: 'Tutorials: walk the screens, capture each step, mark it up, show it',
     keywords: [
       'take a screenshot', 'take screenshots', 'screenshot of the', 'screenshot for', 'screen shot', 'screen grab', 'screen capture', 'capture the screen', 'capture a window',
       'tutorial', 'tutorials', 'how-to guide', 'user guide', 'step by step guide', 'annotate', 'annotate image', 'mark up',
       'markup', 'marker', 'markers', 'red box', 'red rectangle', 'outline', 'rectangle around', 'highlight a button',
       'circle a button', 'arrow', 'numbered steps', 'callout', 'blur', 'hide personal details', 'crop', 'screen_capture', 'annotate_image',
+      'click a button', 'click the button', 'press a button', 'click through', 'click through the tabs', 'tabs for a tutorial', 'walk through', 'traverse', 'rpa', 'automate the clicks', 'open each tab',
+      'ui_action', 'ui_controls', 'show_image', 'show me the screenshot', 'show the picture', 'show images in the chat', 'display images',
     ],
     body: `
 Two tools for making tutorials and guides - for Fire Code, Light Code or any other program on the screen. Windows only;
@@ -1824,9 +1837,25 @@ they cover the fewest other controls. \`crop\` keeps just the part that matters 
 Colours: red, orange, yellow, green, blue, purple, pink, black, white or #rrggbb. A PNG is drawn by the open chat window;
 with none open, save as .svg.
 
-**Making a tutorial**: ask, for example, "make a tutorial for snoozing an alert in Fire Code: screenshot the alert window,
-put a red box around Snooze with a number 1, then ...". The assistant captures each step, marks it up and can write the
-steps into a Markdown file or a Confluence page with the pictures. Neither tool is available to scheduled runs.
+**Walking through the screens for you** - Fire Code, Fire Open Code and VS Code (with Light Code in it) only; every
+other program is refused. **\`ui_controls\`** lists a window's named controls, reading only. **\`ui_action\`** does one
+thing to one control by its name: **press** (a button, tab, link or menu item), **select**, **toggle**, **expand** /
+**collapse**, **scroll** into view, **focus**, or with the mouse **click**, **rightClick** (a context menu) or **hover**
+(a tooltip). It uses the control's own accessibility action first; the mouse is used only when the control has none (or
+you asked for a mouse action), and only after the window is brought to the front and the point is checked to belong to
+that window and that control - if anything else covers it, nothing is clicked. It never types. Each action asks first,
+naming the window and the control it found (press **Always allow** to let a tutorial run on without stopping); never in
+a scheduled run.
+
+**Showing the pictures**: **\`show_image\`** puts pictures in the chat - a screenshot, a marked-up step, a skill's
+pictures - and a reply can write \`![caption](path)\` too. They are read from disk when drawn, under the same rules as
+reading a file (the workspace, the folders it may read, the deny list), and a picture from the web is never fetched.
+Pictures you attach stay in your message, and pictures a tool returns are shown under it. Click one to see it full size.
+
+**Making a tutorial**: ask, for example, "make a tutorial for snoozing an alert in Fire Code: open the alert window,
+screenshot it, put a red box around Snooze with a number 1, press Snooze, screenshot the result ...". The assistant walks
+the screens with ui_action, captures each step, marks it up, shows you the pictures, and can write the steps into a
+Markdown file, a skill (with the pictures) or a Confluence page. None of these tools is available to scheduled runs.
 `,
   },
   {

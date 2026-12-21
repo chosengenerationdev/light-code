@@ -2,6 +2,7 @@ import { useState, type ReactElement, type ReactNode } from 'react'
 import { CheckIcon, CopyIcon } from './icons.js'
 import { parseMarkdown, type Block, type Inline } from './markdown.js'
 import { installRichCopy } from './richCopy.js'
+import { LocalImage } from './images/localImages.js'
 import { colors, fontFamily, fs } from './theme.js'
 
 import { tokenize, TOKEN_COLORS } from './highlight.js'
@@ -43,6 +44,8 @@ function renderInline(nodes: readonly Inline[], keyPrefix = ''): ReactNode[] {
     }
     if (node.kind === 'strong') return <strong key={key}>{renderInline(node.children, `${key}-`)}</strong>
     if (node.kind === 'em') return <em key={key}>{renderInline(node.children, `${key}-`)}</em>
+    // A picture: asked of the host when it is on disk, never fetched from the web (images/localImages.tsx).
+    if (node.kind === 'image') return <LocalImage key={key} src={node.src} alt={node.alt} inline />
     if (node.kind === 'strike') {
       return (
         <span key={key} style={{ textDecoration: 'line-through', opacity: 0.75 }}>

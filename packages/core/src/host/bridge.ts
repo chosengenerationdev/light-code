@@ -6,7 +6,7 @@ import type { HttpClient, TlsOptions } from '../platform/http.js'
 import { constants as fsConstants, watch as watchPath, type FSWatcher } from 'node:fs'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
-import { listSkillImages, skillImageDataUri, SKILL_IMAGE_DIR } from '../skills/images.js'
+import { listSkillImages, MAX_SKILL_IMAGE_BYTES, skillImageDataUri, SKILL_IMAGE_DIR } from '../skills/images.js'
 import { listSkillFiles } from '../skills/files.js'
 import { createHubRuntime, hubGuidance, withoutMissingImports } from '../jupyter/runtime.js'
 import { FileMachineApprovals } from '../python/machineApprovals.js'
@@ -81,7 +81,7 @@ import {
   type ShareSectionId,
 } from '../config/share.js'
 import os from 'node:os'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import {
   droppedFilesRoot as droppedFilesRootDir,
@@ -178,6 +178,9 @@ import { createEvaluateInDebugSessionTool, createReadDebugSessionTool } from '..
 import { createExportConfigTool } from '../tools/exportConfig.js'
 import { createSavePictureTool } from '../tools/savePicture.js'
 import { createAnnotateImageTool, createScreenCaptureTool } from '../tools/screenshots.js'
+import { createUiActionTool, createUiControlsTool } from '../tools/uiAction.js'
+import { createShowImageTool, locateShownImage, shownImageType } from '../tools/showImage.js'
+import { readSkillBody } from '../skills/tools.js'
 import { ConfluenceClient } from '../confluence/client.js'
 import {
   BitbucketClient,
@@ -303,6 +306,7 @@ import {
   CONTROL_TOOLS,
   repeatsStreamedText,
   chartFromToolCall,
+  shownImagesFromToolCall,
   diagramFromToolCall,
   consultationFromToolCall,
   toolCallSummary,
@@ -329,6 +333,7 @@ import {
   type PythonStatus,
   createWriteSkillTool,
   createDeleteSkillTool,
+  createAddSkillImagesTool,
   createUseSkillFileTool,
   loadSkills,
   renderSkillsForPrompt,
@@ -801,9 +806,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * helper lacks the operation, and a tool it would only fail is not offered.
    */
   let screenshotsReady = false
+  // `ui_action` / `ui_controls` (tools/uiAction.ts): only a helper that has the `act` and `controls` actions says `screenAct`.
+  let uiActionsReady = false
   if (process.platform === 'win32' && services.sharedServer !== true) {
     const helper = services.windowsHelper ?? services.fastFs
-    if (helper !== undefined) void fastFsCapabilities(helper).then((answer) => (screenshotsReady = answer?.ops.has('screen') === true))
+    if (helper !== undefined) void fastFsCapabilities(helper).then((answer) => {
+        screenshotsReady = answer?.ops.has('screen') === true
+        uiActionsReady = answer?.ops.has('screenAct') === true
+      })
   }
   /*
    * The Auditor's record, for `read_audit_log` (`observers/tool.ts`). Up here, before anything can build a tool
@@ -889,6 +899,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedSecretValues: readonly string[] = []
   const droppedFilesRoot = droppedFilesRootDir()
   const mailAttachmentsRoot = mailAttachmentsRootDir()
+  // Pictures `show_image` reached this session (see handleLocalImage); up here, before anything builds a registry.
+  const shownImagePaths = new Set<string>()
+  const foldShownPath = (value: string): string => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value))
   // One folder per session, so two windows dropping files of the same name never meet.
   const droppedFilesDir = path.join(droppedFilesRoot, randomUUID().slice(0, 8))
   const truncationStore = new RecordingTruncationStore(
@@ -4816,7 +4829,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const skillTarget =
         publishTo === undefined ? undefined : targetById(cachedS3, publishTo.connectionId)
       const mirrorPrefix = publishTo?.prefix
-      const writeSkill = createWriteSkillTool({
+      const writeContext = {
         ...context,
         ...(skillTarget !== undefined && skillTarget.readOnly !== true
           ? {
@@ -4830,8 +4843,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               },
             }
           : {}),
-      })
+      }
+      const writeSkill = createWriteSkillTool(writeContext)
       combined.register(writeSkill)
+      combined.register(createAddSkillImagesTool(writeContext))
       /*
        * Fire Code's monitoring, while it is on. A monitor is a skill, so it is written by this very
        * write_skill - the same folders, publishing and approval - and its tool is tried by the rule the
@@ -5170,7 +5185,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     combined.register(createSavePictureTool(), { dispatchOnly: dispatcher })
     // Screenshots and markers for tutorials: annotating needs no helper (any PNG or JPEG), capturing does.
     combined.register(createAnnotateImageTool(), { dispatchOnly: dispatcher })
+    // Pictures for the user, in every host: what a picture is, and where it may be read from, is the chat's business.
+    combined.register(createShowImageTool({ skillFolder: skillFolderOf, onShown: (found) => found.forEach((real) => shownImagePaths.add(foldShownPath(real))) }))
     if (screenshotsReady) combined.register(createScreenCaptureTool({ helper: windowsHelper }), { dispatchOnly: dispatcher })
+    if (uiActionsReady) {
+      combined.register(createUiControlsTool({ helper: windowsHelper }), { dispatchOnly: dispatcher })
+      combined.register(createUiActionTool({ helper: windowsHelper }), { dispatchOnly: dispatcher })
+    }
 
     /*
      * With a documentation index, the integration tools leave the prompt too (tools/offload.ts): their
@@ -8819,7 +8840,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         annotateRead: (realPath: string) => {
           const fold = (value: string): string => (process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value))
           const skill = skills.find((each) => fold(each.filePath) === fold(realPath))
-          return skill === undefined ? undefined : skillDefaultsReadNote(skill.name, config.skillDefaults?.[skill.name])
+          if (skill === undefined) return undefined
+          const notes = [skillDefaultsReadNote(skill.name, config.skillDefaults?.[skill.name]), skillPicturesReadNote(skill)].filter((note): note is string => note !== undefined)
+          return notes.length === 0 ? undefined : notes.join('\n\n')
         },
         // So `wait` ends the moment the user types or reacts, rather than after its full time.
         hasNewUserInput: () => queuedMessages.length > 0 || pendingReactions.size > 0,
@@ -9261,6 +9284,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               post({ type: 'textChunk', text: result.content, ...(streamed.trim().length > 0 ? { separate: true } : {}) })
               return
             }
+            // show_image: its pictures take the place of its tool block (the transcript draws the call the same way).
+            const shownNow = shownImagesFromToolCall(toolCall.name, toolCall.arguments, result.isError === true ? undefined : result.content)
+            if (shownNow !== undefined) {
+              post({ type: 'image', images: shownNow, callId: toolCall.id, ...(informedBy !== undefined ? { expertInformed: true, informedBy } : {}) })
+              return
+            }
             const diagram = diagramFromToolCall(toolCall.name, toolCall.arguments)
             if (diagram !== undefined) {
               post(
@@ -9303,6 +9332,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               toolCall: summary,
               ...(informedBy !== undefined ? { expertInformed: true, informedBy } : {}),
             })
+            // Pictures the tool returned (a screenshot it was asked to look at, a page's images): shown to the user too.
+            if ((result.images ?? []).length > 0) {
+              post({ type: 'image', images: (result.images ?? []).map((picture) => ({ src: `data:${picture.mediaType};base64,${picture.data}`, caption: picture.label })), from: toolCall.name })
+            }
           },
           onCheckpoint: (checkpoint) => {
             taskCheckpoint = checkpoint
@@ -15603,6 +15636,126 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
+  /*
+   * Pictures in the chat and in a skill's preview (`show_image`, `![..](path)`, Settings -> Skills). Read here, when
+   * drawn, under read_file's rules - the workspace, the folders it may read, the deny list, Fire Code's reach - with
+   * nothing to ask: a picture nobody allowed is said to be out of reach rather than prompted for. One `show_image`
+   * reached with the user's yes for that once is remembered for the session, so it can still be drawn.
+   */
+
+  function pictureContext(): ToolExecutionContext {
+    return {
+      fs: new NodeFileSystem(),
+      terminal: new NodeTerminal(cachedCommandRules.shell),
+      workspaceRoot: workspaceRoot ?? storageDir,
+      denylist,
+      readFiles: new Set<string>(),
+      readRoots: [
+        ...cachedReadRoots,
+        ...skillSearchPath(),
+        ...python.toolDirectories(),
+        ...(services.siblings ?? []).map((sibling) => sibling.path),
+        droppedFilesRoot,
+        mailAttachmentsRoot,
+      ],
+      ...(services.fileReach === 'anywhere' ? { reach: 'anywhere' as const } : {}),
+    }
+  }
+
+  /**
+   * Told with a skill's text when the skill has pictures: which, and how to show them to the user or look at one -
+   * a tutorial skill's screenshots are the part worth showing. Read from the folder (what is there is the fact).
+   */
+  function skillPicturesReadNote(skill: { name: string; filePath: string }): string | undefined {
+    if (path.basename(skill.filePath).toLowerCase() !== 'skill.md') return undefined
+    let names: string[]
+    try {
+      names = readdirSync(path.join(path.dirname(skill.filePath), SKILL_IMAGE_DIR)).filter((name) => shownImageType(name) !== undefined).sort()
+    } catch {
+      return undefined
+    }
+    if (names.length === 0) return undefined
+    return (
+      `This skill has ${String(names.length)} picture(s): ${names.slice(0, 20).map((name) => `${SKILL_IMAGE_DIR}/${name}`).join(', ')}. ` +
+      `To show them to the user, call show_image with skill "${skill.name}" and those paths; to see one yourself, look_at_image (or read it if you can see images).`
+    )
+  }
+
+  /** A loaded skill's own folder, for pictures named relative to it. */
+  function skillFolderOf(name: string): string | undefined {
+    const skill = skills.find((entry) => entry.name === name)
+    return skill === undefined ? undefined : path.dirname(skill.filePath)
+  }
+
+  async function handleLocalImage(src: string, skill: string | undefined): Promise<void> {
+    const answer = (extra: { dataUri: string } | { problem: string }): void => post({ type: 'localImage', src, ...(skill !== undefined ? { skill } : {}), ...extra })
+    try {
+      const folder = skill !== undefined ? skillFolderOf(skill) : undefined
+      if (skill !== undefined && folder === undefined) return answer({ problem: `There is no skill called "${skill}".` })
+      let at = await locateShownImage(pictureContext(), src, folder)
+      if (!at.ok && skill === undefined) {
+        const absolute = path.resolve(workspaceRoot ?? storageDir, src)
+        const real = await fs.realpath(absolute).catch(() => absolute)
+        if (shownImagePaths.has(foldShownPath(real))) {
+          const stat = await fs.stat(real).catch(() => undefined)
+          const type = shownImageType(real)
+          if (stat?.isFile() === true && type !== undefined) at = { ok: true, realPath: real, mediaType: type, bytes: stat.size }
+        }
+      }
+      if (!at.ok) return answer({ problem: at.problem })
+      const bytes = await fs.readFile(at.realPath)
+      answer({ dataUri: `data:${at.mediaType};base64,${bytes.toString('base64')}` })
+    } catch (error) {
+      answer({ problem: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  async function handleSkillBody(name: string): Promise<void> {
+    const skill = skills.find((entry) => entry.name === name)
+    if (skill === undefined) {
+      post({ type: 'skillBody', skill: name, problem: 'No skill of that name.' })
+      return
+    }
+    try {
+      post({ type: 'skillBody', skill: name, body: readSkillBody(await fs.readFile(skill.filePath, 'utf8')) })
+    } catch (error) {
+      post({ type: 'skillBody', skill: name, problem: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /**
+   * Settings -> Skills -> Add pictures: the user's own pictures, so their pressing Add is the approval. Staged in the
+   * dropped-files folder and handed to `add_skill_images` itself, so the copy, the layout change, the label and the
+   * upload to a shared bucket are exactly what the tool does.
+   */
+  async function handleAddSkillImages(name: string, images: { name: string; data: string; alt: string; description?: string }[]): Promise<void> {
+    const reply = (extra: { added: string[] } | { problem: string }): void => post({ type: 'skillImagesAdded', skill: name, ...extra })
+    try {
+      const tool = currentToolRegistry().get('add_skill_images')
+      if (tool === undefined) return reply({ problem: 'Skills cannot be changed here.' })
+      if (images.length === 0) return reply({ problem: 'Choose a picture first.' })
+      const folder = path.join(droppedFilesRoot, 'skill-pictures', randomUUID())
+      await fs.mkdir(folder, { recursive: true })
+      const sources: { source: string; alt: string; description?: string }[] = []
+      for (const image of images) {
+        const fileName = path.basename(image.name).replace(/[^A-Za-z0-9._ -]/g, '-') || 'picture.png'
+        const bytes = Buffer.from(image.data, 'base64')
+        if (bytes.length > MAX_SKILL_IMAGE_BYTES) return reply({ problem: `${fileName} is ${String(Math.round(bytes.length / 1024))} KB - a skill's pictures are at most ${String(MAX_SKILL_IMAGE_BYTES / 1024 / 1024)} MB each.` })
+        const staged = path.join(folder, fileName)
+        await fs.writeFile(staged, bytes)
+        sources.push({ source: staged, alt: image.alt.trim() || path.parse(fileName).name, ...(image.description !== undefined && image.description.trim() !== '' ? { description: image.description.trim() } : {}) })
+      }
+      const result = await tool.execute({ skill: name, images: sources }, pictureContext())
+      await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined)
+      if (result.isError === true) return reply({ problem: result.content })
+      await refreshSkills()
+      await postSkills()
+      reply({ added: sources.map((image) => path.basename(image.source)) })
+    } catch (error) {
+      reply({ problem: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
   async function handleSaveSkillsAlias(aliases: string[]): Promise<void> {
     try {
       /*
@@ -21869,6 +22022,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('handleClearMailIndex', handleClearMailIndex(message.resync === true))
     } else if (message.type === 'requestSkillImage') {
       reportFailure('handleSkillImage', handleSkillImage(message.skill, message.image))
+    } else if (message.type === 'requestLocalImage') {
+      reportFailure('handleLocalImage', handleLocalImage(message.src, message.skill))
+    } else if (message.type === 'requestSkillBody') {
+      reportFailure('handleSkillBody', handleSkillBody(message.skill))
+    } else if (message.type === 'addSkillImages') {
+      reportFailure('handleAddSkillImages', handleAddSkillImages(message.skill, message.images))
     } else if (message.type === 'requestS3') {
       reportFailure('postS3', postS3())
     } else if (message.type === 'saveS3Connection') {
@@ -22519,6 +22678,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             ...(diagram.note === undefined ? [] : ['', diagram.note]),
           ].join('\n'),
         )
+      } else if (entry.kind === 'image') {
+        lines.push(`## Pictures${entry.from !== undefined ? ` from ${entry.from}` : ''}
+
+${entry.images.map((image) => (image.src.startsWith('data:') ? `- (a picture)${image.caption !== undefined ? ` ${image.caption}` : ''}` : `- ${image.src}${image.caption !== undefined ? ` - ${image.caption}` : ''}`)).join('\n')}`)
       } else if (entry.kind === 'observerNote') {
         lines.push(`## Anti Hallucinator (sent to the agent, not from the user)
 

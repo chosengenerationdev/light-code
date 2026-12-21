@@ -16,6 +16,7 @@ import { CALL_TOOL_NAME, callToolParamsSchema } from '../tools/callTool.js'
 import type { Tool, ToolExecutionContext, ToolPreview, ToolRegistry, ToolResult } from '../tools/index.js'
 import type { Conversation } from './messages.js'
 import { truncateToolResult, type TruncationStore } from './truncate.js'
+import { TOOL_IMAGES_PREFIX } from '../history/transcript.js'
 import { isTransientError, retryDelayMs, waitUnlessAborted } from './transient.js'
 
 export interface AgentTurnEvents {
@@ -1058,7 +1059,7 @@ The conversation is longer than this model accepts. Press **Compact now** under 
      */
     if (pictures.length > 0 && options.supportsVision === true) {
       conversation.addUserMessage(
-        `[Images returned by ${toolCall.name}, not typed by the user: ${pictures.map((picture) => picture.label).join(', ')}]`,
+        `${TOOL_IMAGES_PREFIX}${toolCall.name}, not typed by the user: ${pictures.map((picture) => picture.label).join(', ')}]`,
         pictures.map((picture) => ({ mediaType: picture.mediaType, data: picture.data })),
       )
     }

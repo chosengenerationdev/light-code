@@ -52,6 +52,9 @@ function inline(nodes: readonly Inline[]): string {
           return `<em>${inline(node.children)}</em>`
         case 'strike':
           return `<span style="text-decoration: line-through;">${inline(node.children)}</span>`
+        case 'image':
+          // A local picture cannot be on a page by path; its words stay. Pictures go up as attachments instead.
+          return node.alt.trim() === '' ? '' : `<em>[${escape(node.alt)}]</em>`
         case 'link':
           // An unsafe scheme keeps its words and loses the link - the parser's own rule, kept here.
           return isSafeHref(node.href) ? `<a href="${escapeAttribute(node.href)}">${inline(node.children)}</a>` : inline(node.children)

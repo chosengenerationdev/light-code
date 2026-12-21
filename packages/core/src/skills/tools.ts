@@ -777,6 +777,132 @@ export function createDeleteSkillTool(context: SkillToolContext): Tool<DeleteSki
   }
 }
 
+const addImagesParams = z.object({
+  skill: z.string().min(1).describe('The skill to add the pictures to, by name. It must already exist and be one you can change.'),
+  images: z
+    .array(
+      z.object({
+        source: z.string().min(1).describe('The picture as it is now - a path relative to the workspace, or absolute (e.g. a screenshot screen_capture saved).'),
+        name: z.string().optional().describe('What to call it inside the skill. Defaults to the source file name.'),
+        alt: z.string().min(1).describe('A few words saying what it is. Shown when the picture cannot be displayed.'),
+        description: z.string().optional().describe('What the picture shows, in enough words to find it by. Written into the skill as text.'),
+      }),
+    )
+    .min(1)
+    .max(MAX_SKILL_IMAGES)
+    .describe('Pictures to keep with the skill. They are copied beside it and listed at the end under "Images", unless the skill already refers to them.'),
+})
+export type AddSkillImagesParams = z.infer<typeof addImagesParams>
+
+/**
+ * Where an existing skill is, when it is one this install may change: the save folder, else the personal folder.
+ * A skill read from anywhere else (a bucket's copy, the team repository's, a read-only folder) is refused by name -
+ * the next sync would undo a change there.
+ */
+async function changeableSkill(context: SkillToolContext, name: string): Promise<{ dir: string; personal: boolean }> {
+  if (!isValidSkillName(name)) throw new Error(`"${name}" is not a valid skill name.`)
+  const has = async (dir: string): Promise<boolean> =>
+    (await exists(path.join(dir, skillFileName(name)))) || (await exists(path.join(dir, name, 'SKILL.md')))
+  if (await has(context.skillsDir)) return { dir: context.skillsDir, personal: false }
+  if (context.personalSkillsDir !== undefined && (await has(context.personalSkillsDir))) return { dir: context.personalSkillsDir, personal: true }
+  const loaded = context.listSkills?.().find((skill) => skill.name === name)
+  throw new Error(
+    loaded === undefined
+      ? `There is no skill called "${name}".`
+      : `"${name}" is kept in ${loaded.filePath}, which is not a folder Light Code saves skills in (a shared or read-only copy). Pictures can be added where the skill is written.`,
+  )
+}
+
+/**
+ * Adds pictures to an existing skill: copied into its `images/` folder (a flat `name.md` becomes `name/SKILL.md`,
+ * the layout with somewhere to keep them), referenced at the end of its text unless it already refers to them, and
+ * the text re-labelled one version up. Asked for: "add capability ... to add images to the skills". Used by the
+ * `add_skill_images` tool and by the Skills tab's Add pictures, so the two cannot differ.
+ *
+ * With `dry` nothing is copied or written - the planned text comes back, for the approval's diff.
+ */
+export async function addImagesToSkill(
+  context: SkillToolContext,
+  toolContext: ToolExecutionContext,
+  name: string,
+  images: readonly SkillImageInput[],
+  label: (rendered: string, before: string) => string,
+  dry = false,
+): Promise<{ filePath: string; before: string; after: string; stored: StoredSkillImage[]; publishProblem?: string }> {
+  if (context.submitForReview !== undefined) throw new Error('On a shared server a change to a skill goes for review, and a review carries text only - pictures cannot be added here.')
+  const target = await changeableSkill(context, name)
+  const team = target.personal ? undefined : await context.teamReview?.needed(name)
+  if (team !== undefined) throw new Error(`"${name}" belongs to ${team.owner}, and a change that adds pictures cannot be sent for review yet. Ask ${team.owner} to add them.`)
+  const flat = path.join(target.dir, skillFileName(name))
+  const wasFlat = await exists(flat)
+  const before = wasFlat ? await readIfPresent(flat) : await readIfPresent(path.join(target.dir, name, 'SKILL.md'))
+  const filePath = dry ? path.join(target.dir, name, 'SKILL.md') : await resolveSkillPath(target.dir, name, true)
+  for (const image of images) {
+    if (skillImageType(skillImageName(image)) === undefined) throw new Error(`"${image.source}" is not an image a skill can hold (png, jpg, gif, webp, svg).`)
+  }
+  const stored = dry ? plannedImages({ images: [...images] }) : await copySkillImages(path.dirname(filePath), images, toolContext)
+  const after = label(appendSkillImages(before, stored), before)
+  if (dry) return { filePath, before, after, stored }
+  await fs.writeFile(filePath, after, 'utf8')
+  // The folder now holds the skill; the flat file would load beside it under the same name.
+  if (wasFlat) await fs.rm(flat).catch(() => undefined)
+  await context.onChanged()
+  let publishProblem: string | undefined
+  if (context.onSaved !== undefined && !target.personal) {
+    try {
+      await context.onSaved(name, after, path.relative(target.dir, filePath).split(path.sep).join('/'))
+    } catch (error) {
+      publishProblem = error instanceof Error ? error.message : String(error)
+    }
+  }
+  if (!target.personal) void context.teamReview?.saved?.(name).catch(() => undefined)
+  return { filePath, before, after, stored, ...(publishProblem !== undefined ? { publishProblem } : {}) }
+}
+
+export function createAddSkillImagesTool(context: SkillToolContext): Tool<AddSkillImagesParams> {
+  // The same once-only label the write uses: preview and write run at different moments (invariant 8).
+  const stamped = new Map<string, string>()
+  const label = (rendered: string, before: string): string => {
+    if (context.attribution === undefined) return rendered
+    const key = `${rendered}\u0000${before}`
+    const cached = stamped.get(key)
+    if (cached !== undefined) return cached
+    const out = stampRevision('skill', rendered, before.length > 0 ? before : undefined, context.attribution(), new Date())
+    stamped.clear()
+    stamped.set(key, out)
+    return out
+  }
+  return {
+    name: 'add_skill_images',
+    group: 'edit',
+    description:
+      'Add pictures to a skill that already exists - a screenshot of a step, a diagram - without resending its text. Each needs a short alt ' +
+      'and, better, a description of what it shows (written into the skill, so it is found by search and read by anyone). The user approves the change.',
+    parametersSchema: addImagesParams,
+    async preview(params, toolContext): Promise<ToolPreview> {
+      try {
+        const plan = await addImagesToSkill(context, toolContext, params.skill, params.images, label, true)
+        return { kind: 'diff', path: plan.filePath, before: plan.before, after: plan.after, note: `Copies ${params.images.map((image) => image.source).join(', ')} into the skill's images folder.` }
+      } catch (error) {
+        return { kind: 'text', text: error instanceof Error ? error.message : String(error) }
+      }
+    },
+    async execute(params, toolContext): Promise<ToolResult> {
+      try {
+        const done = await addImagesToSkill(context, toolContext, params.skill, params.images, label)
+        return {
+          content:
+            `Added ${done.stored.map((image) => `images/${image.name}`).join(', ')} to the skill "${params.skill}" (${done.filePath}).` +
+            (done.publishProblem !== undefined ? `\n\nSaved here, but NOT copied to the bucket: ${done.publishProblem}` : ''),
+          path: done.filePath,
+        }
+      } catch (error) {
+        return { content: error instanceof Error ? error.message : String(error), isError: true }
+      }
+    },
+  }
+}
+
 /** Reads a skill back, so the model can revise one accurately rather than from memory. */
 export function readSkillBody(source: string): string {
   return parseFrontmatter(source).body

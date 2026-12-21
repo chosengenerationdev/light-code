@@ -64,6 +64,7 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   'update_python_tool',
   'delete_python_tool',
   'write_skill',
+  'add_skill_images',
   'delete_skill',
   /*
    * VBA installed into a workbook runs on this machine as this user, and nobody reviews a macro

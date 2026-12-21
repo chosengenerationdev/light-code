@@ -591,8 +591,12 @@ export {
   createWriteSkillTool,
   createDeleteSkillTool,
   createUseSkillFileTool,
+  createAddSkillImagesTool,
+  addImagesToSkill,
   type SkillToolContext,
 } from './skills/tools.js'
+export { createShowImageTool, imageEntriesFromToolCall, locateShownImage, SHOW_IMAGE_TOOL } from './tools/showImage.js'
+export { createUiActionTool, createUiControlsTool } from './tools/uiAction.js'
 export {
   SHARE_SECTIONS,
   NEVER_SHARED,
@@ -700,6 +704,7 @@ export type {
   TaskListEntry,
   ContextUsage,
   ImageAttachmentInput,
+  ShownImage,
   ConnectionTlsInput,
   NetworkSettingsInput,
   NetworkSettingsSummary,
@@ -733,6 +738,8 @@ export {
   CONTROL_TOOLS,
   repeatsStreamedText,
   chartFromToolCall,
+  shownImagesFromToolCall,
+  toolImagesSource,
   diagramFromToolCall,
   consultationFromToolCall,
   toolCallSummary,

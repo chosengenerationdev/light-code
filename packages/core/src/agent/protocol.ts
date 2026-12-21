@@ -565,7 +565,14 @@ export type TranscriptEntry =
       informedBy?: string
       /** When it was said (ms since 1970); absent on chats saved before times were kept. */
       at?: number
+      /** Pictures the user attached, as `data:` URIs - shown in the bubble they were sent with. */
+      images?: string[]
     }
+  /**
+   * Pictures shown in the chat: from `show_image` (paths, fetched on demand), or returned by a tool (`data:` URIs).
+   * Derived from the messages like a chart, so a reopened chat shows them again.
+   */
+  | { kind: 'image'; images: ShownImage[]; from?: string; expertInformed?: boolean; informedBy?: string }
   /** The model's reasoning for a step. Rendered collapsed — it is context, not the answer. */
   | { kind: 'reasoning'; content: string }
   | { kind: 'tool'; toolCall: ToolCallSummary; expertInformed?: boolean; informedBy?: string }
@@ -750,6 +757,16 @@ export interface ScheduleToolInfo {
 
 /** Shared by packages/ui and apps/vscode so both sides agree on the wire shape. */
 /** An image the user attached in the composer. Base64, no `data:` prefix. */
+/**
+ * A picture in the chat. `src` is a `data:` URI, or a path the host reads when the picture is drawn (relative to the
+ * workspace, or to the skill named by `skill`) - under the same folder rules and deny list as reading a file.
+ */
+export interface ShownImage {
+  src: string
+  caption?: string
+  skill?: string
+}
+
 export interface ImageAttachmentInput {
   mediaType: string
   data: string
@@ -1440,6 +1457,12 @@ export type UiToHostMessage =
    * megabytes for something most people never open.
    */
   | { type: 'requestSkillImage'; skill: string; image: string }
+  /** A picture on disk, for the chat or a skill's preview (`ShownImage`). */
+  | { type: 'requestLocalImage'; src: string; skill?: string }
+  /** A skill's text, for its preview in Settings -> Skills (pictures drawn in place). */
+  | { type: 'requestSkillBody'; skill: string }
+  /** Pictures the user chose for a skill in Settings -> Skills: added the way `add_skill_images` adds them. */
+  | { type: 'addSkillImages'; skill: string; images: { name: string; data: string; alt: string; description?: string }[] }
   | { type: 'requestSchedules' }
   /** The whole tool catalogue, for the read-only Tools view. */
   | { type: 'requestTools' }
@@ -2541,6 +2564,17 @@ export type HostToUiMessage =
       lastSkillsSync?: string
       lastToolsSync?: string
     }
+  | {
+      type: 'localImage'
+      src: string
+      skill?: string
+      dataUri?: string
+      problem?: string
+    }
+  /** Pictures for the chat. `callId`: the show_image call they replace, drawn as pictures rather than a tool block. */
+  | { type: 'image'; images: ShownImage[]; from?: string; callId?: string; expertInformed?: boolean; informedBy?: string }
+  | { type: 'skillBody'; skill: string; body?: string; problem?: string }
+  | { type: 'skillImagesAdded'; skill: string; added?: string[]; problem?: string }
   | {
       type: 'skillImage'
       skill: string

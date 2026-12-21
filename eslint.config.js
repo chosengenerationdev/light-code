@@ -190,6 +190,7 @@ export default tseslint.config(
       'apps/host/src/memory.test.ts',
       // A seat's own export: a running host read over fetch.
       'apps/host/src/seatShare.test.ts',
+      'apps/host/src/localImage.test.ts',
       'apps/host/src/personalDir.test.ts',
       'apps/host/src/branchVscode.test.ts',
       'packages/core/src/webchat/chromeReal.test.ts',

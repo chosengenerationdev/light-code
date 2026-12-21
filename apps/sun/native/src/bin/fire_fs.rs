@@ -85,10 +85,10 @@ fn main() {
 
 /// Every operation `run` answers. A host asks with `capabilities` and offers only matching tools.
 #[cfg(feature = "dataframe")]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "screen", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "dataframe", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "screen", "screenAct", "capabilities"];
 /// The slim helper bundled with the VS Code extension: everything but Polars.
 #[cfg(not(feature = "dataframe"))]
-const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "screen", "capabilities"];
+const OPS: &[&str] = &["find", "summary", "duplicates", "readMany", "inspect", "lines", "tail", "grep", "table", "transfer", "archive", "names", "sqlite", "pypool", "search", "usage", "directory", "watch", "agent", "library", "vault", "office", "teamsEnter", "negotiate", "screen", "screenAct", "capabilities"];
 
 fn run(r: &Value) -> Result<Value, String> {
     match r.get("op").and_then(Value::as_str).unwrap_or("") {
@@ -118,7 +118,7 @@ fn run(r: &Value) -> Result<Value, String> {
         "teamsEnter" => teams_keys::run(r),
         "negotiate" => negotiate::run(r),
         // Screenshots for tutorials, with where each named control is (`screen.rs`).
-        "screen" => screen::run(r),
+        "screen" | "screenAct" => screen::run(r),
         // What this helper can do, so a host built for a newer helper offers only the tools it has.
         "capabilities" => Ok(json!({ "ok": true, "version": env!("CARGO_PKG_VERSION"), "ops": OPS })),
         other => Err(format!("Unknown operation \"{other}\".")),

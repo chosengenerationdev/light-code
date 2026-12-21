@@ -72,8 +72,8 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
     about: 'query an OpenSearch index directly, collected data, colleagues’ skills; data collectors',
     matches: named('search_opensearch', 'search_data', 'search_team_skills', 'create_collector_tool', 'check_collector'),
   },
-  { label: 'Pictures', about: 'save a chart or a technical diagram as a PNG or SVG file', matches: named('save_picture') },
-  { label: 'Screenshots for tutorials', about: 'take a screenshot of a window or the screen, and mark it up with boxes, numbers, arrows and labels', matches: named('screen_capture', 'annotate_image') },
+  { label: 'Pictures', about: 'show a picture in the chat; save a chart or a technical diagram as a PNG or SVG file', matches: named('save_picture', 'show_image') },
+  { label: 'Screenshots for tutorials', about: 'take a screenshot of a window or the screen, mark it up with boxes, numbers, arrows and labels; press buttons and tabs in Fire Code and VS Code windows', matches: named('screen_capture', 'annotate_image', 'ui_controls', 'ui_action') },
   {
     label: 'Usage statistics',
     about: 'the team usage dashboard as data - who uses which skill or tool, authors, unused and duplicates; record who the user is',
@@ -87,7 +87,7 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
   {
     label: 'Skills and schedules',
     about: 'copy a skill’s template file, delete a skill, schedule a prompt, export the configuration',
-    matches: named('use_skill_file', 'delete_skill', 'schedule_prompt', 'light_code_export_config'),
+    matches: named('use_skill_file', 'delete_skill', 'add_skill_images', 'schedule_prompt', 'light_code_export_config'),
   },
 ]
 

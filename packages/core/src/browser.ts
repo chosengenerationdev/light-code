@@ -124,6 +124,7 @@ export type {
   TaskListEntry,
   ContextUsage,
   ImageAttachmentInput,
+  ShownImage,
   AtlassianProductId,
   AtlassianProductStatus,
   AtlassianSettingsView,

@@ -24,6 +24,7 @@ import { Panel } from './Panel.js'
 import { disabledWhen } from '../disabledWhen.js'
 import { SkillDefaultsEditor } from './SkillDefaultsEditor.js'
 import { DeleteEverywhere } from './DeleteEverywhere.js'
+import { SkillPicturesPanel } from './SkillPictures.js'
 import type { Transport } from '@light-code/core/browser'
 
 const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, monospace))'
@@ -885,6 +886,14 @@ function SkillList(
                 <div style={{ display: 'flex', flexWrap: 'wrap', marginTop: 4 }}>
                   <DeleteEverywhere transport={props.transport} kind="skill" name={skill.name} />
                 </div>
+              )}
+              {props.transport !== undefined && (
+                <SkillPicturesPanel
+                  transport={props.transport}
+                  skill={skill.name}
+                  canAdd={skill.openCode !== true && (skill.personal === true || skill.sourceDir === undefined || props.skillsDir === undefined || skill.sourceDir === props.skillsDir)}
+                  whyNot={skill.bucket !== undefined ? `This is the copy of a skill kept in ${skill.bucket.label} - pictures are added where it is written.` : undefined}
+                />
               )}
               {(skill.author !== undefined || skill.project !== undefined || skill.version !== undefined) && (
                 <div style={{ color: colors.muted, fontSize: fs(10), marginTop: 2 }}>

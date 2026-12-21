@@ -27,6 +27,8 @@ export type Inline =
   | { kind: 'em'; children: Inline[] }
   | { kind: 'strike'; children: Inline[] }
   | { kind: 'link'; href: string; children: Inline[] }
+  /** `![alt](src)` - a picture: a path the host reads, or a `data:` URI. Web addresses are not fetched (invariant 4). */
+  | { kind: 'image'; src: string; alt: string }
 
 export type Align = 'left' | 'center' | 'right'
 
@@ -240,6 +242,8 @@ const INLINE = new RegExp(
     String.raw`(\*\*|__)(` + EMPHASIS + String.raw`)\5`,
     String.raw`(~~)(` + EMPHASIS + String.raw`)\7`,
     String.raw`(\*|_)(` + EMPHASIS + String.raw`)\9`,
+    // Last, so no earlier group moves: a picture, its path in <> when it has spaces (a Windows path often does).
+    String.raw`!\[([^\]]*)\]\((<[^>\n]+>|` + HREF + String.raw`)(?:\s+"[^"\n]*")?\)`,
   ].join('|'),
 )
 
@@ -294,6 +298,9 @@ export function parseInline(source: string): Inline[] {
       out.push({ kind: 'strike', children: parseInline(match[8] ?? '') })
     } else if (match[9] !== undefined) {
       out.push({ kind: 'em', children: parseInline(match[10] ?? '') })
+    } else if (match[12] !== undefined) {
+      const src = match[12].replace(/^<(.*)>$/, '$1').trim()
+      out.push({ kind: 'image', src, alt: match[11] ?? '' })
     }
 
     before = rest[match.index + match[0].length - 1] ?? ''
@@ -317,5 +324,5 @@ function mergeText(parts: Inline[]): Inline[] {
 
 /** True when the text contains anything worth parsing, so plain replies skip the work. */
 export function looksLikeMarkdown(text: string): boolean {
-  return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|~~~|\|)|[`*_~]|\[[^\]]*\]\(/.test(text)
+  return /(^|\n) {0,3}(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|```|~~~|\|)|[`*_~]|!?\[[^\]]*\]\(/.test(text)
 }

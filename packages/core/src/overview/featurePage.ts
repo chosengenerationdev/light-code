@@ -94,7 +94,7 @@ export const GROUPS: FeatureGroup[] = [
       { name: 'Reply and react', line: 'Quote part of an answer, or react to it, and the agent knows what you meant.', topic: 'feedback' },
       { name: 'Files written', line: 'A list of every file the agent created or changed in this chat.', topic: 'files-panel' },
       { name: 'Debugger', line: 'Reads the paused call stack and variables of any language VS Code can debug.', topic: 'diagnostics' },
-      { name: 'Tutorials', line: 'Screenshots of any window, marked up with red boxes, numbered steps, arrows and callouts placed on the named button.', topic: 'tutorials' },
+      { name: 'Tutorials', line: 'Walks Fire Code and Light Code screens by pressing their buttons, screenshots each step, marks it up with boxes, numbers and arrows on the named button, and shows the pictures in the chat.', topic: 'tutorials' },
     ],
   },
   {

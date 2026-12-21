@@ -13,6 +13,7 @@ import {
   UserIcon,
 } from './icons.js'
 import { MarkdownView } from './MarkdownView.js'
+import { LocalImage } from './images/localImages.js'
 import { agentColors, colors, fontFamily, fs } from './theme.js'
 
 /**
@@ -38,6 +39,8 @@ export type DisplayMessage =
   | Extract<TranscriptEntry, { kind: 'diagramError' }>
   /* The Anti Hallucinator's note as the agent received it - shown as the reviewer's, never as yours. */
   | Extract<TranscriptEntry, { kind: 'observerNote' }>
+  /* Pictures from show_image or returned by a tool, drawn on the assistant's side. */
+  | Extract<TranscriptEntry, { kind: 'image' }>
 
 export interface MessageListProps {
   messages: DisplayMessage[]
@@ -98,6 +101,8 @@ function TextBlock(props: {
   isLatestPrompt?: boolean
   /** Offered on a finished assistant reply only: a half-streamed one is not a thing to point at yet. */
   actions?: { key: string; feedback: MessageFeedback } | undefined
+  /** Pictures the user attached (`data:` URIs), shown in the bubble they were sent with. */
+  images?: string[] | undefined
 }): ReactElement {
   const isAssistant = props.role === 'assistant'
   const bubbleRef = useRef<HTMLDivElement>(null)
@@ -211,6 +216,15 @@ function TextBlock(props: {
          * and did not ask for their asterisks to disappear. The model, on the other hand,
          * writes markdown whether or not anything renders it.
          */}
+        {(props.images ?? []).length > 0 && (
+          <span data-lc-sent-images="" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: props.content.length > 0 ? 6 : 0, whiteSpace: 'normal' }}>
+            {(props.images ?? []).map((src, index) => (
+              <span key={index} style={{ width: 140, maxWidth: '100%' }}>
+                <LocalImage src={src} alt={`Attached picture ${String(index + 1)}`} maxHeight={110} />
+              </span>
+            ))}
+          </span>
+        )}
         {isAssistant ? <MarkdownView text={props.content} /> : props.content}
         {props.actions !== undefined && (
           <MessageActions
@@ -521,6 +535,20 @@ function ReasoningBlock(props: {
   )
 }
 
+/** Pictures shown to the user: the assistant's side of the chat, each with its caption, from a tool when one sent them. */
+function ShownImages(props: { images: { src: string; caption?: string; skill?: string }[]; from?: string | undefined }): ReactElement {
+  return (
+    <div className="lc-in-left" data-lc-shown-images="" style={{ margin: '8px 10px 8px 40px', maxWidth: 'calc(100% - 50px)' }}>
+      {props.from !== undefined && <div style={{ color: colors.muted, fontSize: fs(10), marginBottom: 2 }}>From {props.from}</div>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {props.images.map((image, index) => (
+          <LocalImage key={index} src={image.src} {...(image.caption !== undefined ? { caption: image.caption, alt: image.caption } : {})} {...(image.skill !== undefined ? { skill: image.skill } : {})} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function MessageList(props: MessageListProps): ReactElement {
   /*
    * The newest user message, marked so `Chat` can observe whether it has scrolled away. Found
@@ -545,6 +573,8 @@ export function MessageList(props: MessageListProps): ReactElement {
             toolCall={message.toolCall}
             expertInformed={message.expertInformed}
           />
+        ) : message.kind === 'image' ? (
+          <ShownImages key={index} images={message.images} from={message.from} />
         ) : message.kind === 'diagram' ? (
           <Diagram key={index} diagram={message.diagram} />
         ) : message.kind === 'diagramError' ? (
@@ -607,6 +637,7 @@ export function MessageList(props: MessageListProps): ReactElement {
             at={message.at}
             expertInformed={message.expertInformed}
             informedBy={message.informedBy}
+            images={message.images}
             isLatestPrompt={index === latestPromptIndex}
             actions={
               props.feedback !== undefined && message.role === 'assistant' && message.pending !== true

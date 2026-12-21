@@ -50,7 +50,7 @@ import {
   type ResolvedVariable,
   type SessionVariable,
 } from '@light-code/core/browser'
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, useMemo } from 'react'
 import { stageFileWith } from './stagedFiles.js'
 import { completeWith } from './completions.js'
 import { Chat } from './Chat.js'
@@ -89,6 +89,7 @@ import {
   DEFAULT_ACCENT,
   DEFAULT_EXPERT,
 } from './styles.js'
+import { createLocalImages, LocalImagesProvider } from './images/localImages.js'
 import { colors, fontFamily, iconButtonStyle, primaryButtonStyle, fs } from './theme.js'
 import { FileEditor, type EditorFile, type FileEditorProps } from './FileEditor.js'
 import { installButtonFeedback } from './buttonFeedback.js'
@@ -141,6 +142,8 @@ function finalizePendingMessage(messages: DisplayMessage[]): DisplayMessage[] {
 type AgentsState = Extract<HostToUiMessage, { type: 'agents' }>
 
 export function App(props: AppProps): ReactElement {
+  // Pictures on disk, asked of the host once each and kept for the page's life (images/localImages.tsx).
+  const localImages = useMemo(() => createLocalImages(props.transport), [props.transport])
   const [view, setView] = useState<View>('chat')
   const [requestedTab, setRequestedTab] = useState<{ tab: string; nonce: number }>()
   /*
@@ -623,6 +626,14 @@ export function App(props: AppProps): ReactElement {
             ...(message.informedBy !== undefined ? { informedBy: message.informedBy } : {}),
           },
         ])
+      } else if (message.type === 'image') {
+        // show_image's pictures take its tool block's place; a tool's own pictures follow its result.
+        setMessages((prev) => {
+          const entry: DisplayMessage = { kind: 'image', images: message.images, ...(message.from !== undefined ? { from: message.from } : {}) }
+          const at = message.callId === undefined ? -1 : prev.findIndex((m) => m.kind === 'tool' && m.toolCall.id === message.callId)
+          if (at === -1) return [...finalizePendingMessage(prev), entry]
+          return [...prev.slice(0, at), entry, ...prev.slice(at + 1)]
+        })
       } else if (message.type === 'toolResult') {
         // Replace the pending entry for this call rather than appending a second one.
         setMessages((prev) => {
@@ -1357,11 +1368,9 @@ export function App(props: AppProps): ReactElement {
      */
     const pendingReactions = pendingFeedbackKeys.flatMap((key) => (reactions[key] !== undefined ? [reactions[key]] : []))
     const composed = composeUserText(text, { replyTo, reactions: pendingReactions })
-    const shown =
-      images.length > 0
-        ? `${composed}${composed.length > 0 ? '\n' : ''}[${images.length} image(s) attached]`
-        : composed
-    setMessages((prev) => [...prev, { kind: 'text', role: 'user', content: shown, at: Date.now() }])
+    // The pictures go in the bubble they were sent with, as the saved chat shows them after a reload.
+    const pictures = images.map((image) => `data:${image.mediaType};base64,${image.data}`)
+    setMessages((prev) => [...prev, { kind: 'text', role: 'user', content: composed, at: Date.now(), ...(pictures.length > 0 ? { images: pictures } : {}) }])
     setIsStreaming(true)
     const outgoing: UiToHostMessage = {
       type: 'sendMessage',
@@ -1970,6 +1979,7 @@ export function App(props: AppProps): ReactElement {
 
   return (
     <SaveFileContext.Provider value={saveFile}>
+    <LocalImagesProvider value={localImages}>
     {editorFile !== undefined && (
       <FileEditor
         // A different file is a fresh editor, not this one's text under another name.
@@ -3148,6 +3158,7 @@ export function App(props: AppProps): ReactElement {
         )}
       </div>
     </div>
+    </LocalImagesProvider>
     </SaveFileContext.Provider>
   )
 }

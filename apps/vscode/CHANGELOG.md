@@ -1,5 +1,11 @@
 # light-code-vscode
 
+## 0.279.0
+
+- **Pictures in the chat.** The assistant can show you a picture - a screenshot it took, a marked-up tutorial step, a skill's pictures (`show_image`, or `![caption](path)` in a reply). Pictures you attach stay visible in your sent message (it used to say "[2 image(s) attached]"), and pictures a tool returns are shown under it. Click one to see it full size. A picture is read from disk when it is drawn, under the same rules as reading a file - the workspace, the folders Light Code may read, the blocked-file list - and pictures from the web are never fetched.
+- **Pictures in skills.** Settings → Skills → **Preview** shows a skill's text with its pictures in place; **Add pictures…** adds screenshots or diagrams from a file, a paste or a drop, each with a caption and a description that is written into the skill. The assistant can do the same with the new `add_skill_images` (it asks first, showing the change), and when it reads a skill that has pictures it is told which, so it can show them to you.
+- **Walking Fire Code's and VS Code's screens for a tutorial** (Windows): `ui_controls` lists a window's buttons, tabs and menu items; `ui_action` presses, selects, toggles, expands, scrolls to, hovers over or clicks one by its name, so the assistant can step through the screens, screenshot each step and mark it up. Only Fire Code, Fire Open Code and VS Code windows - every other program is refused. The control's own accessibility action first; a mouse click only after the window is in front and the point is checked to belong to that control. It never types, every action asks first (Always allow is yours to give), and scheduled runs cannot use it. Needs Fire Code 0.167.0's helper, or this extension's own.
+
 ## 0.278.0
 
 - **Select all and Select none** in the export and import chooser (Settings → Providers → Share settings).
