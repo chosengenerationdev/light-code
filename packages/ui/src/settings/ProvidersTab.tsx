@@ -49,6 +49,8 @@ export interface ProvidersTabProps {
       }
     | undefined
   onConfirmShare?: ((selected: string[], seatProviders: Record<string, string>) => void) | undefined
+  /** What happened to the last export or import file, where the page saved or read it. */
+  shareNote?: string | undefined
   onCancelShare?: (() => void) | undefined
   onRequestModels: (input: ProfileInput) => void
   onTestConnection: (input: ProfileInput) => void
@@ -267,6 +269,11 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
             Import
           </button>
         </div>
+        {props.shareNote !== undefined && (
+          <div role="status" style={{ color: props.shareNote.startsWith('Not exported') ? colors.error : colors.muted, fontSize: fs(11), marginTop: 6 }}>
+            {props.shareNote}
+          </div>
+        )}
         {props.share !== undefined && (
           <ConfigShare
             key={`${props.share.direction}:${props.share.path ?? ''}`}

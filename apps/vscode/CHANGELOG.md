@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.280.0
+
+- **The vision model and speech model panels have their own Export… and Import…**, like the decision model and reranker.
+
 ## 0.279.0
 
 - **Pictures in the chat.** The assistant can show you a picture - a screenshot it took, a marked-up tutorial step, a skill's pictures (`show_image`, or `![caption](path)` in a reply). Pictures you attach stay visible in your sent message (it used to say "[2 image(s) attached]"), and pictures a tool returns are shown under it. Click one to see it full size. A picture is read from disk when it is drawn, under the same rules as reading a file - the workspace, the folders Light Code may read, the blocked-file list - and pictures from the web are never fetched.

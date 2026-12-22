@@ -1716,7 +1716,8 @@ export type UiToHostMessage =
   /** `only`: just these sections - a panel exporting its own (the decision model's, the reranker's). */
   | { type: 'requestShareSections'; only?: string[] }
   /** `sections` omitted means every section, which is what the old whole-file export did. */
-  | { type: 'exportConfig'; sections?: string[] }
+  /** `only`: a seat panel's own export, echoed on `exportFile` so that panel saves it. */
+  | { type: 'exportConfig'; sections?: string[]; only?: string[] }
   /** Save the project's source archive (the header button). */
   | { type: 'exportSource' }
   /**
@@ -1727,13 +1728,14 @@ export type UiToHostMessage =
    * going to be imported" half of the request.
    */
   /** `only`: just these sections of the file, for a panel importing its own. */
-  | { type: 'previewImport'; only?: string[] }
+  /** `content`: the file read by the page, where the host has no Open dialog (Fire Code, the browser, JetBrains). */
+  | { type: 'previewImport'; only?: string[]; content?: string; fileName?: string }
   /**
    * Applies a previewed file. `path` names the file the preview opened, so the user is not asked
    * to find it twice — and `sections` is what they ticked.
    */
   /** `seatProviders`: a seat section's id to one of the importer's own providers, holding it instead of the one carried. */
-  | { type: 'importConfig'; path?: string; sections?: string[]; seatProviders?: Record<string, string> }
+  | { type: 'importConfig'; path?: string; content?: string; sections?: string[]; seatProviders?: Record<string, string> }
 
 /** One way of asking the web chat, as the Test button tried it. */
 export interface WebChatTestResult {
@@ -2078,6 +2080,8 @@ export type HostToUiMessage =
       strategyInEditor?: boolean
       /** The host has a Save dialog of its own, so the panel saves files through it (`saveFile`). */
       savesFiles?: boolean
+      /** No Save or Open dialog in this host: export and import files are handled by the page (`settings/shareFiles.ts`). */
+      filesInPage?: boolean
       /** The git branch checked out in this workspace, shown under the chat's name. */
       workspaceBranch?: string
       /** Set when this workspace is a branch folder (a git worktree) of that repository. */
@@ -2244,6 +2248,8 @@ export type HostToUiMessage =
   | { type: 'teamRepo'; settings: TeamRepoSettings; available: boolean; reason?: string; status?: TeamRepoStatus; syncing?: boolean; saveError?: string; bucketFolders?: string[]; retire?: TeamRepoRetire; savedIn?: { skills?: string | undefined; tools?: string | undefined } }
   /** How a `saveFile` went: `path` when written, `error` when not, neither when the dialog was cancelled. */
   | { type: 'fileSaved'; requestId: string; path?: string; error?: string }
+  /** An export for the page to save, where the host has no Save dialog. `note` is what to say once it is saved. */
+  | { type: 'exportFile'; fileName: string; content: string; note: string; only?: string[] }
   /** `save_picture` needs a PNG: the page draws this SVG (made by core, every label escaped) and answers `rasterizedSvg`. */
   | { type: 'rasterizeSvg'; requestId: string; svg: string; width: number; height: number; /** Pixels per unit: 2 (default) for charts and diagrams, 1 for a screenshot, which is already at full size. */ scale?: number }
   | { type: 'mcpSaveError'; message: string }

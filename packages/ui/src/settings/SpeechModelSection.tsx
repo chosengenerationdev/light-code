@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { SeatShare } from './SeatShare.js'
 
 import type { HostToUiMessage, SpeechModelSettings, SpeechTestResult, Transport, UiToHostMessage } from '@light-code/core/browser'
 
@@ -137,6 +138,14 @@ export function SpeechModelSection(props: { transport: Transport }): ReactElemen
             )}
           </div>
         )}
+        <div style={{ marginTop: 12 }}>
+          <label style={labelStyle()}>Share these settings</label>
+          <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 6px' }}>
+            Export the speech model settings with the provider they use (never its key), or import a colleague's. On import you can
+            keep the provider from the file or use one of yours; the model name stays the one exported.
+          </p>
+          <SeatShare transport={transport} section="speechModel" onImported={() => transport.post({ type: 'requestSpeechModel' } satisfies UiToHostMessage)} />
+        </div>
       </Panel>
     </div>
   )

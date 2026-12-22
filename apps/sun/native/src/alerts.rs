@@ -1096,6 +1096,9 @@ pub fn alert_page(html: &str, dark: bool, accent: Option<&str>) -> String {
         ("#ffffff", "#1f2328", "#5f6368", "rgba(0,0,0,.12)", "rgba(0,0,0,.028)", "rgba(0,0,0,.05)", "light")
     };
     let link = if dark { lighten_for_dark(&accent) } else { accent.clone() };
+    // Our own table shading is wrapped in `:where()` - no specificity - so the alert's own colours win wherever they
+    // are set: a stylesheet rule like `th { background: green }` lost to it before (reported: a green header row shown
+    // with its white bold text on the window's background).
     let body = adapt_colours(html, dark);
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"{scheme}\"><style>\
@@ -1111,8 +1114,8 @@ pub fn alert_page(html: &str, dark: bool, accent: Option<&str>) -> String {
          table table{{margin:0;border-radius:4px;}}td>:first-child,th>:first-child{{margin-top:0;}}td>:last-child,th>:last-child{{margin-bottom:0;}}\
          th,td{{padding:6px 10px;border-bottom:1px solid {line};text-align:left;vertical-align:top;}}\
          tr:last-child>td{{border-bottom:0;}}th{{font-weight:600;}}\
-         tr:not([bgcolor]):not([style*=\"background\" i])>th:not([bgcolor]):not([style*=\"background\" i]){{background:{tint};}}\
-         tbody tr:nth-child(even):not([bgcolor]):not([style*=\"background\" i]){{background:{tint};}}\
+         :where(tr:not([bgcolor]):not([style*=\"background\" i])>th:not([bgcolor]):not([style*=\"background\" i])){{background:{tint};}}\
+         :where(tbody tr:nth-child(even):not([bgcolor]):not([style*=\"background\" i])){{background:{tint};}}\
          caption{{caption-side:top;text-align:left;font-weight:600;padding:0 0 6px;}}\
          pre,code{{font-family:'Cascadia Mono',Consolas,monospace;font-size:12.5px;}}\
          code{{background:{code_bg};padding:1px 5px;border-radius:4px;}}\
@@ -1332,7 +1335,7 @@ fn adapt_block(block: &str, dark: bool, marks: bool, within: bool) -> (String, b
 fn marks(tag: &str) -> bool {
     matches!(
         tag.to_ascii_lowercase().as_str(),
-        "td" | "th" | "tr" | "span" | "mark" | "font" | "b" | "strong" | "i" | "em" | "u" | "li" | "a" | "code" | "label" | "small" | "big" | "sup" | "sub" | "abbr" | "s" | "del" | "ins" | "kbd" | "caption"
+        "td" | "th" | "tr" | "thead" | "tbody" | "tfoot" | "span" | "mark" | "font" | "b" | "strong" | "i" | "em" | "u" | "li" | "a" | "code" | "label" | "small" | "big" | "sup" | "sub" | "abbr" | "s" | "del" | "ins" | "kbd" | "caption"
     )
 }
 
@@ -1386,6 +1389,16 @@ fn adapt_tag(tag: &str, name: &str, dark: bool, within: bool) -> (String, bool) 
     (out, kept)
 }
 
+/// Whether a stylesheet rule paints the page (paper) rather than something marked: judged by the element each selector
+/// styles - its last part - so `table.a th` is a header cell, not the table. Paper only when every selector is.
+fn selector_is_paper(selector: &str) -> bool {
+    selector.split(',').all(|one| {
+        let subject = one.trim().rsplit(|c: char| c.is_whitespace() || c == '>' || c == '+' || c == '~').find(|part| !part.is_empty()).unwrap_or("");
+        let element = subject.split(|c: char| c == '.' || c == '#' || c == ':' || c == '[').next().unwrap_or("").to_ascii_lowercase();
+        matches!(element.as_str(), "html" | "body" | "table" | "div" | "section" | "center" | "main" | "article" | "*") || subject.starts_with(':')
+    })
+}
+
 /// The alert's HTML with its colours kept readable in this mode: `style` attributes, `<style>` blocks, and the old
 /// `bgcolor` / `color` attributes. Highlights - coloured backgrounds on cells, rows and inline text - are kept as
 /// written; paper and text move with the mode. Everything else is untouched.
@@ -1401,10 +1414,8 @@ pub fn adapt_colours(html: &str, dark: bool) -> String {
     // Rules first, on their own: a <style> block's text is not tags.
     let out = style_el.replace_all(html, |c: &regex::Captures| {
         let inner = rule.replace_all(&c[2], |r: &regex::Captures| {
-            static PAPER: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-            let paper = PAPER.get_or_init(|| regex::Regex::new(r"(?i)(^|[\s,>+~])(html|body|table|div|section|center|main|article|\*)\b|^\s*\*").expect("paper selector"));
             let selector = &r[1];
-            format!("{selector}{{{}}}", adapt_block(&r[2], dark, !paper.is_match(selector), false).0)
+            format!("{selector}{{{}}}", adapt_block(&r[2], dark, !selector_is_paper(selector), false).0)
         });
         format!("{}{}{}", &c[1], inner, &c[3])
     });
@@ -1846,10 +1857,43 @@ mod tests {
         assert!(!page.contains(">td{background"), "{page}");
     }
 
+    /// The ways a green header row is written - a stylesheet rule, the head, the row, the cell. Reported: the header
+    /// row's white bold text showed, its green background did not (our shading outranked the stylesheet rule).
+    const GREEN_HEADERS: &str = r##"<style>table.a th{background-color:#4CAF50;color:white;font-weight:bold}</style><table class="a"><tr><th>Rule</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><table><thead style="background:#4CAF50;color:#fff;font-weight:bold"><tr><th>Head</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table><table><tr style="background-color:green;color:white;font-weight:bold"><th>Row</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><table><tr><th style="background:#4CAF50;color:#fff">Cell</th><th style="background:#4CAF50;color:#fff">B</th></tr><tr><td>1</td><td>2</td></tr></table>"##;
+
+    #[test]
+    fn a_stylesheet_rule_is_paper_by_what_it_styles() {
+        assert!(selector_is_paper("body"));
+        assert!(selector_is_paper("table, div.wrap"));
+        assert!(selector_is_paper("* "));
+        assert!(!selector_is_paper("table.a th"));
+        assert!(!selector_is_paper("table > tr.header"));
+        assert!(!selector_is_paper(".badge"));
+        assert!(!selector_is_paper("body, th"));
+    }
+
+    #[test]
+    fn a_green_header_row_keeps_its_green_however_it_is_written() {
+        for dark in [true, false] {
+            let page = alert_page(GREEN_HEADERS, dark, None);
+            // The author's colours are all still there, as written.
+            assert!(page.contains("table.a th{background-color:#4CAF50;color:white"), "{page}");
+            assert!(page.contains("background:#4CAF50;color:#fff;font-weight:bold"), "{page}");
+            assert!(page.contains("background-color:green;color:white"), "{page}");
+            assert_eq!(page.matches("background:#4CAF50;color:#fff\"").count(), 2, "{page}");
+            // And our own shading cannot outrank them: it has no specificity.
+            let shading = page.find(">th:not([bgcolor])").unwrap();
+            assert!(page[..shading].ends_with(":where(tr:not([bgcolor]):not([style*=\"background\" i])"), "{}", &page[shading - 80..shading + 40]);
+            assert!(page.contains(":where(tbody tr:nth-child(even)"));
+        }
+    }
+
     #[test]
     #[ignore]
     fn preview_pages() {
         let Ok(dir) = std::env::var("LC_ALERT_PREVIEW") else { return };
+        std::fs::write(format!("{dir}/headers-dark.html"), alert_page(GREEN_HEADERS, true, None)).unwrap();
+        std::fs::write(format!("{dir}/headers-light.html"), alert_page(GREEN_HEADERS, false, None)).unwrap();
         let sample = r##"<h2>Nightly settlement batch failed</h2><p>Job <b>PAY_SETTLE_EOD</b> ended with <span style="color:#c00000;font-weight:bold">FAILURE</span> on <span style="color:#333">host pay-batch-02</span>. <span style="background:#d32f2f;color:#fff;padding:1px 6px;border-radius:3px">P1</span></p><table><tr><th>Step</th><th>Status</th><th>Duration</th></tr><tr><td>extract</td><td><span style="color:green">OK</span></td><td>4m 12s</td></tr><tr><td>transform</td><td><span style="color:green">OK</span></td><td>11m 03s</td></tr><tr><td>load</td><td><font color="red">FAILED</font></td><td>0m 41s</td></tr></table><table border="1" cellpadding="4"><tr bgcolor="#1f4e79"><th><font color="#ffffff">Account</font></th><th><font color="#ffffff">Expected</font></th><th><font color="#ffffff">Actual</font></th></tr><tr><td>GB-001</td><td>1,200.00</td><td bgcolor="#ffc7ce">1,150.00</td></tr><tr><td>GB-002</td><td>980.50</td><td style="background-color:#c6efce">980.50</td></tr><tr bgcolor="#ffeb9c"><td>GB-003</td><td>15.00</td><td>pending</td></tr></table><blockquote>ORA-00060: deadlock detected while waiting for resource</blockquote><p style="color:#666">Raised by the batch monitor · <a href="https://example.invalid/run/123">run 123</a></p><pre><code>rc=8 step=load rows=1048576</code></pre>"##;
         std::fs::write(format!("{dir}/dark.html"), alert_page(sample, true, Some("f26b1d"))).unwrap();
         std::fs::write(format!("{dir}/light.html"), alert_page(sample, false, Some("f26b1d"))).unwrap();

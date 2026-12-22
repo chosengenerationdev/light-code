@@ -4192,10 +4192,10 @@ function renderDashboard() {
           el('p', { class: 'hint', text: 'It reuses a tool you already have, or writes one; you approve the monitor before it runs.' }),
           el('p', {}, 'Alerts another process records in an OpenSearch index can be shown here too: ', el('button', { class: 'secondary small', text: 'Add an alert feed…', onclick: () => feedDialog() })),
         )
-      : shown.length === 0 && feedsShown.length === 0
+      : shown.length === 0 && feedsShown.length === 0 && dash.arrange !== 'groups'
         ? el('div', { class: 'dash-empty small' }, el('p', { text: 'Nothing matches.' }))
         : dash.arrange === 'groups'
-          ? groupedSections(shown, feedsShown, data.groups ?? [])
+          ? groupedSections(shown, feedsShown, data.groups ?? [], all, feeds)
           : dash.arrange === 'sources'
             ? sourceSections(feedsShown, shown)
             : dash.tab === 'all'
@@ -4846,17 +4846,20 @@ function folderTile(g, status, inside = 0) {
  * "By group": every group as a folder (and one for what is in no group); a folder opened shows its monitors and feeds,
  * with the way back above them.
  */
-function groupedSections(monitors, feeds, groups) {
+function groupedSections(monitors, feeds, groups, allMonitors = monitors, allFeeds = feeds) {
   const byMember = new Map([...monitors.map((m) => [`m:${m.name}`, m]), ...feeds.map((f) => [`f:${f.name}`, f])])
+  // A folder counts everything inside it, at every level below, whatever the search, tab or colour filter shows:
+  // its number is how many alerts are open in that group, not how many the current filter happens to leave.
+  const everything = new Map([...allMonitors.map((m) => [`m:${m.name}`, m]), ...allFeeds.map((f) => [`f:${f.name}`, f])])
   const placed = new Set(groups.flatMap((g) => g.members))
-  const looseMembers = [...monitors.filter((m) => !placed.has(`m:${m.name}`)).map((m) => `m:${m.name}`), ...feeds.filter((f) => !placed.has(`f:${f.name}`)).map((f) => `f:${f.name}`)]
+  const looseMembers = [...allMonitors.filter((m) => !placed.has(`m:${m.name}`)).map((m) => `m:${m.name}`), ...allFeeds.filter((f) => !placed.has(`f:${f.name}`)).map((f) => `f:${f.name}`)]
   const loose = looseMembers.length ? { id: LOOSE_GROUP, name: 'Not in a group', members: looseMembers } : undefined
   const childrenOf = (parent) => groups.filter((g) => groupParentOf(groups, g.id) === parent).sort((a, b) => a.name.localeCompare(b.name))
-  const folder = (g) => folderTile(g, groupStatus(groupAllMembers(groups, g), byMember), g.id === LOOSE_GROUP ? 0 : childrenOf(g.id).length)
+  const folder = (g) => folderTile(g, groupStatus(groupAllMembers(groups, g), everything), g.id === LOOSE_GROUP ? 0 : childrenOf(g.id).length)
   const opened = dash.openGroup === LOOSE_GROUP ? loose : groups.find((g) => g.id === dash.openGroup)
   if (dash.openGroup !== undefined && opened === undefined) dash.openGroup = undefined
   if (opened) {
-    const status = groupStatus(groupAllMembers(groups, opened), byMember)
+    const status = groupStatus(groupAllMembers(groups, opened), everything)
     const own = groupStatus(opened.members, byMember)
     const tiles = own.items.map((x) => (byMember.get(`f:${x.name}`) === x ? feedTile(x) : tile(x)))
     const inside = opened.id === LOOSE_GROUP ? [] : childrenOf(opened.id)

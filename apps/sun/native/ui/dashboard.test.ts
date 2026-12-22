@@ -420,6 +420,50 @@ describe('alert feeds and groups on the dashboard', () => {
     localStorage.removeItem('dash-arrange')
   })
 
+  // Reported: "alert count on the group folder doesnt seem to be total number of alerts under that group ... even if there
+  // are multiple folders under a folder, it should take the count recursively".
+  it('counts every open alert below a folder, at every level, whatever the tab or search shows', () => {
+    receive({
+      type: 'monitors',
+      enabled: true,
+      settings: { enabled: true, red: 'urgent', amber: 'toast', purple: 'silent', blue: 'dashboard', green: 'off', repeatMinutes: 60, recovery: true, quietHours: null, quietLetsRedThrough: true, extraFolders: [] },
+      monitors: [monitor('disks', 'amber', { openAlerts: 3 }), monitor('queues', 'red', { openAlerts: 4, team: false })],
+      feeds: [feed('payments', 'red', { openAlerts: 5 }), feed('orders', 'amber', { openAlerts: 7 })],
+      groups: [
+        { id: 'pay', name: 'Payments', color: null, members: ['f:orders'], shared: false, by: null, at: null },
+        { id: 'night', name: 'Nightly', color: null, members: ['m:disks', 'm:queues'], shared: false, by: null, at: null, parent: 'pay' },
+        { id: 'batch', name: 'Batch', color: null, members: ['f:payments', 'm:disks'], shared: false, by: null, at: null, parent: 'night' },
+      ],
+      teamReady: true,
+      teamStores: [],
+      codebases: [],
+      executor: { running: true, starting: false, error: null },
+      levels: [],
+    })
+    open()
+    const arrange = document.querySelector<HTMLSelectElement>('.dash-arrange')
+    arrange!.value = 'groups'
+    arrange!.dispatchEvent(new Event('change'))
+    const count = (id: string) => document.querySelector(`.folder-tile[data-group="${id}"] .tile-count`)?.textContent
+    // Payments: orders 7, and below it disks 3, queues 4, payments 5 - disks once, though it is in two groups.
+    expect(count('pay')).toBe('19')
+    // The Team tab shows no feeds and no personal monitors; the folder still counts everything in it.
+    ;[...document.querySelectorAll<HTMLButtonElement>('.dash-tabs button, button')].find((b) => b.textContent?.startsWith('Team'))?.click()
+    expect(count('pay')).toBe('19')
+    // So does a search that matches nothing, and the folder stays on screen.
+    const search = document.querySelector<HTMLInputElement>('#dash-search')!
+    search.value = 'nothing matches this'
+    search.dispatchEvent(new Event('input'))
+    expect(count('pay')).toBe('19')
+    document.querySelector<HTMLElement>('.folder-tile[data-group="pay"]')?.click()
+    expect(count('night')).toBe('12')
+    document.querySelector<HTMLElement>('.folder-tile[data-group="night"]')?.click()
+    expect(count('batch')).toBe('8')
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+    localStorage.removeItem('dash-arrange')
+  })
+
   // Asked for: "group groups under monitoring, like folder inside a folder (it can go more levels if needed)".
   it('shows groups inside groups as folders inside folders, with the colour of everything below, and a way back up', () => {
     withFeeds([

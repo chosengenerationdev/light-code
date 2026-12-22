@@ -1971,8 +1971,11 @@ one with an \`ac:image\` element naming the attachment.
 **Export** writes a JSON file of the sections you tick — providers, MCP servers, search, skills,
 Python, buckets, DevOps (Confluence, Jira, Bitbucket, Jenkins), AutoSys on its own, and more. The **decision model**,
 **reranker**, **vision model** and **speech model** are each a section of their own, carrying the provider they use, so one can
-be passed on alone - for example a decision model whose request format was worked out on one machine - and the decision
-model and reranker panels have their own **Export…** and **Import…** for exactly that. **Select all** and **Select none** tick
+be passed on alone - for example a decision model whose request format was worked out on one machine (the format the
+assistant learned from your documents travels in the file) - and the decision model, reranker, vision model and speech
+model panels have their own **Export…** and **Import…** for exactly that. In Fire Code, Fire Open Code, JetBrains and a
+browser the window itself asks for the file to import and saves the export (Fire Code's Save dialog, else a download);
+VS Code uses its own dialogs. **Select all** and **Select none** tick
 or clear every section, on the way out and in. On import each asks
 which provider holds it - the one from the file or one of the importer's own - and keeps the model name as exported. The assistant can write the same file with
 \`light_code_export_config\` for a guide or a page.

@@ -4283,6 +4283,14 @@ freezing whole.
 - **Export and import in the seat's own panel** (VS Code 0.278.0): `requestShareSections` / `previewImport` take `only`, the
   host answers with those sections tagged `only` (`onlyScope`), App's chooser ignores tagged answers and `SeatShare.tsx`
   shows them in the Decision model / Reranker panel. The chooser has Select all / Select none.
+- **Export and Import had never worked without a dialog** (VS Code 0.280.0, host 0.260.0, Fire Code 0.168.0; reported: "not
+  working under provider tab and ... decision model section"). The Node host's `showOpenDialog`/`showSaveDialog` answer
+  undefined, so in Fire Code, Fire Open Code, JetBrains and a browser both buttons silently did nothing. The host now says
+  `filesInPage` (`ui.savesFiles !== true`); the page reads the file (`settings/shareFiles.ts` `pickTextFile`) and sends
+  `content` with `previewImport` and again with `importConfig`; an export comes back as `exportFile` (`only` echoed for a
+  seat panel's) and the page saves it through `SaveFileContext` (Fire Code's Save dialog, a download). **Any new
+  file-choosing feature on the Node host needs the same: never rely on `ui.show*Dialog` there.** The vision and speech
+  panels got `SeatShare` too. `apps/host/src/seatShare.test.ts` drives it on a running host.
 - **Exported with its providers** (VS Code 0.267.0): share section `modelSeats` ("Decision model and reranker") owns
   `decisionModel` and `reranker` (moved out of Agents and Search) and has `carriesProfiles`: the export adds each block's
   profile as `profile` (schema field, export-only), and an import upserts it into `profiles` by id - never the whole
@@ -5273,6 +5281,10 @@ right-click → create a skill **with the agent**.
   text colour that reads on it (`text_on`) when it has none; text inside an element whose background is kept keeps the
   author's colour (white `<font>` in a navy header row). Paper - white or grey, or `body`/`table`/`div` rules - moves
   with the mode. **`bgcolor` is a presentational hint and loses to any stylesheet rule**, so the page's own row stripes
+  **Our own shading is wrapped in `:where()`** (Fire Code 0.168.0, reported: a green header row from the alert's `<style>`
+  showed white text on the window's background) - its attribute selectors outranked a plain `th {}` rule. And a `<style>`
+  rule is paper only by its **subject** (`selector_is_paper`: `table.a th` is a cell, not the table); thead/tbody/tfoot
+  mark like rows. Checked by headless Edge screenshots of `GREEN_HEADERS` in both modes.
   and `th` shading use `:not([bgcolor]):not([style*="background" i])`; a wide table scrolls (`overflow-x` on body).
 - **Fix display with the agent** (asked: "if there is any problem in displaying the alert, possible for local agent fix
   and display it properly? may be we can have a button for it"): op `repair` → executor `{kind: 'repairHtml', html,
@@ -5294,8 +5306,8 @@ right-click → create a skill **with the agent**.
   (`Group.parent`; asked for: "folder inside a folder, more levels if needed"): `alerts::group_parent` (Rust) and
   `groupParentOf` (shell.js) agree - a parent that is missing or would loop counts as the top level, so a colleague's
   shared group inside a group only they keep shows at the top. `group_parent_problem` refuses a save into itself or a
-  descendant; deleting a group moves its children up (shared ones re-shared). A folder's colour and counts are its whole
-  subtree (`groupAllMembers`); crumbs and Esc/Backspace go up one level (`groupUp`).
+  descendant; deleting a group moves its children up (shared ones re-shared). A folder's colour and counts are its whole subtree **unfiltered** (`groupedSections`' `everything` map, Fire Code 0.168.0 - it used the tab/search-filtered lists, so the Team tab dropped feeds' counts); only the opened group's tiles follow the filters. Members gathered by
+  `groupAllMembers`; crumbs and Esc/Backspace go up one level (`groupUp`).
 - **Setup export** carries feeds and local groups (`SetupFile.alert_feeds`); import adds only names not here.
 - **Scale, history, sharing, timestamps** (Fire Code 0.153.0, asked for: "even when there are 10000 alerts in one day";
   "local history of alerts using local qdrant ... configurable"; sharing "on selection basis"; "no need to acknowledge

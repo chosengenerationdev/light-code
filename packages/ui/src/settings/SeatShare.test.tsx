@@ -7,6 +7,9 @@ import type { Transport } from '@light-code/core/browser'
 
 import { DecisionModelSection } from './DecisionModelSection.js'
 import { RerankerSection } from './RerankerSection.js'
+import { SeatShare } from './SeatShare.js'
+import { setFilesInPage } from './shareFiles.js'
+import { SaveFileContext, type SaveFile } from '../diagrams/saveFile.js'
 
 /**
  * Asked for: export and import at the decision model and reranker sections, in the section itself - the importer may use
@@ -67,7 +70,7 @@ describe("a seat's own export and import", () => {
     deliver({ type: 'shareSections', direction: 'export', sections: [seat], selected: ['decisionModel'], only: ['decisionModel'] })
     expect(container.textContent).toContain('Export settings')
     act(() => button(container, 'Export 1 section')?.click())
-    expect(sent.at(-1)).toEqual({ type: 'exportConfig', sections: ['decisionModel'] })
+    expect(sent.at(-1)).toEqual({ type: 'exportConfig', sections: ['decisionModel'], only: ['decisionModel'] })
     expect(container.textContent).not.toContain('Export settings')
   })
 
@@ -112,5 +115,54 @@ describe("a seat's own export and import", () => {
     expect(sent.at(-1)).toEqual({ type: 'requestShareSections', only: ['reranker'] })
     act(() => button(container, 'Import')?.click())
     expect(sent.at(-1)).toEqual({ type: 'previewImport', only: ['reranker'] })
+  })
+})
+
+/*
+ * Reported: "export and import buttons are not working" - in Fire Code, the browser and JetBrains the host has no
+ * dialog. There the page reads the file and saves the export itself.
+ */
+describe('export and import where the host has no dialog', () => {
+  afterEach(() => setFilesInPage(false))
+
+  it('reads the chosen file and sends its text, then imports that text', async () => {
+    setFilesInPage(true)
+    const { transport, sent, deliver } = fakeTransport()
+    const container = mount(<SeatShare transport={transport} section="decisionModel" onImported={() => undefined} />)
+    act(() => button(container, 'Import')?.click())
+    const input = document.body.querySelector('input[type="file"]') as HTMLInputElement
+    expect(input).not.toBeNull()
+    const file = new File(['{"decisionModel":{"model":"vllm-sr-d3"}}'], 'theirs.json', { type: 'application/json' })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    await act(async () => {
+      input.dispatchEvent(new Event('change'))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(sent.at(-1)).toEqual({ type: 'previewImport', only: ['decisionModel'], content: '{"decisionModel":{"model":"vllm-sr-d3"}}', fileName: 'theirs.json' })
+    deliver({ type: 'shareSections', direction: 'import', only: ['decisionModel'], path: 'theirs.json', sections: [{ id: 'decisionModel', label: 'Decision model', description: '', present: true, secretRefs: [], keys: [] }], selected: ['decisionModel'] })
+    const confirm = Array.from(container.querySelectorAll('button')).find((b) => /^Import/.test(b.textContent ?? '') && b.textContent !== 'Import…')
+    act(() => confirm?.click())
+    expect(sent.at(-1)).toMatchObject({ type: 'importConfig', path: 'theirs.json', content: '{"decisionModel":{"model":"vllm-sr-d3"}}', sections: ['decisionModel'] })
+  })
+
+  it("saves this panel's export through the page and says where it went", async () => {
+    const saved: { name: string; text: string }[] = []
+    const save: SaveFile = async (name, blob) => {
+      saved.push({ name, text: await blob.text() })
+      return { path: 'C:\\Users\\ann\\light-code-decisionModel.json' }
+    }
+    const { transport, deliver } = fakeTransport()
+    const container = mount(
+      <SaveFileContext.Provider value={save}>
+        <SeatShare transport={transport} section="decisionModel" onImported={() => undefined} />
+      </SaveFileContext.Provider>,
+    )
+    deliver({ type: 'exportFile', fileName: 'light-code-reranker.json', content: '{}', note: 'x', only: ['reranker'] })
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+    expect(saved).toHaveLength(0)
+    deliver({ type: 'exportFile', fileName: 'light-code-decisionModel.json', content: '{"decisionModel":{}}', note: 'Exported 1 section(s).', only: ['decisionModel'] })
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)))
+    expect(saved).toEqual([{ name: 'light-code-decisionModel.json', text: '{"decisionModel":{}}' }])
+    expect(container.textContent).toContain('Saved to C:\\Users\\ann\\light-code-decisionModel.json. Exported 1 section(s).')
   })
 })

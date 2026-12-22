@@ -4201,6 +4201,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     exportsSource: boolean
     picksFiles: boolean
     savesFiles: boolean
+    filesInPage: boolean
     strategyInEditor: boolean
     hostModels: boolean
     openCode: boolean
@@ -4218,6 +4219,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       exportsSource: services.sourceArchive !== undefined,
       picksFiles: ui.pickContextFiles !== undefined,
       savesFiles: ui.savesFiles === true,
+      // No Save or Open dialog here (the Node host: Fire Code, the browser, JetBrains): export and import files in the page.
+      filesInPage: ui.savesFiles !== true,
       // The Strategy window opens as an editor tab where the host has one (VS Code).
       strategyInEditor: ui.openStrategyWindow !== undefined,
       openCode: services.openCode === true,
@@ -19613,18 +19616,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * is the "show what is going to be imported" half, and it is also what makes the section
    * chooser possible on the way in as well as out.
    */
-  async function handlePreviewImport(only?: string[]): Promise<void> {
+  async function handlePreviewImport(only?: string[], content?: string, fileName?: string): Promise<void> {
     const scope = onlyScope(only)
     const fail = (message: string): void => {
       post({ type: 'shareSections', direction: 'import', sections: [], selected: [], error: message, ...scope.tag })
     }
     try {
-      const source = await ui.showOpenDialog({ kind: 'file', extensions: ['json'] })
+      // The page read the file where this host has no Open dialog; it sends the same text again to import.
+      const source = content !== undefined ? (fileName ?? 'the chosen file') : await ui.showOpenDialog({ kind: 'file', extensions: ['json'] })
       if (source === undefined) return
 
       // Validated here, so a malformed file is reported before anything is ticked rather than
       // after it is approved. `parseConfig` throws with a readable, field-level message.
-      const imported = parseConfig(await fs.readFile(source, 'utf8'))
+      const imported = parseConfig(content ?? (await fs.readFile(source, 'utf8')))
       const { config: existing } = await configManager.load()
       const seats = seatChoices(existing, imported)
       post({
@@ -19726,7 +19730,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return { only: known, keep: (section) => known.includes(section.id), tag: { only: known } }
   }
 
-  async function handleExportConfig(sections?: string[]): Promise<void> {
+  async function handleExportConfig(sections?: string[], only?: string[]): Promise<void> {
     try {
       const { config } = await configManager.load()
       const chosen =
@@ -19735,6 +19739,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       // One section alone (a panel's own export) is named after it: light-code-decisionModel.json.
       const single = sections?.length === 1 ? sections[0] : undefined
+      const fileName = single !== undefined ? `light-code-${single}.json` : 'light-code-config.json'
+      const written = describeSections(exported).filter((section) => section.present)
+      const needed = written.flatMap((section) => section.secretRefs)
+      const note = needed.length === 0 ? `Exported ${String(written.length)} section(s).` : `Exported ${String(written.length)} section(s). Whoever imports it will need to enter: ${needed.join(', ')}.`
+      /*
+       * No Save dialog in this host (Fire Code, the browser, JetBrains): the page saves it - Fire Code's own Save dialog,
+       * or a download. Reported as "the buttons do nothing": the dialog here always answered "cancelled".
+       */
+      if (ui.savesFiles !== true) {
+        post({ type: 'exportFile', fileName, content: JSON.stringify(exported, null, 2), note, ...(only !== undefined ? { only } : {}) })
+        return
+      }
       const target = await ui.showSaveDialog({
         defaultName: single !== undefined ? `light-code-${single}.json` : 'light-code-config.json',
         extensions: ['json'],
@@ -19748,8 +19764,6 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * file holds three is how a colleague ends up debugging an import that was never going to
        * carry what they expected.
        */
-      const written = describeSections(exported).filter((section) => section.present)
-      const needed = written.flatMap((section) => section.secretRefs)
       ui.showInfo(
         needed.length === 0
           ? `Exported ${String(written.length)} section(s) to ${target}.`
@@ -19760,13 +19774,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
-  async function handleImportConfig(request: { path?: string; sections?: string[]; seatProviders?: Record<string, string> }): Promise<void> {
+  async function handleImportConfig(request: { path?: string; content?: string; sections?: string[]; seatProviders?: Record<string, string> }): Promise<void> {
     try {
       // Reuses the file the preview opened when there is one, so nobody is made to find it twice.
-      const source = request.path ?? (await ui.showOpenDialog({ kind: 'file', extensions: ['json'] }))
+      const source = request.content !== undefined ? (request.path ?? 'the chosen file') : (request.path ?? (await ui.showOpenDialog({ kind: 'file', extensions: ['json'] })))
       if (source === undefined) return
 
-      const raw = await fs.readFile(source, 'utf8')
+      const raw = request.content ?? (await fs.readFile(source, 'utf8'))
       const imported = parseConfig(raw) // throws ConfigValidationError with a readable message on bad input
       const chosen = (request.sections ?? SHARE_SECTIONS.map((section) => section.id)) as ShareSectionId[]
 
@@ -22452,11 +22466,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'requestShareSections') {
       reportFailure('handleRequestShareSections', handleRequestShareSections(message.only))
     } else if (message.type === 'previewImport') {
-      reportFailure('handlePreviewImport', handlePreviewImport(message.only))
+      reportFailure('handlePreviewImport', handlePreviewImport(message.only, message.content, message.fileName))
     } else if (message.type === 'exportSource') {
       reportFailure('handleExportSource', handleExportSource())
     } else if (message.type === 'exportConfig') {
-      reportFailure('handleExportConfig', handleExportConfig(message.sections))
+      reportFailure('handleExportConfig', handleExportConfig(message.sections, message.only))
     } else if (message.type === 'importConfig') {
       reportFailure('handleImportConfig', handleImportConfig(message))
     }

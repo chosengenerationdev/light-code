@@ -89,6 +89,7 @@ import {
   DEFAULT_ACCENT,
   DEFAULT_EXPERT,
 } from './styles.js'
+import { filesInPage, pickTextFile, saveExport, setFilesInPage } from './settings/shareFiles.js'
 import { createLocalImages, LocalImagesProvider } from './images/localImages.js'
 import { colors, fontFamily, iconButtonStyle, primaryButtonStyle, fs } from './theme.js'
 import { FileEditor, type EditorFile, type FileEditorProps } from './FileEditor.js'
@@ -732,6 +733,7 @@ export function App(props: AppProps): ReactElement {
         setExportsSource(message.exportsSource === true)
         setPicksFiles(message.picksFiles === true)
         setSavesFiles(message.savesFiles === true)
+        setFilesInPage(message.filesInPage === true)
         setStrategyInEditor(message.strategyInEditor === true)
         setOpenCodeMode(message.openCode === true)
         setHostModels(message.hostModels === true)
@@ -1860,10 +1862,24 @@ export function App(props: AppProps): ReactElement {
    */
   const exportConfig = (): void => {
     setShare(undefined)
+    setShareNote(undefined)
     props.transport.post({ type: 'requestShareSections' } satisfies UiToHostMessage)
   }
+  // The file's text, where the page read it (no Open dialog in this host): sent again with the import.
+  const importContent = useRef<string | undefined>(undefined)
+  const [shareNote, setShareNote] = useState<string | undefined>(undefined)
   const importConfig = (): void => {
     setShare(undefined)
+    setShareNote(undefined)
+    importContent.current = undefined
+    if (filesInPage()) {
+      void pickTextFile().then((file) => {
+        if (file === undefined) return
+        importContent.current = file.content
+        props.transport.post({ type: 'previewImport', content: file.content, fileName: file.name } satisfies UiToHostMessage)
+      })
+      return
+    }
     props.transport.post({ type: 'previewImport' } satisfies UiToHostMessage)
   }
   const confirmShare = (selected: string[], seatProviders: Record<string, string> = {}): void => {
@@ -1876,6 +1892,7 @@ export function App(props: AppProps): ReactElement {
             sections: selected,
             // The file the preview opened, so nobody is made to find it twice.
             ...(share.path !== undefined ? { path: share.path } : {}),
+            ...(importContent.current !== undefined ? { content: importContent.current } : {}),
             // A seat held with one of the importer's own providers; the model name stays the file's.
             ...(Object.keys(seatProviders).length > 0 ? { seatProviders } : {}),
           } satisfies UiToHostMessage),
@@ -1919,6 +1936,17 @@ export function App(props: AppProps): ReactElement {
       })
     },
     [savesFiles, props.transport],
+  )
+
+  // An export this host could not save itself (no Save dialog): saved here. A seat panel's own (`only`) is that panel's.
+  useEffect(
+    () =>
+      props.transport.onMessage((raw) => {
+        const message = raw as HostToUiMessage
+        if (message.type !== 'exportFile' || message.only !== undefined) return
+        void saveExport(saveFile, message).then(setShareNote)
+      }),
+    [props.transport, saveFile],
   )
 
   // Python tools waiting for review: shown in the chat, and in Fire Open Code's companion beside OpenCode.
@@ -2273,6 +2301,7 @@ export function App(props: AppProps): ReactElement {
             onImport={importConfig}
             {...(share !== undefined ? { share } : {})}
             onConfirmShare={confirmShare}
+            shareNote={shareNote}
             onCancelShare={() => setShare(undefined)}
             {...(session !== undefined ? { sharedProfileIds: session.sharedProfileIds } : {})}
             onRequestModels={requestModels}

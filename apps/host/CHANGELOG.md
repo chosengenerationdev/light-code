@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.260.0
+
+- **Export and Import work in Fire Code, Fire Open Code, JetBrains and a browser** - under Settings → Providers and in the decision model and reranker panels. There the buttons did nothing: the host has no Save or Open dialog of its own and answered every request as cancelled. Now the window asks for the file to import itself, and saves an export itself (Fire Code's Save dialog, or a download in a browser), saying where it went.
+- **The vision model and speech model panels have their own Export… and Import…**, like the decision model and reranker.
+
 ## 0.259.0
 
 - **Pictures in the chat.** The assistant can show you a picture - a screenshot it took, a marked-up tutorial step, a skill's pictures (`show_image`, or `![caption](path)` in a reply). Pictures you attach stay visible in your sent message (it used to say "[2 image(s) attached]"), and pictures a tool returns are shown under it. Click one to see it full size. A picture is read from disk when it is drawn, under the same rules as reading a file - the workspace, the folders Light Code may read, the blocked-file list - and pictures from the web are never fetched.

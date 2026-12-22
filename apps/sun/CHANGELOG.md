@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.168.0 (Fire Open Code 0.3.44)
+
+- **Export and Import work in Fire Code, Fire Open Code, JetBrains and a browser** - under Settings → Providers and in the decision model and reranker panels. There the buttons did nothing: the host has no Save or Open dialog of its own and answered every request as cancelled. Now the window asks for the file to import itself, and saves an export itself (Fire Code's Save dialog, or a download in a browser), saying where it went.
+- **The vision model and speech model panels have their own Export… and Import…**, like the decision model and reranker.
+- **An alert's table header keeps its colour.** A header row given a green background by the alert's own stylesheet (`th { background: green; color: white }`, the usual way mail is written) showed its white bold text on the window's background: Fire Code's own header shading outranked the alert's rule. That shading now gives way to any colour the alert sets, however it is written - a stylesheet rule, the head, the row or the cell. And a rule such as `table.data th` is judged by what it colours (the header cells), so dark mode no longer darkens that green as if it were the page. Checked in Edge's engine in both modes.
+- **A group folder's number is every open alert inside it**, at every level below: its monitors, its feeds and those of every group inside it, each counted once. It counted only what the current tab, search or colour filter was showing, so on the Team or Personal tab a folder dropped all its feeds' alerts, and a search shrank every folder's count. A search that matches nothing no longer hides the folders either.
+
 ## 0.167.0 (Fire Open Code 0.3.43)
 
 - **Pictures in the chat.** The assistant can show you a picture - a screenshot it took, a marked-up tutorial step, a skill's pictures (`show_image`, or `![caption](path)` in a reply). Pictures you attach stay visible in your sent message (it used to say "[2 image(s) attached]"), and pictures a tool returns are shown under it. Click one to see it full size. A picture is read from disk when it is drawn, under the same rules as reading a file - the workspace, the folders Light Code may read, the blocked-file list - and pictures from the web are never fetched.
