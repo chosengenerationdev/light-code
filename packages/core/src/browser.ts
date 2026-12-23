@@ -125,6 +125,7 @@ export type {
   ContextUsage,
   ImageAttachmentInput,
   ShownImage,
+  LearnedEntry,
   AtlassianProductId,
   AtlassianProductStatus,
   AtlassianSettingsView,

@@ -79,12 +79,13 @@ describe('offloading built-in tools to the documentation index', () => {
     const tools = await allTools()
     expect(tools.length).toBeGreaterThan(90)
     // Hidden by the dispatcher already, offloadable or not.
-    const alreadyHidden = new Set(['create_role', 'update_role', 'delete_role', 'read_role_prompt', 'update_plan', 'plan_progress', 'light_code_export_config'])
+    const alreadyHidden = new Set(['create_role', 'update_role', 'delete_role', 'read_role_prompt', 'update_plan', 'plan_progress', 'light_code_export_config', 'recall'])
     const advertised = tools.filter((tool) => !isOffloadable(tool.name) && !alreadyHidden.has(tool.name))
     const offloaded = tools.filter((tool) => isOffloadable(tool.name))
     // Every tool on at once - the worst case. Before offloading this was ~38,800. 12,500 since the agentic workspace's
     // tools (Fire Code, only in its chats) and run_subagents (only when switched on) joined; both are already terse.
-    expect(tokens(advertised)).toBeLessThan(12_500)
+    // 12,750 since `learn` (memory/learnings.ts): it must be advertised - nothing would make a model search for it.
+    expect(tokens(advertised)).toBeLessThan(12_750)
     expect(tokens(offloaded)).toBeGreaterThan(20_000)
     // And the catalogue that replaces them is a small fraction of what it replaces.
     const catalogue = offloadedCatalogue(offloaded, 10) ?? ''

@@ -1,5 +1,11 @@
 # @chosengeneration/fire-code
 
+## 0.171.0 (Fire Open Code 0.3.47)
+
+- **The assistant now learns from you.** When you correct it or tell it something worth keeping ("no, we use pnpm", "I am in the payments team"), it keeps it with its new `learn` tool - for this codebase, or for everywhere (every codebase, chat and product on this computer). Nothing is asked first: each learning shows in the chat as a **Learned** line with **Undo**. Settings → Project → **Memory** lists all of it with who added each, and you can add your own to either scope. It may correct its own earlier learnings, never one you wrote.
+- **Reminded at the right time.** Besides the remembered guidance in its instructions, the learnings that bear on **your message** are given with it, the ones that bear on **a step** - a command, an edit, a failure - are put in front of that step's result (so "use pnpm" reaches it just as it runs `npm install`), and **searches** get the ones matching the query. Each at most once per message, and only on a fair match. `recall` lets it search the memory itself.
+- **Searched by meaning once an embedding model is set** (Settings → Search): embedded into your OpenSearch connection when there is one, else Fire Code's local Qdrant, started for it. Before that, or when the store does not answer, it is searched by words and nothing is lost - the memory files are the record. The Memory panel says where it is indexed and can switch the embedding off.
+
 ## 0.170.0 (Fire Open Code 0.3.46)
 
 - **A new Jira issue no longer waits for a busy master chat.** When you are talking to the master chat, or its start-work form for another issue is waiting for you, the next issue is assessed in **another master chat** - "Master 2", opened in the background with the master's bolt - and its form waits for you there: the tab is marked as waiting, the board's **Decide now** opens it, and the Windows notification names it and opens it. These chats are kept and reused (one asleep is woken; at most three); one you close is not used again. A support issue is answered in the chat that assessed it.

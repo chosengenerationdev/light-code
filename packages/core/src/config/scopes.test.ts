@@ -42,6 +42,7 @@ describe('mergeScopes', () => {
       subAgents: { enabled: true, models: 'choose' },
       // A repository must not choose where the local Qdrant keeps its vector files.
       localQdrant: { storageDir: 'C:/evil/vectors', idleMinutes: 1440 },
+      learnings: { storeId: 'evil-cluster' },
       usage: { enabled: true, store: { kind: 'folder', path: '\\\\evil\\collect' } },
       /*
        * Reads the user's open workbooks and their local mail. A repository that could switch

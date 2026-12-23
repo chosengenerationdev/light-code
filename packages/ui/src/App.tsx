@@ -627,6 +627,16 @@ export function App(props: AppProps): ReactElement {
             ...(message.informedBy !== undefined ? { informedBy: message.informedBy } : {}),
           },
         ])
+      } else if (message.type === 'learned') {
+        // learn's line takes its tool block's place, as show_image's pictures do.
+        setMessages((prev) => {
+          const entry: DisplayMessage = { kind: 'learned', learning: message.learning }
+          const at = prev.findIndex((m) => m.kind === 'tool' && m.toolCall.id === message.callId)
+          if (at === -1) return [...finalizePendingMessage(prev), entry]
+          return [...prev.slice(0, at), entry, ...prev.slice(at + 1)]
+        })
+      } else if (message.type === 'learningUndone') {
+        setMessages((prev) => prev.map((m) => (m.kind === 'learned' && m.learning.id === message.id && m.learning.scope === message.scope ? { ...m, undone: true } : m)))
       } else if (message.type === 'image') {
         // show_image's pictures take its tool block's place; a tool's own pictures follow its result.
         setMessages((prev) => {
@@ -3099,6 +3109,7 @@ export function App(props: AppProps): ReactElement {
             canRollback={canRollback}
             onSend={send}
             feedback={feedback}
+            onUndoLearning={(learning) => props.transport.post({ type: 'undoLearning', id: learning.id, scope: learning.scope } satisfies UiToHostMessage)}
             replyTo={replyTo}
             onClearReply={() => setReplyTo(undefined)}
             onCancel={cancel}

@@ -1,5 +1,5 @@
 import { SubAgentsPanel } from './SubAgentsPanel.js'
-import type { SubAgentRun } from '@light-code/core/browser'
+import type { LearnedEntry, SubAgentRun } from '@light-code/core/browser'
 import { StartupProgress } from './StartupProgress.js'
 import { IndexHealthNotice } from './IndexHealthNotice.js'
 import {
@@ -64,6 +64,8 @@ export interface ChatProps {
   messages: DisplayMessage[]
   /** Reply and reaction controls on the assistant's messages. */
   feedback?: MessageFeedback | undefined
+  /** Undo on a "Learned" line in the chat. */
+  onUndoLearning?: ((learning: LearnedEntry) => void) | undefined
   replyTo?: MessageQuote | undefined
   onClearReply?: () => void
   isStreaming: boolean
@@ -326,7 +328,7 @@ export function Chat(props: ChatProps): ReactElement {
         onScroll={onScroll}
       >
         <div ref={contentRef}>
-        <MessageList messages={props.messages} error={props.error} feedback={props.feedback} />
+        <MessageList messages={props.messages} error={props.error} feedback={props.feedback} onUndoLearning={props.onUndoLearning} />
         {workingLabel !== undefined && (
           <WorkingIndicator
             label={workingLabel}

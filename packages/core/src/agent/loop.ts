@@ -83,6 +83,12 @@ export interface RetryInfo {
 
 export interface RunAgentTurnOptions {
   /**
+   * A reminder of what the agent learned in earlier chats that bears on this step (`memory/reminders.ts`), put in front of
+   * the step's result. Undefined, or an empty answer: nothing added.
+   */
+  reminderForStep?: (toolName: string, params: Record<string, unknown>, result: ToolResult) => Promise<string | undefined>
+
+  /**
    * How long this tool may take, in seconds, or undefined to leave it to whatever runs it.
    *
    * Resolved by the host from the most specific setting that applies — see `tools/timeouts.ts`.
@@ -642,7 +648,15 @@ async function runOneToolCall(
     }
   }
 
-  return runWithTimeout(tool, params, context, options)
+  const result = await runWithTimeout(tool, params, context, options)
+  if (options.reminderForStep === undefined) return result
+  /*
+   * What the agent learned that bears on this step, given at the step (asked for: "it only works well, if agent is being
+   * reminded at the right time"). Before the output, so cutting a long result never cuts the reminder; a failure to
+   * look costs only the reminder.
+   */
+  const reminder = await options.reminderForStep(tool.name, params, result).catch(() => undefined)
+  return reminder === undefined || reminder.length === 0 ? result : { ...result, content: `${reminder}\n\n${result.content}` }
 }
 
 /**

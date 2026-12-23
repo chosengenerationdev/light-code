@@ -4162,34 +4162,46 @@ seconds) is skipped for that message, with a one-line note.
   },
   {
     id: 'memory',
-    title: "The codebase's memory of your corrections",
+    title: 'The agent\'s memory: what it learns, and when it is reminded',
     keywords: [
       'memory', 'remember', 'remembered', 'remembered guidance', 'forget', 'keeps forgetting', 'i told you', 'told you before',
       'correction', 'corrections', 'every chat', 'next chat', 'from now on', 'always do', 'never do', 'memory db',
+      'learn', 'learning', 'learnings', 'learned', 'recall', 'local qdrant memory', 'undo learned', 'reminded', 'reminder',
+      'remind the agent', 'agent forgets', 'everywhere memory', 'learn from my corrections', 'agent learn', 'what it learned', 'learnings stored', 'learnings in qdrant', 'learnings stored in local qdrant',
     ],
     body: `
-**The codebase keeps a memory of the short corrections and guidance you give the agent** ("always run the tests
-with -x", "we never edit generated files"), so they apply in every later chat. Settings → Project → **Memory**.
+**The agent keeps a memory of your corrections, preferences and key information** ("no, we use pnpm", "I am in the
+payments team"), so they apply in every later chat. Settings → Project → **Memory** lists all of it.
 
-- **The Anti Hallucinator keeps it** while it is on: when your message gives guidance meant to last, it adds it as one
-  short sentence, with what you said. A one-off instruction for the task is not kept.
-- **Every chat's agent is given it**, after the codebase instructions; what you ask now still wins over it.
-- **The Anti Hallucinator redirects with it**: when the agent is about to go against an entry, its note names it, and
-  the panel counts how often each entry redirected the agent.
-- **You manage it**: every entry can be edited or removed, and you can add your own. Switch it off there
-  (config:observers.antiHallucination.memory); nothing is then added or given to the agent.
+- **The agent learns by itself**, with its \`learn\` tool, the moment you tell it something worth keeping. Nothing is
+  asked first: each learning shows in the chat as a **Learned** line with **Undo**. It may correct its own earlier
+  learnings; one you wrote is never changed by it.
+- **Two scopes**: *this codebase* (its build, conventions, layout) and *everywhere* (about you and your organisation,
+  for every codebase, chat and product on this computer). The agent chooses; a chat with no folder keeps everything for
+  everywhere. You can add your own to either.
+- **The Anti Hallucinator adds to it too** while it is on, and redirects the agent when it is about to go against an
+  entry; the panel counts how often each one did.
+- **Reminded at the right time**, not just once: the entries are given with the instructions, then the ones that bear on
+  **your message** are given with it, and after **each step** (a command, an edit, a failure) the ones that bear on that
+  step are put in front of its result - so "use pnpm" reaches the agent just as it runs \`npm install\`. **Searches** get
+  the ones matching the query. Each is given at most once per message, and only on a fair match.
+- **\`recall\`** lets the agent search all of it when it wants to.
 
-**Where it is kept:** a plain file per codebase, not a vector store - so it works with no search connection set up,
-and nothing about it is sent anywhere except to your own chat's model and the Anti Hallucinator.
+**Search by meaning:** once an embedding model is set (Settings → Search), the memory is also embedded and searched by
+meaning - in OpenSearch when you have a connection, else in **Fire Code's local Qdrant**, which is started for it
+(config:learnings.storeId picks another connection). Before then, and whenever the store does not answer, it is
+searched by words, and nothing is lost: the files are the record and the index is rebuilt from them. Switch the
+embedding off in the Memory panel (config:learnings.search).
+
+**Using it at all** can be switched off there too (config:observers.antiHallucination.memory); nothing is then added or
+given to the agent.
 
 **As it grows:** every entry is given while they fit (about 6,000 characters, 40 entries). Past that, each request gets
-the entries that bear on it - by the reranker when one is set up, otherwise shared words, with a little weight for
-entries you added and ones that redirected the agent before - so an old entry about this request is used and a new one
-about something else waits. The agent is told how many others there are. The Anti Hallucinator gets the same ones, and
-gets them again whenever its process is replaced (a handoff, a crash, a restart). Up to 500 are kept; an entry you
-added is never removed to make room.
+the entries that bear on it - by the reranker when one is set up, otherwise shared words - and the step reminders still
+reach the rest. Up to 500 are kept in each scope; an entry you added is never removed to make room.
 
-Kept on this computer, outside the repository, one per codebase and shared by its chats. It is not part of an export.
+Kept on this computer, outside the repository: this codebase's memory per codebase, shared by its chats; the everywhere
+memory one per Windows user. Neither is part of an export.
 `,
   },
   {

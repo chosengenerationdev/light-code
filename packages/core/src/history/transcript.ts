@@ -2,7 +2,7 @@ import { chartSpecSchema, type ChartSpec } from '../charts/types.js'
 import { CALL_TOOL_NAME } from '../tools/callTool.js'
 import { diagramSpecSchema, type DiagramSpec } from '../diagrams/types.js'
 import { ASK_CLAUDE_TOOL, LEGACY_ASK_EXPERT_TOOL } from '../tools/askExpert.js'
-import type { ShownImage, ToolCallSummary, TranscriptEntry } from '../agent/protocol.js'
+import type { LearnedEntry, ShownImage, ToolCallSummary, TranscriptEntry } from '../agent/protocol.js'
 import type { ChatMessage } from '../providers/types.js'
 import { imageEntriesFromToolCall } from '../tools/showImageCall.js'
 
@@ -158,6 +158,12 @@ export function toTranscript(messages: readonly ChatMessage[]): TranscriptEntry[
         continue
       }
 
+      const learned = learnedFromToolCall(toolCall.name, toolCall.arguments, result)
+      if (learned !== undefined) {
+        entries.push({ kind: 'learned', learning: learned })
+        continue
+      }
+
       const shown = shownImagesFromToolCall(toolCall.name, toolCall.arguments, result)
       if (shown !== undefined) {
         entries.push({ kind: 'image', images: shown, ...(informedBy !== undefined ? { expertInformed: true, informedBy } : {}) })
@@ -307,6 +313,20 @@ export function diagramFromToolCall(
 export function shownImagesFromToolCall(name: string, rawArguments: string, result: string | undefined): ShownImage[] | undefined {
   const call = throughDispatch(name, rawArguments)
   return imageEntriesFromToolCall(call.name, typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {}), result)
+}
+
+/**
+ * A `learn` call as the chat's "Learned" line, read from its result (`tools/learn.ts` writes it): the live turn and a
+ * reopened chat draw the same thing. Undefined when it is not one or did not succeed.
+ */
+export function learnedFromToolCall(name: string, rawArguments: string, result: string | undefined): LearnedEntry | undefined {
+  if (result === undefined || throughDispatch(name, rawArguments).name !== 'learn') return undefined
+  const first = result.split('\n', 1)[0] ?? ''
+  const learned = /^Learned \((this codebase|everywhere), ([ce])-([A-Za-z0-9-]+)\): (.+)$/.exec(first)
+  if (learned !== null) return { scope: learned[2] === 'c' ? 'codebase' : 'everywhere', id: learned[3]!, text: learned[4]!, added: true }
+  const kept = /^Already kept as ([ce])-([A-Za-z0-9-]+): (.+)$/.exec(first)
+  if (kept !== null) return { scope: kept[1] === 'c' ? 'codebase' : 'everywhere', id: kept[2]!, text: kept[3]!, added: false }
+  return undefined
 }
 
 export function chartFromToolCall(

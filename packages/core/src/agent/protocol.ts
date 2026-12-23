@@ -573,6 +573,8 @@ export type TranscriptEntry =
    * Derived from the messages like a chart, so a reopened chat shows them again.
    */
   | { kind: 'image'; images: ShownImage[]; from?: string; expertInformed?: boolean; informedBy?: string }
+  /** Something the agent learned with `learn`, derived from the call so a reopened chat shows it too. */
+  | { kind: 'learned'; learning: LearnedEntry }
   /** The model's reasoning for a step. Rendered collapsed — it is context, not the answer. */
   | { kind: 'reasoning'; content: string }
   | { kind: 'tool'; toolCall: ToolCallSummary; expertInformed?: boolean; informedBy?: string }
@@ -765,6 +767,15 @@ export interface ShownImage {
   src: string
   caption?: string
   skill?: string
+}
+
+/** A learning as the chat shows it: what, where it applies, and the id Undo takes back. */
+export interface LearnedEntry {
+  id: string
+  scope: 'codebase' | 'everywhere'
+  text: string
+  /** False when the same point was already kept: nothing new, so nothing to undo. */
+  added: boolean
 }
 
 export interface ImageAttachmentInput {
@@ -995,9 +1006,13 @@ export type UiToHostMessage =
   | { type: 'setCompletionProfile'; profileId?: string; model?: string }
   /** The Auditor's report on which roles and models took part in this chat. */
   | { type: 'requestAuditRolesReport' }
-  | { type: 'addCodebaseMemory'; text: string }
-  | { type: 'editCodebaseMemory'; id: string; text: string }
-  | { type: 'deleteCodebaseMemory'; id: string }
+  /** `scope` absent means this codebase's memory, as before the memory applied everywhere too. */
+  | { type: 'addCodebaseMemory'; text: string; scope?: 'codebase' | 'everywhere' }
+  | { type: 'editCodebaseMemory'; id: string; text: string; scope?: 'codebase' | 'everywhere' }
+  | { type: 'deleteCodebaseMemory'; id: string; scope?: 'codebase' | 'everywhere' }
+  /** The chat's Undo on something the agent learned (`learned`). */
+  | { type: 'undoLearning'; id: string; scope: 'codebase' | 'everywhere'; callId?: string }
+  | { type: 'setLearningSearch'; value: boolean }
   | { type: 'setCodebaseMemoryEnabled'; value: boolean }
   | { type: 'saveReranker'; settings: RerankerSettings }
   | { type: 'testReranker' }
@@ -2338,7 +2353,11 @@ export type HostToUiMessage =
       enabled: boolean
       /** Whether the Anti Hallucinator is on - the one that adds to the memory. */
       guardOn: boolean
-      entries: { id: string; text: string; from?: string; by: 'anti-hallucinator' | 'you'; at: number; uses: number; lastUsed?: number }[]
+      entries: { id: string; text: string; from?: string; by: 'anti-hallucinator' | 'you' | 'agent'; at: number; uses: number; lastUsed?: number; scope?: 'codebase' | 'everywhere' }[]
+      /** Whether this chat has a codebase (a workspace): without one, everything is kept for everywhere. */
+      hasCodebase?: boolean
+      /** Where learnings are searched by meaning (`learnings`), or why they are searched by words. */
+      search?: { on: boolean; label?: string; problem?: string; needsEmbedder?: boolean }
       message?: string
     }
   | { type: 'decisionModelTest'; results: DecisionTestResult[] }
@@ -2579,6 +2598,10 @@ export type HostToUiMessage =
     }
   /** Pictures for the chat. `callId`: the show_image call they replace, drawn as pictures rather than a tool block. */
   | { type: 'image'; images: ShownImage[]; from?: string; callId?: string; expertInformed?: boolean; informedBy?: string }
+  /** What the agent learned with `learn`, drawn in place of the tool block with Undo. */
+  | { type: 'learned'; learning: LearnedEntry; callId: string }
+  /** A learning was taken back (Undo here, or another way): the chat's line shows it. */
+  | { type: 'learningUndone'; id: string; scope: 'codebase' | 'everywhere' }
   | { type: 'skillBody'; skill: string; body?: string; problem?: string }
   | { type: 'skillImagesAdded'; skill: string; added?: string[]; problem?: string }
   | {

@@ -427,6 +427,8 @@ export const NEVER_SHARED: readonly (keyof LightCodeConfig)[] = [
   'identity',
   // A storage folder on this machine's disk for Fire Code's Qdrant: another machine has its own.
   'localQdrant',
+  // Where this person's own learnings are kept: about them, not the team.
+  'learnings',
   // Language-server programs found on this machine, by path - another machine has its own.
   'lsp',
   // Folders on this machine where add-ons are installed. The add-ons themselves travel as

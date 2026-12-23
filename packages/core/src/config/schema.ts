@@ -1697,6 +1697,19 @@ export const configSchema = z
         idleMinutes: z.number().int().min(5).max(1440).optional(),
       })
       .optional(),
+    /**
+     * The agent's learnings, searched by meaning (memory/learningIndex.ts). On by itself once an embedding model is set
+     * (the user's decision: "on once embedder is set") - nothing is embedded before that. `search: false` keeps the
+     * learnings in the memory files and searches them by words only. `storeId`: a search connection to keep them in;
+     * absent, the first OpenSearch connection, else Fire Code's local Qdrant. User-scope only: it chooses where what the
+     * user taught the agent is sent; never shared - it is about this person.
+     */
+    learnings: z
+      .object({
+        search: z.boolean().optional(),
+        storeId: z.string().min(1).optional(),
+      })
+      .optional(),
     speechModel: z
       .object({
         profileId: z.string().min(1).optional(),

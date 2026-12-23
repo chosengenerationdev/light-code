@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.262.0
+
+- **The assistant now learns from you.** When you correct it or tell it something worth keeping ("no, we use pnpm", "I am in the payments team"), it keeps it with its new `learn` tool - for this codebase, or for everywhere (every codebase, chat and product on this computer). Nothing is asked first: each learning shows in the chat as a **Learned** line with **Undo**. Settings → Project → **Memory** lists all of it with who added each, and you can add your own to either scope. It may correct its own earlier learnings, never one you wrote.
+- **Reminded at the right time.** Besides the remembered guidance in its instructions, the learnings that bear on **your message** are given with it, the ones that bear on **a step** - a command, an edit, a failure - are put in front of that step's result (so "use pnpm" reaches it just as it runs `npm install`), and **searches** get the ones matching the query. Each at most once per message, and only on a fair match. `recall` lets it search the memory itself.
+- **Searched by meaning once an embedding model is set** (Settings → Search): embedded into your OpenSearch connection when there is one, else Fire Code's local Qdrant, started for it. Before that, or when the store does not answer, it is searched by words and nothing is lost - the memory files are the record. The Memory panel says where it is indexed and can switch the embedding off.
+
 ## 0.261.0
 
 - **`--prepare-codebase <dir>`** (repeatable, with `--prepare`): the preparing host also prepares each codebase's own Python - its virtual environment, the packages its tools import, and approving a tool already approved elsewhere on this computer - so its chats start none of it. Chats after a preparer show one start-up step, "using what Fire Code prepared", and log any Python, uv or worker they still start ("[python] asked …", "[python] started the worker").

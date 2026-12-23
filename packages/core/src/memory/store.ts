@@ -18,14 +18,18 @@ import { writeFileAtomically } from '../usage/events.js'
  * `codebaseDir`), written whole and re-read before every change, so two chats adding at once both land.
  */
 
+export type MemoryAuthor = 'anti-hallucinator' | 'you' | 'agent'
+/** Where a learning applies: this codebase (its memory file), or every codebase and chat (the personal file). */
+export type MemoryScope = 'codebase' | 'everywhere'
+
 export interface MemoryEntry {
   id: string
   /** One short imperative sentence. */
   text: string
   /** What the user said that it came from, when it came from a chat. */
   from?: string
-  /** Who added it. */
-  by: 'anti-hallucinator' | 'you'
+  /** Who added it: the Anti Hallucinator, you in Settings, or the agent itself with `learn`. */
+  by: MemoryAuthor
   at: number
   /** How often the Anti Hallucinator has redirected the agent with it. */
   uses: number
@@ -41,6 +45,14 @@ export const MEMORY_TEXT_LIMIT = 300
 /** What one request is given at most: past this, the entries most relevant to the request (`selectMemory`). */
 export const MEMORY_SHOWN_CHARS = 6_000
 export const MEMORY_SHOWN_MAX = 40
+
+/**
+ * The learnings that apply everywhere - about the user, their preferences and their organisation - in one file per Windows
+ * user (`personalDir`, shared by VS Code, the Node host and Fire Code), else this host's storage.
+ */
+export function everywhereMemoryPath(options: { personalDir?: string | undefined; storageDir: string }): string {
+  return path.join(options.personalDir ?? options.storageDir, 'memory', 'everywhere.json')
+}
 
 /** The memory file for a codebase: Fire Code's codebase folder, else filed under the workspace in storage. */
 export function memoryPath(options: { codebaseDir?: string | undefined; storageDir: string; workspaceRoot: string | undefined }): string | undefined {
@@ -65,7 +77,7 @@ export async function readMemory(file: string | undefined): Promise<MemoryEntry[
   try {
     const parsed = JSON.parse(await fs.readFile(file, 'utf8')) as { entries?: unknown }
     return Array.isArray(parsed.entries)
-      ? parsed.entries.filter(valid).map((e) => ({ ...e, uses: typeof e.uses === 'number' ? e.uses : 0, by: e.by === 'you' ? 'you' : 'anti-hallucinator' }))
+      ? parsed.entries.filter(valid).map((e) => ({ ...e, uses: typeof e.uses === 'number' ? e.uses : 0, by: e.by === 'you' || e.by === 'agent' ? e.by : 'anti-hallucinator' }))
       : []
   } catch {
     return []
@@ -103,12 +115,17 @@ export function samePoint(a: string, b: string): boolean {
 }
 
 /** Adds points not already kept; returns the ones added. The oldest unused go first once the memory is full. */
-export async function addMemory(file: string, points: readonly { text: string; from?: string | undefined; by: MemoryEntry['by'] }[]): Promise<MemoryEntry[]> {
+export async function addMemory(file: string, points: readonly { text: string; from?: string | undefined; by: MemoryEntry['by'] }[], existing?: (entry: MemoryEntry) => void): Promise<MemoryEntry[]> {
   const added: MemoryEntry[] = []
   await change(file, (entries) => {
     for (const point of points) {
       const text = point.text.trim().replace(/\s+/g, ' ').slice(0, MEMORY_TEXT_LIMIT)
-      if (text.length < 4 || entries.some((entry) => samePoint(entry.text, text))) continue
+      if (text.length < 4) continue
+      const same = entries.find((entry) => samePoint(entry.text, text))
+      if (same !== undefined) {
+        existing?.(same)
+        continue
+      }
       const entry: MemoryEntry = { id: randomUUID().slice(0, 8), text, by: point.by, at: Date.now(), uses: 0, ...(point.from !== undefined && point.from.trim() !== '' ? { from: point.from.trim().slice(0, 500) } : {}) }
       entries.push(entry)
       added.push(entry)
@@ -145,7 +162,7 @@ export async function noteMemoryUsed(file: string, ids: readonly string[]): Prom
  * for entries the user added and ones that redirected the agent before. Relevance decides, not age: an old entry about
  * this request is given, a new one about something else waits. Kept in their stored order.
  */
-export function selectMemory(entries: readonly MemoryEntry[], request: string, scores?: readonly number[]): { shown: MemoryEntry[]; left: number } {
+export function selectMemory<T extends MemoryEntry>(entries: readonly T[], request: string, scores?: readonly number[]): { shown: T[]; left: number } {
   const size = entries.reduce((sum, entry) => sum + entry.text.length + 3, 0)
   if (size <= MEMORY_SHOWN_CHARS && entries.length <= MEMORY_SHOWN_MAX) return { shown: [...entries], left: 0 }
   const asked = words(request)
@@ -159,7 +176,7 @@ export function selectMemory(entries: readonly MemoryEntry[], request: string, s
   const ranked = entries
     .map((entry, index) => ({ entry, index, score: (scores?.[index] ?? overlap(entry.text)) + (entry.by === 'you' ? 0.05 : 0) + Math.min(entry.uses, 5) * 0.02 }))
     .sort((a, b) => b.score - a.score || b.entry.at - a.entry.at)
-  const chosen: { entry: MemoryEntry; index: number }[] = []
+  const chosen: { entry: T; index: number }[] = []
   let used = 0
   for (const candidate of ranked) {
     if (chosen.length >= MEMORY_SHOWN_MAX) break
@@ -178,11 +195,22 @@ export function renderMemoryForAgent(entries: readonly MemoryEntry[], left = 0):
   return [
     '## Remembered guidance',
     '',
-    'The user told you these in earlier chats on this codebase, and they still apply. Follow them as you would the user\'s own words; when one conflicts with what the user asks now, the user\'s request now wins - say that you are setting the remembered point aside.',
+    'What you learned in earlier chats - the user\'s corrections, preferences and key information, on this codebase and everywhere - and it still applies. Follow it as you would the user\'s own words; when one conflicts with what the user asks now, the user\'s request now wins - say that you are setting the remembered point aside. `recall` searches all of it.',
     ...(left > 0 ? [`(These are the ones that bear on this request; ${String(left)} more are remembered for other work.)`] : []),
     '',
     ...entries.map((entry) => `- ${entry.text}`),
   ].join('\n')
+}
+
+/** One memory entry and the file it lives in, for lists that hold both scopes. */
+export interface ScopedEntry extends MemoryEntry {
+  scope: MemoryScope
+}
+
+/** Both scopes, codebase first (the more specific), each oldest first. */
+export async function readScopedMemory(files: { codebase?: string | undefined; everywhere?: string | undefined }): Promise<ScopedEntry[]> {
+  const [codebase, everywhere] = await Promise.all([readMemory(files.codebase), readMemory(files.everywhere)])
+  return [...codebase.map((entry) => ({ ...entry, scope: 'codebase' as const })), ...everywhere.map((entry) => ({ ...entry, scope: 'everywhere' as const }))]
 }
 
 /** The memory as the Anti Hallucinator is shown it, numbered so its reply can name the ones it used. */

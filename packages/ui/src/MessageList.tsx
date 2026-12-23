@@ -1,6 +1,6 @@
 import { Chart } from './charts/Chart.js'
 import { Diagram } from './diagrams/Diagram.js'
-import type { ToolCallSummary, TranscriptEntry } from '@light-code/core/browser'
+import type { LearnedEntry, ToolCallSummary, TranscriptEntry } from '@light-code/core/browser'
 import { useRef, useState, type ReactElement } from 'react'
 import { MessageActions, type MessageFeedback } from './MessageActions.js'
 import {
@@ -41,12 +41,16 @@ export type DisplayMessage =
   | Extract<TranscriptEntry, { kind: 'observerNote' }>
   /* Pictures from show_image or returned by a tool, drawn on the assistant's side. */
   | Extract<TranscriptEntry, { kind: 'image' }>
+  /* What the agent learned with `learn`, with Undo; `undone` once taken back. */
+  | (Extract<TranscriptEntry, { kind: 'learned' }> & { undone?: boolean })
 
 export interface MessageListProps {
   messages: DisplayMessage[]
   error: string | undefined
   /** Reply and reaction controls. Absent, messages render without them. */
   feedback?: MessageFeedback | undefined
+  /** Undo on a "Learned" line. Absent, the line shows without it. */
+  onUndoLearning?: ((learning: LearnedEntry) => void) | undefined
 }
 
 /**
@@ -575,6 +579,8 @@ export function MessageList(props: MessageListProps): ReactElement {
           />
         ) : message.kind === 'image' ? (
           <ShownImages key={index} images={message.images} from={message.from} />
+        ) : message.kind === 'learned' ? (
+          <LearnedLine key={index} learning={message.learning} undone={message.undone === true} onUndo={props.onUndoLearning} />
         ) : message.kind === 'diagram' ? (
           <Diagram key={index} diagram={message.diagram} />
         ) : message.kind === 'diagramError' ? (
@@ -672,4 +678,44 @@ export function MessageList(props: MessageListProps): ReactElement {
 function observerNoteBody(content: string): string {
   const lines = content.split('\n')
   return lines.filter((line) => line.startsWith('- ')).join('\n') || content
+}
+
+/**
+ * What the agent learned, as one line in the chat (asked for: "No prompt, shown in chat"): it asks nobody before keeping
+ * a learning, so this is where the user sees it and can take it back. Settings -> Project -> Memory lists them all.
+ */
+function LearnedLine(props: { learning: LearnedEntry; undone: boolean; onUndo?: ((learning: LearnedEntry) => void) | undefined }): ReactElement {
+  const { learning, undone } = props
+  const where = learning.scope === 'codebase' ? 'this codebase' : 'everywhere'
+  return (
+    <div
+      data-testid="learned-line"
+      style={{
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 8,
+        margin: '6px 0',
+        padding: '4px 8px',
+        borderLeft: `3px solid ${colors.accent}`,
+        fontSize: fs(12),
+        color: undone ? colors.muted : colors.foreground,
+      }}
+    >
+      <span style={{ flex: 1, textDecoration: undone ? 'line-through' : undefined }}>
+        <strong>{learning.added ? 'Learned' : 'Already learned'}</strong> <span style={{ color: colors.muted }}>({where})</span>: {learning.text}
+      </span>
+      {undone ? (
+        <span style={{ color: colors.muted, fontSize: fs(11) }}>Taken back</span>
+      ) : learning.added && props.onUndo !== undefined ? (
+        <button
+          type="button"
+          title="Forget this - the agent will not be reminded of it again"
+          onClick={() => props.onUndo?.(learning)}
+          style={{ background: 'transparent', border: `1px solid ${colors.border}`, borderRadius: 4, color: colors.foreground, cursor: 'pointer', fontSize: fs(11), padding: '1px 8px' }}
+        >
+          Undo
+        </button>
+      ) : null}
+    </div>
+  )
 }

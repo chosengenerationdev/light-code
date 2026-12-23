@@ -32,6 +32,8 @@ export const USER_SCOPE_ONLY_KEYS = [
   'speechModel',
   'subAgents',
   'localQdrant',
+  // Chooses where what the user taught the agent is embedded and kept.
+  'learnings',
   // Reads the user's mail and their open workbooks. A repository must never switch it on.
   'office',
   // Names language-server programs to run when a file is edited.

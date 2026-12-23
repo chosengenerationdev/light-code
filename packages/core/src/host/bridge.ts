@@ -52,7 +52,11 @@ import {
   readCodebaseInstructions,
   renderCodebaseInstructions,
 } from '../agent/codebaseInstructions.js'
-import { addMemory, deleteMemory, editMemory, MEMORY_SHOWN_CHARS, MEMORY_SHOWN_MAX, memoryPath, noteMemoryUsed, readMemory, renderMemoryForAgent, renderMemoryForGuard, selectMemory, type MemoryEntry } from '../memory/store.js'
+import { addMemory, deleteMemory, editMemory, everywhereMemoryPath, MEMORY_SHOWN_CHARS, MEMORY_SHOWN_MAX, memoryPath, noteMemoryUsed, renderMemoryForAgent, renderMemoryForGuard, selectMemory, type MemoryScope, type ScopedEntry } from '../memory/store.js'
+import { LearningIndex, learningCollection } from '../memory/learningIndex.js'
+import { LearningMemory, type LearningIndexHandle } from '../memory/learnings.js'
+import { LearningReminders, renderReminder } from '../memory/reminders.js'
+import { createLearningTools } from '../tools/learn.js'
 import { readToolCredential } from '../python/toolCredentials.js'
 import type { CredentialSummary } from '../secrets/credentials.js'
 import { cleanSkillDefaults, findPlaceholders, renderSkillDefaults, skillDefaultsReadNote } from '../skills/defaults.js'
@@ -308,6 +312,7 @@ import {
   repeatsStreamedText,
   chartFromToolCall,
   shownImagesFromToolCall,
+  learnedFromToolCall,
   diagramFromToolCall,
   consultationFromToolCall,
   toolCallSummary,
@@ -927,9 +932,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   const codebaseInstructionsFile = codebaseInstructionsPath({ codebaseDir: services.codebaseDir, storageDir, workspaceRoot: projectRoot })
   /** The codebase's memory of the user's lasting corrections (`memory/store.ts`); beside the instructions, outside the repo. */
   const memoryFile = memoryPath({ codebaseDir: services.codebaseDir, storageDir, workspaceRoot: projectRoot })
+  /**
+   * What applies everywhere - about the user, their preferences, their organisation - in one file per Windows user, shared
+   * by every codebase and product (`personalDir`), and the agent's own `learn` adds to either (memory/learnings.ts).
+   */
+  const everywhereFile = everywhereMemoryPath({ personalDir: services.personalDir, storageDir })
   /** The entries as the Anti Hallucinator was last shown them, so its "M3" means the third of these. */
-  let memoryShown: MemoryEntry[] = []
-  const memoryOn = (config: LightCodeConfig): boolean => memoryFile !== undefined && config.observers?.antiHallucination?.memory !== false
+  let memoryShown: ScopedEntry[] = []
+  /** On unless switched off: the memory always has its everywhere file, so a chat with no workspace has one too. */
+  const memoryOn = (config: LightCodeConfig): boolean => config.observers?.antiHallucination?.memory !== false
+  /** `memoryOn` as of the last settings load, for the synchronous tool registry (the tool block is fixed per turn). */
+  let cachedMemoryOn = true
+  /** The search connection learnings are indexed in, with its writer and searcher; rebuilt each minute (a local Qdrant's port can change). */
+  let learningIndexCache: { key: string; at: number; handle: LearningIndexHandle } | undefined
+  const learnings = new LearningMemory({
+    codebaseFile: memoryFile,
+    everywhereFile,
+    codebaseKey: `c-${createHash('sha256').update(memoryFile ?? '').digest('hex').slice(0, 12)}`,
+    openIndex: () => learningIndexFor(),
+    log: (message) => logger.info(message),
+  })
+  /** What the agent learned, given at the step it bears on (memory/reminders.ts); reset with every user message. */
+  const learningReminders = new LearningReminders(learnings)
+  /** The file a scope's entries live in, for the memory panel and the Anti Hallucinator's points. */
+  /** Steps that are not worth a reminder: the memory's own tools, waiting, and keeping the plan. */
+  const QUIET_STEPS = new Set(['learn', 'recall', 'wait', 'update_plan', 'plan_progress', 'read_tool_result', 'forget_docs'])
+  const memoryFileFor = (scope: MemoryScope | undefined): string | undefined => (scope === 'everywhere' ? everywhereFile : memoryFile)
   if (services.codebaseDir !== undefined) {
     const shared = path.join(services.codebaseDir, 'index-manifests')
     void fs
@@ -3805,6 +3833,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     cachedTeam = resolveTeam(teamContext)
     cachedLocalQdrant = config.localQdrant
+    cachedMemoryOn = memoryOn(config)
     // Sub-agents (agents/subAgents.ts): the setting, and the models it lets the assistant give them.
     cachedSubAgents = subAgentsEnabled(config.subAgents) ? config.subAgents : undefined
     cachedSubAgentChoices = (() => {
@@ -5197,6 +5226,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       { dispatchOnly: dispatcher },
     )
     combined.register(createSavePictureTool(), { dispatchOnly: dispatcher })
+    /*
+     * The agent's own memory. `learn` is always advertised: learning has to happen the moment something is said, and
+     * nothing would make the model search for it. `recall` follows the dispatcher - the reminders already bring what bears
+     * on a step, and search_docs finds it.
+     */
+    if (cachedMemoryOn) for (const tool of createLearningTools(learnings)) combined.register(tool, { dispatchOnly: dispatcher && tool.name === 'recall' })
     // Screenshots and markers for tutorials: annotating needs no helper (any PNG or JPEG), capturing does.
     combined.register(createAnnotateImageTool(), { dispatchOnly: dispatcher })
     // Pictures for the user, in every host: what a picture is, and where it may be read from, is the chat's business.
@@ -6888,10 +6923,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     firstPass: (step, goal) => antiHallucinatorFirstPass(step, goal),
     // The codebase's memory: points the Anti Hallucinator proposes are kept, and the panel is told.
     remember: (points, from) => {
-      if (memoryFile === undefined) return
-      void addMemory(memoryFile, points.map((text) => ({ text, from, by: 'anti-hallucinator' as const })))
+      // The codebase's file, else the one for everywhere (a chat with no workspace).
+      void addMemory(memoryFile ?? everywhereFile, points.map((text) => ({ text, from, by: 'anti-hallucinator' as const })))
         .then(async (added) => {
           if (added.length === 0) return
+          learnings.changed()
           logger.info(`memory: kept ${String(added.length)} point(s) from the user's guidance`)
           for (const entry of added) observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: the Anti Hallucinator kept "${entry.text}"` })
           await postMemory()
@@ -6899,13 +6935,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         .catch((error: unknown) => logger.warn(`memory: could not save - ${error instanceof Error ? error.message : String(error)}`))
     },
     memoryUsed: (numbers) => {
-      if (memoryFile === undefined) return
-      const ids = numbers.map((n) => memoryShown[n - 1]?.id).filter((id): id is string => id !== undefined)
-      for (const n of numbers) {
-        const entry = memoryShown[n - 1]
-        if (entry !== undefined) observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: the Anti Hallucinator redirected the agent with "${entry.text}"` })
+      const used = numbers.map((n) => memoryShown[n - 1]).filter((entry): entry is ScopedEntry => entry !== undefined)
+      for (const entry of used) observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: the Anti Hallucinator redirected the agent with "${entry.text}"` })
+      const byFile = new Map<string, string[]>()
+      for (const entry of used) {
+        const file = memoryFileFor(entry.scope)
+        if (file !== undefined) byFile.set(file, [...(byFile.get(file) ?? []), entry.id])
       }
-      void noteMemoryUsed(memoryFile, ids).then(() => postMemory()).catch(() => undefined)
+      void Promise.all([...byFile].map(([file, ids]) => noteMemoryUsed(file, ids)))
+        .then(() => postMemory())
+        .catch(() => undefined)
     },
   })
 
@@ -6937,10 +6976,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const config = await loadSettings()
     post({
       type: 'codebaseMemory',
-      available: memoryFile !== undefined,
+      available: true,
       enabled: memoryOn(config),
       guardOn: config.observers?.antiHallucination?.enabled === true,
-      entries: await readMemory(memoryFile),
+      entries: await learnings.entries(),
+      hasCodebase: memoryFile !== undefined,
+      search: { on: config.learnings?.search !== false, ...learnings.status(), ...(config.embedder?.profileId === undefined ? { needsEmbedder: true } : {}) },
       ...(message !== undefined ? { message } : {}),
     })
   }
@@ -8551,10 +8592,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // Read every turn, like skills: an edit in another chat or in Fire Code's dialog applies to the next message.
       // The codebase's memory: given to the agent after its instructions, and to the Anti Hallucinator with the request.
       // Past its budget, the entries that bear on this request (`selectMemory`) - by the reranker when there is one.
-      const remembered = memoryOn(config) ? await readMemory(memoryFile) : []
+      const remembered = memoryOn(config) ? await learnings.entries() : []
       const memoryRanker = remembered.length > MEMORY_SHOWN_MAX || remembered.reduce((sum, e) => sum + e.text.length + 3, 0) > MEMORY_SHOWN_CHARS ? rerankingFor('docs', 3_000) : undefined
       const memoryScores = memoryRanker === undefined ? undefined : await memoryRanker.scores(text, remembered.map((entry) => entry.text)).then((result) => (result.ok ? result.scores : undefined))
       const { shown: memory, left: memoryLeft } = selectMemory(remembered, text, memoryScores)
+      // What the remembered guidance already holds is not given again as a reminder this turn.
+      learningReminders.reset()
+      learningReminders.markShown(memory.map((entry) => `${entry.scope}:${entry.id}`))
       if (memoryLeft > 0) {
         observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: gave ${String(memory.length)} of ${String(remembered.length)} remembered points, chosen for this request ${memoryScores !== undefined ? 'by the reranker' : 'by shared words'}.` })
       }
@@ -9147,6 +9191,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         timing.mark('building the request')
         if (suggestion.length > 0) messageText = `${messageText}\n\n${suggestion}`
       }
+      /*
+       * What the agent learned that bears on this request, given with it (memory/reminders.ts) - beside the remembered
+       * guidance, which may hold only part of the memory. Then at each step and search below, so a learning reaches the
+       * agent at the step it is about, not only once at the start.
+       */
+      if (memoryOn(config)) {
+        timing.mark('recalling what was learned')
+        const reminder = renderReminder('message', await learningReminders.matching('message', text).catch(() => []))
+        if (reminder.length > 0) {
+          messageText = `${messageText}\n\n${reminder}`
+          observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: reminded the agent of ${String(reminder.split('\n').length - 1)} learning(s) with the request.` })
+        }
+        turnOptions.reminderForStep = async (name, params, result) => {
+          if (!memoryOn(config) || QUIET_STEPS.has(name) || CONTROL_TOOLS.has(name)) return undefined
+          const query = typeof params['query'] === 'string' ? params['query'] : undefined
+          const moment = query !== undefined && /search|find|grep|docs/.test(name) ? 'search' : 'step'
+          const failed = result.isError === true
+          const subject =
+            moment === 'search' ? query! : `${name} ${JSON.stringify(params).slice(0, 800)}${failed ? ` ${result.content.slice(0, 400)}` : ''}`
+          // By meaning for a search, a failure, a command or an edit - the steps a learning most often corrects; else by words.
+          const entries = await learningReminders.matching(moment, subject, moment === 'search' || failed || /command|write|diff|edit|create|run/.test(name))
+          const reminder = renderReminder(moment, entries)
+          if (reminder.length > 0) observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: reminded the agent of ${String(entries.length)} learning(s) at ${name}.` })
+          return reminder
+        }
+      }
       observerHub.event({ kind: 'turnStart', at: Date.now(), text: messageText, mode: activeMode.name, model: profile.model, ...turnParticipants(config) })
       turnOptions.drainObserverNotes = () => {
         const notes = observerHub.takeNotes()
@@ -9296,6 +9366,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               textBeforeControlTool = ''
               if (repeatsStreamedText(streamed, result.content)) return
               post({ type: 'textChunk', text: result.content, ...(streamed.trim().length > 0 ? { separate: true } : {}) })
+              return
+            }
+            // learn: a "Learned" line with Undo in place of its tool block (the transcript draws the call the same way).
+            const learnedNow = learnedFromToolCall(toolCall.name, toolCall.arguments, result.isError === true ? undefined : result.content)
+            if (learnedNow !== undefined) {
+              post({ type: 'learned', learning: learnedNow, callId: toolCall.id })
+              void postMemory().catch(() => undefined)
               return
             }
             // show_image: its pictures take the place of its tool block (the transcript draws the call the same way).
@@ -11061,6 +11138,56 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Settings → Network covers the gateway, the token endpoint, the embedder and the vector
    * store alike, and a per-connection CA adds to it rather than replacing it (§19).
    */
+  /**
+   * Where the agent's learnings are indexed by meaning (asked for: "stored with embeddings in local qdrant if open search is
+   * not setup, if opensearch is available it should be used"): `learnings.storeId` when chosen, else the first OpenSearch
+   * connection, else Fire Code's local Qdrant, else any connection there is. **Nothing is embedded before an embedding
+   * model is set** (Settings -> Search), and `learnings.search: false` switches it off; either way the learnings are kept
+   * and searched by words. Undefined: not set up, which is no problem to report.
+   */
+  async function learningIndexFor(): Promise<LearningIndexHandle | { problem: string } | undefined> {
+    const { config } = await configManager.load()
+    if (config.learnings?.search === false) return undefined
+    const embedder = await resolveEmbedder(config)
+    if (embedder === undefined) return undefined
+    const stores = config.vectorStores ?? {}
+    let chosen: [string, VectorStoreConfig] | undefined
+    const wanted = config.learnings?.storeId
+    if (wanted !== undefined) {
+      const store = stores[wanted]
+      if (store === undefined) return { problem: `the search connection chosen for learnings ("${wanted}") no longer exists - choose another under Settings -> Project -> Memory.` }
+      chosen = [wanted, store]
+    } else {
+      chosen =
+        Object.entries(stores).find(([, store]) => store.kind === 'opensearch') ??
+        Object.entries(stores).find(([, store]) => store.local === true) ??
+        (localQdrant !== undefined ? [LOCAL_QDRANT_ID, { kind: 'qdrant', label: 'Local Qdrant (Fire Code)', url: 'http://127.0.0.1', local: true }] : undefined) ??
+        Object.entries(stores)[0]
+    }
+    if (chosen === undefined) return { problem: 'there is no search connection to keep them in - add OpenSearch under Settings -> Search, or install Fire Code for its local Qdrant.' }
+    const [id, store] = chosen
+    const owner = indexOwner(config) ?? 'me'
+    const key = JSON.stringify([id, store.kind, store.url, store.local === true, config.embedder, owner])
+    if (learningIndexCache !== undefined && learningIndexCache.key === key && Date.now() - learningIndexCache.at < 60_000) return learningIndexCache.handle
+    const connection = await vectorStoreConnectionFor(store, id)
+    const handle: LearningIndexHandle = {
+      label: store.label,
+      embedOne: (text, signal) => embedder.embed(text, signal),
+      index: new LearningIndex({
+        embedder,
+        model: config.embedder?.model ?? '',
+        writer: createVectorIndexWriter(httpClient, store, connection),
+        searcher: createVectorSearcher(httpClient, store, connection),
+        collection: learningCollection(owner),
+        owner,
+        storeKey: id,
+        manifestFile: path.join(path.dirname(everywhereFile), 'learnings-index.json'),
+      }),
+    }
+    learningIndexCache = { key, at: Date.now(), handle }
+    return handle
+  }
+
   async function vectorStoreConnectionFor(
     store: VectorStoreConfig,
     id: string,
@@ -21446,7 +21573,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'requestCodebaseMemory') {
       reportFailure('postMemory', postMemory())
     } else if (message.type === 'addCodebaseMemory' || message.type === 'editCodebaseMemory' || message.type === 'deleteCodebaseMemory') {
-      const file = memoryFile
+      const file = memoryFileFor(message.scope)
       if (file === undefined) return
       const done =
         message.type === 'addCodebaseMemory'
@@ -21454,7 +21581,36 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           : message.type === 'editCodebaseMemory'
             ? editMemory(file, message.id, message.text)
             : deleteMemory(file, message.id)
-      reportFailure('changeMemory', Promise.resolve(done).then(() => postMemory()))
+      reportFailure(
+        'changeMemory',
+        Promise.resolve(done).then(async () => {
+          learnings.changed()
+          if (message.type === 'deleteCodebaseMemory') post({ type: 'learningUndone', id: message.id, scope: message.scope ?? 'codebase' })
+          await postMemory()
+        }),
+      )
+    } else if (message.type === 'undoLearning') {
+      const { id, scope } = message
+      reportFailure(
+        'undoLearning',
+        learnings.forget(scope, id).then(async () => {
+          observerHub.event({ kind: 'behind', at: Date.now(), area: 'memory', summary: `Memory: the user took back a learning (${scope}, ${id})` })
+          post({ type: 'learningUndone', id, scope })
+          await postMemory()
+        }),
+      )
+    } else if (message.type === 'setLearningSearch') {
+      const value = message.value
+      reportFailure(
+        'setLearningSearch',
+        (async () => {
+          const config = await loadSettings()
+          await configManager.save('user', { learnings: { ...(config.learnings ?? {}), search: value } })
+          learningIndexCache = undefined
+          learnings.changed()
+          await postMemory()
+        })(),
+      )
     } else if (message.type === 'setCodebaseMemoryEnabled') {
       const value = message.value
       reportFailure(
@@ -22722,6 +22878,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         lines.push(`## Pictures${entry.from !== undefined ? ` from ${entry.from}` : ''}
 
 ${entry.images.map((image) => (image.src.startsWith('data:') ? `- (a picture)${image.caption !== undefined ? ` ${image.caption}` : ''}` : `- ${image.src}${image.caption !== undefined ? ` - ${image.caption}` : ''}`)).join('\n')}`)
+      } else if (entry.kind === 'learned') {
+        lines.push(`## Learned (${entry.learning.scope === 'codebase' ? 'this codebase' : 'everywhere'})
+
+${entry.learning.text}`)
       } else if (entry.kind === 'observerNote') {
         lines.push(`## Anti Hallucinator (sent to the agent, not from the user)
 

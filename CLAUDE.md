@@ -125,6 +125,9 @@ These are non-negotiable. The first two are enforced by ESLint; breaking them fa
 **Indexing is the largest egress in the product** and the README must say so plainly:
 enabling it sends the contents of the workspace to the configured embedding endpoint. It is
 opt-in, ships disabled, and confirms the destination on first use (Phase 8b).
+**One exception, the user's decision (2026-12-24):** the agent's memory (§12cb) is embedded **automatically once an
+embedding model is set** - into the user's OpenSearch connection, else Fire Code's local Qdrant - with a switch to turn
+it off. It is short text the user told the agent, not the workspace, and the destination is the user's own store.
 
 We do **not** sandbox executed code, and we do not protect against another process running
 as the same user. Say so plainly in the README. Do not overclaim.
@@ -2724,7 +2727,7 @@ Asked for together, with the user's decisions recorded here because each one sha
   registry if the index is empty. **Every offloading turn schedules `scheduleDocsReindex`** (0.152.1): nothing
   else reindexed when an index was first configured or a feature was switched on, so hidden tools were
   found only by name until an unrelated trigger. Debounced, background, and free when the fingerprint
-  matches. `offload.test.ts` holds the always-advertised block under 12,500 tokens (12,000 until the agentic workspace's
+  matches. `offload.test.ts` holds the always-advertised block under 12,750 tokens (12,500 until `learn`, §12cb; 12,000 until the agentic workspace's
   tools and `run_subagents` joined, §12bp)
   with everything on, and fails if an `excel_`/`jira_`/... tool is added outside a family.
 - **The handbook has a `rust-tools` topic** listing every helper tool and where it is available (Fire
@@ -5543,6 +5546,41 @@ click as a checked fallback**.
 - Tests: `screen.rs` (allowed programs, choosing a control), `tools/showImage.test.ts`, `markdown/imageInline.test.ts`,
   `ui/images/localImages.test.tsx`, `apps/host/src/localImage.test.ts` (a running host: workspace picture read, outside
   refused, a skill's picture, `..` out of a skill refused).
+
+## 12cb. The agent learns, and is reminded at the right time (VS Code 0.282.0, host 0.262.0, Fire Code 0.171.0, Fire Open Code 0.3.47)
+
+Asked for: agent-only tools to learn - "user corrections or key informations given by users" - stored with embeddings
+in the local Qdrant if OpenSearch is not set up, OpenSearch if it is, and searched whenever the agent answers; then "it
+only works well, if agent is being reminded at the right time, so fit in the step at right time based on user
+question". The user's choices: **on once an embedder is set**, a Settings switch to turn it off (the §3 exception);
+**the agent picks the scope** (codebase or everywhere), searches cover both; **one memory** with the Anti
+Hallucinator's (§12bf); **no prompt**, shown in the chat with Undo.
+
+- **The files are the record** (`memory/store.ts`): the codebase's `memoryPath` and `everywhereMemoryPath`
+  (`<personalDir ?? storageDir>/memory/everywhere.json`, one per Windows user). Entries gain `by: 'agent'`; the panel and
+  protocol carry `scope`. `memory/learnings.ts` `LearningMemory` is the one owner: learn (replacements first, so a
+  correction worded like the old one is not "already kept"; never one `by: 'you'`), forget, recall, entries.
+- **The index is rebuilt from them** (`memory/learningIndex.ts`): one collection per person,
+  `light-code-learnings-<owner>`, `project` = the codebase key (`c-<sha of the memory file>`) or `everywhere`, filtered in
+  the engine; only changed texts embedded (manifest beside the everywhere file); gone ones removed only within the
+  projects synced. Store: `learnings.storeId`, else the first OpenSearch, else the local Qdrant (`LOCAL_QDRANT_ID`,
+  started by `vectorStoreConnectionFor`), else any connection (`learningIndexFor` in the bridge). Scores become cosine
+  (`cosineOf`) so one threshold holds on every store. **A sync in flight is always waited for** - the first version
+  returned early and dropped a change made while one ran (found by `learnings.test.ts`). `learnings` is user-scope only
+  and NEVER_SHARED (it names a store a repository could otherwise point the memory at).
+- **Tools** (`tools/learn.ts`): `learn` and `recall`, group `always`, registered while the memory is on
+  (`cachedMemoryOn`, fixed per turn - §12). Refs `c-<id>` / `e-<id>`.
+- **Reminders** (`memory/reminders.ts` `LearningReminders`): at the **message** (appended beside Picks), at each **step**
+  (`RunAgentTurnOptions.reminderForStep`, put in front of the result so truncation never cuts it) and at each **search**
+  (a tool with `query`). Meaning where indexed (a step only for failures, commands and edits - an embedding per step
+  otherwise), plus words (stop words include "repository", "codebase", "user": they diluted every match). Thresholds lean
+  to silence; once per user message each. **The remembered guidance suppresses only the message's repeat** - the first
+  version suppressed step reminders too, so a small memory (all of it in the instructions) never reminded at a step.
+- **Chat**: `learnedFromToolCall` (transcript, through the dispatcher) gives a `learned` entry; live `learned` replaces the
+  tool block by `callId`; `undoLearning` -> `learningUndone`. `MessageList` `LearnedLine`.
+- Tests: `memory/learnings.test.ts`, `ui/Learned.test.tsx`, `apps/host/src/learningMemory.test.ts` (a running host:
+  learned unasked, reminded at the next chat's `npm install`, undone). **Not verified against a live embedder or the real
+  local Qdrant** - the index against a fake store.
 
 ## 13. Python interop and skills (phase 9)
 
