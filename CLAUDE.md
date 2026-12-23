@@ -4696,6 +4696,14 @@ one first". Design in `packages/core/src/agentic/workspace.ts`; Rust in `apps/su
   `AGENTIC_PREFIX` and **is never the user's words**: `isAgenticMessage` is excluded from `userText`/`lastUserText`
   beside `isObserverNote`, so an issue's text cannot authorise `http_request`. It names both skills by how they are read
   (`skillRef`: read_file a local one; a team one with search_team_skills by name).
+- **Extra master chats** (Fire Code 0.170.0, asked for: "if first chat is busy, it should automatically use next chat to
+  get user attention"). `Board::helpers` (chat keys, saved; closed ones dropped). `choose_master` (pure, tested) picks:
+  the master if free; else a free helper; a helper starting is waited for, an asleep one started, else `open_helper`
+  ("Master N", background, on the board before `start` so it gets `--eager-session`), at most `MAX_HELPERS` (3). A helper
+  has the master's part everywhere (`master_role`: context `role: master`, settled/asking/start, host exit), so the host
+  side needed nothing. `assessing` is keyed by **chat**, not project (`assessing_chat`, `stop_assessing`); `Pending::Assess`
+  carries `chat`; an item's `chat` is the chat holding its form, so Decide now and the notification open that one. The
+  page gets `helpers` (shell.js `agenticHelper`: bolt badge, `master helper` class). Not driven in a running window.
 - **The start form is the decision** (`agentic_propose_work`, group `always`, `NEVER_AVAILABLE_TO_SCHEDULES`, master chat
   only). Built by the tool from what it **computed** - the live issue, the branch name (`branchNameFor`:
   `bugfix/`/`feature/` + key + slug, `isSafeBranchName`), the base (setting, else Bitbucket's default branch), the Jira

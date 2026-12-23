@@ -87,6 +87,32 @@ describe('an agentic codebase in the tab bar', () => {
   })
 })
 
+// Asked for: "when a new jira comes in, if first chat is busy, it should automatically use next chat to get user attention".
+describe('another master chat, used while the master chat is busy', () => {
+  it('is marked like the master chat, says what it is for, and "Decide now" opens it', () => {
+    const projects = [{ id: 'p1', name: 'Payments', path: 'D:/payments', chats: [{ id: 2, name: 'PAY-7 · Login fails' }, { id: 3, name: 'Master 2' }], configMode: 'new', configFile: 'c' }]
+    receive({ type: 'projects', projects })
+    receive({ type: 'url', id: 'p1~3', url: 'http://127.0.0.1:5000/#t=p1~3' })
+    receive({ type: 'status', totalMemory: 0, statuses: { p1: { phase: 'running', agent: 'busy', memory: 0 }, 'p1~2': { phase: 'running', agent: 'idle', memory: 0 }, 'p1~3': { phase: 'running', agent: 'attention', memory: 0 } } })
+    const assessedThere = { key: 'PAY-12', summary: 'Export to CSV', type: 'Story', status: 'Ready for Work', kind: 'new', url: 'https://jira.example.com/browse/PAY-12', phase: 'asking', chat: 'p1~3', note: 'Assessed - waiting for you to start it, in another master chat (the master chat was busy).', foundAt: 1, updatedAt: 1 }
+    receive({ type: 'agentic', boards: { p1: { config, items: [items[1], assessedThere], helpers: ['p1~3'], lastPoll: Date.now(), nextPoll: Date.now() + 60000 } } })
+    const helper = document.querySelector('.tab[data-key="p1~3"]')!
+    expect(helper.classList.contains('master')).toBe(true)
+    // Waiting for you: its tab says so, as the master's would.
+    expect(helper.classList.contains('waiting')).toBe(true)
+    expect(helper.querySelector('.tab-badge')?.getAttribute('title')).toBe('Another master chat')
+    expect(helper.getAttribute('title')).toContain('while the master chat is busy')
+    expect(helper.querySelector('.tab-name')?.textContent).toBe('Master 2')
+    // An issue chat is not one.
+    expect(document.querySelector('.tab[data-key="p1~2"]')!.classList.contains('master')).toBe(false)
+    ;(document.querySelector('.agentic-pill') as HTMLButtonElement).click()
+    const card = [...document.querySelectorAll('.ag-card')].find((c) => c.textContent?.includes('PAY-12'))!
+    expect(card.textContent).toContain('another master chat')
+    button('Decide now', card).click()
+    expect(sent.some((m) => m.cmd === 'select' && m.id === 'p1~3')).toBe(true)
+  })
+})
+
 describe('the board', () => {
   it('groups issues by who they wait for, and every action names the issue', () => {
     receive({ type: 'agentic', boards: { p1: { config, items, lastPoll: Date.now() - 5000, nextPoll: Date.now() + 60000 } } })

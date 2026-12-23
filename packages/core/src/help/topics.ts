@@ -4291,7 +4291,7 @@ and a year when it is another year; the full date and time on hover. Chats saved
     keywords: [
       'agentic workspace', 'agentic', 'jira queue', 'work queue', 'jira work', 'work on jira', 'jira for the agent',
       'create a jira for the agent', 'pick up jira', 'watch jira', 'monitor jira', 'poll jira', 'ready for work',
-      'master chat', 'master tab', 'assess', 'assessment', 'feasible', 'project skill', 'final steps skill',
+      'master chat', 'master tab', 'master chat is busy', 'master 2', 'another master chat', 'next chat', 'first chat is busy', 'assess', 'assessment', 'feasible', 'project skill', 'final steps skill',
       'final steps', 'deployment skill', 'start work', 'start working on a jira', 'permission to work', 'share agentic setup', 'shared agentic settings', 'agentic setup name', 'team agentic setup', 'extra instructions for the skill',
       'branch per jira', 'bitbucket branch', 'tests first', 'kind of work', 'work type', 'new enhancement bug support',
       'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'needs info', 'max jira at a time',
@@ -4327,7 +4327,11 @@ agent" help write them. Then the Jira statuses to move to, and the branch new wo
 **How it runs**: each new issue is assessed in the master chat against the project skill - read only. If it can be
 done, a **form** asks you to start it, showing what will happen (the branch, the Jira move) with the strategy for its
 kind preselected; you can change the kind, pick another strategy, create a new one first, say not now, or decline.
-Nothing starts without that answer, and Windows tells you when one is waiting. Code work gets a branch in Bitbucket
+Nothing starts without that answer, and Windows tells you when one is waiting. **When the master chat is busy** - you
+are talking to it, or its form for another issue waits for you - a new issue does not wait: it is assessed in **another
+master chat** ("Master 2", opened in the background, marked with the same bolt) and its form waits for you there, with
+the tab marked and a Windows notification that opens it. Those chats are kept and reused (at most three); one you close
+is not used again. Code work gets a branch in Bitbucket
 (\`bugfix/KEY-summary\` or \`feature/KEY-summary\`) and **its own chat tab** on that branch, in its own folder,
 which writes the tests first (a failing test for a bug; tests for existing behaviour if there are none), then the
 change, then a pull request - asking a tester specialist to review the tests when one is set up. A support question

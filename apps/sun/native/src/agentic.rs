@@ -411,6 +411,65 @@ pub struct Board {
     /// Chats of issues changing the same files, agreeing how.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub talks: Vec<Talk>,
+    /// More master chats, opened when a new issue came while the master chat was busy (asked for: "if first chat is
+    /// busy, it should automatically use next chat to get user attention"). Each has the master's part: it assesses an
+    /// issue and asks you with the start-work form. Kept and reused; a chat closed since is dropped.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<String>,
+}
+
+/// At most this many extra master chats per codebase.
+pub const MAX_HELPERS: usize = 3;
+
+/// A master chat as it is now, for choosing where the next issue is assessed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Seat {
+    /// Up, idle, assessing nothing.
+    Free,
+    /// Up and busy: you are talking to it, it is assessing, or the form waits for you.
+    Busy,
+    Starting,
+    /// Stopped by a crash: left for Restart, never used.
+    Failed,
+    /// Not running (asleep, or never started).
+    Asleep,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum MasterChoice {
+    Master,
+    Helper(usize),
+    /// Start this extra master chat; it takes the issue once it is up.
+    Start(usize),
+    /// Open a new extra master chat; it takes the issue once it is up.
+    Open,
+    Wait,
+}
+
+/// Where the next issue is assessed (asked for: "if first chat is busy, it should automatically use next chat to get user
+/// attention"): the master chat when free; else an extra one that is free; else one on its way up is waited for, an
+/// asleep one started, or - all of them busy - a new one opened, up to `MAX_HELPERS`. A master chat not up at all is not
+/// busy: the poll starts it and the issue waits for it.
+pub fn choose_master(master: Seat, helpers: &[Seat]) -> MasterChoice {
+    match master {
+        Seat::Free => return MasterChoice::Master,
+        Seat::Busy => {}
+        _ => return MasterChoice::Wait,
+    }
+    if let Some(at) = helpers.iter().position(|s| *s == Seat::Free) {
+        return MasterChoice::Helper(at);
+    }
+    if helpers.contains(&Seat::Starting) {
+        return MasterChoice::Wait;
+    }
+    if let Some(at) = helpers.iter().position(|s| *s == Seat::Asleep) {
+        return MasterChoice::Start(at);
+    }
+    if helpers.len() < MAX_HELPERS {
+        MasterChoice::Open
+    } else {
+        MasterChoice::Wait
+    }
 }
 
 impl Board {
@@ -961,7 +1020,8 @@ description: How work is done in this codebase - read before assessing or workin
 enum Pending {
     Setup { project: String },
     Poll { project: String },
-    Assess { project: String, key: String },
+    /// An assessment asked of a master chat - the master itself or one of `Board::helpers`.
+    Assess { project: String, key: String, chat: String },
     Work { project: String, key: String },
     Skills { project: String, query: String },
     /// The team's named setups in OpenSearch: listed, saved or removed by the master host.
@@ -993,9 +1053,9 @@ pub struct Agentic {
     queued: HashMap<String, Vec<Value>>,
     /// The chat a project's poll is waiting on to start, so a failed start is not retried every tick.
     started_for_poll: HashMap<String, Instant>,
-    /// An assessment going on, by project (the master chat does one at a time).
+    /// An assessment going on, by the chat doing it (a master chat does one at a time): the issue, and since when.
     assessing: HashMap<String, (String, Instant)>,
-    /// When an assessment was refused as busy: tried again a little later.
+    /// When an assessment was refused as busy, by chat: tried again a little later.
     busy_until: HashMap<String, Instant>,
     /// What each codebase's other branch folders are changing, read with git off the window's thread at each poll.
     inflight: HashMap<String, Vec<Value>>,
@@ -1165,7 +1225,85 @@ impl App {
         if board.enabled().is_none() {
             return false;
         }
-        state::chat_of(key).is_none() || board.items.iter().any(|i| i.chat.as_deref() == Some(key))
+        state::chat_of(key).is_none() || board.helpers.iter().any(|h| h == key) || board.items.iter().any(|i| i.chat.as_deref() == Some(key))
+    }
+
+    /// Whether this chat has the master's part: the codebase's first chat, or one of its extra master chats.
+    fn master_role(&mut self, key: &str) -> bool {
+        state::chat_of(key).is_none() || self.board(state::project_of(key)).helpers.iter().any(|h| h == key)
+    }
+
+    /// The master chat assessing this issue now, if one is.
+    fn assessing_chat(&self, project: &str, issue: &str) -> Option<String> {
+        self.agentic.assessing.iter().find(|(chat, (k, _))| state::project_of(chat) == project && k.eq_ignore_ascii_case(issue)).map(|(chat, _)| chat.clone())
+    }
+
+    /// An extra master chat's name, for a notification.
+    fn helper_name(&self, key: &str) -> String {
+        let chat = state::chat_of(key).unwrap_or_default();
+        self.state.project(key).and_then(|p| p.chats.iter().find(|c| c.id.to_string() == chat)).map(|c| c.name.clone()).unwrap_or_else(|| "another master chat".into())
+    }
+
+    fn stop_assessing(&mut self, project: &str, issue: &str) {
+        if let Some(chat) = self.assessing_chat(project, issue) {
+            self.agentic.assessing.remove(&chat);
+        }
+    }
+
+    /// A master chat free for the next assessment: the master itself when it is idle; when it is busy - you are talking
+    /// to it, or it waits for you on another issue - an extra master chat (`Board::helpers`) that is idle. One asleep is
+    /// started, and none free opens a new one ("Master 2", ...), in the background; either takes the issue once it is up.
+    fn free_master(&mut self, project: &str, webview: &WebView) -> Option<String> {
+        let kept: Vec<String> = self.board(project).helpers.clone();
+        let existing: Vec<String> = kept.iter().filter(|h| self.state.has_chat(h)).cloned().collect();
+        if existing.len() != kept.len() {
+            self.board(project).helpers = existing.clone();
+            self.save_board(project);
+        }
+        let seat = |app: &Self, key: &str| -> Seat {
+            match app.runtime.get(key).map(|rt| (rt.phase, rt.process.is_some(), rt.agent == "idle")) {
+                Some((Phase::Running, true, idle)) => {
+                    let free = idle && !app.agentic.assessing.contains_key(key) && app.agentic.busy_until.get(key).map(|t| Instant::now() >= *t).unwrap_or(true);
+                    if free { Seat::Free } else { Seat::Busy }
+                }
+                Some((Phase::Starting, _, _)) => Seat::Starting,
+                Some((Phase::Failed, _, _)) => Seat::Failed,
+                _ => Seat::Asleep,
+            }
+        };
+        let master = seat(self, project);
+        let helpers: Vec<Seat> = existing.iter().map(|h| seat(self, h)).collect();
+        match choose_master(master, &helpers) {
+            MasterChoice::Master => Some(project.to_string()),
+            MasterChoice::Helper(at) => existing.get(at).cloned(),
+            MasterChoice::Start(at) => {
+                if let Some(helper) = existing.get(at).cloned() {
+                    self.start(&helper, webview);
+                }
+                None
+            }
+            MasterChoice::Open => {
+                self.open_helper(project, existing.len() + 2, webview);
+                None
+            }
+            MasterChoice::Wait => None,
+        }
+    }
+
+    /// A new extra master chat, in the background, with the master's part from its first start.
+    fn open_helper(&mut self, project: &str, number: usize, webview: &WebView) {
+        let on_disk = state::chat_numbers_on_disk(&self.paths.project_dir(project));
+        let Some(p) = self.state.project_mut(project) else { return };
+        let next = p.next_chat_id(&on_disk);
+        p.last_chat = next;
+        p.chats.push(state::Chat { id: next, name: format!("Master {number}"), folder: None, branch: None });
+        let key = format!("{project}~{next}");
+        self.state.save(&self.paths);
+        // On the board before it starts, so it starts as a master chat (its session opens with no page).
+        self.board(project).helpers.push(key.clone());
+        self.save_board(project);
+        self.push_projects(webview);
+        self.start(&key, webview);
     }
 
     /// The master chat stays up while the workspace is on: it is the one reading Jira.
@@ -1210,11 +1348,11 @@ impl App {
                 continue;
             }
             let next_poll = board.enabled().map(|c| board.last_poll + c.poll_seconds as u64 * 1000);
-            let assessing = self.agentic.assessing.get(&id).map(|(k, _)| k.clone());
+            let assessing = self.agentic.assessing.get(&id).or_else(|| self.agentic.assessing.iter().find(|(chat, _)| state::project_of(chat) == id).map(|(_, v)| v)).map(|(k, _)| k.clone());
             // The master chat's agent stopped (a crash waits for Restart): Jira is not being read, and the board says so.
             let master_down = self.runtime.get(&id).map(|rt| rt.phase == Phase::Failed).unwrap_or(false);
             let master = self.agentic.master.get(&id).cloned();
-            map.insert(id, json!({ "config": board.config, "items": board.items, "lastPoll": board.last_poll, "lastError": board.last_error, "jql": board.jql, "nextPoll": next_poll, "assessing": assessing, "masterDown": master_down, "talks": board.talks, "master": master }));
+            map.insert(id, json!({ "config": board.config, "items": board.items, "lastPoll": board.last_poll, "lastError": board.last_error, "jql": board.jql, "nextPoll": next_poll, "assessing": assessing, "masterDown": master_down, "talks": board.talks, "master": master, "helpers": board.helpers }));
         }
         Value::Object(map)
     }
@@ -1243,15 +1381,25 @@ impl App {
         let board = self.board(&project).clone();
         let Some(config) = board.enabled().cloned() else {
             // Off: a master chat is told so, so its tools go.
-            if state::chat_of(key).is_none() {
+            if self.master_role(key) {
                 self.agentic_request(key, "context", json!({ "role": "master" }), Pending::Context);
             }
             return;
         };
-        if state::chat_of(key).is_none() {
+        if self.master_role(key) {
             self.agentic_request(key, "context", json!({ "role": "master", "config": config }), Pending::Context);
         } else if let Some(item) = board.items.iter().find(|i| i.chat.as_deref() == Some(key)) {
             self.agentic_request(key, "context", json!({ "role": "item", "config": config, "item": item.wire() }), Pending::Context);
+        }
+    }
+
+    /// The settings changed: every master chat of the codebase is told (the first, and the extra ones).
+    fn send_master_contexts(&mut self, project: &str) {
+        self.send_context(project);
+        for helper in self.board(project).helpers.clone() {
+            if self.state.has_chat(&helper) {
+                self.send_context(&helper);
+            }
         }
     }
 
@@ -1276,14 +1424,14 @@ impl App {
     /// than holding a place until the hour-long give-up. What was queued for a host is kept: one that stopped before it
     /// came up has not had its work yet, and gets it when it next starts.
     pub fn agentic_host_exited(&mut self, key: &str) {
-        if state::chat_of(key).is_some() {
+        if !self.master_role(key) {
             return;
         }
-        let project = key.to_string();
-        self.agentic.assessing.remove(&project);
+        let project = state::project_of(key).to_string();
+        self.agentic.assessing.remove(key);
         let mut changed = false;
         for item in self.board(&project).items.iter_mut() {
-            if matches!(item.phase.as_str(), "assessing" | "asking") && item.chat.as_deref() == Some(project.as_str()) {
+            if matches!(item.phase.as_str(), "assessing" | "asking") && item.chat.as_deref() == Some(key) {
                 item.phase = "new".into();
                 item.note = Some("The master chat stopped during the assessment - it is assessed again.".into());
                 item.updated_at = state::now_millis();
@@ -1340,14 +1488,14 @@ impl App {
                 self.scan_inflight(&id, config.base_branch.clone());
                 changed = true;
             }
-            // The next assessment, when the master chat is free and there is room.
-            let idle = self.runtime.get(&id).map(|rt| rt.agent == "idle").unwrap_or(false);
+            // The next assessment, when there is room: in the master chat when it is free, else in another master chat.
             let asking = self.agentic.pending.values().any(|(p, _)| matches!(p, Pending::Assess { project, .. } if *project == id));
-            let waiting = self.agentic.busy_until.get(&id).map(|t| Instant::now() < *t).unwrap_or(false);
-            if idle && !asking && !waiting && !self.agentic.assessing.contains_key(&id) && self.board(&id).active() < config.max_active as usize {
+            if !asking && self.board(&id).active() < config.max_active as usize {
                 if let Some(item) = self.board(&id).next_new().cloned() {
-                    let inflight = self.inflight_for(&id, &item.key);
-                    self.agentic_request(&id, "assess", json!({ "config": config, "item": item.wire(), "inflight": inflight }), Pending::Assess { project: id.clone(), key: item.key.clone() });
+                    if let Some(chat) = self.free_master(&id, webview) {
+                        let inflight = self.inflight_for(&id, &item.key);
+                        self.agentic_request(&chat, "assess", json!({ "config": config, "item": item.wire(), "inflight": inflight }), Pending::Assess { project: id.clone(), key: item.key.clone(), chat: chat.clone() });
+                    }
                 }
             }
         }
@@ -1615,20 +1763,21 @@ impl App {
                 }
                 self.push_agentic(webview);
             }
-            Pending::Assess { project, key } => {
+            Pending::Assess { project, key, chat } => {
                 match result {
                     Ok(data) if data.get("started") == Some(&Value::Bool(true)) => {
-                        self.agentic.assessing.insert(project.clone(), (key.clone(), Instant::now()));
+                        self.agentic.assessing.insert(chat.clone(), (key.clone(), Instant::now()));
+                        let elsewhere = chat != project;
                         if let Some(item) = self.board(&project).item_mut(&key) {
                             item.phase = "assessing".into();
-                            item.note = None;
+                            item.note = if elsewhere { Some("Assessed in another master chat - the master chat was busy.".into()) } else { None };
                             item.updated_at = state::now_millis();
-                            item.chat = Some(project.clone());
+                            item.chat = Some(chat.clone());
                         }
                     }
                     Ok(_) => {
-                        // The master chat was busy (you were talking to it): tried again in a while.
-                        self.agentic.busy_until.insert(project.clone(), Instant::now() + Duration::from_secs(20));
+                        // That chat was busy (you were talking to it): the next look uses another, or tries again.
+                        self.agentic.busy_until.insert(chat.clone(), Instant::now() + Duration::from_secs(20));
                     }
                     Err(error) => {
                         if let Some(item) = self.board(&project).item_mut(&key) {
@@ -1701,13 +1850,14 @@ impl App {
         match op {
             "settled" => {
                 let key = args.get("key").and_then(Value::as_str).unwrap_or("").to_uppercase();
-                if self.agentic.assessing.get(&project).map(|(k, _)| k.eq_ignore_ascii_case(&key)).unwrap_or(false) && state::chat_of(from).is_none() {
-                    self.agentic.assessing.remove(&project);
+                let master = self.master_role(from);
+                if self.agentic.assessing.get(from).map(|(k, _)| k.eq_ignore_ascii_case(&key)).unwrap_or(false) && master {
+                    self.agentic.assessing.remove(from);
                 }
                 if let Some(item) = self.board(&project).item_mut(&key) {
-                    if (item.phase == "assessing" || item.phase == "asking") && state::chat_of(from).is_none() {
+                    if (item.phase == "assessing" || item.phase == "asking") && master && item.chat.as_deref().is_none_or(|c| c == from) {
                         item.phase = "undecided".into();
-                        item.note = Some("The assessment ended without a decision - see the master chat, or assess it again.".into());
+                        item.note = Some("The assessment ended without a decision - see its master chat, or assess it again.".into());
                         item.updated_at = now;
                     }
                 }
@@ -1753,9 +1903,7 @@ impl App {
                 if !found {
                     return self.agentic_reply(from, generation, &id, Err(format!("{key} is not on this workspace's board.")));
                 }
-                if self.agentic.assessing.get(&project).map(|(k, _)| k.eq_ignore_ascii_case(&key)).unwrap_or(false) {
-                    self.agentic.assessing.remove(&project);
-                }
+                self.stop_assessing(&project, &key);
                 self.save_board(&project);
                 self.push_agentic(webview);
                 self.agentic_reply(from, generation, &id, Ok(json!({})));
@@ -1817,7 +1965,8 @@ impl App {
                     match board.item_mut(&key) {
                         Some(item) => {
                             item.phase = "asking".into();
-                            item.note = Some("Assessed - waiting for you to start it, in the master chat.".into());
+                            item.note = Some(if state::chat_of(from).is_none() { "Assessed - waiting for you to start it, in the master chat.".into() } else { "Assessed - waiting for you to start it, in another master chat (the master chat was busy).".into() });
+                            item.chat = Some(from.to_string());
                             item.updated_at = now;
                             Some(item.summary.clone())
                         }
@@ -1826,12 +1975,14 @@ impl App {
                 };
                 self.save_board(&project);
                 self.push_agentic(webview);
-                let away = self.active.as_deref() != Some(project.as_str()) || !self.focused;
+                let away = self.active.as_deref() != Some(from) || !self.focused;
                 if let (true, true, Some(summary)) = (away, self.state.settings.notifications, summary) {
                     let name = self.state.project(&project).map(|p| p.name.clone()).unwrap_or_default();
                     let proxy = self.proxy.clone();
-                    let pid = project.clone();
-                    system::notify(&name, &format!("{key} is ready to start: {summary}"), Some("Agentic workspace - choose in the master chat"), &self.icon_file, &[], move |action| {
+                    // The chat holding the form: clicking the notification opens that one.
+                    let pid = from.to_string();
+                    let place = if state::chat_of(from).is_none() { "the master chat".to_string() } else { format!("{} (the master chat was busy)", self.helper_name(from)) };
+                    system::notify(&name, &format!("{key} is ready to start: {summary}"), Some(&format!("Agentic workspace - choose in {place}")), &self.icon_file, &[], move |action| {
                         let _ = proxy.send_event(UserEvent::Toast { id: pid.clone(), action });
                     });
                 }
@@ -1866,14 +2017,12 @@ impl App {
                 item.updated_at = now;
                 item.note = None;
                 if kind == "support" {
-                    item.chat = Some(project.clone());
-                    item.note = Some("Being answered in the master chat.".into());
+                    item.chat = Some(from.to_string());
+                    item.note = Some(if state::chat_of(from).is_none() { "Being answered in the master chat.".into() } else { "Being answered in another master chat.".into() });
                 }
             }
         }
-        if self.agentic.assessing.get(&project).map(|(k, _)| k.eq_ignore_ascii_case(&key)).unwrap_or(false) {
-            self.agentic.assessing.remove(&project);
-        }
+        self.stop_assessing(&project, &key);
         self.save_board(&project);
         self.push_agentic(webview);
         if kind == "support" {
@@ -2118,7 +2267,7 @@ impl App {
                     board.last_error = None;
                 }
                 self.save_board(&pid);
-                self.send_context(&pid);
+                self.send_master_contexts(&pid);
                 send(webview, json!({ "type": "agenticSaved", "id": pid, "ok": true }));
                 self.push_agentic(webview);
             }
@@ -2126,9 +2275,9 @@ impl App {
                 if let Some(c) = self.board(&pid).config.as_mut() {
                     c.enabled = false;
                 }
-                self.agentic.assessing.remove(&pid);
+                self.agentic.assessing.retain(|chat, _| state::project_of(chat) != pid);
                 self.save_board(&pid);
-                self.send_context(&pid);
+                self.send_master_contexts(&pid);
                 self.push_agentic(webview);
             }
             "enable" => {
@@ -2137,7 +2286,7 @@ impl App {
                 }
                 self.board(&pid).last_poll = 0;
                 self.save_board(&pid);
-                self.send_context(&pid);
+                self.send_master_contexts(&pid);
                 self.push_agentic(webview);
             }
             // The user settles two chats' disagreement (or settles it before they do): both are told.
@@ -2197,7 +2346,7 @@ impl App {
                     return;
                 }
                 {
-                    let assessing_this = self.agentic.assessing.get(&pid).map(|(k, _)| k.eq_ignore_ascii_case(&key)).unwrap_or(false);
+                    let assessing_this = self.assessing_chat(&pid, &key).is_some();
                     let board = self.board(&pid);
                     match action {
                         // Assess it (again) next: to the front of the queue.
@@ -2279,6 +2428,28 @@ fn make_branch_folder(repo: &Path, branch: &str, base: &str, folder: &Path) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Asked for: "when a new jira comes in, if first chat is busy, it should automatically use next chat to get user attention".
+    #[test]
+    fn a_new_issue_goes_to_the_next_master_chat_when_the_first_is_busy() {
+        use Seat::*;
+        // The master chat free: it assesses, as before.
+        assert_eq!(choose_master(Free, &[Free]), MasterChoice::Master);
+        // Busy - you are talking to it, or its start form waits for you: an extra master chat that is free.
+        assert_eq!(choose_master(Busy, &[Busy, Free]), MasterChoice::Helper(1));
+        // None yet, or all busy: a new one is opened (in the background), up to the limit.
+        assert_eq!(choose_master(Busy, &[]), MasterChoice::Open);
+        assert_eq!(choose_master(Busy, &[Busy, Busy]), MasterChoice::Open);
+        assert_eq!(choose_master(Busy, &[Busy; MAX_HELPERS]), MasterChoice::Wait);
+        // One kept from before and asleep is started rather than opening another; one on its way up is waited for.
+        assert_eq!(choose_master(Busy, &[Busy, Asleep]), MasterChoice::Start(1));
+        assert_eq!(choose_master(Busy, &[Starting, Asleep]), MasterChoice::Wait);
+        // One that crashed is left for Restart, never used, and does not stop another being opened.
+        assert_eq!(choose_master(Busy, &[Failed]), MasterChoice::Open);
+        // The master chat not up is not busy: the poll starts it, and the issue waits for it.
+        assert_eq!(choose_master(Asleep, &[Free]), MasterChoice::Wait);
+        assert_eq!(choose_master(Starting, &[]), MasterChoice::Wait);
+    }
 
     /// Asked for: a JupyterHub codebase has no Bitbucket (changes are made on the hub), and may still be a workspace.
     #[test]

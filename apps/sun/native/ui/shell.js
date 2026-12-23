@@ -669,10 +669,12 @@ function renderTabs() {
       const tab = el(
         'button',
         {
-          class: `tab${k === key ? ' active' : ''}${s.phase === 'running' && s.agent === 'attention' ? ' waiting' : ''}${!k.includes('~') && agenticOn(p.id) ? ' master' : ''}${itemChat(k) ? ` ag-item k-${itemChat(k).kind}` : ''}`,
+          class: `tab${k === key ? ' active' : ''}${s.phase === 'running' && s.agent === 'attention' ? ' waiting' : ''}${!k.includes('~') && agenticOn(p.id) ? ' master' : ''}${agenticHelper(p.id, k) ? ' master helper' : ''}${itemChat(k) ? ` ag-item k-${itemChat(k).kind}` : ''}`,
           role: 'tab',
           'aria-selected': String(k === key),
-          title: k.includes('~')
+          title: agenticHelper(p.id, k)
+            ? 'Another master chat: when a new Jira issue comes while the master chat is busy, it is assessed here and you are asked here · double-click or right-click to rename'
+            : k.includes('~')
             ? `${itemChat(k) ? `Works on ${itemChat(k).key} on its own branch · ` : ''}Double-click or right-click to rename · middle-click to close`
             : agenticOn(p.id)
               ? `The master chat: it watches Jira ${boardOf(p.id).config.jiraProject}, assesses each new issue and asks you before work starts · double-click or right-click to rename`
@@ -694,7 +696,7 @@ function renderTabs() {
           },
         },
         el('span', { class: `dot ${dotClass(k)}` }),
-        !k.includes('~') && agenticOn(p.id) ? el('span', { class: 'tab-badge', html: svg(ICONS.bolt), title: 'Master chat' }) : null,
+        (!k.includes('~') && agenticOn(p.id)) || agenticHelper(p.id, k) ? el('span', { class: 'tab-badge', html: svg(ICONS.bolt), title: agenticHelper(p.id, k) ? 'Another master chat' : 'Master chat' }) : null,
         el(
           'span',
           { class: 'tab-text' },
@@ -5875,6 +5877,8 @@ const agBoard = { open: false, project: undefined, node: undefined, showClosed: 
 
 const boardOf = (projectId) => model.agentic?.[projectId]
 const agenticOn = (projectId) => boardOf(projectId)?.config?.enabled === true
+/** An extra master chat: opened when a new issue came while the master chat was busy (agentic.rs `Board::helpers`). */
+const agenticHelper = (projectId, key) => agenticOn(projectId) && (boardOf(projectId)?.helpers ?? []).includes(key)
 const itemChat = (key) => {
   const board = boardOf(projectOf(key))
   return board?.config?.enabled ? (board.items ?? []).find((i) => i.chat === key && key.includes('~')) : undefined
@@ -6052,7 +6056,7 @@ function agCard(p, item) {
       action(item.phase === 'asking' ? 'Decide now' : 'Open chat', () => {
         closeAgenticBoard()
         select(item.chat)
-      }, { primary: item.phase === 'asking', title: item.chat === p.id ? 'In the master chat' : 'Its own chat, on its branch' }),
+      }, { primary: item.phase === 'asking', title: item.chat === p.id ? 'In the master chat' : agenticHelper(p.id, item.chat) ? 'In another master chat - the master chat was busy' : 'Its own chat, on its branch' }),
     )
   }
   if (['new', 'undecided', 'later', 'cannot', 'declined', 'needsInfo', 'blocked'].includes(item.phase)) {

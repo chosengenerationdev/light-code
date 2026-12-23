@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.170.0 (Fire Open Code 0.3.46)
+
+- **A new Jira issue no longer waits for a busy master chat.** When you are talking to the master chat, or its start-work form for another issue is waiting for you, the next issue is assessed in **another master chat** - "Master 2", opened in the background with the master's bolt - and its form waits for you there: the tab is marked as waiting, the board's **Decide now** opens it, and the Windows notification names it and opens it. These chats are kept and reused (one asleep is woken; at most three); one you close is not used again. A support issue is answered in the chat that assessed it.
+
 ## 0.169.0 (Fire Open Code 0.3.45)
 
 - **Chats on one settings file no longer check Python, uv or git each time they start** (reported again). Fire Code's preparing step used to work in a folder of its own, so it never saw your codebases: each codebase's first chat still started Python to approve its tools, and every chat started git, listed uv and the environment check one by one on its start-up bar. Now Fire Code tells the preparer every codebase and branch folder on the file, and it prepares each one's own Python (its virtual environment, the packages its tools import, tools approved elsewhere) and finds git and the expert's command line once. A chat then shows one step, "Python tools: using what Fire Code prepared", and starts none of them. Package checks are remembered per module now. Each codebase's Python tools import a different set of modules, and the answers used to be kept for the exact list asked, so a check made for one codebase never helped another. Checked with a real uv and Python: a preparer, then chats on two codebases with different tools, then a second chat - none started Python, uv or git.

@@ -218,6 +218,7 @@ describe('finding the right topic', () => {
       // The agentic workspace, asked the way people ask.
       ['how do I let the agent pick up jira issues', 'agentic-workspace'],
       ['create a jira for the agent to work on', 'agentic-workspace'],
+      ['a new jira came in while the first chat is busy, can it use the next chat', 'agentic-workspace'],
       ['what is the master chat', 'agentic-workspace'],
       ['set a strategy for bug fixes in the agentic workspace', 'agentic-workspace'],
       ['where do I choose the final steps skill', 'agentic-workspace'],
