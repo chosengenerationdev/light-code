@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cachedEnvironmentCheck, detectUvCached } from './envCache.js'
+import { cachedEnvironmentCheck, cachedProgram, detectUvCached } from './envCache.js'
 import type { EnvironmentCheck } from './missingPackages.js'
 
 describe('the package check shared by a codebase’s chats', () => {
@@ -11,8 +11,10 @@ describe('the package check shared by a codebase’s chats', () => {
   let site: string
   let cache: string
   let asked: number
+  let questions: string[][]
   const inner: EnvironmentCheck = async (query) => {
     asked++
+    questions.push([...query.modules, ...query.distributions])
     return { missingModules: query.modules.filter((m) => m === 'polars'), missingDistributions: [] }
   }
 
@@ -25,6 +27,7 @@ describe('the package check shared by a codebase’s chats', () => {
     await fs.writeFile(interpreter, '')
     await fs.mkdir(site, { recursive: true })
     asked = 0
+    questions = []
   })
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true })
@@ -40,17 +43,30 @@ describe('the package check shared by a codebase’s chats', () => {
     expect(asked).toBe(1)
   })
 
-  it('asks again once a package is installed, or the question changes', async () => {
+  it('asks again once a package is installed, or about a module not asked before - and only about that one', async () => {
     const query = { modules: ['polars'], distributions: [] }
     await check()(query)
-    await check()({ modules: ['polars', 'requests'], distributions: [] })
+    expect(await check()({ modules: ['polars', 'requests'], distributions: [] })).toEqual({ missingModules: ['polars'], missingDistributions: [] })
     expect(asked).toBe(2)
+    expect(questions[1]).toEqual(['requests'])
     // Installing adds a folder to site-packages, which changes its time.
     await fs.mkdir(path.join(site, 'polars'))
     const later = new Date(Date.now() + 5000)
     await fs.utimes(site, later, later)
     await check()(query)
     expect(asked).toBe(3)
+  })
+
+  // Reported: each chat still checked at start. Every codebase's tools import a different set of modules, and the
+  // answers were kept per whole question, so the second codebase asked again about modules the first had settled.
+  it('answers a codebase whose tools import a different set from what other codebases asked', async () => {
+    await check()({ modules: ['json', 'polars'], distributions: [] })
+    await check()({ modules: ['csv', 'requests'], distributions: [] })
+    expect(asked).toBe(2)
+    // A third codebase, any mix of names already asked: nothing is asked.
+    expect(await check()({ modules: ['requests', 'polars', 'json'], distributions: [] })).toEqual({ missingModules: ['polars'], missingDistributions: [] })
+    expect(await check()({ modules: ['csv'], distributions: [] })).toEqual({ missingModules: [], missingDistributions: [] })
+    expect(asked).toBe(2)
   })
 
   it('keeps nothing where it cannot tell what decides the answer', async () => {
@@ -116,5 +132,33 @@ describe('the shared answers do not expire while nothing they depend on changed'
     // A stamp that no longer matches the file: an upgrade of uv.
     await fs.writeFile(path.join(shared, 'python-env-cache.json'), JSON.stringify({ uv: { key, at: Date.now(), info: { path: process.execPath, version: '0.0.1' }, stamp: 'old' } }))
     expect((await detectUvCached(process.execPath, shared))?.version).not.toBe('0.0.1')
+  })
+})
+
+// git and the expert's command line, looked for once for every chat sharing the folder.
+describe('a program found once for every chat', () => {
+  it('is answered from the shared file while its file is unchanged, and found again when it changes', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-envcache-program-'))
+    try {
+      const program = path.join(root, 'git.exe')
+      await fs.writeFile(program, 'one')
+      let probes = 0
+      const probe = async () => {
+        probes++
+        return { path: program, ok: true }
+      }
+      const ask = () => cachedProgram(path.join(root, 'shared'), 'git', 'PATH', probe, (value) => value.path)
+      expect(await ask()).toEqual({ path: program, ok: true })
+      expect(await ask()).toEqual({ path: program, ok: true })
+      expect(probes).toBe(1)
+      await fs.writeFile(program, 'a newer git')
+      await ask()
+      expect(probes).toBe(2)
+      // No shared folder: asked each time.
+      await cachedProgram(undefined, 'git', 'PATH', probe, (value) => value.path)
+      expect(probes).toBe(3)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
   })
 })

@@ -14,7 +14,7 @@
 //! The preparer is started again when the setting changes and when "Prepare again" is pressed; never while one runs.
 
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use wry::WebView;
 
@@ -148,6 +148,19 @@ impl App {
             opencode_token: None,
             shared_cache_dir: Some(shared.clone()),
             prepare: Some(self.prepared_file()),
+            // Every codebase on the shared file whose files are on this computer (a hub codebase's code is on the hub).
+            prepare_codebases: {
+                let mut folders: Vec<String> = Vec::new();
+                for project in self.state.projects.iter().filter(|p| p.hub.is_none()) {
+                    // A branch chat works in a folder of its own, on the same settings file.
+                    for folder in std::iter::once(&project.path).chain(project.chats.iter().filter_map(|chat| chat.folder.as_ref())) {
+                        if Path::new(folder).is_dir() && !folders.iter().any(|f| f.eq_ignore_ascii_case(folder)) {
+                            folders.push(folder.clone());
+                        }
+                    }
+                }
+                folders
+            },
         };
         // An old report is not this run's: removed first, so a run that dies says so instead of showing the last one.
         let _ = std::fs::remove_file(self.prepared_file());

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import type { EnvironmentAnswer, EnvironmentCheck } from './missingPackages.js'
+import type { EnvironmentCheck } from './missingPackages.js'
 import { detectUv, type UvInfo } from './uv.js'
 
 /*
@@ -24,6 +24,8 @@ import { detectUv, type UvInfo } from './uv.js'
  */
 
 const FILE = 'python-env-cache.json'
+/** Written by Fire Code's preparing host into the shared folder when it has worked out what chats need. */
+export const PREPARED_MARKER = 'prepared.json'
 const MAX_AGE_MS = 24 * 60 * 60_000
 /** For an answer whose inputs are checked each time it is used. */
 const CHECKED_MAX_AGE_MS = 30 * 24 * 60 * 60_000
@@ -31,7 +33,17 @@ const KEEP_CHECKS = 20
 
 interface CacheFile {
   uv?: { key: string; at: number; info: UvInfo | null; stamp?: string }
-  checks?: Record<string, { at: number; answer: EnvironmentAnswer }>
+  /** Before 0.261 answers were kept per question (the exact list asked); read no more, dropped on the next write. */
+  checks?: Record<string, unknown>
+  /**
+   * Per environment (interpreter, its file, its site-packages folders, the variables that move Python's search path):
+   * what is known of each module and distribution, true when present. Kept per name rather than per question
+   * (reported: chats still checked at start) - every codebase's tools import a different set, so a whole-question key
+   * missed for every codebase however many times the same modules had been checked.
+   */
+  envs?: Record<string, { at: number; modules: Record<string, boolean>; distributions: Record<string, boolean> }>
+  /** Programs found once for every chat (git, the expert's command line), while their file is unchanged. */
+  programs?: Record<string, { at: number; stamp?: string; value: unknown }>
 }
 
 async function readCache(dir: string): Promise<CacheFile> {
@@ -85,14 +97,18 @@ function onPath(command: string): string[] {
 }
 
 /** `detectUv`, answered from the shared file while the same path or PATH was given within a day. */
-export async function detectUvCached(configuredPath: string | undefined, dir: string | undefined, now = Date.now()): Promise<UvInfo | undefined> {
-  if (dir === undefined) return detectUv(configuredPath)
+export async function detectUvCached(configuredPath: string | undefined, dir: string | undefined, now = Date.now(), onAsk?: () => void): Promise<UvInfo | undefined> {
+  if (dir === undefined) {
+    onAsk?.()
+    return detectUv(configuredPath)
+  }
   const key = JSON.stringify([configuredPath?.trim() ?? '', process.env['PATH'] ?? process.env['Path'] ?? ''])
   const cached = (await readCache(dir)).uv
   if (cached !== undefined && cached.key === key) {
     const stamp = cached.stamp !== undefined ? await fileStamp(cached.info?.path) : undefined
     if (stamp !== undefined ? stamp === cached.stamp && fresh(cached.at, now, CHECKED_MAX_AGE_MS) : fresh(cached.at, now)) return cached.info ?? undefined
   }
+  onAsk?.()
   const info = await detectUv(configuredPath)
   const stamp = await fileStamp(info?.path)
   await updateCache(dir, (cache) => {
@@ -125,7 +141,7 @@ async function sitePackages(interpreter: string): Promise<string[]> {
 }
 
 /** What decides the answer, as one hash; undefined when it cannot be told (then nothing is kept). */
-async function checkKey(interpreter: string, env: NodeJS.ProcessEnv, query: { modules: string[]; distributions: string[] }): Promise<string | undefined> {
+async function environmentKey(interpreter: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const folders = await sitePackages(interpreter)
   if (folders.length === 0) return undefined
   const times: string[] = []
@@ -136,37 +152,86 @@ async function checkKey(interpreter: string, env: NodeJS.ProcessEnv, query: { mo
     return undefined
   }
   const moves = ['PYTHONPATH', 'PYTHONHOME', 'PYTHONUSERBASE', 'PYTHONNOUSERSITE', 'VIRTUAL_ENV'].map((name) => `${name}=${env[name] ?? ''}`)
-  const asked = [[...query.modules].sort(), [...query.distributions].sort()]
-  return createHash('sha256').update(JSON.stringify([path.resolve(interpreter), times, moves, asked])).digest('hex')
+  return createHash('sha256').update(JSON.stringify([path.resolve(interpreter), times, moves])).digest('hex')
 }
 
-/** An `EnvironmentCheck` that asks the interpreter only when nothing deciding its answer changed since the last ask. */
+/**
+ * An `EnvironmentCheck` that asks the interpreter only about names not already known for this environment, by any
+ * chat of any codebase sharing the folder - and not at all when every name is known. `onAsk` hears each real ask.
+ */
 export function cachedEnvironmentCheck(
   inner: EnvironmentCheck,
-  options: { interpreter: string; env: NodeJS.ProcessEnv; dir: string | undefined; now?: () => number },
+  options: { interpreter: string; env: NodeJS.ProcessEnv; dir: string | undefined; now?: () => number; onAsk?: (query: { modules: string[]; distributions: string[] }) => void },
 ): EnvironmentCheck {
-  if (options.dir === undefined) return inner
+  if (options.dir === undefined) {
+    return async (query) => {
+      if (query.modules.length + query.distributions.length > 0) options.onAsk?.(query)
+      return inner(query)
+    }
+  }
   const dir = options.dir
   const now = options.now ?? Date.now
   return async (query) => {
-    const key = await checkKey(options.interpreter, options.env, query)
-    if (key === undefined) return inner(query)
-    const hit = (await readCache(dir)).checks?.[key]
-    if (hit !== undefined && fresh(hit.at, now(), CHECKED_MAX_AGE_MS) && Array.isArray(hit.answer?.missingModules) && Array.isArray(hit.answer?.missingDistributions)) {
-      return hit.answer
+    const key = await environmentKey(options.interpreter, options.env)
+    if (key === undefined) {
+      options.onAsk?.(query)
+      return inner(query)
     }
-    const answer = await inner(query)
-    const at = now()
-    await updateCache(dir, (cache) => {
-      const checks = { ...(cache.checks ?? {}), [key]: { at, answer } }
-      // The newest few: an environment changing often must not grow the file for ever.
-      const kept = Object.entries(checks)
-        .sort((a, b) => b[1].at - a[1].at)
-        .slice(0, KEEP_CHECKS)
-      cache.checks = Object.fromEntries(kept)
-    })
-    return answer
+    const known = (await readCache(dir)).envs?.[key]
+    const usable = known !== undefined && fresh(known.at, now(), CHECKED_MAX_AGE_MS) ? known : undefined
+    const modules = usable?.modules ?? {}
+    const distributions = usable?.distributions ?? {}
+    const unknown = {
+      modules: [...new Set(query.modules)].filter((name) => typeof modules[name] !== 'boolean'),
+      distributions: [...new Set(query.distributions)].filter((name) => typeof distributions[name] !== 'boolean'),
+    }
+    const fresher = { modules: { ...modules }, distributions: { ...distributions } }
+    if (unknown.modules.length + unknown.distributions.length > 0) {
+      options.onAsk?.(unknown)
+      const answer = await inner(unknown)
+      for (const name of unknown.modules) fresher.modules[name] = !answer.missingModules.includes(name)
+      for (const name of unknown.distributions) fresher.distributions[name] = !answer.missingDistributions.includes(name)
+      const at = usable?.at ?? now()
+      await updateCache(dir, (cache) => {
+        // Merged with what another chat may have added meanwhile; the newest few environments kept.
+        const before = cache.envs?.[key]
+        const envs = { ...(cache.envs ?? {}), [key]: { at, modules: { ...(before?.modules ?? {}), ...fresher.modules }, distributions: { ...(before?.distributions ?? {}), ...fresher.distributions } } }
+        cache.envs = Object.fromEntries(Object.entries(envs).sort((a, b) => b[1].at - a[1].at).slice(0, KEEP_CHECKS))
+        delete cache.checks
+      })
+    }
+    return {
+      missingModules: query.modules.filter((name) => fresher.modules[name] === false),
+      missingDistributions: query.distributions.filter((name) => fresher.distributions[name] === false),
+    }
   }
+}
+
+/**
+ * A program's answer (is git there; where the expert's command line is) found once for every chat sharing the folder,
+ * while the program's file is unchanged - `stampOf` names the file from the answer. Undefined `dir`: asked each time.
+ */
+export async function cachedProgram<T>(
+  dir: string | undefined,
+  name: string,
+  key: string,
+  probe: () => Promise<T>,
+  stampOf: (value: T) => string | undefined,
+  now = Date.now(),
+): Promise<T> {
+  if (dir === undefined) return probe()
+  const slot = `${name}|${key}`
+  const cached = (await readCache(dir)).programs?.[slot]
+  if (cached !== undefined) {
+    const stamp = cached.stamp !== undefined ? await fileStamp(cached.stamp.split('|')[0]) : undefined
+    if (stamp !== undefined ? stamp === cached.stamp && fresh(cached.at, now, CHECKED_MAX_AGE_MS) : fresh(cached.at, now)) return cached.value as T
+  }
+  const value = await probe()
+  const stamp = await fileStamp(stampOf(value))
+  await updateCache(dir, (cache) => {
+    cache.programs = { ...(cache.programs ?? {}), [slot]: { at: now, value, ...(stamp !== undefined ? { stamp } : {}) } }
+  })
+  return value
 }
 
 /** For "Install" and similar: the next check asks the interpreter whatever the file says. */
@@ -174,5 +239,6 @@ export async function forgetEnvironmentChecks(dir: string | undefined): Promise<
   if (dir === undefined) return
   await updateCache(dir, (cache) => {
     delete cache.checks
+    delete cache.envs
   })
 }

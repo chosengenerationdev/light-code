@@ -11,6 +11,7 @@ const ui = __dirname
 const sent: { cmd: string; key?: string; keys?: string[]; minutes?: number; codebase?: string }[] = []
 type AlertWindow = Window & { __sun: { receive: (message: unknown) => void } }
 const receive = (message: unknown): void => (window as unknown as AlertWindow).__sun.receive(message)
+const setSection = (id: string, open: boolean): void => localStorage.setItem(`alerts-section-${id}`, open ? '1' : '0')
 
 const now = Date.now()
 const alert = (key: string, level: string, source: string, extra: Record<string, unknown> = {}) => ({
@@ -195,6 +196,49 @@ describe('an alert feed\'s window', () => {
     document.querySelector<HTMLElement>('.a-card[data-key="a2"]')?.click()
     expect(sent.some((m) => m.cmd === 'past' && m.key === 'a2')).toBe(true)
     expect(document.querySelector('#a-detail .a-history')?.textContent).toContain('Looking in the feed')
+  })
+
+  // Asked for: "the section which shows similar alerts before, takes lot of height and makes the display html box shorter,
+  // can we make all the sections collapsible so that opened section can take full height?"
+  it('folds every part of an alert, remembers it, and opens one alone so it takes the whole height', () => {
+    const actions = [{ action: 'dismiss', by: 'Ann Lee (alee)', byId: 'alee', at: Math.floor(now / 1000) - 60, comment: 'Known.', agent: false }]
+    receive(data([alert('a1', 'red', 'db1', { actions, past: { same: 14, more: false, first: now - 30 * 86_400_000, last: now - 86_400_000, similar: 2 } }), alert('a2', 'amber', 'api')], { teamShared: true }))
+    const sec = (id: string) => document.querySelector<HTMLElement>(`#a-detail [data-section="${id}"]`)
+    const opened = () => [...document.querySelectorAll<HTMLElement>('#a-detail .a-sec')].filter((s) => s.classList.contains('open')).map((s) => s.dataset['section'])
+    // At first: Before folded (it was what took the height), the rest open; a folded part says in one line what it holds.
+    expect([...document.querySelectorAll<HTMLElement>('#a-detail .a-sec')].map((s) => s.dataset['section'])).toEqual(['fields', 'actions', 'before', 'message'])
+    expect(opened()).toEqual(['actions', 'message'])
+    expect(sec('fields')?.querySelector('.a-sec-summary')?.textContent).toBe('1 field · host: db1.local')
+    expect(sec('before')?.querySelector('.a-sec-body')?.hasAttribute('hidden')).toBe(true)
+    expect(sec('before')?.querySelector('.a-sec-summary')?.textContent).toContain('The same alert came 14 times before')
+    expect(sec('actions')?.querySelector('.a-sec-summary')?.textContent).toBe('1 · last: Dismissed by Ann Lee (alee)')
+    const frame = document.querySelector('#a-detail iframe')
+    // Folding and opening a part keeps the alert's frame - it is not loaded again.
+    sec('fields')?.querySelector<HTMLButtonElement>('.a-sec-toggle')?.click()
+    expect(opened()).toEqual(['fields', 'actions', 'message'])
+    expect(sec('fields')?.querySelector('.a-sec-toggle')?.getAttribute('aria-expanded')).toBe('true')
+    sec('fields')?.querySelector<HTMLButtonElement>('.a-sec-toggle')?.click()
+    expect(opened()).toEqual(['actions', 'message'])
+    sec('message')?.querySelector<HTMLButtonElement>('.a-sec-toggle')?.click()
+    expect(opened()).toEqual(['actions'])
+    sec('message')?.querySelector<HTMLButtonElement>('.a-sec-toggle')?.click()
+    expect(document.querySelector('#a-detail iframe')).toBe(frame)
+    // Only this: Before open, everything else folded.
+    sec('before')?.querySelector<HTMLButtonElement>('.a-sec-alone')?.click()
+    expect(opened()).toEqual(['before'])
+    expect(sec('before')?.querySelector('.a-sec-body')?.hasAttribute('hidden')).toBe(false)
+    // Remembered for the next alert, and for the next window.
+    document.querySelector<HTMLElement>('.a-card[data-key="a2"]')?.click()
+    expect(opened()).toEqual(['before'])
+    expect(localStorage.getItem('alerts-section-message')).toBe('0')
+    // A double-click on a header does the same, for the message.
+    sec('message')?.querySelector<HTMLButtonElement>('.a-sec-toggle')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(opened()).toEqual(['message'])
+    // Asking for an explanation opens its part.
+    setSection('explain', false)
+    ;[...document.querySelectorAll<HTMLButtonElement>('#a-detail .a-detail-actions button')].find((b) => b.textContent?.includes('Explain'))?.click()
+    expect(opened()).toEqual(['explain', 'message'])
+    expect(sec('explain')?.textContent).toContain('Explaining')
   })
 
   it('groups the same alert, and shows alike kinds with the decision model\'s verdict', () => {

@@ -371,6 +371,8 @@ async function main(): Promise<void> {
   const codebaseDir = valueOf(args, '--codebase-dir')
   // Fire Code, every codebase on one settings file: what all their chats share, and the host that fills it at launch.
   const sharedCacheDir = valueOf(args, '--shared-cache-dir')
+  // The codebases the preparing host also prepares Python for (repeatable).
+  const prepareCodebases = args.flatMap((arg, i) => (arg === '--prepare-codebase' && args[i + 1] !== undefined ? [path.resolve(args[i + 1] as string)] : []))
   const prepareFile = valueOf(args, '--prepare')
   // The window's MCP server keeper (Fire Code), named in the environment and then removed from it, so nothing this
   // host starts - commands, Python, MCP servers - inherits the token.
@@ -613,6 +615,7 @@ async function main(): Promise<void> {
     ...(mirrorDir !== undefined ? { mirrorRoot: path.resolve(mirrorDir) } : {}),
     ...(codebaseDir !== undefined ? { codebaseDir: path.resolve(codebaseDir) } : {}),
     ...(sharedCacheDir !== undefined ? { sharedCacheDir: path.resolve(sharedCacheDir) } : {}),
+    ...(prepareCodebases.length > 0 ? { prepareCodebases } : {}),
     // Opens the session with no page, does what a chat's start would, writes what it found and exits.
     ...(prepareFile !== undefined
       ? {
@@ -1050,6 +1053,7 @@ const KNOWN_FLAGS = new Set([
   '--mirror-dir',
   '--codebase-dir',
   '--shared-cache-dir',
+  '--prepare-codebase',
   '--prepare',
   '--mention-name',
   '--jupyter-hub',
@@ -1353,6 +1357,8 @@ Usage: light-code [options]
                       package check and the MCP servers' tool lists
   --prepare <file>    Do what a chat does when it starts (skills, Python, every
                       MCP server's tools), write a report to <file> and exit
+  --prepare-codebase <dir>  With --prepare: also prepare this codebase's Python
+                      (its venv, its tools' packages, approvals) (repeatable)
   --no-schedules      Leave this codebase's schedules to another process
                       (Fire Code's extra chat tabs, so a job runs once)
   --fast-fs <exe>     The fire-fs helper: adds find_files, read_many_files,

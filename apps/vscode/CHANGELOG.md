@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.281.0
+
+- **Fewer start-up checks:** Package checks are remembered per module now. Each codebase's Python tools import a different set of modules, and the answers used to be kept for the exact list asked, so a check made for one codebase never helped another. git and the expert's command line are looked for once per settings folder, not once per window.
+
 ## 0.280.0
 
 - **The vision model and speech model panels have their own Export… and Import…**, like the decision model and reranker.

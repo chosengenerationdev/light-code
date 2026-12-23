@@ -163,6 +163,8 @@ pub struct LaunchSpec {
     pub shared_cache_dir: Option<PathBuf>,
     /// The preparing host (`--prepare <file>`): does what a chat's start does, writes the report there and exits.
     pub prepare: Option<PathBuf>,
+    /// With `prepare`: the codebases whose own Python the preparing host also prepares (`--prepare-codebase`).
+    pub prepare_codebases: Vec<String>,
 }
 
 pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static) -> Result<HostProcess, String> {
@@ -240,6 +242,9 @@ pub fn launch(spec: LaunchSpec, send: impl Fn(HostEvent) + Send + Sync + 'static
     }
     if let Some(file) = &spec.prepare {
         command.arg("--prepare").arg(file);
+        for codebase in &spec.prepare_codebases {
+            command.arg("--prepare-codebase").arg(codebase);
+        }
     }
     command.arg("--approved-tools").arg(&spec.approved_tools);
     if let Some(file) = &spec.jupyter_hub {

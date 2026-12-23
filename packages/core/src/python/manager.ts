@@ -53,6 +53,11 @@ import { declaresAlwaysAsk } from './declaredCredentials.js'
 import { PythonWorker } from './worker.js'
 import { PYTHON_WORKER_SOURCE } from './workerSource.js'
 
+/** What a prepared session's bar shows for the whole Python setup. */
+const PREPARED_STEP = 'using what Fire Code prepared'
+/** The setup checks that step stands for. */
+const SETUP_STEPS = new Set(['checking for uv', 'finding a Python interpreter', 'checking the virtual environment'])
+
 /**
  * Owns everything Python: detection, the virtualenv, the worker, and the tool list.
  *
@@ -163,6 +168,12 @@ export interface PythonManagerOptions {
    * venv with its packages per codebase, not one per chat.
    */
   venvRoot?: string
+  /**
+   * Fire Code's mark that its preparing host has already worked out what this session's Python needs (one settings
+   * file for every codebase): when it is there, the start-up bar shows one step for the setup rather than each check,
+   * and any check that still has to start a program says so in the log.
+   */
+  preparedMarker?: string
   logger: Logger
   /**
    * Fired after the registry reloads — a tool created, updated or deleted.
@@ -299,8 +310,17 @@ export class PythonManager {
   constructor(private readonly options: PythonManagerOptions) {}
 
   private progressStep: { step: string; at: number } | undefined
+  /** Fire Code prepared this session's Python (`preparedMarker`): its setup checks are one step on the bar. */
+  private prepared = false
+  /** A program started for a check, named in the log and, when prepared, on the bar - nothing to hide. */
+  private asked(what: string): void {
+    this.options.logger.info(`[python] ${what}`)
+  }
   /** Reports the step starting now (undefined when done), and how long the one before took. */
   private progress(step: string | undefined, finished?: string, tookMs?: number): void {
+    // Prepared: the setup checks are answered from what Fire Code prepared, and are not named one by one.
+    if (this.prepared && step !== undefined && SETUP_STEPS.has(step)) step = PREPARED_STEP
+    if (step !== undefined && step === this.progressStep?.step) return
     const before = this.progressStep
     if (finished !== undefined && tookMs !== undefined) this.options.onProgress?.(finished, tookMs)
     else if (before !== undefined) this.options.onProgress?.(before.step, Date.now() - before.at)
@@ -432,8 +452,9 @@ export class PythonManager {
     this.offline = config.offline === true
 
     if (this.uv === undefined) {
-      this.progress('checking for uv')
-      this.uv = await detectUvCached(config.uvPath, this.envCacheDir())
+      this.prepared = this.options.preparedMarker !== undefined && (await fs.stat(this.options.preparedMarker).then(() => true, () => false))
+      this.progress(this.prepared ? PREPARED_STEP : 'checking for uv')
+      this.uv = await detectUvCached(config.uvPath, this.envCacheDir(), Date.now(), () => this.asked('asked uv for its version'))
     }
 
     /*
@@ -634,6 +655,62 @@ export class PythonManager {
   }
 
   /**
+   * Fire Code's preparing host (one settings file for every codebase): what each codebase's chats would otherwise
+   * work out for themselves when they start - which Python the codebase uses (its own virtualenv, or the shared one),
+   * whether every package its tools import is there, and the approval of a tool approved elsewhere on this machine,
+   * which takes loading it in Python once. All of it lands where the chats read it: the shared answers file and the
+   * tool folder's own `.registry.json`. Only the codebase's own tool folder - the shared folders (buckets, the team
+   * copy, a configured one) were covered by this host's own start. Never throws: a codebase that fails is left to its
+   * chats, as before.
+   */
+  async prepareCodebases(codebases: readonly string[]): Promise<{ codebase: string; tools: number; problem?: string }[]> {
+    if (!this.enabled || !this.ready || this.uv === undefined) return []
+    const report: { codebase: string; tools: number; problem?: string }[] = []
+    const shared = new Set(this.toolDirectories().map((dir) => path.resolve(dir).toLowerCase()))
+    for (const codebase of codebases) {
+      try {
+        const dir = defaultPythonToolsDir(codebase)
+        if (shared.has(path.resolve(dir).toLowerCase())) continue
+        // The same choice a chat there makes: a configured venv for every codebase, else the codebase's own, else ours.
+        const own = this.venvSource === 'configured' ? undefined : await discoverWorkspaceVenv(codebase)
+        const interpreter = own?.interpreter ?? this.interpreter
+        const env = await this.childEnv()
+        const worker =
+          interpreter === this.interpreter
+            ? this.worker
+            : new PythonWorker({ pythonPath: interpreter, workerScript: await this.writeWorkerScript(), cwd: codebase, env, logger: this.options.logger, timeoutMs: this.timeoutMs })
+        try {
+          const loaded = await loadRegistries([dir], worker, this.options.logger, this.declinedTools, this.options.machineApprovals)
+          const files = [...loaded.tools.map((tool) => tool.filePath), ...loaded.issues.filter((issue) => issue.kind !== 'shadowed' && issue.kind !== 'declined').map((issue) => issue.filePath)]
+          const sources: ToolSource[] = []
+          for (const [index, file] of files.entries()) {
+            try {
+              sources.push({ name: `tool${index}`, source: await fs.readFile(file, 'utf8') })
+            } catch {
+              // Unreadable: the chat reports it.
+            }
+          }
+          if (sources.length > 0) {
+            const check = cachedEnvironmentCheck(interpreterCheck(interpreter, env), {
+              interpreter,
+              env,
+              dir: this.envCacheDir(),
+              onAsk: (query) => this.asked(`asked the interpreter about ${[...query.modules, ...query.distributions].join(', ')} for ${codebase}`),
+            })
+            await findMissingPackages(sources, check)
+          }
+          report.push({ codebase, tools: loaded.tools.length })
+        } finally {
+          if (worker !== this.worker) await worker?.dispose()
+        }
+      } catch (error) {
+        report.push({ codebase, tools: 0, problem: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    return report
+  }
+
+  /**
    * What every tool here needs and this environment does not have — loaded tools and the ones
    * waiting for approval alike, since a tool whose import fails cannot be approved until its
    * packages are present. One interpreter start for all of them.
@@ -673,7 +750,12 @@ export class PythonManager {
     }
     try {
       const env = await this.childEnv()
-      const check = cachedEnvironmentCheck(interpreterCheck(this.interpreter, env), { interpreter: this.interpreter, env, dir: this.envCacheDir() })
+      const check = cachedEnvironmentCheck(interpreterCheck(this.interpreter, env), {
+        interpreter: this.interpreter,
+        env,
+        dir: this.envCacheDir(),
+        onAsk: (query) => this.asked(`asked the interpreter about ${[...query.modules, ...query.distributions].join(', ')}`),
+      })
       return await findMissingPackages(sources, check)
     } catch (error) {
       this.options.logger.debug('could not check which packages Python tools need', String(error))

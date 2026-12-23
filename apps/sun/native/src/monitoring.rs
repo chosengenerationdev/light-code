@@ -949,6 +949,7 @@ impl App {
             opencode_token: None,
             shared_cache_dir: self.state.global_config().map(|_| self.paths.shared_cache()),
             prepare: None,
+            prepare_codebases: Vec::new(),
         };
         let process = crate::host::launch(spec, move |event| {
             let _ = proxy.send_event(UserEvent::Host(event));

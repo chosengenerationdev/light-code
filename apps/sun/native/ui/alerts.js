@@ -40,6 +40,8 @@ const ICON = {
   hide: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><path d="M3 13 13 3"/>',
   wrench: '<path d="M10.5 2.5a3 3 0 0 0-2.9 3.8L2.75 11.15a1.2 1.2 0 0 0 1.7 1.7L9.3 8a3 3 0 0 0 3.8-2.9l-1.7 1.7-1.65-.45-.45-1.65z"/>',
   eye: '<path d="M2.25 8s2.25-4 5.75-4 5.75 4 5.75 4-2.25 4-5.75 4-5.75-4-5.75-4z"/><circle cx="8" cy="8" r="1.75"/>',
+  mail: '<rect x="2.25" y="3.5" width="11.5" height="9" rx="1.5"/><path d="m2.75 4.5 5.25 4 5.25-4"/>',
+  alone: '<path d="M3 6V3h3M13 6V3h-3M3 10v3h3M13 10v3h-3"/>',
   list: '<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.5M2.5 8h.5M2.5 12h.5"/>',
   tiles: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
@@ -796,11 +798,19 @@ function renderDetail() {
     : el('div', { class: 'a-skill none' }, svg('book'), el('span', { text: 'No skill is associated with this alert. ' }), el('button', { class: 'a-link', text: 'Create a skill for alerts like this with the agent…', onclick: () => send('createSkill', { key: a.key, codebase: state.codebase }) }))
   const ex = state.explanation?.key === a.key ? state.explanation : undefined
   const explanation = ex
-    ? el(
-        'div',
-        { class: `a-explain${ex.ok === false ? ' error' : ''}` },
-        el('div', { class: 'a-explain-head' }, svg('spark'), el('b', { text: ex.pending ? 'Explaining…' : ex.noSkill ? 'No skill' : 'Explanation' }), el('span', { class: 'spacer' }), ex.pending ? null : el('button', { class: 'a-link', text: 'Hide', onclick: () => ((state.explanation = undefined), renderDetail()) })),
-        ex.pending ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : ex.ok === false ? el('p', { text: ex.error }) : el('div', { class: 'a-md' }, ...markdown(ex.text ?? '')),
+    ? detailSection(
+        'explain',
+        ex.pending ? 'Explaining…' : ex.noSkill ? 'No skill' : ex.ok === false ? 'Explanation failed' : 'Explanation',
+        ex.pending ? '' : ex.ok === false ? ex.error : firstLine(ex.text),
+        [
+          el(
+            'div',
+            { class: `a-explain${ex.ok === false ? ' error' : ''}` },
+            ex.pending ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : ex.ok === false ? el('p', { text: ex.error }) : el('div', { class: 'a-md' }, ...markdown(ex.text ?? '')),
+            ex.pending ? null : el('div', { class: 'a-explain-foot' }, el('button', { class: 'a-link', text: 'Remove the explanation', onclick: () => ((state.explanation = undefined), renderDetail()) })),
+          ),
+        ],
+        { icon: 'spark', tone: ex.ok === false ? 'error' : 'accent' },
       )
     : null
   const fields = Object.entries(a.fields ?? {})
@@ -860,14 +870,72 @@ function renderDetail() {
         codebases.length > 1 && !feedCodebase ? codebase : null,
       ),
       skillLine,
+      agentLine(a),
     ),
-    agentLine(a),
-    explanation,
-    fields.length ? el('details', { class: 'a-fields', open: fields.length <= 8 }, el('summary', { text: `Fields (${fields.length})` }), el('table', {}, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))) : null,
-    actionsSection(a),
-    historySection(a),
-    repairBar(a, asRepaired),
-    el('div', { class: 'a-frame-wrap' }, frame),
+    // Every part below the header folds (asked for: "make all the sections collapsible so that opened section can take
+    // full height"): what is open shares the height, and the message takes all that is left.
+    el(
+      'div',
+      { class: 'a-secs' },
+      explanation,
+      fields.length
+        ? detailSection('fields', 'Fields', `${fields.length} field${fields.length === 1 ? '' : 's'} · ${fields.slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' · ')}`, [el('table', { class: 'a-fields' }, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))], { icon: 'list' })
+        : null,
+      actionsSection(a),
+      historySection(a),
+      detailSection(
+        'message',
+        'Message',
+        `${a.format === 'text' ? 'Plain text' : 'HTML'}${asRepaired ? ' · shown as repaired by the agent' : ''}`,
+        [repairBar(a, asRepaired), el('div', { class: 'a-frame-wrap' }, frame)],
+        { icon: 'mail' },
+      ),
+    ),
+  )
+}
+
+/** Which parts of an alert are open, kept for every alert of every feed (the choice is about the window, not one alert). */
+const SECTION_IDS = ['explain', 'fields', 'actions', 'before', 'message']
+// Folded at first: the fields (their first few are in the folded line) and what came before - they took the message's height.
+const SECTION_DEFAULT = { explain: true, fields: false, actions: true, before: false, message: true }
+function sectionOpen(id, fallback) {
+  const saved = localStorage.getItem(`alerts-section-${id}`)
+  return saved === null ? (fallback ?? SECTION_DEFAULT[id] ?? true) : saved === '1'
+}
+function setSectionOpen(id, open) {
+  localStorage.setItem(`alerts-section-${id}`, open ? '1' : '0')
+}
+/** Open this part alone, the rest folded, so it takes the whole height. */
+function sectionAlone(id) {
+  for (const other of SECTION_IDS) setSectionOpen(other, other === id)
+  renderDetail()
+}
+const firstLine = (text) => (text ?? '').replace(/[#*_`>]/g, '').split('\n').map((l) => l.trim()).find(Boolean) ?? ''
+
+/**
+ * A part of the alert that folds: a header line - its name and, folded, what it holds in one line - and its body. The
+ * body stays in the page when folded (hidden), so the message's frame is not loaded again when it is opened.
+ */
+function detailSection(id, title, summary, body, { icon, open, tone } = {}) {
+  const isOpen = sectionOpen(id, open)
+  const toggle = () => (setSectionOpen(id, !isOpen), renderDetail())
+  return el(
+    'section',
+    { class: `a-sec a-sec-${id}${isOpen ? ' open' : ''}${tone ? ` tone-${tone}` : ''}`, 'data-section': id },
+    el(
+      'div',
+      { class: 'a-sec-head' },
+      el(
+        'button',
+        { class: 'a-sec-toggle', 'aria-expanded': isOpen ? 'true' : 'false', title: isOpen ? `Fold ${title.toLowerCase()} (double-click: only this)` : `Open ${title.toLowerCase()} (double-click: only this)`, onclick: toggle, ondblclick: (e) => (e.preventDefault(), sectionAlone(id)) },
+        el('span', { class: 'a-caret', text: isOpen ? '▾' : '▸' }),
+        icon ? svg(icon) : null,
+        el('b', { text: title }),
+        summary ? el('span', { class: 'a-sec-summary', text: summary }) : null,
+      ),
+      el('button', { class: 'a-sec-alone', title: `Only ${title.toLowerCase()} - fold the rest so it takes the whole height`, 'aria-label': `Only ${title.toLowerCase()}`, onclick: () => sectionAlone(id) }, svg('alone')),
+    ),
+    el('div', { class: 'a-sec-body', hidden: !isOpen }, ...body),
   )
 }
 
@@ -947,7 +1015,8 @@ function actionsSection(a) {
   const list = a.actions ?? []
   const shared = state.data.teamShared !== false
   if (list.length === 0 && shared) return null
-  return el(
+  const latest = list[0]
+  return detailSection('actions', 'Who acted', latest ? `${list.length} · last: ${ACTION_WORDS[latest.action] ?? latest.action} by ${actorName(latest)}` : 'kept on this computer only', [el(
     'div',
     { class: 'a-actions' },
     list.length
@@ -965,7 +1034,7 @@ function actionsSection(a) {
         )
       : null,
     shared ? null : el('p', { class: 'muted', text: 'What you do with alerts is kept on this computer only: the team sees who looked once the team history is set up (Settings → Monitoring → Team history).' }),
-  )
+  )], { icon: 'person' })
 }
 
 /**
@@ -985,14 +1054,12 @@ function historySection(a) {
       ? `First time this alert has come${p.similar ? `; ${p.similar}${p.more ? '+' : ''} alike alert${p.similar === 1 ? '' : 's'} came before` : ''}.`
       : `The same alert came ${p.same}${p.more ? ' or more' : ''} time${p.same === 1 ? '' : 's'} before${p.last ? ` - last ${fullStamp(p.last)} (${ago(p.last)})` : ''}${p.first && p.first !== p.last ? `, first ${fullStamp(p.first)}` : ''}${p.similar ? `; ${p.similar} alike alert${p.similar === 1 ? '' : 's'} too` : ''}.`
   const list = past?.data?.list
-  return el(
+  return detailSection('before', 'Before', summary, [el(
     'div',
     { class: `a-history${p && p.same > 0 ? ' seen' : ''}${past?.error ? ' error' : ''}` },
     el(
       'div',
       { class: 'a-history-head' },
-      svg('clock'),
-      el('b', { text: 'Before' }),
       el('span', { text: summary }),
       el('span', { class: 'spacer' }),
       list || past?.pending ? null : el('button', { class: 'a-link', text: p ? 'Show them' : 'Look it up', onclick: () => ((state.past = { key: a.key, pending: true }), renderDetail(), send('past', { key: a.key })) }),
@@ -1018,7 +1085,7 @@ function historySection(a) {
           )
       : null,
     kindsTable(past?.data?.kinds ?? p?.kinds),
-  )
+  )], { icon: 'clock', tone: past?.error ? 'error' : p && p.same > 0 ? 'accent' : undefined })
 }
 
 /**
@@ -1284,6 +1351,7 @@ function hideAlerts(keys) {
 
 function explain(a) {
   state.explanation = { key: a.key, pending: true }
+  setSectionOpen('explain', true)
   renderDetail()
   send('explain', { key: a.key })
 }

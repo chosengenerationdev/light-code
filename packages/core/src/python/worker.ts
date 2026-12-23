@@ -107,6 +107,8 @@ export class PythonWorker {
   private start(): ChildProcessWithoutNullStreams {
     if (this.child !== undefined && this.child.exitCode === null && !this.child.killed) return this.child
 
+    // Named in the log: a chat that starts Python at start-up is one the shared preparation did not cover.
+    this.options.logger.info(`[python] started the worker (${this.options.pythonPath})`)
     const child = spawn(this.options.pythonPath, [this.options.workerScript], {
       cwd: this.options.cwd,
       env: this.options.env,

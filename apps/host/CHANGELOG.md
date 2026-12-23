@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.261.0
+
+- **`--prepare-codebase <dir>`** (repeatable, with `--prepare`): the preparing host also prepares each codebase's own Python - its virtual environment, the packages its tools import, and approving a tool already approved elsewhere on this computer - so its chats start none of it. Chats after a preparer show one start-up step, "using what Fire Code prepared", and log any Python, uv or worker they still start ("[python] asked …", "[python] started the worker").
+- Package checks are remembered per module now. Each codebase's Python tools import a different set of modules, and the answers used to be kept for the exact list asked, so a check made for one codebase never helped another. git and the expert's command line are found once for every chat sharing the folder, while their file is unchanged.
+
 ## 0.260.0
 
 - **Export and Import work in Fire Code, Fire Open Code, JetBrains and a browser** - under Settings → Providers and in the decision model and reranker panels. There the buttons did nothing: the host has no Save or Open dialog of its own and answered every request as cancelled. Now the window asks for the file to import itself, and saves an export itself (Fire Code's Save dialog, or a download in a browser), saying where it went.

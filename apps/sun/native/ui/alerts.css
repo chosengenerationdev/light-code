@@ -372,8 +372,82 @@ body.a-resizing .a-frame {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
+}
+.a-detail-head { flex: none; }
+/* The folding parts below the header: what is open shares the height, the message takes all that is left, and with the
+   message folded the open parts take it between them. Each scrolls inside itself. */
+.a-secs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 22px 16px;
   overflow: auto;
 }
+.a-sec {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface, transparent);
+}
+.a-sec.tone-accent { box-shadow: inset 3px 0 0 var(--accent); }
+.a-sec.tone-error { box-shadow: inset 3px 0 0 var(--lv-purple, #8b5cf6); }
+.a-sec-head { flex: none; display: flex; align-items: center; gap: 4px; padding-right: 6px; }
+.a-sec-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+.a-sec-toggle:hover { background: var(--hover, rgba(127, 127, 127, 0.08)); }
+.a-sec-toggle .a-caret { width: 10px; color: var(--text-3); }
+.a-sec-toggle svg, .a-sec-alone svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.a-sec-toggle b { flex: none; font-weight: 600; }
+.a-sec-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.a-sec.open .a-sec-summary { display: none; }
+.a-sec-alone {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  opacity: 0;
+}
+.a-sec-head:hover .a-sec-alone, .a-sec-alone:focus-visible { opacity: 1; }
+.a-sec-alone:hover { background: var(--hover, rgba(127, 127, 127, 0.12)); color: var(--text); }
+.a-sec-body { min-height: 0; overflow: auto; padding: 0 12px 10px; }
+.a-sec-body[hidden] { display: none; }
+.a-sec.open { flex: 0 1 auto; }
+/* The message, open: everything left over, never less than a usable frame. */
+.a-sec-message.open { flex: 1 1 0; min-height: 220px; }
+.a-sec-message .a-sec-body { flex: 1; display: flex; flex-direction: column; padding: 0 8px 8px; }
+/* Beside an open message the other open parts are kept to a share of the height, scrolling inside themselves. */
+.a-secs:has(.a-sec-message.open) .a-sec.open:not(.a-sec-message) { max-height: 38%; }
+/* Short parts keep their size rather than being squeezed to a row; past their share they scroll. */
+.a-sec-fields.open, .a-sec-actions.open { flex-shrink: 0; max-height: 30%; }
+/* With the message folded, the open parts take the whole height between them. */
+.a-secs:not(:has(.a-sec-message.open)) .a-sec.open { flex: 1 1 auto; }
+.a-sec.open .a-sec-body { flex: 1 1 auto; }
 .a-detail-head {
   padding: 16px 22px 12px;
   border-bottom: 1px solid var(--line);
@@ -417,7 +491,7 @@ body.a-resizing .a-frame {
 }
 
 .a-explain {
-  margin: 12px 22px 0;
+  margin: 0;
   padding: 10px 14px;
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
@@ -478,7 +552,9 @@ body.a-resizing .a-frame {
 }
 
 .a-fields {
-  margin: 12px 22px 0;
+  margin: 0;
+  border-collapse: collapse;
+  width: 100%;
   font-size: 12px;
 }
 .a-fields summary {
@@ -508,8 +584,8 @@ body.a-resizing .a-frame {
 .a-frame-wrap {
   flex: 1;
   display: flex;
-  min-height: 320px;
-  margin: 12px 22px 22px;
+  min-height: 160px;
+  margin: 4px 0 0;
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--line-strong);
@@ -654,7 +730,7 @@ body.a-resizing .a-frame {
 .a-past { padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; color: var(--text-2); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
 .a-past.new { background: color-mix(in srgb, var(--lv-blue, #3b82f6) 16%, transparent); }
 .a-info-note { font-size: 12px; color: var(--text-2); align-self: center; }
-.a-history { margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); font-size: 12.5px; }
+.a-history { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); font-size: 12.5px; }
 .a-history.seen { box-shadow: inset 3px 0 0 var(--accent); }
 .a-history.error { box-shadow: inset 3px 0 0 var(--lv-purple, #8b5cf6); }
 .a-history-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -677,7 +753,7 @@ body.a-resizing .a-frame {
 .a-who svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .a-agent { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 .a-agent svg, .a-actions-list svg { width: 14px; height: 14px; flex: none; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.a-actions { margin: 10px 0 4px; padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); font-size: 12.5px; }
+.a-actions { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); font-size: 12.5px; }
 .a-actions-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .a-actions-list li { display: flex; gap: 8px; align-items: flex-start; }
 .a-actions-list li.agent { color: var(--text-2); }
@@ -712,3 +788,6 @@ html.dark .a-find { background: var(--surface, #1e1e1e); }
 .a-find-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .a-find-body { padding: 4px 12px 10px 30px; font-size: 12.5px; }
 .a-find-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+
+.a-explain-foot { margin-top: 6px; text-align: right; }
+.a-sec-body > .a-agent { margin-top: 0; }

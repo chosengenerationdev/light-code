@@ -83,6 +83,7 @@ import {
 import os from 'node:os'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { cachedProgram, PREPARED_MARKER } from '../python/envCache.js'
 import {
   droppedFilesRoot as droppedFilesRootDir,
   mailAttachmentsRoot as mailAttachmentsRootDir,
@@ -958,6 +959,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     ...(personalToolsDir !== undefined ? { personalToolsDir, sharedWith: () => sharedWith('tools') } : {}),
     // One settings file for every codebase (Fire Code): one created venv and one uv/package answer for all of them.
     ...((services.sharedCacheDir ?? services.codebaseDir) !== undefined ? { venvRoot: (services.sharedCacheDir ?? services.codebaseDir) as string } : {}),
+    // A chat after Fire Code prepared (not the preparing host itself): one setup step on the bar, not each check.
+    ...(services.sharedCacheDir !== undefined && services.onPrepared === undefined ? { preparedMarker: path.join(services.sharedCacheDir, PREPARED_MARKER) } : {}),
     logger,
     // Fire Code: one review per tool's code on this machine, however many codebases hold it.
     ...(services.machineApprovalsFile !== undefined ? { machineApprovals: machineApprovals } : {}),
@@ -1213,7 +1216,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let gitCheck: { at: number; answer: Promise<boolean> } | undefined
   function gitAvailable(): Promise<boolean> {
     if (gitCheck === undefined || Date.now() - gitCheck.at > 60_000) {
-      const answer = ShadowGit.isGitAvailable()
+      // Found once for every chat sharing the folder while git's own file is unchanged (one settings file for every codebase).
+      const shared = services.sharedCacheDir ?? services.codebaseDir
+      const answer = shared === undefined ? ShadowGit.isGitAvailable() : cachedProgram(shared, 'git', process.env['PATH'] ?? process.env['Path'] ?? '', () => ShadowGit.isGitAvailable(), (ok) => (ok ? 'git' : undefined))
       gitCheck = { at: Date.now(), answer }
       void answer.then((ok) => {
         if (ok) gitCheck = { at: Number.POSITIVE_INFINITY, answer }
@@ -2522,7 +2527,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // Nothing is spawned for a *turn* unless the user turned it on (§13's opt-in posture). The
     // Agents tab probes on its own account, because being opened is the request.
     if (config.expert?.enabled !== true) return undefined
-    const detected = await detectCli(config.expert.path ?? 'claude')
+    const command = config.expert.path ?? 'claude'
+    // Found once for every chat sharing the folder while the program's file is unchanged.
+    const shared = services.sharedCacheDir ?? services.codebaseDir
+    const detected =
+      shared === undefined
+        ? await detectCli(command)
+        : await cachedProgram(shared, 'expert', `${command}|${process.env['PATH'] ?? process.env['Path'] ?? ''}`, () => detectCli(command), (info) => (info.available ? info.executable : undefined))
     return detected.available ? detected : undefined
   }
 
@@ -22537,7 +22548,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const parts: Promise<unknown>[] = [
         timed('Stored credentials', knownSecretValues()),
         timed('Skills', refreshSkills()),
-        timed('Python tools', configurePython(config)),
+        timed(
+          'Python tools',
+          configurePython(config).then(async () => {
+            // The preparing host also prepares each codebase's own Python, so their chats check nothing at start.
+            if (!preparing || (services.prepareCodebases ?? []).length === 0) return
+            for (const entry of await python.prepareCodebases(services.prepareCodebases ?? [])) {
+              logger.info(`[prepare] ${entry.codebase}: ${entry.problem ?? `${entry.tools} Python tool(s) ready`}`)
+            }
+          }),
+        ),
         ...(preparing ? [] : [timed('Git', gitAvailable()), timed('Expert', resolveExpert(config))]),
         timed('MCP servers', mcpStarted, false),
       ].map((part, index) => {
@@ -22571,6 +22591,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (services.onPrepared !== undefined) {
         const servers = await mcp.waitForAll(60_000)
         if (unfinished.size > 0) logger.warn(`[prepare] stopped waiting for: ${[...unfinished].join(', ')}`)
+        // The mark chats look for: what they need was worked out here (`preparedMarker`).
+        if (services.sharedCacheDir !== undefined) {
+          await fs
+            .writeFile(path.join(services.sharedCacheDir, PREPARED_MARKER), JSON.stringify({ at: new Date().toISOString(), codebases: services.prepareCodebases ?? [], unfinished: [...unfinished] }))
+            .catch(() => undefined)
+        }
         services.onPrepared({
           ...(unfinished.size > 0 ? { unfinished: [...unfinished] } : {}),
           seconds: Math.round((Date.now() - startedAt) / 100) / 10,

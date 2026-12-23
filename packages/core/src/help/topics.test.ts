@@ -431,6 +431,8 @@ describe('finding the right topic', () => {
       ['why do I need local qdrant for alert monitoring', 'alert-feeds'],
       ['a snoozed row in the monitor grid still looks snoozed when new data comes', 'monitoring'],
       ['use one settings file for all codebases so chats start quickly', 'fire-code'],
+      ['each chat still checks uv and python tools when starting', 'fire-code'],
+      ['the before section takes too much height, can I fold alert sections', 'alert-feeds'],
       ['preparing the shared settings is stuck and slow', 'fire-code'],
       ['fire code chats start slowly every time', 'fire-code'],
       ['set the notification level for red alerts to alarm', 'monitoring'],

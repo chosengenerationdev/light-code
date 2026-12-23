@@ -5228,6 +5228,18 @@ right-click → create a skill **with the agent**.
   roster, which a background check (the Claude command line) can change mid-turn - the process was replaced and its
   context lost (`strategyEndToEnd.test.ts`, Rust process). The roster and skills are fixed per turn now (`turnBriefing`,
   beside `agentBriefingTools`).
+  **"Each chat still checks uv and Python tools"** (VS Code 0.281.0, host 0.261.0, Fire Code 0.169.0): the preparer works in
+  its own empty folder, so it never saw the codebases. Measured with real uv/Python (`chatStartupShared.test.ts`): a
+  codebase's first chat started a Python worker to adopt a machine-approved tool, every chat ran `git --version`, and the
+  bar listed uv and venv steps. Now Fire Code passes `--prepare-codebase` for every non-hub codebase and branch folder
+  (`LaunchSpec.prepare_codebases`), and `PythonManager.prepareCodebases` resolves each one's interpreter (as a chat
+  would), adopts approvals into the folder's `.registry.json` (a temporary worker when the codebase has its own venv) and
+  asks the package check. Package answers are kept **per module per environment** (`envCache.ts` `envs`; were per whole
+  question, so codebases importing different sets never shared). `cachedProgram` keeps git's and the expert CLI's answers
+  in the same file while their file is unchanged. The preparer writes `prepared.json` (`PREPARED_MARKER`); a chat finding
+  it shows one step, "using what Fire Code prepared" (`SETUP_STEPS`), and every program a chat still starts is logged
+  `[python] asked …` / `[python] started the worker` - the test asserts none. A chat never ran the package check during
+  its own start (`checkPackages` returns before `ready`); it runs on later refreshes, where the per-module answers apply.
   **Still "preparing forever"** (Fire Code 0.158.0, reported again): chats started with the preparer still did its work at the
   same moment in the same folders. Chats on the shared file now **wait for the preparer** (`Preparer.hold`/`holds_chats`,
   `start()` in main.rs; at most `HOLD_CHATS_SECS` = 90 s, released by `release_held_chats` on exit, launch failure, the 4-min
@@ -5415,7 +5427,11 @@ right-click → create a skill **with the agent**.
   Code runs (`system::instance_running`, its single-instance mutex) Fire Open Code does not notify or run the monitoring
   agent (`fire_code_does_the_telling`).
 - **Colleagues' shared feeds are on their dashboard** (reported: not visible): `teamFeedsBanner` (Add… opens
-  `teamFeedsDialog(names)` ticked; Not now in localStorage) and a count on the team button. The window's body is pinned to
+  `teamFeedsDialog(names)` ticked; Not now in localStorage) and a count on the team button. **The alert pane folds**
+  (Fire Code 0.169.0): `detailSection` in alerts.js - Explanation, Fields, Who acted, Before, Message (`data-section`),
+  bodies kept in the DOM when folded (the frame is not reloaded), state in localStorage `alerts-section-<id>`, Before and
+  Fields folded at first; CSS: the open message is `flex: 1 1 0`, other open parts capped at 38% beside it (`:has`), all
+  open parts share the height when it is folded; "Only this" (`sectionAlone`, or a double-click) folds the rest. The window's body is pinned to
   the last grid row (`.a-app > .a-body { grid-row: 5 }`): a hidden bulk bar takes no row, which left the message frame and the
   tile drawer half height. List divider `#a-split` (`--a-list-w`, localStorage `alerts-list-width`).
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,

@@ -165,6 +165,8 @@ export interface ServerOptions {
   codebaseDir?: string
   /** See `SessionOptions.sharedCacheDir`. */
   sharedCacheDir?: string
+  /** See `SessionOptions.prepareCodebases`. */
+  prepareCodebases?: readonly string[]
   /** See `SessionOptions.onPrepared`. */
   onPrepared?: (report: PreparedReport) => void
   /** See `SessionOptions.mcpBroker`. */
@@ -586,6 +588,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       ...(options.mirrorRoot !== undefined ? { mirrorRoot: options.mirrorRoot } : {}),
       ...(options.codebaseDir !== undefined ? { codebaseDir: options.codebaseDir } : {}),
       ...(options.sharedCacheDir !== undefined ? { sharedCacheDir: options.sharedCacheDir } : {}),
+      ...(options.prepareCodebases !== undefined ? { prepareCodebases: options.prepareCodebases } : {}),
       ...(options.onPrepared !== undefined ? { onPrepared: options.onPrepared } : {}),
       ...(options.mcpBroker !== undefined ? { mcpBroker: options.mcpBroker } : {}),
       ...(options.mentionName !== undefined ? { mentionName: options.mentionName } : {}),

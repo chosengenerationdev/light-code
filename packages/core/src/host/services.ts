@@ -402,6 +402,12 @@ export interface HostServices {
    */
   onPrepared?: (report: PreparedReport) => void
   /**
+   * The codebases that use the shared settings file, for the preparing host (`--prepare-codebase`): it also works out
+   * what each one's chats need of Python (their own venv, the packages their tools import, approvals adopted from
+   * elsewhere), so no chat checks it again when it starts.
+   */
+  prepareCodebases?: readonly string[]
+  /**
    * The window's MCP server keeper (`mcp/broker.ts`, Fire Code and Fire Open Code): every stdio MCP server is shared with
    * the window's other chats and codebases that start it the same way, rather than started again by this host. Named by
    * the window in the environment (`LIGHT_CODE_MCP_BROKER`, `..._TOKEN`). Absent: each server is started here, as before.
