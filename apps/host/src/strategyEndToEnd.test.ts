@@ -135,6 +135,8 @@ async function run(fastFs: string | undefined): Promise<{ main: Body[]; spec: Bo
         { id: 'spec', label: 'Specialist', wireFormat: 'openai', baseUrl, model: 'spec', auth: { type: 'none' } },
       ],
       activeProfileId: 'main',
+      // On by default, and it reviews with the chat's model: its requests would land in this scripted model's turn.
+      observers: { auditor: { enabled: false } },
       // Auto, not Agent team: the strategy applies in every mode.
       modeId: 'auto',
       agents: { roles: { programmer: { kind: 'profile', profileId: 'spec' }, tester: { kind: 'profile', profileId: 'spec' } } },

@@ -1599,7 +1599,7 @@ still change files by hand.
     id: 'auditor',
     title: 'Auditor and Anti Hallucinator: recording, reviewing and steering the agent',
     keywords: [
-      'auditor', 'audit', 'audit log', 'audit trail', 'record everything', 'recording', 'compliance',
+      'auditor', 'audit', 'auditing', 'auditing on by default', 'audit log', 'audit trail', 'record everything', 'recording', 'compliance',
       'dangerous', 'not allowed', 'alert me', 'anti hallucinator', 'anti hallucination', 'hallucinate',
       'hallucinating', 'hallucination', 'focused', 'stay focused', 'making things up', 'watch the agent',
       'second model', 'reviewer', 'read_audit_log', 'audit index', 'handoff', 'observer',
@@ -1613,13 +1613,21 @@ still change files by hand.
 **Settings → Project → Auditor** and **Anti Hallucinator**, saved for the open project (\`observers\` in
 config, user-scope only - a repository cannot switch either on or off, or choose their model).
 
+**The Auditor is on by default** in every project, for each user on their own machine, and reviews with **the model you
+chat with**, following it when you change it. Each review is an extra request to that model: under "Model that reviews"
+choose a cheaper one, or **Record only** for none (\`observers.auditor.review\` false). Untick **Audit this project** and
+save to switch it off; a project where it was already saved as off stays off. The Anti Hallucinator is off until you
+switch it on and choose its model. Fire Code's background monitoring host is the exception: it is audited only where you
+saved the Auditor as on for the codebase whose settings monitoring uses.
+
 **The Auditor records everything the agent does** in this project: your requests, its reasoning (unless
 "Record the agent's reasoning too" is off), every tool call, every approval with the literal action you were
 shown, every result, and how each turn ended. The record is written by Light Code itself, so it is complete
 even with no model chosen. It goes to a journal on this machine (one file per session and day, under Light
 Code's storage folder, outside the repository; kept 90 days, \`observers.auditor.retentionDays\`), with
-secrets removed, and - when an OpenSearch connection exists - also to **your own index**,
-\`light-code-audit-<your name>\` (untick "Also record in my own OpenSearch index" to stop that). **Choose another index or
+secrets removed. With an OpenSearch connection it can also go to **your own index**,
+\`light-code-audit-<your name>\`: tick "Also record in my own OpenSearch index" - an Auditor that is on only by default
+keeps its record on this machine until you do. **Choose another index or
 an alias** under that box: type to search the connection's indexes and aliases (aliases are marked), or pick one; with
 several OpenSearch connections, choose which. Blank is your own. A name that does not exist yet is created; an alias
 takes the records through its write index (\`is_write_index\`), and says so if it has none.
@@ -1632,12 +1640,12 @@ workspace** (Jira's queue whenever it changes, each issue given to the agent, wo
 chats, the setup checked before Turn On) - alongside the agentic chats' own turns, which are recorded as every chat's
 are. The rules below apply to all of them. The Anti Hallucinator watches only the chat's own agent. Monitoring and the
 agentic workspace run in the chat of the codebase they belong to (monitoring: the codebase chosen in Fire Code's
-monitoring settings), so switch the Auditor on for that project.
+monitoring settings); for monitoring, tick and save the Auditor in that project.
 
 **It tells you at once when the agent does something dangerous or not allowed**: runs a command marked risky,
 changes a file outside the workspace, is refused a path on the deny list or outside the workspace, or calls a
 tool the mode does not allow. That is a Windows notification in Fire Code and a warning in VS Code; a run of
-them becomes one notice. With a model chosen, the Auditor also reviews each batch of steps and raises its own
+them becomes one notice. Unless set to Record only, the Auditor also reviews each batch of steps and raises its own
 alerts. Agents can read the record back with **read_audit_log** (summary first, then records with filters;
 rows go straight into the dataframe tool for custom analysis).
 

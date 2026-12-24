@@ -77,3 +77,30 @@ describe("the Auditor's index", () => {
     expect(saved.observers.auditor.indexName).toBeUndefined()
   })
 })
+
+describe('the Auditor by default', () => {
+  const save = (): Record<string, unknown> => {
+    act(() => ([...container.querySelectorAll('button')].find((b) => b.textContent === 'Save for this project') as HTMLButtonElement).click())
+    return ([...sent].reverse().find((m) => m.type === 'saveObservers') as unknown as { observers: { auditor: Record<string, unknown> } }).observers.auditor
+  }
+  const box = (id: string): HTMLInputElement => container.querySelector<HTMLInputElement>(`#${id}`)!
+
+  it("shows it on with the chat's model and no index copy, and can be switched off", () => {
+    act(() => root.render(<ObserversSection transport={transport} />))
+    deliver({ ...observers(), config: {} })
+    expect(box('obs-audit-on').checked).toBe(true)
+    expect(box('obs-audit-index').checked).toBe(false)
+    expect(container.textContent).toContain("The chat's model")
+    act(() => box('obs-audit-on').click())
+    expect(save()).toMatchObject({ enabled: false, opensearch: false })
+  })
+
+  it('keeps Record only when something else is saved', () => {
+    act(() => root.render(<ObserversSection transport={transport} />))
+    deliver({ ...observers(), config: { auditor: { review: false } } })
+    act(() => box('obs-audit-notify').click())
+    const saved = save()
+    expect(saved.review).toBe(false)
+    expect(saved.profileId).toBeUndefined()
+  })
+})

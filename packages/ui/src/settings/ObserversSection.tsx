@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 
-import { DEFAULT_AUDITOR_INSTRUCTIONS, DEFAULT_GUARD_INSTRUCTIONS, MAX_INSTRUCTIONS, type HostToUiMessage, type ObserverStatus, type ObserversMessage, type Transport, type UiToHostMessage } from '@light-code/core/browser'
+import { auditorSettings, DEFAULT_AUDITOR_INSTRUCTIONS, DEFAULT_GUARD_INSTRUCTIONS, MAX_INSTRUCTIONS, type HostToUiMessage, type ObserverStatus, type ObserversMessage, type Transport, type UiToHostMessage } from '@light-code/core/browser'
 
 import { Select } from '../Select.js'
 import { disabledWhen } from '../disabledWhen.js'
@@ -17,6 +17,9 @@ import { IndexPicker } from './IndexPicker.js'
  * tab's props are not threaded through App. Saved for the open project, like the rest of this tab.
  */
 
+/** The picker's value for "record, but let no model review"; blank means the chat's own model. */
+const RECORD_ONLY = ':record-only'
+
 type Draft = {
   auditor: { enabled: boolean; profileId: string; model: string; recordReasoning: boolean; notify: boolean; opensearch: boolean; storeId: string; indexName: string; prompt: string }
   guard: { enabled: boolean; profileId: string; model: string; prompt: string }
@@ -24,9 +27,10 @@ type Draft = {
 
 function draftFrom(message: ObserversMessage): Draft {
   const a = message.config.auditor ?? {}
+  const on = auditorSettings(message.config.auditor)
   const g = message.config.antiHallucination ?? {}
   return {
-    auditor: { enabled: a.enabled === true, profileId: a.profileId ?? '', model: a.model ?? '', recordReasoning: a.recordReasoning !== false, notify: a.notify !== false, opensearch: a.opensearch !== false, storeId: a.storeId ?? '', indexName: a.indexName ?? '', prompt: a.prompt ?? DEFAULT_AUDITOR_INSTRUCTIONS },
+    auditor: { enabled: on.enabled, profileId: on.review ? (a.profileId ?? '') : RECORD_ONLY, model: a.model ?? '', recordReasoning: on.recordReasoning, notify: on.notify, opensearch: on.opensearch, storeId: a.storeId ?? '', indexName: a.indexName ?? '', prompt: a.prompt ?? DEFAULT_AUDITOR_INSTRUCTIONS },
     guard: { enabled: g.enabled === true, profileId: g.profileId ?? '', model: g.model ?? '', prompt: g.prompt ?? DEFAULT_GUARD_INSTRUCTIONS },
   }
 }
@@ -39,8 +43,9 @@ function toConfig(draft: Draft, stored: ObserversMessage['config']): unknown {
     auditor: {
       ...stored.auditor,
       enabled: a.enabled,
-      ...(a.profileId !== '' ? { profileId: a.profileId } : { profileId: undefined }),
-      model: a.profileId !== '' && a.model !== '' ? a.model : undefined,
+      review: a.profileId === RECORD_ONLY ? false : undefined,
+      profileId: a.profileId !== '' && a.profileId !== RECORD_ONLY ? a.profileId : undefined,
+      model: a.profileId !== '' && a.profileId !== RECORD_ONLY && a.model !== '' ? a.model : undefined,
       recordReasoning: a.recordReasoning,
       notify: a.notify,
       opensearch: a.opensearch,
@@ -170,6 +175,11 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
     { value: '', label: 'No model', detail: 'Choose one' },
     ...message.profiles.map((p) => ({ value: p.id, label: p.label, detail: p.usable ? p.model : `${p.model} - not usable here (GitHub Copilot runs only inside VS Code)`, disabled: !p.usable })),
   ]
+  const auditorOptions = [
+    { value: '', label: "The chat's model", detail: 'Follows the model you chat with' },
+    { value: RECORD_ONLY, label: 'Record only', detail: 'No model reviews, no extra requests' },
+    ...profileOptions.slice(1),
+  ]
   const auditor = describe(message.state.auditor, message.state.auditorProblem, message.state.settings.auditor.enabled)
   const guard = describe(message.state.guard, message.state.guardProblem, message.state.settings.guard.enabled)
   const save = (): void => transport.post({ type: 'saveObservers', observers: toConfig(draft, message.config) } satisfies UiToHostMessage)
@@ -208,18 +218,20 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
         <Select
           id="obs-audit-model"
           value={draft.auditor.profileId}
-          options={profileOptions}
+          options={auditorOptions}
           onChange={(v) => set((d) => ({ ...d, auditor: { ...d.auditor, profileId: v, model: '' } }))}
           {...(noHelper !== undefined ? { title: noHelper } : {})}
         />
         <SeatModelPicker
           transport={transport}
-          profileId={draft.auditor.profileId === '' ? undefined : draft.auditor.profileId}
+          profileId={draft.auditor.profileId === '' || draft.auditor.profileId === RECORD_ONLY ? undefined : draft.auditor.profileId}
           value={draft.auditor.model === '' ? undefined : draft.auditor.model}
           onChange={(model) => set((d) => ({ ...d, auditor: { ...d.auditor, model: model ?? '' } }))}
           label="Its model"
         />
-        <span style={hint}>Without a model it records and checks the rules below, and nothing reviews the record.</span>
+        <span style={hint}>
+          On for every project unless you untick it. Reviews are extra requests to the model above: choose Record only, or a cheaper model, to spend less.
+        </span>
         <PromptEditor id="obs-audit-prompt" value={draft.auditor.prompt} fallback={DEFAULT_AUDITOR_INSTRUCTIONS} onChange={(v) => set((d) => ({ ...d, auditor: { ...d.auditor, prompt: v } }))} />
         <Check id="obs-audit-reasoning" checked={draft.auditor.recordReasoning} onChange={(v) => set((d) => ({ ...d, auditor: { ...d.auditor, recordReasoning: v } }))}>
           Record the agent&apos;s reasoning too

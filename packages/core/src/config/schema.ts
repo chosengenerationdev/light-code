@@ -871,11 +871,16 @@ export const observersConfigSchema = z
   .object({
     auditor: observerAgentConfigSchema
       .extend({
+        /**
+         * A model reviews the record (default on): `profileId`, else the chat's own model. Off: recorded and checked
+         * against the rules only. The defaults, `enabled` (on) included, belong to `observers/auditorSettings.ts`.
+         */
+        review: z.boolean(),
         /** Record the model's reasoning too (default on). Off: actions, approvals and results only. */
         recordReasoning: z.boolean(),
         /** Notify about dangerous or refused actions (default on): Windows in Fire Code, a warning in VS Code. */
         notify: z.boolean(),
-        /** Also write to this user's own OpenSearch index (default on, when OpenSearch is configured). */
+        /** Also write to this user's own OpenSearch index: on once the user switched the Auditor on, else only when true. */
         opensearch: z.boolean(),
         /** Which OpenSearch connection; absent: the active one if OpenSearch, else the first OpenSearch one. */
         storeId: z.string().min(1),

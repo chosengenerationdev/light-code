@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.172.0 (Fire Open Code 0.3.48)
+
+- **The Auditor is on by default**, in every project, and reviews with **the model you chat with**, following it when you change it. Settings → Project → Auditor: choose another model, **Record only** (no reviews, so no extra requests), or untick **Audit this project**. A project where it was saved as off stays off. An Auditor that was on with no model chosen used to record only; it now reviews with the chat's model unless you choose Record only.
+- **On by default, the record stays on this machine.** Nothing goes to OpenSearch until you tick "Also record in my own OpenSearch index"; an Auditor you had switched on yourself keeps writing there as before. The Anti Hallucinator is unchanged: off until you switch it on.
+- **A new chat keeps its strategy when you start it the moment a reply ends.** The finished chat was still being saved, and that late save removed the strategy the new chat had just stored, so it was gone after a reload. A session that had been closed could also write its old strategy back over one you had since changed or stopped.
+- Fire Code's background monitoring host is not audited by default, so scheduled checks do not start costing model requests; save the Auditor as on in that codebase to include them.
+
 ## 0.171.0 (Fire Open Code 0.3.47)
 
 - **The assistant now learns from you.** When you correct it or tell it something worth keeping ("no, we use pnpm", "I am in the payments team"), it keeps it with its new `learn` tool - for this codebase, or for everywhere (every codebase, chat and product on this computer). Nothing is asked first: each learning shows in the chat as a **Learned** line with **Undo**. Settings → Project → **Memory** lists all of it with who added each, and you can add your own to either scope. It may correct its own earlier learnings, never one you wrote.

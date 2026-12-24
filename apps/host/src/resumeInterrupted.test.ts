@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { startServer, type RunningServer } from './server.js'
 
@@ -105,9 +105,16 @@ async function crashedChat(setup: { dataDir: string; workspace: string; configFi
   await running.close()
   running = undefined
 
-  const file = await findTaskFile(setup.dataDir)
-  const task = JSON.parse(await fs.readFile(file, 'utf8')) as { messages: unknown[]; turnRunning?: boolean }
-  expect(task.turnRunning).toBeUndefined()
+  // A reply says it is done before it is saved, so the finished save can land a moment after the close.
+  const { file, task } = await vi.waitFor(
+    async () => {
+      const found = await findTaskFile(setup.dataDir)
+      const saved = JSON.parse(await fs.readFile(found, 'utf8')) as { messages: unknown[]; turnRunning?: boolean }
+      expect(saved.turnRunning).toBeUndefined()
+      return { file: found, task: saved }
+    },
+    { timeout: 10_000, interval: 50 },
+  )
   task.messages.push({ role: 'assistant', content: '', toolCalls: [{ id: 'call-1', name: 'list_files', arguments: '{"path":"."}' }] })
   task.turnRunning = true
   await fs.writeFile(file, JSON.stringify(task))

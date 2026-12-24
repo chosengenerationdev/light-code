@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.264.0
+
+- **The Auditor is on by default**, in every project, and reviews with **the model you chat with**, following it when you change it. Settings → Project → Auditor: choose another model, **Record only** (no reviews, so no extra requests), or untick **Audit this project**. A project where it was saved as off stays off. An Auditor that was on with no model chosen used to record only; it now reviews with the chat's model unless you choose Record only.
+- **On by default, the record stays on this machine.** Nothing goes to OpenSearch until you tick "Also record in my own OpenSearch index"; an Auditor you had switched on yourself keeps writing there as before. The Anti Hallucinator is unchanged: off until you switch it on.
+- **A new chat keeps its strategy when you start it the moment a reply ends.** The finished chat was still being saved, and that late save removed the strategy the new chat had just stored, so it was gone after a reload. A session that had been closed could also write its old strategy back over one you had since changed or stopped.
+
 ## 0.263.0
 
 - **The Auditor reviews without Fire Code, and with an older one.** Reviewing (and the Anti Hallucinator, and specialists in their own process) runs on the Rust helper this package carries. With Fire Code installed, its helper was used instead - and an older Fire Code's cannot review, so the Auditor fell back to recording only. Light Code now uses its own copy whenever the other cannot.

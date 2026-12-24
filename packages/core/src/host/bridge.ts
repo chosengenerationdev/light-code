@@ -547,6 +547,7 @@ import { lookupDirectory, profileFromPerson, type DirectoryPerson } from '../usa
 import { runFastFs } from '../tools/fastFs.js'
 import { LibraryReader } from '../library/snapshot.js'
 import { AuditIndex, auditIndexName } from '../observers/auditIndex.js'
+import { auditorSettings, type AuditorSettings } from '../observers/auditorSettings.js'
 import { isObserverNote, noteForAgent, previewText } from '../observers/events.js'
 import { ObserverHub, type ObserverSettings } from '../observers/hub.js'
 import { newSessionId, pruneAudit, workspaceAuditFolder } from '../observers/journal.js'
@@ -6842,18 +6843,46 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return { tls: out, ...(warning !== undefined ? { warning } : {}) }
   }
 
+  /**
+   * The Auditor's settings with their defaults. On by default only where there is a project (its switch is in the
+   * Project tab) and a chat: Fire Code's monitoring and preparing hosts run by themselves, and a review of every
+   * scheduled check would be model calls nobody asked for. Switching it on for the project covers those too.
+   */
+  const auditorOf = (config: LightCodeConfig): AuditorSettings =>
+    auditorSettings(config.observers?.auditor, workspaceRoot !== undefined && services.monitorExecutor === undefined && services.onPrepared === undefined)
+
+  /** The profile the Auditor reviews with: the one chosen for it, else whatever the chat is using now. */
+  function auditorProfile(config: LightCodeConfig): ProviderProfile | undefined {
+    const auditor = config.observers?.auditor
+    if (!auditorOf(config).review) return undefined
+    const byId = (id: string): ProviderProfile | undefined => (config.profiles ?? []).find((p) => p.id === id)
+    if (auditor?.profileId !== undefined) {
+      const chosen = byId(auditor.profileId)
+      return chosen === undefined ? undefined : withSeatModel(chosen, auditor.model)
+    }
+    // In Fire Open Code the chat's model is the one picked for OpenCode.
+    const picked = services.openCode === true && config.openCode?.profileId !== undefined ? byId(config.openCode.profileId) : undefined
+    if (picked !== undefined) return withSeatModel(picked, config.openCode?.model)
+    try {
+      return resolveActiveProfile(config)
+    } catch {
+      return undefined
+    }
+  }
+
   /** The connection `observerIndex` writes to, so choosing another connection with the same index name is noticed. */
   let observerIndexStore: string | undefined
   async function resolveAuditIndex(config: LightCodeConfig): Promise<AuditIndex | undefined> {
     const auditor = config.observers?.auditor
-    if (auditor?.enabled !== true || auditor.opensearch === false) return undefined
+    const effective = auditorOf(config)
+    if (!effective.enabled || !effective.opensearch) return undefined
     const stores = config.vectorStores ?? {}
     const active = config.activeVectorStoreId !== undefined && stores[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : undefined
-    const id = auditor.storeId ?? active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
+    const id = auditor?.storeId ?? active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
     const store = id !== undefined ? stores[id] : undefined
     if (id === undefined || store === undefined || store.kind !== 'opensearch') return undefined
     // The index or alias chosen in the panel, else this user's own.
-    const name = auditor.indexName?.trim() || auditIndexName(cachedAttribution.author ?? os.userInfo().username)
+    const name = auditor?.indexName?.trim() || auditIndexName(cachedAttribution.author ?? os.userInfo().username)
     if (observerIndex !== undefined && observerIndex.index === name && observerIndexStore === id) return observerIndex
     observerIndexStore = id
     try {
@@ -6871,12 +6900,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const config = (await configManager.load()).config
     const settings = role === 'auditor' ? config.observers?.auditor : config.observers?.antiHallucination
     const name = role === 'auditor' ? 'The Auditor' : 'The Anti Hallucinator'
-    if (settings?.profileId === undefined) {
-      return { problem: role === 'auditor' ? 'Recording only: choose a model for the Auditor to have each step reviewed and judged as well.' : 'Choose a model for the Anti Hallucinator.' }
+    if (role === 'auditor' && !auditorOf(config).review) return { problem: 'Recording only, as chosen: nothing reviews the record.' }
+    if (role === 'guard' && settings?.profileId === undefined) return { problem: 'Choose a model for the Anti Hallucinator.' }
+    const found = role === 'auditor' ? auditorProfile(config) : (config.profiles ?? []).find((p) => p.id === settings?.profileId)
+    if (found === undefined) {
+      return { problem: settings?.profileId === undefined ? 'Recording only: no provider is set up yet, so there is no model to review with.' : `${name}'s provider profile no longer exists. Choose another.` }
     }
-    const found = (config.profiles ?? []).find((p) => p.id === settings.profileId)
-    if (found === undefined) return { problem: `${name}'s provider profile no longer exists. Choose another.` }
-    const profile = withSeatModel(found, settings.model)
+    const profile = role === 'auditor' ? found : withSeatModel(found, settings?.model)
     if (profile.wireFormat === 'vscode-lm') return { problem: `${name} runs in its own process and cannot use GitHub Copilot through VS Code. Choose a profile that talks OpenAI, Anthropic or Gemini.` }
     const exe = await helperWith('watch')
     if (exe === undefined) {
@@ -6898,7 +6928,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return new ObserverAgent({
       exe,
       role,
-      system: role === 'auditor' ? auditorPrompt({ ...context, instructions: settings.prompt }) : guardPrompt({ ...context, instructions: settings.prompt, memory: memoryOn(config) }),
+      system: role === 'auditor' ? auditorPrompt({ ...context, instructions: settings?.prompt }) : guardPrompt({ ...context, instructions: settings?.prompt, memory: memoryOn(config) }),
       window: capabilities.contextWindow,
       model: {
         wire: profile.wireFormat,
@@ -6990,7 +7020,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (reranker !== undefined) out['reranker'] = reranker
     const vision = model(config.visionModel?.profileId, config.visionModel?.model)
     if (vision !== undefined) out['vision model'] = vision
-    const auditor = config.observers?.auditor?.enabled === true ? model(config.observers.auditor.profileId, config.observers.auditor.model) : undefined
+    const auditor = auditorOf(config).enabled ? auditorProfile(config)?.model : undefined
     if (auditor !== undefined) out['Auditor'] = auditor
     const guard = config.observers?.antiHallucination?.enabled === true ? model(config.observers.antiHallucination.profileId, config.observers.antiHallucination.model) : undefined
     if (guard !== undefined) out['Anti Hallucinator'] = guard
@@ -7038,14 +7068,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function applyObserverSettings(given?: LightCodeConfig): Promise<void> {
     const config = given ?? (await configManager.load()).config
     const o = config.observers ?? {}
+    const audit = auditorOf(config)
     const settings: ObserverSettings = {
-      auditor: { enabled: o.auditor?.enabled === true, recordReasoning: o.auditor?.recordReasoning !== false, notify: o.auditor?.notify !== false },
+      auditor: { enabled: audit.enabled, recordReasoning: audit.recordReasoning, notify: audit.notify },
       guard: { enabled: o.antiHallucination?.enabled === true },
     }
     observerIndex = await resolveAuditIndex(config)
-    const profileOf = (id: string | undefined): unknown => (config.profiles ?? []).find((p) => p.id === id)
+    // Without the thinking level and other models' corrections: moving the chat's slider must not restart a reviewer.
+    const connection = (p: ProviderProfile | undefined): unknown =>
+      p === undefined ? null : { ...p, label: undefined, thinking: undefined, modelThinking: undefined, modelOverrides: undefined }
+    const auditorModel = audit.enabled ? auditorProfile(config) : undefined
     // The prompts too: an edited one takes effect by starting the process afresh with it.
-    const modelKey = JSON.stringify([profileOf(o.auditor?.profileId), profileOf(o.antiHallucination?.profileId), o.auditor?.model ?? '', o.antiHallucination?.model ?? '', config.tls ?? null, config.certDir ?? null, o.auditor?.prompt ?? '', o.antiHallucination?.prompt ?? ''])
+    const modelKey = JSON.stringify([connection(auditorModel), audit.review, connection((config.profiles ?? []).find((p) => p.id === o.antiHallucination?.profileId)), o.antiHallucination?.model ?? '', config.tls ?? null, config.certDir ?? null, o.auditor?.prompt ?? '', o.antiHallucination?.prompt ?? ''])
     const key = `${JSON.stringify(settings)}|${modelKey}`
     if (key === observerKey) return
     const restart = observerKey !== '' && modelKey !== observerModelKey
@@ -7649,8 +7683,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    */
   let persistTimer: ReturnType<typeof setTimeout> | undefined
   let persisting: Promise<void> = Promise.resolve()
+  let persistStopped = false
   function persistSoon(): void {
-    if (persistTimer !== undefined) return
+    if (persistTimer !== undefined || persistStopped) return
     persistTimer = setTimeout(() => {
       persistTimer = undefined
       persisting = persisting.then(() => persistActiveTask()).catch(() => undefined)
@@ -7676,6 +7711,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return fs.readFile(composerDraftFile(), 'utf8').catch(() => '')
   }
 
+  /*
+   * The empty chat's steering file is written and removed one at a time, in the order asked. A reply
+   * says it is done before it is saved, so New chat could write its strategy and the old chat's late save then remove
+   * it - lost at the next reload.
+   */
+  let steeringWrites: Promise<void> = Promise.resolve()
+  function inSteeringOrder(work: () => Promise<void>): Promise<void> {
+    steeringWrites = steeringWrites
+      .then(work)
+      .catch((error: unknown) => logger.warn(`Could not keep this chat's plan and strategy: ${describeFailure(error, true)}`))
+    return steeringWrites
+  }
+
   /** Writes the current conversation. Called after every turn, not only at the end. */
   async function persistActiveTask(): Promise<void> {
     if (workspaceRoot === undefined) return
@@ -7686,11 +7734,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * strategy chosen for a new chat, or carried in by a handoff, survives a reload until the first message saves it.
        */
       if (pending !== undefined && backgroundRun !== true) {
-        await writePendingSteering(pending, {
+        // Read now, not when its turn comes: a scheduled run may have put its own conversation in place by then.
+        const steering: ChatSteering = {
           ...(activePlan !== undefined ? { plan: activePlan, planProgress: activePlanProgress } : {}),
           ...(activeStrategy !== undefined ? { strategy: activeStrategy, strategyProgress, strategyExchanges } : {}),
           ...(chatPicks !== undefined ? { skillToolPicks: chatPicks } : {}),
-        }).catch((error: unknown) => logger.warn(`Could not keep this chat's plan and strategy: ${describeFailure(error, true)}`))
+        }
+        await inSteeringOrder(() => writePendingSteering(pending, steering))
       }
       return
     }
@@ -7721,8 +7771,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
     try {
       await taskStore.save(redactTask(task, await knownSecretValues()))
-      // The task carries the plan and strategy now; the file that kept them for the empty chat goes.
-      if (pending !== undefined && backgroundRun !== true) await clearPendingSteering(pending)
+      // The task carries the plan and strategy now; the file that kept them for the empty chat goes - unless another
+      // chat was started while this one was being saved, whose file it is by now.
+      if (pending !== undefined && backgroundRun !== true) {
+        await inSteeringOrder(async () => {
+          if (activeTaskId === task.id) await clearPendingSteering(pending)
+        })
+      }
     } catch (error) {
       // A failed save must not take the conversation down with it — the user would lose
       // the turn they just had on top of the history they were already going to lose.
@@ -7861,7 +7916,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const pending = pendingSteeringPath()
     if (pending !== undefined && backgroundRun !== true) {
       if (options.keepStrategy !== undefined || options.keepPicks !== undefined) await persistActiveTask()
-      else await clearPendingSteering(pending)
+      else await inSteeringOrder(() => clearPendingSteering(pending))
     }
 
     post({ type: 'taskRestored', taskId: undefined, entries: [] })
@@ -23804,6 +23859,9 @@ ${contents}
       // A pending reindex would otherwise fire after teardown and post to a dead webview.
       if (docsReindexTimer !== undefined) clearTimeout(docsReindexTimer)
       if (docsRetryTimer !== undefined) clearTimeout(docsRetryTimer)
+      // A save due later would write this session's plan and strategy over what the next one chose.
+      persistStopped = true
+      if (persistTimer !== undefined) clearTimeout(persistTimer)
       if (scheduleTimer !== undefined) clearInterval(scheduleTimer)
       clearInterval(webChatRelayTimer)
       webChatRelay?.dispose()

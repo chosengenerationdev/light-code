@@ -3635,6 +3635,14 @@ Then, mid-build: **tools for agents to read the audit record later** (`read_audi
   panel): `ui/settings/IndexPicker.tsx` reuses `requestReadOnlySkillIndexes`, whose answer now carries `aliases` (OpenSearch
   writer `listNames`). `AuditIndex.ensureIndex` HEADs first - PUT over an alias name is refused - and an alias with no
   write index names `is_write_index`.
+- **The Auditor is on by default, with the chat's model** (VS Code 0.284.0, host 0.264.0, Fire Code 0.172.0, Fire Open
+  Code 0.3.48; asked for in those words). `observers/auditorSettings.ts` owns every default, for the bridge and the
+  panel: never read `auditor.enabled` directly. No `profileId` = the active profile (Fire Open Code: `openCode`),
+  followed when it changes; `review: false` = record only. A stored `enabled: false` stays off. **By default nothing
+  goes to OpenSearch**: only `enabled: true` stored, or `opensearch: true`, writes the index - a search connection is
+  often a shared cluster and the record holds whole chats. The default skips hosts with no project folder, the monitor
+  executor and the preparer (background work would cost model calls); an explicit on covers them. The Anti Hallucinator
+  is unchanged. `apps/host/src/auditorDefault.test.ts`.
 - **Not verified against a live gateway** - against a loopback stand-in model and the real binary only. A team
   member's machine reading another's index is not offered: the index is the user's own.
 - **`watch` and `agent` use whichever helper has them** (`helperWith` in the bridge, VS Code 0.283.0, host 0.263.0;
@@ -4031,6 +4039,9 @@ chats keep different strategies, persisted; a new chat starts with none (since r
   exchange log is kept.
 - Handoff already carried the strategy (§12ar); unchanged. `apps/host/src/strategyPerChat.test.ts` restarts a real
   host on one data folder through every case above and fails on the old restore (checked); `agent/newWork.test.ts`.
+- **`done` is posted before the turn is saved**, so the finished chat's late save cleared the strategy a new chat had just written
+  (VS Code 0.284.0). Writes to the pending file go through `inSteeringOrder`, a save clears it only while its own task is still open, and
+  `dispose` stops `persistSoon`. A test that closes a host right after `done` must wait for the save.
 
 ## 12ay. Custom roles in a strategy, lean main context, startup bar, automatic handoff, no step limit (VS Code 0.215.0, host 0.190.0, Fire Code 0.88.0)
 

@@ -94,8 +94,9 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
 ### Watching and steering the agent
 
 - **The Auditor** records everything the agent does — every request, reasoning step, tool call,
-  approval and result — to a journal on your machine (and, optionally, your own OpenSearch
-  index), and alerts you to dangerous or refused actions. **Report on this chat** tells you which
+  approval and result — to a journal on your machine (and, if you tick it, your own OpenSearch
+  index). On by default, reviewing with the model you chat with (extra requests to it; choose
+  Record only for none). It alerts you to dangerous or refused actions. **Report on this chat** tells you which
   roles and models took part and, request by request, what happened behind the scenes: each
   decision model choice with its probability, each reranker run, the memory used, specialists
   consulted, retries — so you can check things went the way you wanted.

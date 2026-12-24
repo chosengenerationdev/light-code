@@ -101,9 +101,23 @@ async function start(dataDir: string, workspace: string, configFile: string): Pr
     post,
     until,
     async activeStrategy() {
+      // A change and the request after it are each answered, in no promised order, so one answer can belong to the step
+      // before. The answer is the last one, once the host has had nothing more to say about it for a while.
       inbox.splice(0, inbox.length, ...inbox.filter((m) => m.type !== 'strategies'))
       await post({ type: 'requestStrategies' })
-      return (await until((m) => m.type === 'strategies'))['active']
+      let last = await until((m) => m.type === 'strategies')
+      for (let quietSince = Date.now(); Date.now() - quietSince < 750; ) {
+        const response = await fetch(`${url}/api/poll`, { headers: { Origin: url } })
+        for (const message of ((await response.json()) as { messages: Message[] }).messages) {
+          if (message.type !== 'strategies') inbox.push(message)
+          else {
+            last = message
+            quietSince = Date.now()
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 40))
+      }
+      return last['active']
     },
   }
 }
@@ -181,5 +195,54 @@ describe('a strategy chosen for a chat', () => {
     await host.post({ type: 'openTask', id: tasks.tasks[0]!.id })
     await host.until((m) => m.type === 'taskRestored' && m['taskId'] === tasks.tasks[0]!.id)
     expect(await host.activeStrategy()).toMatchObject({ id: 'review-first' })
+  }, 60_000)
+
+  it("keeps a new chat's strategy when the last chat is still being saved", async () => {
+    // A reply says it is done before it is saved. New chat pressed in that moment wrote its strategy, and the late save
+    // then removed it as the old chat's leftover, so a reload lost it.
+    const { baseUrl } = await standInModel()
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-perchat-data-'))
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-perchat-ws-'))
+    folders.push(dataDir, workspace)
+    const configFile = path.join(dataDir, 'config.json')
+    await fs.writeFile(
+      configFile,
+      JSON.stringify({
+        profiles: [{ id: 'main', label: 'Main', wireFormat: 'openai', baseUrl, model: 'main', auth: { type: 'none' } }],
+        activeProfileId: 'main',
+        modeId: 'auto',
+        observers: { auditor: { enabled: false } },
+      }),
+    )
+    const host = await start(dataDir, workspace, configFile)
+    await host.post({ type: 'saveStrategy', strategy: STRATEGY, use: true })
+    await host.until((m) => m.type === 'strategyResult')
+    const kept = async (): Promise<string[]> =>
+      (await fs.readdir(dataDir, { recursive: true })).filter((file) => /pending-chat[\\/][^\\/]+\.json$/.test(file))
+
+    for (let round = 0; round < 12; round += 1) {
+      // A long message makes the save slow enough to still be running, whatever the disk.
+      await host.post({ type: 'sendMessage', text: `Round ${String(round)}. ${'word '.repeat(400_000)}` })
+      await host.until((m) => m.type === 'done')
+      await host.post({ type: 'newTask' })
+      await host.until((m) => m.type === 'taskRestored' && m['taskId'] === undefined)
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(await kept(), `round ${String(round)}`).toHaveLength(1)
+    }
+
+    // Closed with a save still due, it must not write its strategy back over what the next session chose.
+    await host.post({ type: 'sendMessage', text: 'One more.' })
+    await host.until((m) => m.type === 'done')
+    await host.post({ type: 'newTask' })
+    await host.until((m) => m.type === 'taskRestored' && m['taskId'] === undefined)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await kept()).toHaveLength(1)
+    await running?.close()
+    const next = await start(dataDir, workspace, configFile)
+    expect(await next.activeStrategy()).toMatchObject({ id: 'review-first' })
+    await next.post({ type: 'useStrategy' })
+    expect(await next.activeStrategy()).toBeUndefined()
+    await new Promise((resolve) => setTimeout(resolve, 3_500))
+    expect(await kept()).toHaveLength(0)
   }, 60_000)
 })

@@ -186,6 +186,7 @@ export type { AgentWrite, ArtifactEntry, ArtifactInfo, ArtifactKind, ArtifactLis
 export { DEFAULT_LOOP_ROUNDS, groupKind, groupName, strategyOrder, type Strategy, type StrategyEdge, type StrategyExchange, type StrategyGroup, type StrategyNode, type StrategyProgress } from './strategy/strategy.js'
 export type { ObserverPanelState } from './observers/hub.js'
 export type { ObserverStatus } from './observers/process.js'
+export { auditorSettings, type AuditorSettings } from './observers/auditorSettings.js'
 export { DEFAULT_AUDITOR_INSTRUCTIONS, DEFAULT_GUARD_INSTRUCTIONS, MAX_INSTRUCTIONS } from './observers/prompts.js'
 export type { PythonStatus } from './python/manager.js'
 
