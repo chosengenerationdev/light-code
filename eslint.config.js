@@ -112,6 +112,7 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/learningMemory.test.ts',
+      'apps/host/src/observerHelper.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
       'apps/host/src/speechModel.test.ts',
       // The tool and skill index kept current: a stand-in Qdrant and embedding endpoint on loopback. Ingress only.
@@ -182,6 +183,7 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/learningMemory.test.ts',
+      'apps/host/src/observerHelper.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
       'apps/host/src/speechModel.test.ts',
       'apps/host/src/typeAhead.test.ts',

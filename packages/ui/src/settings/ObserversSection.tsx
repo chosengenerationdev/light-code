@@ -174,7 +174,7 @@ export function ObserversSection(props: { transport: Transport }): ReactElement 
   const guard = describe(message.state.guard, message.state.guardProblem, message.state.settings.guard.enabled)
   const save = (): void => transport.post({ type: 'saveObservers', observers: toConfig(draft, message.config) } satisfies UiToHostMessage)
   const set = (change: (d: Draft) => Draft): void => setDraft((d) => (d === undefined ? d : change(d)))
-  const noHelper = message.helper ? undefined : 'The Rust helper here has no "watch" (it comes with Fire Code and the Windows VS Code extension). Recording still works; reviews need it.'
+  const noHelper = message.helper ? undefined : 'No Rust helper here can review ("watch"; it comes with Fire Code and the Windows VS Code extension and Node host). Recording still works; reviews need it.'
   const saveBar = (
     <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
       <button type="button" style={primaryButtonStyle(!dirty)} {...disabledWhen([!dirty, 'Nothing has changed since the last save.'])} onClick={save}>

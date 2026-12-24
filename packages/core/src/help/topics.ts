@@ -1672,8 +1672,9 @@ model you chose (an OpenAI, Anthropic or Gemini profile; GitHub Copilot cannot b
 certificates are the profile's, exactly as for the chat. Every reply carries the observer's running notes, so
 when its context passes 70% Light Code starts a fresh process seeded with those notes - nothing has to be
 written at the limit. A process that keeps failing is stopped after five starts in ten minutes; **Restart
-processes** starts both afresh. The helper ships with Fire Code and the Windows VS Code extension; elsewhere the
-Auditor still records but nothing reviews.
+processes** starts both afresh. The helper ships with Fire Code, the Windows VS Code extension and the Windows
+Node host, so reviewing works without Fire Code installed; with an older Fire Code installed, Light Code uses its
+own copy for reviews. On other systems the Auditor still records but nothing reviews.
 `,
   },
   {

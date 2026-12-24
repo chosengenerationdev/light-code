@@ -808,6 +808,32 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           return fastFsOps
         })
   /*
+   * The helper for an operation the host's main helper may lack (`watch` for the Auditor and Anti Hallucinator,
+   * `agent` for specialists in their own process). The main helper is Fire Code's when it is installed, and an
+   * older Fire Code's has neither - while the copy this package carries (`windowsHelper`) does. So the main one
+   * is asked first and the carried one second; reported, never guessed. Asked once each.
+   */
+  const helperAnswers = new Map<string, Promise<ReadonlySet<string> | undefined>>()
+  function opsOf(exe: string): Promise<ReadonlySet<string> | undefined> {
+    if (exe === services.fastFs) return fastFsAnswered
+    let answer = helperAnswers.get(exe)
+    if (answer === undefined) {
+      answer = fastFsCapabilities(exe).then((found) => found?.ops)
+      helperAnswers.set(exe, answer)
+    }
+    return answer
+  }
+  async function helperWith(op: string): Promise<string | undefined> {
+    const candidates = [...new Set([services.fastFs, services.windowsHelper].filter((exe): exe is string => exe !== undefined))]
+    for (const exe of candidates) {
+      if ((await opsOf(exe))?.has(op) === true) {
+        if (exe !== services.fastFs) logger.info(`Using ${exe} for "${op}": ${services.fastFs ?? 'the main helper'} does not have it.`)
+        return exe
+      }
+    }
+    return undefined
+  }
+  /*
    * Whether the helper that does this host's Windows work takes screenshots (`screen_capture`): an older Fire Code's
    * helper lacks the operation, and a tool it would only fail is not offered.
    */
@@ -6852,11 +6878,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (found === undefined) return { problem: `${name}'s provider profile no longer exists. Choose another.` }
     const profile = withSeatModel(found, settings.model)
     if (profile.wireFormat === 'vscode-lm') return { problem: `${name} runs in its own process and cannot use GitHub Copilot through VS Code. Choose a profile that talks OpenAI, Anthropic or Gemini.` }
-    const exe = services.fastFs
-    const ops = await fastFsAnswered
-    if (exe === undefined || ops === undefined || !ops.has('watch')) {
+    const exe = await helperWith('watch')
+    if (exe === undefined) {
+      const any = services.fastFs ?? services.windowsHelper
       return {
-        problem: `${name} runs on the Rust helper (fire-fs ${exe === undefined ? 'is not available in this host' : 'here is older than this build and has no "watch"'}). It ships with Fire Code and the Windows VS Code extension, and the Node host uses Fire Code's when it is installed.`,
+        problem: `${name} runs on the Rust helper (fire-fs ${any === undefined ? 'is not available in this host' : 'here is older than this build and has no "watch"'}). The Windows VS Code extension and the Node host carry it; on other systems only recording works.`,
       }
     }
     const strategy = observerStrategy(config, profile)
@@ -7038,14 +7064,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   async function postObservers(): Promise<void> {
     const config = (await configManager.load()).config
-    const ops = await fastFsAnswered
+    const watcher = await helperWith('watch')
     post({
       type: 'observers',
       hasWorkspace: workspaceRoot !== undefined,
       config: config.observers ?? {},
       state: observerHub.panel(observerIndex?.index),
       profiles: (config.profiles ?? []).map((p) => ({ id: p.id, label: p.label, model: p.model, usable: p.wireFormat !== 'vscode-lm' })),
-      helper: services.fastFs !== undefined && ops !== undefined && ops.has('watch'),
+      helper: watcher !== undefined,
       opensearch: Object.values(config.vectorStores ?? {}).some((store) => store.kind === 'opensearch'),
       ...auditIndexChoices(config),
     })
@@ -20658,13 +20684,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      * limit, and the main agent's context holding none of it. The in-process consultation below remains for a
      * host without the helper.
      */
-    const exe = services.fastFs
+    const exe = await helperWith('agent')
     /*
      * Not for Gemini: from Gemini 3 on a tool call's thought signature must come back with it, and the Rust
      * process does not carry it - the in-process consultation does (`providers/geminiCompat.ts`).
      */
     const gemini = isGeminiModel(seatProfile.model, seatProfile.baseUrl)
-    if (exe !== undefined && seatProfile.wireFormat !== 'vscode-lm' && !gemini && (await fastFsAnswered)?.has('agent') === true) {
+    if (exe !== undefined && seatProfile.wireFormat !== 'vscode-lm' && !gemini) {
       const system = buildAgentPrompt({
         prompt: agent.prompt,
         question: '',

@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.283.0
+
+- **The Auditor reviews without Fire Code, and with an older one.** Reviewing (and the Anti Hallucinator, and specialists in their own process) runs on the Rust helper this package carries. With Fire Code installed, its helper was used instead - and an older Fire Code's cannot review, so the Auditor fell back to recording only. Light Code now uses its own copy whenever the other cannot.
+
 ## 0.282.0
 
 - **The assistant now learns from you.** When you correct it or tell it something worth keeping ("no, we use pnpm", "I am in the payments team"), it keeps it with its new `learn` tool - for this codebase, or for everywhere (every codebase, chat and product on this computer). Nothing is asked first: each learning shows in the chat as a **Learned** line with **Undo**. Settings → Project → **Memory** lists all of it with who added each, and you can add your own to either scope. It may correct its own earlier learnings, never one you wrote.

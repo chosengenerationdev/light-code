@@ -3637,6 +3637,10 @@ Then, mid-build: **tools for agents to read the audit record later** (`read_audi
   write index names `is_write_index`.
 - **Not verified against a live gateway** - against a loopback stand-in model and the real binary only. A team
   member's machine reading another's index is not offered: the index is the user's own.
+- **`watch` and `agent` use whichever helper has them** (`helperWith` in the bridge, VS Code 0.283.0, host 0.263.0;
+  asked for: auditing must work without Fire Code). The main helper (`fastFs`) is Fire Code's when installed, and an
+  older Fire Code's lacks `watch`, which switched reviewing off; the carried copy (`windowsHelper`) is asked second.
+  `apps/host/src/observerHelper.test.ts` stands in an old helper with Node; it fails on the old bridge.
 
 ## 12aq. Team admins, owners and owners' approval (VS Code 0.200.0, host 0.175.0, Fire Code 0.73.0)
 
