@@ -1,3 +1,4 @@
+import { WebChatExchange, type WebChatProgressState } from './WebChatExchange.js'
 import { Chart } from './charts/Chart.js'
 import { Diagram } from './diagrams/Diagram.js'
 import type { LearnedEntry, ToolCallSummary, TranscriptEntry } from '@light-code/core/browser'
@@ -27,7 +28,10 @@ export type DisplayMessage =
       pending?: boolean
     })
   | (Extract<TranscriptEntry, { kind: 'reasoning' }> & { pending?: boolean })
-  | Extract<TranscriptEntry, { kind: 'tool' }>
+  | (Extract<TranscriptEntry, { kind: 'tool' }> & {
+      /** The web chat's answer so far, while this call waits for it. */
+      webChatProgress?: WebChatProgressState
+    })
   /*
    * A chart and its failure, both derived from the `show_chart` call in the transcript. Neither
    * is stored: they come back out of the messages on reload, like everything else here.
@@ -571,7 +575,9 @@ export function MessageList(props: MessageListProps): ReactElement {
   return (
     <div role="log" aria-live="polite">
       {props.messages.map((message, index) =>
-        message.kind === 'tool' ? (
+        message.kind === 'tool' && (message.toolCall.webChat !== undefined || message.webChatProgress !== undefined) ? (
+          <WebChatExchange key={index} toolCall={message.toolCall} progress={message.webChatProgress} />
+        ) : message.kind === 'tool' ? (
           <ToolBlock
             key={index}
             toolCall={message.toolCall}

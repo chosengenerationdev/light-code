@@ -156,6 +156,12 @@ export const agentAssignmentSchema = z
     /** `cli` is the Claude command line; `profile` names one of the user's provider profiles. */
     kind: z.enum(['cli', 'profile']),
     profileId: z.string().optional(),
+    /**
+     * The organisation's web chat holds this seat (`webchat/`), with `kind: 'profile'` and no `profileId`. Not a third
+     * kind: a window still running an older version shares this file, and would refuse all of it over a kind it does
+     * not know, where this reads there as a seat nobody holds.
+     */
+    webChat: z.boolean().optional(),
     /** A model from that profile's provider for this role, when not the profile's own (providers/seat.ts). */
     model: z.string().min(1).max(200).optional(),
     /**
@@ -236,6 +242,8 @@ export const agentsConfigSchema = z
      * repository, so a workspace able to write it could define a reviewer that approves anything.
      */
     definitions: z.array(customRoleSchema),
+    /** False: the Claude command line is never used - no ask_claude, no seat of its own, not even looked for. */
+    useClaude: z.boolean(),
     /** Whether what a consultation costs is worth managing. See `agents/team.ts`. */
     budgetMatters: z.boolean(),
     /** The Agent team mode instruction, when edited. The roster is always generated. */

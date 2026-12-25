@@ -13,18 +13,19 @@ import { FileMachineApprovals } from '../python/machineApprovals.js'
 import { redact } from '../logging/redact.js'
 import { cleanSuggestion, TYPE_AHEAD_MIN_CHARS, typeAheadMessages } from '../agent/typeAhead.js'
 import { shortenPaths } from './startupPaths.js'
-import { readWebChatSetup, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
+import { DEFAULT_WAIT_MINUTES, readWebChatSetup, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from '../webchat/guard.js'
 import { replyShape } from '../webchat/answer.js'
-import { askThroughWindow, askWebChat, isChromeDevToolsServer, runScript, selectWebChatPage, type ChromeAccess } from '../webchat/chrome.js'
+import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
-import { createAskWebChatTool } from '../webchat/tool.js'
+import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
+import { WebChatAnswers } from '../webchat/answers.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
 import { seatLabel, seatProfile as withSeatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
 import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
 import { MAX_SPEECH_BYTES, silentWav, tidyPrompt, transcribe, type SpeechModel } from '../speech/speech.js'
-import { askThroughWebChatRelay, startWebChatRelay, webChatRelayOffered, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
+import { startWebChatRelay, webChatRelayCall, webChatRelayOffered, type RelayProgress, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
 import { DEFAULT_CANDIDATES, DEFAULT_MIN_SCORE, rerank, rerankEndpointProblem, reorder, type Reranking, type RerankerModel } from '../rerank/rerank.js'
 import { decide, decisionEndpointProblem, DEFAULT_LOOP_THRESHOLD, DEFAULT_ROUTE_THRESHOLD, loopVerdict, type Decision, type DecisionModel, type DecisionQuestion } from '../decision/decide.js'
 import { describeRoute, routedRole, routeQuestion } from '../decision/route.js'
@@ -162,7 +163,7 @@ import {
   roleInfo,
   type CustomRoleDefinition,
 } from '../agents/roles.js'
-import { budgetMatters, resolveTeam, type ResolvedAgent } from '../agents/team.js'
+import { budgetMatters, claudeAllowed, resolveTeam, type ResolvedAgent } from '../agents/team.js'
 import { aliasFields, aliasProblem, codebaseAliases, skillAliases } from '../rag/aliases.js'
 import { ensureCollectionRebuilding } from '../rag/rebuildCollection.js'
 import {
@@ -2581,7 +2582,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function resolveExpert(config: LightCodeConfig): Promise<ClaudeCliInfo | undefined> {
     // Nothing is spawned for a *turn* unless the user turned it on (§13's opt-in posture). The
     // Agents tab probes on its own account, because being opened is the request.
-    if (config.expert?.enabled !== true) return undefined
+    if (config.expert?.enabled !== true || !claudeAllowed(config.agents)) return undefined
     const command = config.expert.path ?? 'claude'
     // Found once for every chat sharing the folder while the program's file is unchanged.
     const shared = services.sharedCacheDir ?? services.codebaseDir
@@ -3087,9 +3088,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   /** One resolution, used by the loop and reported to the Tools tab, so they cannot disagree. */
   function toolTimeout(name: string): number | undefined {
+    // A specialist whose seat the web chat holds takes as long as its model thinks; the web chat has a limit of its own.
+    const waitsForWebChat = (name === 'ask_agent' || name === 'ask_agents') && cachedTeam.some((agent) => agent.kind === 'webchat')
     return timeoutForTool(name, {
       perTool: cachedToolTimeouts,
-      global: cachedToolTimeoutSeconds,
+      global: waitsForWebChat ? undefined : cachedToolTimeoutSeconds,
       mcpServers: mcpConfigs,
     })
   }
@@ -3850,6 +3853,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      * machine where it is not installed must report as unavailable rather than be offered and
      * fail, which is the rule every other tool here follows.
      */
+    await loadWebChat()
     const teamContext = {
       config: config.agents,
       profiles: (config.profiles ?? []).map((profile) => ({
@@ -3857,6 +3861,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         label: profile.label,
       })),
       cliAvailable: expertCli?.available === true,
+      webChat: webChatSeat(),
     }
     cachedTeam = resolveTeam(teamContext)
     cachedLocalQdrant = config.localQdrant
@@ -4635,9 +4640,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server - or, when it is
     // not connected here, while another chat on this machine shares its web chat session (platform/node/webChatRelay.ts).
     syncWebChatRelay()
-    if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(webChatTool))
+    if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(askWebChatDeps(webChatTool, surface)))
     else if (webChatFile !== undefined && cachedWebChat !== undefined && webChatRelayOffered({ ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) })) {
-      combined.register(createAskWebChatTool(relayedWebChatTool))
+      combined.register(createAskWebChatTool(askWebChatDeps(relayedWebChatTool, surface)))
+    }
+    if (combined.get('ask_web_chat') !== undefined) {
+      const way = chrome !== undefined ? webChatTool : relayedWebChatTool
+      combined.register(createReadWebChatTool({ ...askWebChatDeps(way, surface), lastQuestion: () => webChatAsked.at(-1)?.question, read: (options) => way.read(webChatAsked.at(-1)?.question, { ...options, onProgress: showWebChat('') }) }))
+      combined.register(createSaveWebChatAnswerTool(webChatAnswers))
     }
     // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts). Under OpenCode, whenever a
     // vision model is set: what matters there is OpenCode's model, which a pasted picture is checked against.
@@ -5974,28 +5984,104 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const setup = cachedWebChat ?? (await loadWebChat())
       return setup === undefined ? 'The web chat is not set up.' : webChatProblem(setup.pageUrl, webChatServer())
     },
-    ask: async (question: string) => {
+    ask: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
       const setup = cachedWebChat ?? (await loadWebChat())
       const server = webChatServer()
       if (setup === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
-      const throughWindow = async (why?: string): Promise<string> => {
-        const read = await askThroughWindow(chromeAccess(server), setup, question)
-        const how = why === undefined ? '' : `\n\n(Sent through the chat window: the direct request did not work - ${why})`
-        return read.from === 'screen' ? `${read.answer}\n\n(Read off the web chat's screen: no reply from its backend was seen.)${how}` : `${read.answer}${how}`
+      const jobId = randomUUID()
+      webChatJobs.push({ question, jobId })
+      if (webChatJobs.length > 20) webChatJobs.shift()
+      const throughWindow = async (why?: string): Promise<WebChatAnswered> => {
+        const read = await askThroughWindow(chromeAccess(server), setup, question, options)
+        const notes = [
+          ...(read.from === 'screen' ? ["Read off the web chat's screen: no reply from its backend was seen."] : []),
+          ...(why === undefined ? [] : [`Sent through the chat window: the direct request did not work - ${why.replace(/\s+/g, ' ')}`]),
+        ]
+        return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
       }
       if (setup.method === 'window') return throughWindow()
       // Direct to the approved address first (asked for: "even if the api site is different, it should work if I approved
-      // it"); the chat window when that is refused or fails - never when the web chat says to sign in, which the window
-      // would only hit too, nor when the reply has changed shape.
+      // it"); the chat window only when that was turned away before reaching the model. Any other failure - a slow
+      // answer above all - used to send the question a second time while the first was still being answered.
       try {
-        return await askWebChat(chromeAccess(server), setup, question)
+        return { text: await askWebChat(chromeAccess(server), setup, question, { ...options, jobId }) }
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        if (/HTTP 40[13]/.test(message) || /not where the capture found it/.test(message)) throw error
+        if (!(error instanceof WebChatNotDelivered)) throw error
+        const message = error.message
         logger.info(`web chat: the direct request did not work (${message}); trying the chat window`)
         return throughWindow(message)
       }
     },
+    /** The answer to a question already asked, sending nothing: the latest when no question is named. */
+    read: async (question: string | undefined, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
+      const setup = cachedWebChat ?? (await loadWebChat())
+      const server = webChatServer()
+      if (setup === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
+      const jobId = webChatJobs.filter((job) => question === undefined || job.question === question).at(-1)?.jobId
+      const read = await readWebChatAnswer(chromeAccess(server), setup, { ...(question !== undefined ? { question } : {}), ...(jobId !== undefined ? { jobId } : {}) }, options)
+      const notes = [
+        ...(read.from === 'screen' ? ["Read off the web chat's screen, so it may hold more than the answer."] : []),
+        ...(read.unfinished === true ? ['The page still looks busy: this may not be all of it - read it again later.'] : []),
+      ]
+      return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
+    },
+  }
+
+  /** The requests this host started in the web chat page, by question - its own and those it relayed for other chats. */
+  const webChatJobs: { question: string; jobId: string }[] = []
+  /** What this chat asked, and what came back, whole. */
+  const webChatAsked: { question: string }[] = []
+  const webChatAnswers = new WebChatAnswers()
+
+  /** Puts the answer in the chat as it is written. */
+  function showWebChat(question: string): (progress: RelayProgress) => void {
+    return (progress) => post({ type: 'webChatProgress', question, ...progress })
+  }
+
+  /** The web chat for this chat's own tool calls: what was asked is remembered, and the answer shown as it comes. */
+  function askWebChatDeps(way: typeof webChatTool | typeof relayedWebChatTool, surface?: string): AskWebChatDeps {
+    return {
+      destination: way.destination,
+      problem: way.problem,
+      answers: webChatAnswers,
+      // OpenCode gives up on a tool after two minutes, so the answer is read later there instead.
+      ...(surface === 'opencode' ? { maxWaitMs: 90_000 } : {}),
+      ask: (question, options) => {
+        webChatAsked.push({ question })
+        return way.ask(question, { ...options, onProgress: showWebChat(question) })
+      },
+    }
+  }
+
+  /** The web chat as a specialist (Settings → Agents), once it is set up. */
+  function webChatSeat(): { label: string } | undefined {
+    if (cachedWebChat === undefined) return undefined
+    const model = cachedWebChat.modelOverride ?? cachedWebChat.model
+    return { label: model === undefined ? 'Web chat' : `Web chat (${model})` }
+  }
+
+  /**
+   * One question to the web chat for a specialist's seat, through `ask_web_chat` itself: the same rules, the same
+   * approval of the exact text, the same "Always allow".
+   */
+  async function consultWebChat(agent: ResolvedAgent, question: string, signal: AbortSignal | undefined): Promise<string> {
+    const way = webChatServer() !== undefined ? webChatTool : relayedWebChatTool
+    const tool = createAskWebChatTool(askWebChatDeps(way))
+    const context = { ...(consultationContext?.() ?? ({} as ToolExecutionContext)), ...(signal !== undefined ? { signal } : {}) }
+    const turn = agentApprovalQueue.then(async () =>
+      approvalGate.requestApproval({
+        id: `agent-${agent.role}-${String(Date.now())}-${tool.name}`,
+        toolName: tool.name,
+        group: tool.group,
+        preview: (await tool.preview?.({ question }, context)) ?? { kind: 'text', text: question },
+        requestedBy: `${agent.name} - ${agent.label}`,
+      }),
+    )
+    agentApprovalQueue = turn.then(() => true, () => undefined)
+    if ((await turn) !== 'approve') throw new Error('The user did not approve sending this to the web chat.')
+    const result = await tool.execute({ question }, context)
+    if (result.isError === true) throw new Error(result.content)
+    return result.content
   }
 
   /**
@@ -6009,12 +6095,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const serving = webChatFile !== undefined && cachedWebChat !== undefined && webChatServer() !== undefined
     if (serving && webChatRelay === undefined) {
       webChatRelay = startWebChatRelay(
-        async (question) => {
+        async (question, signal, options) => {
           const problem = await webChatTool.problem()
           if (problem !== undefined && problem.length > 0) throw new Error(problem)
-          return webChatTool.ask(question)
+          return webChatTool.ask(question, { signal, ...options })
         },
-        { log: (line) => logger.info(line) },
+        {
+          log: (line) => logger.info(line),
+          read: async (question, signal, options) => {
+            const problem = await webChatTool.problem()
+            if (problem !== undefined && problem.length > 0) throw new Error(problem)
+            return webChatTool.read(question, { signal, ...options })
+          },
+        },
       )
     } else if (!serving && webChatRelay !== undefined) {
       webChatRelay.dispose()
@@ -6030,11 +6123,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     destination: webChatTool.destination,
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
-    ask: (question: string, signal?: AbortSignal) =>
-      askThroughWebChatRelay(question, {
-        ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}),
-        ...(signal !== undefined ? { signal } : {}),
-      }),
+    ask: (question: string, options: RelayedAskOptions = {}): Promise<WebChatAnswered> => webChatRelayCall({ op: 'ask', question }, relayOptions(options)),
+    read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
+      webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
+  }
+
+  type RelayedAskOptions = { signal?: AbortSignal; waitMs?: number; onProgress?: (progress: RelayProgress) => void }
+  function relayOptions(options: RelayedAskOptions): RelayedAskOptions & { except?: string } {
+    return { ...options, ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) }
   }
 
   /**
@@ -6100,6 +6196,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               ...(setup.modelOverride !== undefined ? { modelOverride: setup.modelOverride } : {}),
               fromPage: setup.request.fromPage,
               capturedAt: setup.capturedAt,
+              waitMinutes: setup.waitMinutes ?? DEFAULT_WAIT_MINUTES,
             },
           }
         : {}),
@@ -7887,6 +7984,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     conversation.reset()
     crashResumes = 0
     subAgentRuns.clear()
+    webChatAnswers.clear()
+    webChatAsked.length = 0
     readFiles.clear()
     readStamps.clear()
     changedFiles.clear()
@@ -10482,7 +10581,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      * happen on this path, because the tab offering Claude as a choice is the only thing that
      * will ask on a machine where the old expert feature was never enabled.
      */
-    const cli = await detectCli(config.expert?.path ?? 'claude').catch(() => undefined)
+    // Switched off means not even looked for: nothing of Claude's is started on this machine.
+    const cli = claudeAllowed(config.agents) ? await detectCli(config.expert?.path ?? 'claude').catch(() => undefined) : undefined
+    await loadWebChat()
     const teamContext = {
       config: config.agents,
       profiles: (config.profiles ?? []).map((profile) => ({
@@ -10490,6 +10591,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         label: profile.label,
       })),
       cliAvailable: cli?.available === true,
+      webChat: webChatSeat(),
     }
 
     /*
@@ -10538,6 +10640,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       roles,
       profiles: teamContext.profiles,
       cliAvailable: teamContext.cliAvailable,
+      claudeAllowed: claudeAllowed(config.agents),
+      ...(teamContext.webChat !== undefined ? { webChat: teamContext.webChat.label } : {}),
       ...(cli?.available === false && cli.reason !== undefined ? { cliReason: cli.reason } : {}),
       budgetMatters: budgetMatters(teamContext),
       /*
@@ -10547,7 +10651,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * said they intend to spend money there, and taking the budget controls away from them
        * because a probe failed would be the panel arguing with the user.
        */
-      claudeSeated: [...assigned.values()].some((agent) => agent.kind === 'cli'),
+      claudeSeated: claudeAllowed(config.agents) && [...assigned.values()].some((agent) => agent.kind === 'cli'),
       teamGuidance: guidance ?? DEFAULT_TEAM_GUIDANCE,
       defaultTeamGuidance: DEFAULT_TEAM_GUIDANCE,
       teamGuidanceIsDefault: guidance === undefined,
@@ -10969,6 +11073,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     config: LightCodeConfig,
     expert: ResolvedAgent,
   ): Promise<{ text: string; costUsd?: number }> {
+    if (expert.kind === 'webchat') {
+      throw new Error('The web chat holds the expert seat, and grading a model needs one that can be asked directly. Give the seat to a provider while assessing.')
+    }
     if (expert.kind === 'cli') {
       const cli = await detectCli(config.expert?.path ?? 'claude')
       if (!cli.available) throw new Error('The Claude CLI is not available.')
@@ -11036,11 +11143,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * Resolved from freshly loaded config rather than from `cachedTeam`, because the user has
        * very often just assigned somebody to that seat in the tab next door.
        */
-      const cli = await detectCli(config.expert?.path ?? 'claude').catch(() => undefined)
+      const cli = claudeAllowed(config.agents) ? await detectCli(config.expert?.path ?? 'claude').catch(() => undefined) : undefined
       const team = resolveTeam({
         config: config.agents,
         profiles: (config.profiles ?? []).map((entry) => ({ id: entry.id, label: entry.label })),
         cliAvailable: cli?.available === true,
+        webChat: webChatSeat(),
       })
       const expert = team.find((agent) => agent.role === 'expert' && agent.available)
       if (expert === undefined) {
@@ -20560,8 +20668,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * documents. See `agents/briefing.ts` for why names are worth the tokens and schemas are not.
        */
       briefing: buildAgentBriefing({
-        tools: agentBriefingTools?.() ?? [],
-        skills: briefingSkills(),
+        // The web chat is outside this workspace: what the assistant can do here is not sent to it.
+        tools: agent.kind === 'webchat' ? [] : (agentBriefingTools?.() ?? []),
+        skills: agent.kind === 'webchat' ? [] : briefingSkills(),
         /*
          * Who else exists, so a plan cannot name a specialist nobody set up.
          *
@@ -20575,6 +20684,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         self: agent.role,
       }),
     })
+
+    if (agent.kind === 'webchat') return { advice: await consultWebChat(agent, prompt, request.signal), label: agent.label }
 
     if (agent.kind === 'cli') {
       const cli = expertCli
@@ -21579,8 +21690,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (chosen === undefined || webChatFile === undefined) {
         void postWebChat('Nothing to save: capture again.')
       } else {
-        void writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer })
+        const waitMinutes = cachedWebChat?.waitMinutes
+        void writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}) })
           .then(() => postWebChat(`Saved. Consultations go to ${chosen.backend} only.`))
+          .then(() => postAgents())
           .catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
       }
     } else if (message.type === 'cancelWebChatCapture') {
@@ -21604,6 +21717,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         await writeWebChatSetup(webChatFile, next)
         await postWebChat('Saved.')
       })()
+    } else if (message.type === 'setWebChatWait') {
+      void (async () => {
+        const setup = await loadWebChat()
+        if (setup === undefined || webChatFile === undefined) return
+        const next: WebChatSetup = { ...setup }
+        if (message.minutes === undefined || !Number.isFinite(message.minutes)) delete next.waitMinutes
+        else next.waitMinutes = Math.min(240, Math.max(1, Math.round(message.minutes)))
+        await writeWebChatSetup(webChatFile, next)
+        await postWebChat('Saved.')
+      })()
     } else if (message.type === 'testWebChat') {
       reportFailure('testWebChat', testWebChat())
     } else if (message.type === 'setWebChatChrome') {
@@ -21612,7 +21735,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('fixWebChatServer', fixWebChatServer(message.server))
     } else if (message.type === 'clearWebChat') {
       stopWebChatCapture()
-      if (webChatFile !== undefined) void writeWebChatSetup(webChatFile, undefined).then(() => postWebChat('Removed.'))
+      if (webChatFile !== undefined) void writeWebChatSetup(webChatFile, undefined).then(() => postWebChat('Removed.')).then(() => postAgents())
     } else if (message.type === 'requestAuditRolesReport') {
       reportFailure(
         'auditRolesReport',
@@ -22522,7 +22645,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         if (assignment === undefined) delete roles[role]
         else {
           roles[role] = {
-            kind: assignment.kind,
+            kind: assignment.kind === 'webchat' ? 'profile' : assignment.kind,
+            ...(assignment.kind === 'webchat' ? { webChat: true } : {}),
             ...(assignment.profileId !== undefined ? { profileId: assignment.profileId } : {}),
             ...(assignment.kind === 'profile' && assignment.model !== undefined && assignment.model.trim() !== '' ? { model: assignment.model.trim() } : {}),
             ...(roles[role]?.prompt !== undefined ? { prompt: roles[role].prompt } : {}),
@@ -22553,6 +22677,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
         return { ...current, roles }
       }))
+    } else if (message.type === 'setClaudeUse') {
+      const allowed = message.allowed
+      reportFailure('saveAgents', saveAgents((current) => ({ ...current, useClaude: allowed })))
     } else if (message.type === 'setAgentBudget') {
       const matters = message.matters
       reportFailure('saveAgents', saveAgents((current) => ({ ...current, budgetMatters: matters })))

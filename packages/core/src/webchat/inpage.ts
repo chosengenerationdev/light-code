@@ -74,7 +74,18 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     if (toBackend(url)) {
       const reply = { url: new URL(url, location.href).href, status: response.status, contentType: response.headers.get('content-type') || '', at: Date.now() }
       state.replies.push(reply)
-      response.clone().text().then((t) => { reply.response = t.slice(0, 2000000) }).catch(() => { reply.response = '' })
+      reply.partial = ''
+      ;(async () => {
+        const copy = response.clone()
+        if (!copy.body || !copy.body.getReader) return (await copy.text()).slice(0, 2000000)
+        const reader = copy.body.getReader()
+        const decoder = new TextDecoder()
+        for (;;) {
+          const part = await reader.read()
+          if (part.done) return reply.partial
+          if (reply.partial.length < 2000000) reply.partial += decoder.decode(part.value, { stream: true })
+        }
+      })().then((t) => { reply.response = t }).catch(() => { reply.response = '' })
     }
     return response
   }
@@ -120,8 +131,12 @@ export function readCaptureScript(origin: string): string {
  * One consultation: the captured request, the question written in, sent from the page to the approved backend address
  * only. A credential header the page sends is taken from its latest request; with none seen yet, it says so rather
  * than sending without.
+ *
+ * It **starts** the request and returns at once; the reply is gathered in the page under `jobId` as it arrives and read
+ * with `readJobScript`. Waiting for the whole answer inside this one script was the reported fault: the MCP call it runs
+ * in is cut off after 60 seconds, and a model that thinks first takes longer than that.
  */
-export function askScript(setup: WebChatSetup, question: string): string {
+export function askScript(setup: WebChatSetup, question: string, jobId: string): string {
   const origin = new URL(setup.pageUrl).origin
   return `async () => {
   const ORIGIN = ${JSON.stringify(origin)}
@@ -137,16 +152,52 @@ export function askScript(setup: WebChatSetup, question: string): string {
     else missing.push(name)
   }
   if (missing.length > 0) return { ok: false, needsActivity: missing }
+  const jobs = (window.__lcJobs = window.__lcJobs || {})
+  for (const old of Object.keys(jobs).slice(0, -20)) delete jobs[old]
+  const job = (jobs[${JSON.stringify(jobId)}] = { text: '', done: false, startedAt: Date.now() })
+  const failed = (message) => { job.error = message; job.failedAfterMs = Date.now() - job.startedAt; job.done = true }
+  const run = async () => {
   let response
   try {
     // Cookies or not, as the page's own request did: a cross-site API answers its page's way and no other.
     response = await fetch(url.href, { method: ${JSON.stringify(setup.request.method)}, headers, body: ${JSON.stringify(fillBody(setup, question))}, credentials: ${JSON.stringify(setup.request.credentials ?? 'include')}, redirect: 'error' })
   } catch (e) {
-    return { ok: false, error: 'The request failed in the page: ' + (e && e.message ? e.message : String(e)) }
+    failed('The request failed in the page: ' + (e && e.message ? e.message : String(e)))
+    return
   }
-  if (response.url && new URL(response.url).origin !== url.origin) return { ok: false, error: 'The reply came from another site than the approved backend; it was not used.' }
-  const text = await response.text()
-  return { ok: true, status: response.status, contentType: response.headers.get('content-type') || '', text: text.slice(0, 2000000) }
+  if (response.url && new URL(response.url).origin !== url.origin) { failed('The reply came from another site than the approved backend; it was not used.'); return }
+  job.status = response.status
+  job.headersAfterMs = Date.now() - job.startedAt
+  try {
+    if (response.body && response.body.getReader) {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      for (;;) {
+        const part = await reader.read()
+        if (part.done) break
+        if (job.text.length < 2000000) job.text += decoder.decode(part.value, { stream: true })
+      }
+    } else job.text = (await response.text()).slice(0, 2000000)
+    job.done = true
+  } catch (e) {
+    failed('The reply stopped part way: ' + (e && e.message ? e.message : String(e)))
+  }
+  }
+  void run()
+  return { ok: true, started: true }
+}`
+}
+
+/**
+ * How a request started by `askScript` is getting on, with the reply's text from `from` onwards (at most 200,000
+ * characters a time) - so a long answer is carried once, not again at every look.
+ */
+export function readJobScript(origin: string, jobId: string, from: number): string {
+  return `async () => {
+  if (location.origin !== ${JSON.stringify(origin)}) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
+  const job = (window.__lcJobs || {})[${JSON.stringify(jobId)}]
+  if (!job) return { ok: true, known: false }
+  return { ok: true, known: true, done: job.done, error: job.error, failedAfterMs: job.failedAfterMs, headersAfterMs: job.headersAfterMs, status: job.status, length: job.text.length, text: job.text.slice(${String(from)}, ${String(from + 200_000)}) }
 }`
 }
 
@@ -219,14 +270,23 @@ export function readRepliesScript(origin: string): string {
   const state = window.__lcWebChat
   if (!state) return { ok: true, replies: [], pending: 0, ws: false }
   const replies = state.replies || []
-  return { ok: true, replies: replies.filter((r) => r.response !== undefined), pending: replies.filter((r) => r.response === undefined).length, ws: state.wsSent === true }
+  const last = replies[replies.length - 1]
+  const finished = replies.filter((r) => r.response !== undefined).slice(-1).map((r) => ({ status: r.status, response: r.response }))
+  return { ok: true, replies: finished, pending: replies.filter((r) => r.response === undefined).length, partial: last && last.response === undefined ? last.partial : undefined, ws: state.wsSent === true }
 }`
 }
 
-/** The page's visible text, for reading a reply off the screen when no request to the backend was seen. */
+/**
+ * The page's visible text, for reading a reply off the screen when no request to the backend was seen. `busy`: the page
+ * shows it is still answering - a Stop button, or something marked busy - so a "Thinking…" that sits still is not taken
+ * for the answer.
+ */
 export function pageTextScript(origin: string): string {
   return `async () => {
   if (location.origin !== ${JSON.stringify(origin)}) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
-  return { ok: true, text: String(document.body ? document.body.innerText : '').slice(0, 400000) }
+  const shown = (el) => el.offsetParent !== null
+  const stop = [...document.querySelectorAll('button, [role="button"]')].some((b) => shown(b) && /\\bstop\\b|cancel (generat|respon|answer)/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.textContent || '').slice(0, 40)))
+  const busy = stop || [...document.querySelectorAll('[aria-busy="true"]')].some(shown)
+  return { ok: true, text: String(document.body ? document.body.innerText : '').slice(0, 400000), busy }
 }`
 }

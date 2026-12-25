@@ -43,6 +43,8 @@ const base: AgentsTabProps = {
   profiles: [{ id: 'gw', label: 'Corporate gateway' }],
   cliAvailable: true,
   budgetMatters: false,
+  claudeAllowed: true,
+  onSetClaudeUse: () => undefined,
   claudeSeated: false,
   teamGuidance: 'Consult when it helps.',
   defaultTeamGuidance: 'Consult when it helps.',

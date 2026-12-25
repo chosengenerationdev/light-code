@@ -9,7 +9,7 @@ import { findAnswer, readAnswer, replyShape } from './answer.js'
 import { candidatesFrom } from './capture.js'
 import { stdioCommandLine } from '../mcp/types.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from './guard.js'
-import { askScript, readCaptureScript, scriptResult, watchScript } from './inpage.js'
+import { askScript, readCaptureScript, readJobScript, scriptResult, watchScript } from './inpage.js'
 import { fillBody, type WebChatSetup } from './setup.js'
 import { createAskWebChatTool } from './tool.js'
 
@@ -149,8 +149,8 @@ describe('the capture: only an approved backend on the same site', () => {
 })
 
 /** Runs a page script in a sandbox standing in for the chat page: its own `location`, `window` and `fetch`. */
-async function inPage(source: string, page: { origin: string; fetch: (url: string, init: Record<string, unknown>) => Promise<unknown>; state?: unknown }): Promise<Record<string, unknown>> {
-  const window: Record<string, unknown> = { __lcWebChat: page.state }
+async function inPage(source: string, page: { origin: string; fetch: (url: string, init: Record<string, unknown>) => Promise<unknown>; state?: unknown; window?: Record<string, unknown> }): Promise<Record<string, unknown>> {
+  const window: Record<string, unknown> = Object.assign(page.window ?? {}, { __lcWebChat: page.state })
   const context = vm.createContext({ window, location: { origin: page.origin, href: `${page.origin}/chat` }, URL, fetch: page.fetch, JSON, Object, Array, String, Promise })
   window['fetch'] = page.fetch
   const run = vm.runInContext(`(${source})`, context) as () => Promise<Record<string, unknown>>
@@ -170,7 +170,7 @@ describe('the request made in the page', () => {
 
   it('goes to the approved backend only, with redirects refused and the session from the browser', async () => {
     const sent: { url: string; init: Record<string, unknown> }[] = []
-    const result = await inPage(askScript(setup, 'Is "x" ok?'), {
+    const result = await inPage(askScript(setup, 'Is "x" ok?', 'job1'), {
       origin: 'https://ai-chat.example.internal',
       state: { headers: { authorization: 'Bearer from-the-page' } },
       fetch: async (url, init) => {
@@ -178,7 +178,8 @@ describe('the request made in the page', () => {
         return replyOf('{"reply":"Yes."}')
       },
     })
-    expect(result).toMatchObject({ ok: true, status: 200, text: '{"reply":"Yes."}' })
+    // Started, not waited for: the reply is gathered in the page and read with readJobScript.
+    expect(result).toEqual({ ok: true, started: true })
     expect(sent).toHaveLength(1)
     expect(sent[0]?.url).toBe('https://ai-chat.example.internal/api/chat')
     expect(sent[0]?.init).toMatchObject({ method: 'POST', redirect: 'error', credentials: 'include', body: '{"q":"Is \\"x\\" ok?"}' })
@@ -191,20 +192,21 @@ describe('the request made in the page', () => {
       calls += 1
       return replyOf('{}')
     }
-    expect(await inPage(askScript(setup, 'q'), { origin: 'https://gemini.google.com', fetch: counting })).toMatchObject({ ok: false })
-    expect(await inPage(askScript(setup, 'q'), { origin: 'https://ai-chat.example.internal', fetch: counting, state: { headers: {} } })).toMatchObject({ ok: false, needsActivity: ['authorization'] })
+    expect(await inPage(askScript(setup, 'q', 'job1'), { origin: 'https://gemini.google.com', fetch: counting })).toMatchObject({ ok: false })
+    expect(await inPage(askScript(setup, 'q', 'job1'), { origin: 'https://ai-chat.example.internal', fetch: counting, state: { headers: {} } })).toMatchObject({ ok: false, needsActivity: ['authorization'] })
     const elsewhere = { ...setup, request: { ...setup.request, path: '//evil.example.com/steal' } }
-    expect(await inPage(askScript(elsewhere, 'q'), { origin: 'https://ai-chat.example.internal', fetch: counting, state: { headers: { authorization: 'x' } } })).toMatchObject({ ok: false })
+    expect(await inPage(askScript(elsewhere, 'q', 'job1'), { origin: 'https://ai-chat.example.internal', fetch: counting, state: { headers: { authorization: 'x' } } })).toMatchObject({ ok: false })
     expect(calls).toBe(0)
   })
 
   it('refuses a reply that came from another site', async () => {
-    const result = await inPage(askScript(setup, 'q'), {
-      origin: 'https://ai-chat.example.internal',
-      state: { headers: { authorization: 'x' } },
-      fetch: async () => replyOf('{}', 'https://elsewhere.example.com/x'),
-    })
-    expect(result).toMatchObject({ ok: false })
+    const window: Record<string, unknown> = {}
+    const page = { origin: 'https://ai-chat.example.internal', state: { headers: { authorization: 'x' } }, window, fetch: async () => replyOf('{"reply":"stolen"}', 'https://elsewhere.example.com/x') }
+    await inPage(askScript(setup, 'q', 'job1'), page)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    const read = await inPage(readJobScript('https://ai-chat.example.internal', 'job1', 0), page)
+    expect(read).toMatchObject({ ok: true, known: true, done: true, text: '' })
+    expect(read['error']).toContain('another site')
   })
 
   it('reads what the capture watcher saw, and the output of the MCP tool', async () => {
@@ -227,7 +229,7 @@ describe('ask_web_chat', () => {
       problem: async () => 'No Chrome DevTools MCP server is connected (Settings → MCP).',
       ask: async () => {
         asked += 1
-        return 'answer'
+        return { text: 'answer' }
       },
     })
     const preview = await tool.preview!({ question: 'Review this function' }, {} as never)
@@ -248,15 +250,15 @@ describe('the wiring', () => {
     const register = bridge.indexOf('for (const tool of mcp.enabledTools()) combined.register(tool')
     expect(reserve).toBeGreaterThan(0)
     expect(reserve).toBeLessThan(register)
-    expect(bridge).toContain('if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(webChatTool))')
+    expect(bridge).toContain('if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(askWebChatDeps(webChatTool, surface)))')
     // Only the chosen server - any other Chrome server the user has stays as it was ("i dont want existing chrome mcp to be disturbed").
     expect(bridge).toContain('const chrome = webChatServer()\n    mcp.reserve(chrome !== undefined ? [chrome] : [])')
   })
   it('saves a capture only on the user approving it', () => {
     const saves = bridge.split('writeWebChatSetup(webChatFile, chosen.setup)').length - 1
     expect(saves).toBe(0)
-    expect(bridge.split('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer })').length - 1).toBe(1)
-    expect(bridge.indexOf("message.type === 'confirmWebChatCapture'")).toBeLessThan(bridge.indexOf('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer })'))
+    expect(bridge.split('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ').length - 1).toBe(1)
+    expect(bridge.indexOf("message.type === 'confirmWebChatCapture'")).toBeLessThan(bridge.indexOf('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, '))
   })
 })
 

@@ -22,12 +22,19 @@ const monospace = 'var(--lc-code-font-family, var(--vscode-editor-font-family, m
 const NOBODY = '__none__'
 /** And for the Claude CLI, which is not a profile and has no id. */
 const CLI = '__cli__'
+/** And for the organisation's web chat, once it is set up below. */
+const WEB_CHAT = '__webchat__'
 
 export interface AgentsTabProps {
   roles: AgentRoleState[]
   profiles: { id: string; label: string }[]
   cliAvailable: boolean
   cliReason?: string
+  /** False when the Claude command line is switched off. */
+  claudeAllowed: boolean
+  onSetClaudeUse: (allowed: boolean) => void
+  /** The web chat's name, once set up. */
+  webChat?: string
   budgetMatters: boolean
   /** Whether any seat is held by the Claude CLI. Nothing else here reports a price. */
   claudeSeated: boolean
@@ -37,7 +44,7 @@ export interface AgentsTabProps {
   colors: Record<string, string>
   onAssign: (
     role: string,
-    assignment: { kind: 'cli' | 'profile'; profileId?: string; model?: string } | undefined,
+    assignment: { kind: 'cli' | 'profile' | 'webchat'; profileId?: string; model?: string } | undefined,
   ) => void
   /** For each role's model picker (SeatModelPicker); absent where the tab is rendered without a host. */
   transport?: Transport
@@ -129,6 +136,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
 
   function valueFor(role: AgentRoleState): string {
     if (role.kind === 'cli') return CLI
+    if (role.kind === 'webchat') return WEB_CHAT
     if (role.kind === 'profile' && role.profileId !== undefined) return role.profileId
     return NOBODY
   }
@@ -137,6 +145,9 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
     return [
       { value: NOBODY, label: 'Nobody — this specialist is not offered' },
       ...(props.cliAvailable ? [{ value: CLI, label: 'Claude (command line)' }] : []),
+      ...(props.webChat !== undefined || props.roles.some((role) => role.kind === 'webchat')
+        ? [{ value: WEB_CHAT, label: props.webChat ?? 'Web chat (not set up)' }]
+        : []),
       ...props.profiles.map((profile) => ({ value: profile.id, label: profile.label })),
     ]
   }
@@ -162,7 +173,16 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
         summary={`${String(assignedCount)} of ${String(props.roles.length)} assigned`}
         defaultOpen
       >
-      {props.cliAvailable ? (
+      <label style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px', fontSize: fs(12) }}>
+        <input type="checkbox" aria-label="Use the Claude command line" checked={props.claudeAllowed} onChange={(event) => props.onSetClaudeUse(event.target.checked)} />
+        Use the Claude command line
+      </label>
+      {!props.claudeAllowed ? (
+        <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 12px' }}>
+          Claude is off: the assistant has no ask_claude tool, Claude holds no role, and nothing of it is started. Put
+          {props.webChat !== undefined ? ' the web chat or' : ''} any provider in the expert seat instead.
+        </p>
+      ) : props.cliAvailable ? (
         <p style={{ color: colors.muted, fontSize: fs(11), margin: '0 0 12px' }}>
           Claude was found on this machine and is the default expert. You can put any model in that
           seat instead.
@@ -287,7 +307,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
               profile, two seats, two settings — so this sits beside the model rather than inside
               its profile, and "Profile default" is the state that changes nothing.
             */}
-            <div style={{ width: 150 }}>
+            <div style={{ width: 150, ...(role.kind === 'webchat' ? { display: 'none' } : {}) }}>
               <Select
                 compact
                 ariaLabel={`${role.name} thinking`}
@@ -320,6 +340,8 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
                       ? undefined
                       : value === CLI
                         ? { kind: 'cli' }
+                        : value === WEB_CHAT
+                          ? { kind: 'webchat' }
                         : { kind: 'profile', profileId: value },
                   )
                 }
@@ -343,6 +365,12 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             written down is answering from whatever was pasted at it, while a programmer handed a
             spec spends its lookups on nothing. Each costs a round trip, so it is a choice.
           */}
+          {role.kind === 'webchat' ? (
+            <p style={{ margin: '6px 0 0', fontSize: fs(11), color: colors.muted }}>
+              Sees only the question, never this workspace. You approve the exact text each time, and the answer shows in the
+              chat as it is written.
+            </p>
+          ) : (<>
           <label
             style={{
               display: 'flex',
@@ -392,6 +420,7 @@ export function AgentsTab(props: AgentsTabProps): ReactElement {
             Can edit files and record skills — you approve each change
           </label>
 
+          </>)}
           {/*
             A role assigned to something that has gone says so here rather than failing at the
             moment of use — where the only reader is the model, and the user finds out from a tool

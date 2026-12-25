@@ -338,7 +338,7 @@ export interface AgentRoleState {
   name: string
   summary: string
   /** Absent when nobody is assigned, which is how a role is switched off. */
-  kind?: 'cli' | 'profile'
+  kind?: 'cli' | 'profile' | 'webchat'
   profileId?: string
   /** The model from that provider for this role, when not the profile's own. */
   model?: string
@@ -735,6 +735,8 @@ export interface ToolCallSummary {
    * not that.
    */
   why?: string
+  /** The question and answer of a consultation of the web chat, shown open in the chat. See `webchat/answers.ts`. */
+  webChat?: { question: string; answer?: string }
   /**
    * Which specialist this call consults, when it consults one.
    *
@@ -1048,6 +1050,8 @@ export type UiToHostMessage =
   | { type: 'confirmWebChatCapture'; index: number }
   | { type: 'cancelWebChatCapture' }
   | { type: 'setWebChatModel'; model?: string }
+  /** Minutes to wait for an answer; absent for the default. */
+  | { type: 'setWebChatWait'; minutes?: number }
   | { type: 'clearWebChat' }
   /** Adds what the web chat needs to that Chrome DevTools server's entry (Settings → MCP) and restarts it. */
   | { type: 'fixWebChatServer'; server: string }
@@ -1632,8 +1636,10 @@ export type UiToHostMessage =
       type: 'setAgentRole'
       role: string
       /** Absent unassigns the role, which is how a specialist is switched off. */
-      assignment?: { kind: 'cli' | 'profile'; profileId?: string; model?: string }
+      assignment?: { kind: 'cli' | 'profile' | 'webchat'; profileId?: string; model?: string }
     }
+  /** Whether the Claude command line may be used at all. */
+  | { type: 'setClaudeUse'; allowed: boolean }
   | {
       type: 'setAgentPrompt'
       role: string
@@ -2410,7 +2416,7 @@ export type HostToUiMessage =
       /** False on a shared server: there is no personal folder to keep it in. */
       available: boolean
       /** `method`: the HTTP method; `via`: replay (Light Code sends the request) or window (typed into the chat window). */
-      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string }
+      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string; waitMinutes: number }
       /** Every connected Chrome DevTools MCP server with what stops it being used for the web chat, and the one chosen. */
       /** `registry`: where an npx-started server downloads from (npm's own setting), shown to the user. */
       chrome: { servers: { name: string; problems: string[]; fixable?: boolean; mode?: 'own' | 'started' | 'address'; registry?: string }[]; chosen?: string }
@@ -2418,6 +2424,11 @@ export type HostToUiMessage =
       hostProblem?: string
       message?: string
     }
+  /**
+   * The web chat's answer as it is being written, for the call running in this chat: all of it each time.
+   * `queued`: another chat's question is being answered first.
+   */
+  | { type: 'webChatProgress'; question: string; phase: 'queued' | 'thinking' | 'answering'; text?: string; elapsedMs: number }
   | {
       type: 'webChatTest'
       /** Absent while running; one entry per way, in order: direct, then chat window. */
@@ -2967,6 +2978,10 @@ export type HostToUiMessage =
       profiles: { id: string; label: string }[]
       /** Whether the Claude CLI was found, so it can be offered as an assignment. */
       cliAvailable: boolean
+      /** False when the user switched the Claude command line off. */
+      claudeAllowed: boolean
+      /** The web chat's name, once it is set up, so it can be given a seat. */
+      webChat?: string
       /** Why it was not, when it was not — the same sentence the Expert tab used to show. */
       cliReason?: string
       /**

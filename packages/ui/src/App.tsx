@@ -265,6 +265,7 @@ export function App(props: AppProps): ReactElement {
     cliAvailable: false,
     budgetMatters: false,
     claudeSeated: false,
+    claudeAllowed: true,
     teamGuidance: '',
     defaultTeamGuidance: '',
     teamGuidanceIsDefault: true,
@@ -644,6 +645,16 @@ export function App(props: AppProps): ReactElement {
           const at = message.callId === undefined ? -1 : prev.findIndex((m) => m.kind === 'tool' && m.toolCall.id === message.callId)
           if (at === -1) return [...finalizePendingMessage(prev), entry]
           return [...prev.slice(0, at), entry, ...prev.slice(at + 1)]
+        })
+      } else if (message.type === 'webChatProgress') {
+        // The web chat's answer as it is written, in the call that is waiting for it.
+        setMessages((prev) => {
+          const at = prev.map((m) => m.kind === 'tool' && m.toolCall.result === undefined).lastIndexOf(true)
+          const entry = prev[at]
+          if (entry?.kind !== 'tool') return prev
+          const { type: _type, ...progress } = message
+          void _type
+          return [...prev.slice(0, at), { ...entry, webChatProgress: progress }, ...prev.slice(at + 1)]
         })
       } else if (message.type === 'toolResult') {
         // Replace the pending entry for this call rather than appending a second one.
@@ -2368,6 +2379,8 @@ export function App(props: AppProps): ReactElement {
                 } satisfies UiToHostMessage),
               onSetBudget: (matters) =>
                 props.transport.post({ type: 'setAgentBudget', matters } satisfies UiToHostMessage),
+              onSetClaudeUse: (allowed) =>
+                props.transport.post({ type: 'setClaudeUse', allowed } satisfies UiToHostMessage),
               onSetTeamGuidance: (guidance) =>
                 props.transport.post({
                   type: 'setTeamGuidance',

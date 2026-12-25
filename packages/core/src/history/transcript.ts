@@ -1,3 +1,4 @@
+import { webChatExchange } from '../webchat/answers.js'
 import { chartSpecSchema, type ChartSpec } from '../charts/types.js'
 import { CALL_TOOL_NAME } from '../tools/callTool.js'
 import { diagramSpecSchema, type DiagramSpec } from '../diagrams/types.js'
@@ -241,12 +242,15 @@ export function toolCallSummary(
 ): ToolCallSummary {
   const why = toolCallReason(call.arguments)
   const consulting = consultationFromToolCall(call.name, call.arguments)
+  const dispatched = throughDispatch(call.name, call.arguments)
+  const webChat = webChatExchange(dispatched.name, dispatched.args, outcome?.result)
   return {
     id: call.id,
     name: call.name,
     arguments: formatToolArguments(call.arguments),
     ...(why !== undefined ? { why } : {}),
     ...(consulting !== undefined ? { consultingRole: consulting } : {}),
+    ...(webChat !== undefined ? { webChat } : {}),
     ...(outcome?.result !== undefined ? { result: outcome.result } : {}),
     ...(outcome?.isError === true ? { isError: true } : {}),
   }

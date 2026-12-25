@@ -159,7 +159,9 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
   change shown and approved first. AutoSys answers run times, ETAs, usual start times and every
   predecessor of a job.
 - **Your organisation's own web chat** (such as an internal Gemini) as a consultant, through your
-  own Chrome — only to the backend address you approved.
+  own Chrome — only to the backend address you approved. It waits for models that think for a
+  long time, shows the answer as it is written, can hold the expert's role, and its documents and
+  code go into files exactly as written.
 - **GitHub Copilot's models**, reused from VS Code, in Fire Code and the Node host too.
 - **Reading a paused debug session**, any language: the call stack, variables, a DataFrame's
   columns — and, with your approval, an expression such as `df.head(50).to_string()`.

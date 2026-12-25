@@ -92,7 +92,8 @@ export function subAgentChoices(input: {
   }
   if (policy === 'main') return choices
   for (const agent of input.team) {
-    if (!agent.available) continue
+    // The web chat sees only a question and is approved each time: a specialist to consult, not a worker to hand jobs to.
+    if (!agent.available || agent.kind === 'webchat') continue
     const profile = agent.profileId === undefined ? undefined : input.profiles.find((each) => each.id === agent.profileId)
     choices.push({
       id: `role:${agent.role}`,

@@ -178,6 +178,17 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
               onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}) })}
               style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
             />
+            <span>Wait for an answer up to</span>
+            <Select
+              value={String(setup.waitMinutes)}
+              ariaLabel="How long to wait for the web chat's answer"
+              options={[...new Set([5, 10, 15, 30, 60, 120, 240, setup.waitMinutes])].sort((a, b) => a - b).map((minutes) => ({ value: String(minutes), label: minutes < 60 ? `${String(minutes)} minutes` : minutes % 60 === 0 ? `${String(minutes / 60)} hour${minutes === 60 ? '' : 's'}` : `${String(minutes)} minutes` }))}
+              onChange={(value) => post({ type: 'setWebChatWait', minutes: Number(value) })}
+            />
+            <span style={{ color: colors.muted }}>
+              For models that think for a long time. If the wait runs out, the question is not asked again: tell the assistant to read the web
+              chat's answer once it has finished.
+            </span>
             <div style={{ display: 'flex', gap: 6 }}>
               <button type="button" style={secondaryButtonStyle()} onClick={() => post({ type: 'startWebChatCapture', pageUrl: setup.pageUrl, server })} {...disabledWhen([!chromeReady, 'Choose a Chrome DevTools MCP server that can be used (step 1).'])}>
                 Capture again

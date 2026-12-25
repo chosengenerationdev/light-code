@@ -1,5 +1,15 @@
 # @chosengeneration/fire-code
 
+## 0.173.0 (Fire Open Code 0.3.49)
+
+- **The web chat is waited for as long as it thinks.** A high-thinking model was given up on after a minute, and the question was then sent a second time through the chat window. Light Code now starts the question and checks on it: up to 30 minutes, or what you choose in Settings → Agents → Web chat → **Wait for an answer up to** (up to 4 hours). A question that reached the web chat is never sent again.
+- **An answer that came late can be read.** Tell the assistant the web chat has answered, and it reads it (`read_web_chat`) without sending anything - from the reply, or from what the web chat tab shows. A "Thinking…" that sits still on the page is no longer taken for the answer.
+- **The web chat is always visible in the chat**: the question and the answer stay open, and the answer appears as it is written, with how long it has been thinking.
+- **Its documents and code go straight into files.** `save_web_chat_answer` writes the answer, or one of its code blocks, exactly as written, with the usual diff to approve - the assistant no longer has to copy it out.
+- **The web chat can be the expert**, or any other role: Settings → Agents → Roles. It sees only the question, and you approve the exact text each time.
+- **Claude can be switched off**: untick **Use the Claude command line** in Settings → Agents. No `ask_claude`, no role, and nothing of it is started.
+- **Fire Open Code** waits 90 seconds at a time, because OpenCode gives up on a tool after two minutes; the answer is then read with `read_web_chat`.
+
 ## 0.172.0 (Fire Open Code 0.3.48)
 
 - **The Auditor is on by default**, in every project, and reviews with **the model you chat with**, following it when you change it. Settings → Project → Auditor: choose another model, **Record only** (no reviews, so no extra requests), or untick **Audit this project**. A project where it was saved as off stays off. An Auditor that was on with no model chosen used to record only; it now reviews with the chat's model unless you choose Record only.

@@ -70,6 +70,19 @@ export interface WebChatSetup {
   model?: string
   modelOverride?: string
   capturedAt: string
+  /** Minutes to wait for an answer before saying it is still coming; `DEFAULT_WAIT_MINUTES` when absent. */
+  waitMinutes?: number | undefined
+}
+
+/**
+ * How long an answer is waited for. A model that thinks first can take many minutes, and giving up only means the answer
+ * has to be fetched afterwards (`read_web_chat`) - it is never asked again.
+ */
+export const DEFAULT_WAIT_MINUTES = 30
+
+export function waitMsOf(setup: WebChatSetup): number {
+  const minutes = setup.waitMinutes
+  return Math.min(240, Math.max(1, minutes !== undefined && Number.isFinite(minutes) ? minutes : DEFAULT_WAIT_MINUTES)) * 60_000
 }
 
 export function webChatSetupFile(personalDir: string): string {

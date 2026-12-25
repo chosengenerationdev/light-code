@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { candidatesFrom, capturePhrase, type CapturedRequest } from './capture.js'
-import { askWebChat, runScript, selectWebChatPage, type ChromeAccess } from './chrome.js'
+import { askWebChat, readWebChatAnswer, runScript, selectWebChatPage, type ChromeAccess } from './chrome.js'
 import { readCaptureScript, typePhraseScript, watchScript } from './inpage.js'
 
 /**
@@ -52,6 +52,11 @@ beforeAll(async () => {
           return
         }
         const body = JSON.parse(raw) as { model: string; messages: { content: string }[] }
+        // A model that thinks first: nothing at all for longer than an MCP call may last (60 s).
+        if (body.messages.at(-1)?.content === 'think hard') {
+          setTimeout(() => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 'r1', reply: 'Thought it through.' })), 65_000)
+          return
+        }
         response.writeHead(200, { 'Content-Type': 'application/json' })
         response.end(JSON.stringify({ id: 'r1', reply: `Echo from ${body.model}: ${body.messages.at(-1)?.content ?? ''}` }))
         return
@@ -123,7 +128,14 @@ describe.skipIf(!run)('the web chat through the real chrome-devtools-mcp 1.13.0 
     expect(await askWebChat(chrome, candidate.setup, 'again')).toBe('Echo from gemini-pro: again')
     const after = (await chrome.call('list_pages', {})).text.split('\n').filter((line) => line.includes(origin)).length
     expect(after).toBe(before)
-  }, 180_000)
+
+    // Reported: a slow model was given up on after a minute and asked a second time. Waited for, and asked once.
+    const asked = seen.length
+    const stopped = askWebChat(chrome, candidate.setup, 'think hard', { waitMs: 3000, jobId: 'slow' })
+    await expect(stopped).rejects.toThrow('still working')
+    expect(await readWebChatAnswer(chrome, candidate.setup, { question: 'think hard', jobId: 'slow' }, { waitMs: 90_000 })).toEqual({ answer: 'Thought it through.', from: 'reply' })
+    expect(seen.length).toBe(asked + 1)
+  }, 240_000)
 })
 
 /*
@@ -204,12 +216,12 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
     // Primary way: straight to the approved address on the other site, from inside the page, as the page sends it.
     expect(await askWebChat(chrome, setup, 'What is 1 + 1?')).toBe('gemini-pro says: What is 1 + 1?')
 
-    const read = await askThroughWindow(chrome, setup, 'What is 2 + 2?', { timeoutMs: 60_000 })
+    const read = await askThroughWindow(chrome, setup, 'What is 2 + 2?', { waitMs: 60_000 })
     expect(read).toEqual({ answer: 'gemini-pro says: What is 2 + 2?', from: 'reply' })
 
     // A reply from a path that is not the approved one is never taken: the screen is read instead.
     const elsewhere = { ...setup, backendUrl: `${apiOrigin}/v2/other/8f3a9c2e41d7b6a0/messages` }
-    const fromScreen = await askThroughWindow(chrome, elsewhere, 'And 3 + 3?', { timeoutMs: 60_000, quietMs: 1500 })
+    const fromScreen = await askThroughWindow(chrome, elsewhere, 'And 3 + 3?', { waitMs: 60_000, quietMs: 1500 })
     expect(fromScreen.from).toBe('screen')
     expect(fromScreen.answer).toContain('gemini-pro says: And 3 + 3?')
   }, 180_000)

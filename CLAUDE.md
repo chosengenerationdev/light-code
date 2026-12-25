@@ -4396,6 +4396,21 @@ setup". `packages/core/src/webchat/`.
   `explainChromeError` turns "already running" into "add --autoConnect on its own line". Never `--isolated`: that
   Chrome is not signed in to the web chat.
 - **One session for every chat** (VS Code 0.246.0, host 0.223.0, Fire Code 0.121.0; reported: another chat window could not use ask_web_chat). `platform/node/webChatRelay.ts`: the host whose web chat server is connected (`syncWebChatRelay`, checked when the registry is built and every 15 s) serves a pipe, `{pipe, token}` in `%LOCALAPPDATA%\light-code\webchat-relay` (the `lmRelay.ts` pattern, token compared in constant time); questions are queued one at a time and the owner checks its own rules (`webChatTool.problem()`) before each. Any other host with a web chat setup and no server of its own registers `ask_web_chat` over `askThroughWebChatRelay` - its own approval of the exact text still applies; a dead window's file is removed on ENOENT/ECONNREFUSED. `webChatRelay.test.ts` drives the real pipe.
+- **Slow models, late answers, a seat, files, no Claude** (VS Code 0.285.0, host 0.265.0, Fire Code 0.173.0, Fire Open Code
+  0.3.49; reported: "local agent is giving up so soon ... it is not able read the response later"). One `evaluate_script`
+  awaited the whole answer, so the MCP SDK's 60 s ended it and the fallback **asked a second time**. `askScript` now only
+  starts the request (`window.__lcJobs[jobId]`, read as a stream); `readJobScript` is polled each second from an offset
+  (`followJob`, 15 missed looks tolerated, `waitMinutes` in web-chat.json, default 30). **Only `WebChatNotDelivered`
+  (turned away within 15 s) goes on to the chat window** - never widen that. Out of time is `WebChatStillAnswering`, which
+  the tool reports as "do NOT ask again"; `read_web_chat` reads the job, else the page's reply, else the screen
+  (`afterQuestion`). Screen reading ignores "Thinking…" and a Stop button not there before. The relay sends progress lines
+  (only to an asker that sent `progress: true`) and has a `read` op. `ask_web_chat`/`read_web_chat` ignore the global tool
+  timeout; 90 s under OpenCode. `webChatExchange` (`webchat/answers.ts`) is the one owner of what the chat shows
+  (`WebChatExchange.tsx`, always open; live text by `webChatProgress`). `save_web_chat_answer` delegates to
+  `write_to_file`. **Seat**: `ResolvedAgent.kind: 'webchat'`, stored as `kind: 'profile', webChat: true` because an older
+  window would refuse the whole shared config over an unknown kind; consulted through `ask_web_chat` with its own
+  approval, without this workspace's tool and skill names. **`agents.useClaude: false`** (`claudeAllowed`, the one owner):
+  no ask_claude, no default or given seat, not even detected. `chromeReal.test.ts` passed with a 65 s answer on real Chrome.
 - **First real use failed** (reported: "evaluate_script: pageId: Invalid input: expected number, received undefined"):
   chrome-devtools-mcp 1.x requires `pageId` on `evaluate_script` (older releases ran on the selected tab), and its
   "## Pages" lines are `id: Title (url) [selected]` - the first parser took the title's first word as the address, so an

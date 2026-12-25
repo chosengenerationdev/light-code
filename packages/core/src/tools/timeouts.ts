@@ -43,6 +43,8 @@ function splitNamespaced(name: string): { server: string; tool: string } | undef
 export function timeoutForTool(name: string, sources: TimeoutSources): number | undefined {
   const direct = sources.perTool?.[name]
   if (direct !== undefined) return direct
+  // They wait for a person's web chat to think, with a limit of their own; a limit meant for tools would cut the answer off.
+  if (name === 'ask_web_chat' || name === 'read_web_chat') return undefined
 
   const namespaced = splitNamespaced(name)
   if (namespaced !== undefined) {

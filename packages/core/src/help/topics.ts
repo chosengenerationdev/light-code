@@ -3437,7 +3437,7 @@ be shared through export (the Strategies section).
   {
     id: 'agents',
     title: 'The expert and the agent team',
-    keywords: ['expert', 'agent', 'team', 'role', 'reviewer', 'consult', 'claude', 'cost', 'budget', ],
+    keywords: ['expert', 'agent', 'team', 'role', 'reviewer', 'consult', 'claude', 'cost', 'budget', 'ask_claude', 'stop using claude', 'turn off claude', 'without claude', ],
     body: `
 **Settings → Agents.** Off by default; nothing is spawned and nothing is spent until you enable it.
 
@@ -3452,6 +3452,10 @@ no \`claude\` binary, and the gateway answering your chat usually has a stronger
 its own context; it cannot edit or run anything. A second agent mutating the repository would sit
 entirely outside the approval gate, which is the thing the gate exists for. It is also much
 cheaper.
+
+**To never use Claude**, untick **Use the Claude command line** under Roles: the assistant loses \`ask_claude\`, Claude
+holds no role, and nothing of it is started. **Your organisation's web chat can hold a role** too, the expert's
+included, once it is set up (see the web chat topic).
 
 **Roles** are prompts you can read and edit, and changing one always asks — softening a reviewer
 does not error, it approves things, in the same tone as before.
@@ -3866,6 +3870,7 @@ transcript was written.
     keywords: [
       'web chat', 'webchat', 'another chat', 'other chats', 'one session', 'share the session', 'shared session', 'gemini', 'ask_web_chat', 'chrome', 'chrome mcp', 'chrome devtools', 'browser', 'internal chat',
       'consult gemini', 'second opinion', 'capture', 'backend address', 'chat window', 'another site', 'on another site', 'test both ways', 'backup way', 'primary way', 'fix it for me', 'cannot be used yet', 'must include', 'which chrome', 'devtoolsactiveport', 'could not connect to chrome', 'remote debugging', 'already running', 'isolated', 'wrong answer', 'answer extraction', 'inside the network', 'outside the organisation',
+      'read_web_chat', 'save_web_chat_answer', 'thinking model', 'takes a long time', 'gave up', 'did not respond', 'already responded', 'wait for the web chat', 'web chat as expert', 'save the answer', 'web chat document',
     ],
     body: `
 **\`ask_web_chat\` consults the model behind your organisation's internal web chat** - for when a model (Gemini, say) is
@@ -3934,6 +3939,25 @@ signed in to the web chat.
 
 What stays outside Light Code's control: where your organisation's web chat itself sends what it is given - the same as
 when you type into it. Put in a question only what you would paste into that chat yourself.
+
+**Slow, high-thinking models.** The answer is waited for up to **Wait for an answer up to** (in the Web chat panel; 30
+minutes unless changed, up to 4 hours), and shows in the chat as it is written. If the wait runs out, or you press Stop,
+the question is **not** sent again: the web chat carries on, and \`read_web_chat\` reads the answer afterwards - tell the
+assistant "the web chat has answered, read it". It takes the reply to that question if it arrived, else what the web chat
+tab shows. Reloading the web chat tab loses an answer that was still being written directly. In Fire Open Code each wait
+is 90 seconds, because OpenCode itself gives up after two minutes; the answer is then read with \`read_web_chat\`.
+
+**Always visible.** The question and the answer stay open in the chat - during and after - rather than folded in a tool
+line. That includes a specialist answered by the web chat.
+
+**Documents and files from the web chat.** Ask for them in plain words ("have the web chat write the report and save it as
+docs/report.md"). \`save_web_chat_answer\` writes the whole answer, or one of its code blocks, to a file **exactly as
+written** - the assistant does not copy it out, so nothing is shortened or changed - and you approve the diff as for any
+edit. For Excel, Confluence and the like the assistant takes the content and builds it with its own tools.
+
+**As the expert (or any role).** Settings → Agents → Roles: choose **Web chat** for the role, once the web chat is set up.
+It sees only the question, never the workspace, and each question is approved with its exact text (or "Always allow").
+To stop Claude being used, untick **Use the Claude command line** there: no \`ask_claude\`, no role, nothing started.
 
 **Using it:** ask in plain words ("ask the web chat / Gemini what it thinks of this design"), or let the assistant decide
 when a second opinion is worth an approval. Gemini sees only the question - the assistant puts the code and context in it.

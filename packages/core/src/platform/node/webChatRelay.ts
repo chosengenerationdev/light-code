@@ -4,6 +4,8 @@ import { connect, createServer, type Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
+import { WebChatStillAnswering, type WebChatProgress } from '../../webchat/chrome.js'
+
 /**
  * One web chat session for every chat on this machine (asked for: "when chrome mcp is used to check with web chat,
  * another chat window couldnt use the ask web chat ... all the chats, even the light code should be able to [use] one
@@ -18,7 +20,18 @@ import path from 'node:path'
  * What travels is the question and the answer, nothing else - the asking chat has already shown the user the exact text
  * and had it approved (invariant 8); the owner checks its own rules (guard.ts) before every question, as for its own.
  * Questions are answered one at a time, so two chats never type into the web chat at once.
+ *
+ * An answer can take many minutes, so the owner sends a line about once a second - the answer so far, or that the
+ * question is waiting its turn - and the asker gives up only when nothing at all has been heard for a while.
  */
+
+export interface RelayedAnswer {
+  text: string
+  note?: string
+}
+
+/** `queued`: another chat's question is being answered first. */
+export type RelayProgress = WebChatProgress | { phase: 'queued'; elapsedMs: number }
 
 interface RelayEntry {
   pipe: string
@@ -55,8 +68,13 @@ export interface WebChatRelayServer {
  * time. `dispose` closes the pipe and removes the file.
  */
 export function startWebChatRelay(
-  ask: (question: string, signal: AbortSignal) => Promise<string>,
-  options: { dir?: string; log?: (line: string) => void } = {},
+  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number }) => Promise<string | RelayedAnswer>,
+  options: {
+    dir?: string
+    log?: (line: string) => void
+    /** An answer already asked for, read without sending anything. */
+    read?: (question: string | undefined, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs: number }) => Promise<RelayedAnswer>
+  } = {},
 ): WebChatRelayServer {
   const dir = options.dir ?? webChatRelayDir()
   const token = randomBytes(32).toString('hex')
@@ -92,7 +110,7 @@ export function startWebChatRelay(
   }
 
   async function answer(line: string, socket: Socket, signal: AbortSignal): Promise<void> {
-    let request: { token?: unknown; op?: unknown; question?: unknown }
+    let request: { token?: unknown; op?: unknown; question?: unknown; progress?: unknown; waitMs?: unknown }
     try {
       request = JSON.parse(line) as typeof request
     } catch {
@@ -107,18 +125,44 @@ export function startWebChatRelay(
       reply(socket, { ok: true })
       return
     }
+    // Lines on the way to the answer only to a chat that asked for them: an older one reads its first line as the answer.
+    const wantsProgress = request.progress === true
+    const waitMs = typeof request.waitMs === 'number' && Number.isFinite(request.waitMs) ? request.waitMs : undefined
+    const progress = (value: RelayProgress): void => {
+      if (wantsProgress && !socket.destroyed) socket.write(`${JSON.stringify({ progress: value })}\n`)
+    }
+    const answered = (value: string | RelayedAnswer): void =>
+      reply(socket, typeof value === 'string' ? { answer: value } : { answer: value.text, ...(value.note !== undefined ? { note: value.note } : {}) })
+    const failed = (error: unknown): void =>
+      reply(
+        socket,
+        error instanceof WebChatStillAnswering
+          ? { error: error.message, stillAnswering: true, ...(error.partial !== undefined ? { partial: error.partial } : {}) }
+          : { error: error instanceof Error ? error.message : String(error) },
+      )
+    if (request.op === 'read' && options.read !== undefined) {
+      try {
+        answered(await options.read(typeof request.question === 'string' ? request.question : undefined, signal, { onProgress: progress, waitMs: waitMs ?? 60_000 }))
+      } catch (error) {
+        failed(error)
+      }
+      return
+    }
     if (request.op !== 'ask' || typeof request.question !== 'string') {
       reply(socket, { error: 'Unknown request.' })
       return
     }
     const question = request.question
     // One at a time: two chats typing into one web chat page would mix their questions.
+    const queuedAt = Date.now()
+    const waiting = setInterval(() => progress({ phase: 'queued', elapsedMs: Date.now() - queuedAt }), 5000)
     const turn = queue.then(async () => {
+      clearInterval(waiting)
       if (signal.aborted) return
       try {
-        reply(socket, { answer: await ask(question, signal) })
+        answered(await ask(question, signal, { onProgress: progress, ...(waitMs !== undefined ? { waitMs } : {}) }))
       } catch (error) {
-        reply(socket, { error: error instanceof Error ? error.message : String(error) })
+        failed(error)
       }
     })
     queue = turn.catch(() => undefined)
@@ -177,11 +221,24 @@ export const NO_WEB_CHAT_SESSION =
   'No chat on this machine has the web chat open: its Chrome DevTools MCP server is not connected in any of them. Open ' +
   'a chat whose Chrome server is connected (Settings → MCP), or connect it in this one.'
 
+export interface RelayCallOptions {
+  dir?: string
+  except?: string
+  signal?: AbortSignal
+  /** Silence this long ends the wait; every line from the owner starts it again. */
+  timeoutMs?: number
+  /** How long the owner should wait for the answer. */
+  waitMs?: number
+  onProgress?: (progress: RelayProgress) => void
+}
+
 /** One question through another chat's web chat session; the newest live one answers. */
-export async function askThroughWebChatRelay(
-  question: string,
-  options: { dir?: string; except?: string; signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<string> {
+export async function askThroughWebChatRelay(question: string, options: RelayCallOptions = {}): Promise<string> {
+  return (await webChatRelayCall({ op: 'ask', question }, options)).text
+}
+
+/** A question, or the reading of an answer already asked for, through the chat that holds the session. */
+export async function webChatRelayCall(request: { op: 'ask'; question: string } | { op: 'read'; question?: string }, options: RelayCallOptions = {}): Promise<RelayedAnswer> {
   const dir = options.dir ?? webChatRelayDir()
   for (const { entry, file } of relayEntries(dir, options.except)) {
     const answer = await new Promise<{ gone: true } | Record<string, unknown>>((resolve) => {
@@ -198,18 +255,27 @@ export async function askThroughWebChatRelay(
       }
       const onAbort = (): void => finish({ error: 'Stopped.' })
       options.signal?.addEventListener('abort', onAbort)
-      // A web chat answer can take minutes; the owner queues questions one at a time.
-      const timer = setTimeout(() => finish({ error: 'The chat sharing the web chat did not answer in time.' }), options.timeoutMs ?? 600_000)
+      // An owner from before progress lines says nothing until the answer, so silence is allowed for a long while.
+      const silence = (): ReturnType<typeof setTimeout> => setTimeout(() => finish({ error: 'The chat sharing the web chat did not answer in time.' }), options.timeoutMs ?? 600_000)
+      let timer = silence()
       socket.setEncoding('utf8')
-      socket.once('connect', () => socket.write(`${JSON.stringify({ op: 'ask', question, token: entry.token })}\n`))
+      socket.once('connect', () =>
+        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
+      )
       socket.on('data', (chunk: string) => {
         buffered += chunk
-        const newline = buffered.indexOf('\n')
-        if (newline < 0) return
-        try {
-          finish(JSON.parse(buffered.slice(0, newline)) as Record<string, unknown>)
-        } catch {
-          finish({ error: 'The chat sharing the web chat answered with something unreadable.' })
+        for (let newline = buffered.indexOf('\n'); newline >= 0 && !settled; newline = buffered.indexOf('\n')) {
+          const line = buffered.slice(0, newline)
+          buffered = buffered.slice(newline + 1)
+          try {
+            const value = JSON.parse(line) as Record<string, unknown>
+            if (value['progress'] === undefined) return finish(value)
+            clearTimeout(timer)
+            timer = silence()
+            options.onProgress?.(value['progress'] as RelayProgress)
+          } catch {
+            return finish({ error: 'The chat sharing the web chat answered with something unreadable.' })
+          }
         }
       })
       socket.once('error', (error: NodeJS.ErrnoException) => {
@@ -220,7 +286,12 @@ export async function askThroughWebChatRelay(
       socket.once('close', () => finish({ gone: true }))
     })
     if ('gone' in answer) continue
-    if (typeof answer['answer'] === 'string') return answer['answer']
+    if (typeof answer['answer'] === 'string') return { text: answer['answer'], ...(typeof answer['note'] === 'string' ? { note: answer['note'] } : {}) }
+    if (answer['stillAnswering'] === true) {
+      const still = new WebChatStillAnswering(0, typeof answer['partial'] === 'string' ? answer['partial'] : undefined)
+      if (typeof answer['error'] === 'string') still.message = answer['error']
+      throw still
+    }
     throw new Error(typeof answer['error'] === 'string' ? answer['error'] : 'The chat sharing the web chat gave no answer.')
   }
   throw new Error(NO_WEB_CHAT_SESSION)

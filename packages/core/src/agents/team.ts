@@ -25,6 +25,8 @@ export interface AgentAssignment {
   kind: 'cli' | 'profile'
   /** Required when `kind` is `profile`. */
   profileId?: string | undefined
+  /** The organisation's web chat answers (stored beside `kind: 'profile'`; see the config schema for why). */
+  webChat?: boolean | undefined
   /** A model from that profile's provider, when not the profile's own (providers/seat.ts). */
   model?: string | undefined
   /**
@@ -53,6 +55,8 @@ export interface AgentAssignment {
 
 export interface AgentTeamConfig {
   roles?: Partial<Record<AgentRole, AgentAssignment>> | undefined
+  /** False: the Claude command line is never used. */
+  useClaude?: boolean | undefined
   /**
    * Whether what a consultation costs is worth managing.
    *
@@ -79,7 +83,7 @@ export interface ResolvedAgent {
   role: AgentRole
   name: string
   summary: string
-  kind: 'cli' | 'profile'
+  kind: 'cli' | 'profile' | 'webchat'
   profileId?: string
   /** The model this role asks, when not its profile's own. */
   model?: string
@@ -107,6 +111,13 @@ export interface TeamContext {
   profiles: readonly { id: string; label: string }[]
   /** Whether the Claude CLI was detected and is runnable. */
   cliAvailable: boolean
+  /** The organisation's web chat, once set up: the name to show for it. Absent when it is not. */
+  webChat?: { label: string } | undefined
+}
+
+/** Whether the Claude command line may be used at all (Settings → Agents). On unless switched off. */
+export function claudeAllowed(config: { useClaude?: boolean | undefined } | undefined): boolean {
+  return config?.useClaude !== false
 }
 
 /**
@@ -118,7 +129,7 @@ export interface TeamContext {
  * work is four extra round trips that agree with it.
  */
 function defaultAssignment(role: AgentRole, context: TeamContext): AgentAssignment | undefined {
-  return role === 'expert' && context.cliAvailable ? { kind: 'cli' } : undefined
+  return role === 'expert' && context.cliAvailable && claudeAllowed(context.config) ? { kind: 'cli' } : undefined
 }
 
 /** Every role, with whoever answers it. Roles nobody assigned are absent from the result. */
@@ -148,7 +159,25 @@ export function resolveTeam(context: TeamContext): ResolvedAgent[] {
     const canWrite = assignment.write ?? info.canWrite
     const thinking = assignment.thinking
 
+    if (assignment.webChat === true) {
+      resolved.push({
+        role,
+        name: info.name,
+        summary: info.summary,
+        kind: 'webchat',
+        label: context.webChat?.label ?? 'Web chat',
+        prompt,
+        // It sees the question and nothing else, whatever the role allows elsewhere.
+        usesTools: false,
+        canWrite: false,
+        available: context.webChat !== undefined,
+        ...(context.webChat === undefined ? { reason: 'The web chat is not set up: Settings → Agents → Web chat.' } : {}),
+      })
+      continue
+    }
+
     if (assignment.kind === 'cli') {
+      const usable = context.cliAvailable && claudeAllowed(context.config)
       resolved.push({
         role,
         name: info.name,
@@ -159,10 +188,10 @@ export function resolveTeam(context: TeamContext): ResolvedAgent[] {
         usesTools,
         canWrite,
         ...(thinking !== undefined ? { thinking } : {}),
-        available: context.cliAvailable,
-        ...(context.cliAvailable
+        available: usable,
+        ...(usable
           ? {}
-          : { reason: 'The Claude CLI is not available on this machine.' }),
+          : { reason: claudeAllowed(context.config) ? 'The Claude CLI is not available on this machine.' : 'Claude is switched off in Settings → Agents.' }),
       })
       continue
     }

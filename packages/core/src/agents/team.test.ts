@@ -336,3 +336,18 @@ describe('the workspace inventory a specialist is given', () => {
     )
   })
 })
+
+describe('the web chat in a seat, and Claude switched off', () => {
+  const seat = { roles: { expert: { kind: 'profile' as const, webChat: true } } }
+  it('lets the web chat hold a role, seeing only the question', () => {
+    const [expert] = resolveTeam(context({ config: seat, webChat: { label: 'Web chat (gemini)' } }))
+    expect(expert).toMatchObject({ role: 'expert', kind: 'webchat', label: 'Web chat (gemini)', available: true, usesTools: false, canWrite: false })
+    expect(resolveTeam(context({ config: seat }))[0]).toMatchObject({ kind: 'webchat', available: false })
+  })
+  it('never uses Claude once it is switched off - not by default, nor in a seat it was given', () => {
+    expect(resolveTeam(context({ config: {}, cliAvailable: true })).map((agent) => agent.kind)).toEqual(['cli'])
+    expect(resolveTeam(context({ config: { useClaude: false }, cliAvailable: true }))).toEqual([])
+    const given = resolveTeam(context({ config: { useClaude: false, roles: { expert: { kind: 'cli' } } }, cliAvailable: true }))
+    expect(given[0]).toMatchObject({ available: false, reason: 'Claude is switched off in Settings → Agents.' })
+  })
+})
