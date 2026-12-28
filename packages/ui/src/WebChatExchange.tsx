@@ -33,7 +33,7 @@ export function WebChatExchange(props: { toolCall: ToolCallSummary; progress?: W
       ? 'waiting for you to approve it, or being sent'
       : progress.phase === 'queued'
         ? `waiting for another chat's question to finish (${took(progress.elapsedMs)})`
-        : `${progress.phase === 'answering' ? 'writing its answer' : 'thinking'} (${took(progress.elapsedMs)})`
+        : `${progress.phase === 'attaching' ? 'attaching the files' : progress.phase === 'answering' ? 'writing its answer' : 'thinking'} (${took(progress.elapsedMs)})`
 
   return (
     <div
@@ -72,6 +72,7 @@ export function WebChatExchange(props: { toolCall: ToolCallSummary; progress?: W
           {question}
         </div>
       )}
+      {toolCall.webChat?.files !== undefined && <div style={{ color: colors.muted, wordBreak: 'break-word' }}>With {toolCall.webChat.files.join(', ')}</div>}
       {answer !== undefined && answer.length > 0 && (
         <div data-testid="web-chat-answer" data-copy-root="" style={{ wordBreak: 'break-word' }}>
           <MarkdownView text={answer} />

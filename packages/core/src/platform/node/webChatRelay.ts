@@ -4,7 +4,9 @@ import { connect, createServer, type Server, type Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
+import type { WebChatFile } from '../../webchat/attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from '../../webchat/chrome.js'
+import { MAX_TOTAL_BYTES } from '../../webchat/files.js'
 
 /**
  * One web chat session for every chat on this machine (asked for: "when chrome mcp is used to check with web chat,
@@ -17,7 +19,7 @@ import { WebChatStillAnswering, type WebChatProgress } from '../../webchat/chrom
  * The same arrangement, and the same protection, as the Copilot relay (`lmRelay.ts`): `{pipe, token}` in a file in this
  * user's own profile, the token on every request and compared in constant time, so another Windows user cannot use it.
  *
- * What travels is the question and the answer, nothing else - the asking chat has already shown the user the exact text
+ * What travels is the question, the files attached to it (their contents, never a path to read) and the answer, nothing else - the asking chat has already shown the user the exact text
  * and had it approved (invariant 8); the owner checks its own rules (guard.ts) before every question, as for its own.
  * Questions are answered one at a time, so two chats never type into the web chat at once.
  *
@@ -56,7 +58,8 @@ function sameToken(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
-const MAX_REQUEST_BYTES = 4 * 1024 * 1024
+/** A question, and its files as base64. */
+const MAX_REQUEST_BYTES = 4 * 1024 * 1024 + Math.ceil((MAX_TOTAL_BYTES * 4) / 3)
 
 export interface WebChatRelayServer {
   pipe: string
@@ -68,7 +71,7 @@ export interface WebChatRelayServer {
  * time. `dispose` closes the pipe and removes the file.
  */
 export function startWebChatRelay(
-  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number }) => Promise<string | RelayedAnswer>,
+  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[] }) => Promise<string | RelayedAnswer>,
   options: {
     dir?: string
     log?: (line: string) => void
@@ -92,13 +95,15 @@ export function startWebChatRelay(
     socket.setEncoding('utf8')
     socket.on('data', (chunk: string) => {
       if (handled) return
+      // Only the new part is searched: a question with files arrives in hundreds of them.
+      const at = chunk.indexOf('\n')
+      const newline = at < 0 ? -1 : buffered.length + at
       buffered += chunk
       if (buffered.length > MAX_REQUEST_BYTES) {
         handled = true
         reply(socket, { error: 'The question was too large.' })
         return
       }
-      const newline = buffered.indexOf('\n')
       if (newline < 0) return
       handled = true
       void answer(buffered.slice(0, newline), socket, controller.signal)
@@ -110,7 +115,7 @@ export function startWebChatRelay(
   }
 
   async function answer(line: string, socket: Socket, signal: AbortSignal): Promise<void> {
-    let request: { token?: unknown; op?: unknown; question?: unknown; progress?: unknown; waitMs?: unknown }
+    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown }
     try {
       request = JSON.parse(line) as typeof request
     } catch {
@@ -148,11 +153,16 @@ export function startWebChatRelay(
       }
       return
     }
-    if (request.op !== 'ask' || typeof request.question !== 'string') {
+    if ((request.op !== 'ask' && request.op !== 'askFiles') || typeof request.question !== 'string') {
       reply(socket, { error: 'Unknown request.' })
       return
     }
     const question = request.question
+    const files = request.op === 'askFiles' ? filesFrom(request.files) : []
+    if (files === undefined) {
+      reply(socket, { error: 'The files did not arrive whole; nothing was sent.' })
+      return
+    }
     // One at a time: two chats typing into one web chat page would mix their questions.
     const queuedAt = Date.now()
     const waiting = setInterval(() => progress({ phase: 'queued', elapsedMs: Date.now() - queuedAt }), 5000)
@@ -160,7 +170,7 @@ export function startWebChatRelay(
       clearInterval(waiting)
       if (signal.aborted) return
       try {
-        answered(await ask(question, signal, { onProgress: progress, ...(waitMs !== undefined ? { waitMs } : {}) }))
+        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}) }))
       } catch (error) {
         failed(error)
       }
@@ -188,6 +198,16 @@ export function startWebChatRelay(
       rmSync(file, { force: true })
     },
   }
+}
+
+function filesFrom(value: unknown): WebChatFile[] | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const files: WebChatFile[] = []
+  for (const entry of value as Record<string, unknown>[]) {
+    if (typeof entry?.['name'] !== 'string' || typeof entry['mediaType'] !== 'string' || typeof entry['data'] !== 'string') return undefined
+    files.push({ name: entry['name'], mediaType: entry['mediaType'], bytes: new Uint8Array(Buffer.from(entry['data'], 'base64')) })
+  }
+  return files
 }
 
 function relayEntries(dir: string, except?: string): { entry: RelayEntry; file: string }[] {
@@ -238,8 +258,14 @@ export async function askThroughWebChatRelay(question: string, options: RelayCal
 }
 
 /** A question, or the reading of an answer already asked for, through the chat that holds the session. */
-export async function webChatRelayCall(request: { op: 'ask'; question: string } | { op: 'read'; question?: string }, options: RelayCallOptions = {}): Promise<RelayedAnswer> {
+export async function webChatRelayCall(asked: { op: 'ask'; question: string; files?: readonly WebChatFile[] } | { op: 'read'; question?: string }, options: RelayCallOptions = {}): Promise<RelayedAnswer> {
   const dir = options.dir ?? webChatRelayDir()
+  // With files it is another request: a chat from before them would otherwise send the question without.
+  const files = asked.op === 'ask' ? (asked.files ?? []) : []
+  const request =
+    asked.op === 'ask' && files.length > 0
+      ? { op: 'askFiles', question: asked.question, files: files.map((file) => ({ name: file.name, mediaType: file.mediaType, data: Buffer.from(file.bytes).toString('base64') })) }
+      : asked
   for (const { entry, file } of relayEntries(dir, options.except)) {
     const answer = await new Promise<{ gone: true } | Record<string, unknown>>((resolve) => {
       let buffered = ''
@@ -287,6 +313,9 @@ export async function webChatRelayCall(request: { op: 'ask'; question: string } 
     })
     if ('gone' in answer) continue
     if (typeof answer['answer'] === 'string') return { text: answer['answer'], ...(typeof answer['note'] === 'string' ? { note: answer['note'] } : {}) }
+    if (files.length > 0 && answer['error'] === 'Unknown request.') {
+      throw new Error('The chat that holds the web chat session is running an older version, which cannot attach files; nothing was sent. Reload that window (or restart that chat) and ask again.')
+    }
     if (answer['stillAnswering'] === true) {
       const still = new WebChatStillAnswering(0, typeof answer['partial'] === 'string' ? answer['partial'] : undefined)
       if (typeof answer['error'] === 'string') still.message = answer['error']

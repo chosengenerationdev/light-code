@@ -208,4 +208,29 @@ describe('the web chat', () => {
     await post({ type: 'setWebChatWait', minutes: 60 })
     expect(((await until((m) => m.type === 'webChat'))['setup'] as { waitMinutes: number }).waitMinutes).toBe(60)
   }, 60_000)
+
+  it("sends a file's text with the question, as approved, and keeps the sites files may go to", async () => {
+    const { post, until, inbox, workspace } = await start([{ name: 'ask_web_chat', arguments: { question: 'Review it.', files: ['notes.txt'], filesAs: 'text' } }], {})
+    await fs.writeFile(path.join(workspace, 'notes.txt'), 'the plan')
+    await post({ type: 'sendMessage', text: 'Have the web chat review notes.txt.' })
+    const approval = await until((m) => m.type === 'approvalRequest')
+    expect((approval['preview'] as { text: string }).text).toContain('Review it.\n\nFile: notes.txt\n```\nthe plan\n```')
+    await post({ type: 'approvalResponse', id: approval['id'], decision: 'approve' })
+    await until((m) => m.type === 'done')
+    const shown = inbox.find((m) => m.type === 'toolResult')?.['toolCall'] as { webChat?: { files?: string[]; answer?: string } }
+    expect(shown.webChat?.files).toEqual(['notes.txt'])
+    expect(shown.webChat?.answer).toContain('# Guide')
+
+    // Only a site the page was stopped from uploading to can be allowed.
+    const uploads = async (origin: string, allow: boolean): Promise<unknown> => {
+      inbox.length = 0
+      await post({ type: 'setWebChatUpload', origin, allow })
+      return ((await until((m) => m.type === 'webChat'))['setup'] as { uploadOrigins: string[] }).uploadOrigins
+    }
+    expect(await uploads('https://files.example.internal', true)).toEqual([])
+    const file = path.join(folders.at(-2) ?? '', 'personal', 'web-chat.json')
+    await fs.writeFile(file, JSON.stringify({ ...(JSON.parse(await fs.readFile(file, 'utf8')) as object), uploadAsked: ['https://files.example.internal'] }))
+    expect(await uploads('https://files.example.internal', true)).toEqual(['https://files.example.internal'])
+    expect(await uploads('https://files.example.internal', false)).toEqual([])
+  }, 60_000)
 })

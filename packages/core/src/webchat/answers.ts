@@ -84,6 +84,8 @@ export function answerHeading(model: string | undefined, text: string, note: str
 export interface WebChatExchange {
   question: string
   answer?: string
+  /** The names of the files sent with it. */
+  files?: string[]
 }
 
 /**
@@ -91,12 +93,14 @@ export interface WebChatExchange {
  * web chat holds. The one owner of that question: a running turn and a reopened chat must show the same thing.
  */
 export function webChatExchange(name: string, args: unknown, result: string | undefined): WebChatExchange | undefined {
-  const given = args !== null && typeof args === 'object' ? (args as { question?: unknown }) : {}
+  const given = args !== null && typeof args === 'object' ? (args as { question?: unknown; files?: unknown }) : {}
   const question = typeof given.question === 'string' ? given.question : ''
+  const named = Array.isArray(given.files) ? given.files.filter((file): file is string => typeof file === 'string').map((file) => file.split(/[\\/]/).at(-1) ?? file) : []
+  const files = name === 'ask_web_chat' && named.length > 0 ? { files: named } : {}
   const direct = name === 'ask_web_chat' || name === 'read_web_chat'
   const answered = result !== undefined && result.startsWith('The web chat (')
   if (!direct && !(name === 'ask_agent' && answered)) return undefined
-  if (result === undefined || !answered) return { question }
+  if (result === undefined || !answered) return { question, ...files }
   const body = result.indexOf('\n\n')
   let answer = body < 0 ? '' : result.slice(body + 2)
   if (!direct) {
@@ -104,5 +108,5 @@ export function webChatExchange(name: string, args: unknown, result: string | un
     const trailer = answer.lastIndexOf('\n\n---\n\n')
     if (trailer >= 0) answer = answer.slice(0, trailer)
   }
-  return { question, answer }
+  return { question, answer, ...files }
 }

@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.174.0 (Fire Open Code 0.3.50)
+
+- **Files can be attached to the web chat.** Ask for it in plain words: up to 10 files, put into the chat page in your Chrome the way it takes them (its file picker, attach button, drop or paste), and sent once they are uploaded. The approval lists each file. For a web chat that takes no files, a file's text can go in the question instead - Word, Excel and PDF included. If the page takes no file or turns one down, nothing is sent.
+- **Files go only where you allow.** An upload the page tries to make to a site other than its own or the approved backend's is stopped and named in Settings → Agents → Web chat → **Files**, for you to allow or not. **Test a file** there checks that the model can read an attached file.
+
 ## 0.173.0 (Fire Open Code 0.3.49)
 
 - **The web chat is waited for as long as it thinks.** A high-thinking model was given up on after a minute, and the question was then sent a second time through the chat window. Light Code now starts the question and checks on it: up to 30 minutes, or what you choose in Settings → Agents → Web chat → **Wait for an answer up to** (up to 4 hours). A question that reached the web chat is never sent again.

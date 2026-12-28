@@ -3871,6 +3871,7 @@ transcript was written.
       'web chat', 'webchat', 'another chat', 'other chats', 'one session', 'share the session', 'shared session', 'gemini', 'ask_web_chat', 'chrome', 'chrome mcp', 'chrome devtools', 'browser', 'internal chat',
       'consult gemini', 'second opinion', 'capture', 'backend address', 'chat window', 'another site', 'on another site', 'test both ways', 'backup way', 'primary way', 'fix it for me', 'cannot be used yet', 'must include', 'which chrome', 'devtoolsactiveport', 'could not connect to chrome', 'remote debugging', 'already running', 'isolated', 'wrong answer', 'answer extraction', 'inside the network', 'outside the organisation',
       'read_web_chat', 'save_web_chat_answer', 'thinking model', 'takes a long time', 'gave up', 'did not respond', 'already responded', 'wait for the web chat', 'web chat as expert', 'save the answer', 'web chat document',
+      'attach a file to the web chat', 'attach files', 'send a file', 'upload to the web chat', 'send a document to gemini', 'test a file', 'filesas',
     ],
     body: `
 **\`ask_web_chat\` consults the model behind your organisation's internal web chat** - for when a model (Gemini, say) is
@@ -3947,6 +3948,21 @@ assistant "the web chat has answered, read it". It takes the reply to that quest
 tab shows. Reloading the web chat tab loses an answer that was still being written directly. In Fire Open Code each wait
 is 90 seconds, because OpenCode itself gives up after two minutes; the answer is then read with \`read_web_chat\`.
 
+**Attaching files.** Ask in plain words ("send report.xlsx and this screenshot to the web chat and ask what is wrong"):
+\`ask_web_chat\` takes up to 10 files - from the workspace, dropped or pasted into the chat, or anywhere you allow it to
+read - 25 MB each, 50 MB together. The approval lists every file with its size.
+- **As files (the usual way):** each is put into the chat page in your Chrome as you would - its file picker, its attach
+  button, a drop or a paste, whichever the page takes - and the question is sent once the upload has finished. If the page
+  takes no files, or turns one down, nothing is sent and the reason is given.
+- **As text:** ask for the file's text to be written into the question. Works with a web chat that takes no files, for
+  text, code, Word, Excel, PDF and Outlook messages.
+- **Where the files go:** to the chat page's own site or the approved backend's site. If the page uploads them to another
+  site, Light Code stops the upload before it leaves and names the site under **Files** in the Web chat panel; press
+  **Allow** there only if it belongs to your organisation. (An upload a page makes through a background worker or a hidden
+  form cannot be seen, so it is not stopped.)
+- **Test a file** (beside Test both ways) attaches a small file and checks the model could read it.
+- A role held by the web chat sees only the question: for files, ask for the web chat itself.
+
 **Always visible.** The question and the answer stay open in the chat - during and after - rather than folded in a tool
 line. That includes a specialist answered by the web chat.
 
@@ -3960,7 +3976,7 @@ It sees only the question, never the workspace, and each question is approved wi
 To stop Claude being used, untick **Use the Claude command line** there: no \`ask_claude\`, no role, nothing started.
 
 **Using it:** ask in plain words ("ask the web chat / Gemini what it thinks of this design"), or let the assistant decide
-when a second opinion is worth an approval. Gemini sees only the question - the assistant puts the code and context in it.
+when a second opinion is worth an approval. Gemini sees only the question and the files sent with it - the assistant puts the code and context in it.
 If the chat tab is signed out, it says so; if the chat changed how it replies, it says to capture again.
 `,
   },

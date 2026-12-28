@@ -155,7 +155,7 @@ export const GROUPS: FeatureGroup[] = [
       { name: 'Confluence', line: 'Search, read with pictures, write pages with diagrams - like this one.', topic: 'confluence' },
       { name: 'Jira and Bitbucket', line: 'Issues, comments, moves, pull requests and reviews.', topic: 'jira' },
       { name: 'Jenkins and AutoSys', line: 'Builds and logs; jobs, runs, run times and predecessors.', topic: 'jenkins' },
-      { name: 'Your web chat', line: 'Ask the organisation’s own web chat model through your browser.', topic: 'web-chat' },
+      { name: 'Your web chat', line: 'Ask the organisation’s own web chat model through your browser, with files attached.', topic: 'web-chat' },
     ],
   },
   {

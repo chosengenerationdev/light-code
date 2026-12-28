@@ -3,7 +3,9 @@ import { z } from 'zod'
 import type { Tool, ToolExecutionContext, ToolPreview, ToolResult } from '../tools/types.js'
 import { writeToFileTool } from '../tools/writeToFile.js'
 import { answerHeading, codeBlocks, describeAnswer, type WebChatAnswers } from './answers.js'
+import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering } from './chrome.js'
+import { MAX_WEB_CHAT_FILES, prepareQuestion, type PreparedQuestion } from './files.js'
 
 /**
  * `ask_web_chat`: consult the model behind the office's web chat (Gemini, at the time it was asked for) through the
@@ -22,8 +24,10 @@ const schema = z.object({
     .min(1)
     .max(60_000)
     .describe(
-      'The whole question, with the code, error or output it is about pasted in: the model behind the web chat cannot see this workspace, the chat or any file. The user approves this exact text before it is sent.',
+      'The whole question, with the code, error or output it is about pasted in: the model behind the web chat cannot see this workspace or chat. The user approves this exact text before it is sent.',
     ),
+  files: z.array(z.string().min(1)).max(MAX_WEB_CHAT_FILES).optional().describe('Paths of files to send with it: documents, images, code.'),
+  filesAs: z.enum(['attach', 'text']).optional().describe('attach (default): uploaded as files. text: their text written into the question - when the web chat takes no files.'),
 })
 
 export type AskWebChatParams = z.infer<typeof schema>
@@ -39,7 +43,7 @@ export interface AskWebChatDeps {
   destination(): Promise<{ backend: string; method?: 'replay' | 'window'; model?: string | undefined } | undefined>
   /** Every rule in `guard.ts`, checked now; the sentence saying what is wrong, or undefined. */
   problem(): Promise<string | undefined>
-  ask(question: string, options: { signal?: AbortSignal; waitMs?: number }): Promise<WebChatAnswered>
+  ask(question: string, options: { signal?: AbortSignal; waitMs?: number; files?: WebChatFile[] }): Promise<WebChatAnswered>
   /** Kept whole for `save_web_chat_answer`. */
   answers?: WebChatAnswers
   /** Less than the setting, where the caller itself gives up sooner (OpenCode). */
@@ -57,21 +61,33 @@ function stillAnswering(error: WebChatStillAnswering): ToolResult {
 }
 
 export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParams> {
+  // The files as the approval read them: what was approved is what is sent, though the file changes in between.
+  let approved: { key: string; prepared: PreparedQuestion } | undefined
   return {
     name: 'ask_web_chat',
     group: 'mcp',
     description:
       "Consult the model behind the organisation's internal web chat (set up in Settings → Agents → Web chat) for a second opinion or a hard problem. It sees only the question - put the relevant code, error and context in it, and leave out anything the user would not paste into that chat. Every consultation is approved by the user, showing the exact text. Use it when the user asks for the web chat or Gemini, or when a second model's view is worth an approval. It waits while the model thinks, many minutes if need be. For documents or files, ask for each in its own fenced block with the file name on the fence line and save it with save_web_chat_answer, never by copying it out.",
     parametersSchema: schema,
-    async preview(params): Promise<ToolPreview> {
+    async preview(params, context): Promise<ToolPreview> {
       const destination = await deps.destination()
+      approved = undefined
+      let prepared: PreparedQuestion
+      try {
+        prepared = await prepareQuestion(params, context)
+      } catch (error) {
+        return { kind: 'text', text: `Nothing will be sent. ${error instanceof Error ? error.message : String(error)}` }
+      }
+      if ((params.files ?? []).length > 0) approved = { key: JSON.stringify(params), prepared }
       const where = destination === undefined ? 'the web chat (not set up yet)' : `${destination.backend}${destination.model !== undefined ? ` (model ${destination.model})` : ''}`
       return {
         kind: 'text',
         text:
-          destination?.method === 'window'
-            ? `Typed into the web chat window in your Chrome and sent, as you would; the answer is read from its reply from the approved backend address only:\n${where}\n\nThe exact text typed:\n\n${params.question}`
-            : `Sent through your Chrome, signed in as you, to the web chat's approved backend address only:\n${where}\n\nThe exact text sent:\n\n${params.question}`,
+          prepared.files.length > 0
+            ? `Attached in the web chat window in your Chrome, with the question typed in and sent, as you would. The files go where the chat page uploads them - its own site, the approved backend's, or one you allowed, and no other:\n${where}\n\nFiles sent, whole:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nThe exact text typed:\n\n${prepared.question}`
+            : destination?.method === 'window'
+            ? `Typed into the web chat window in your Chrome and sent, as you would; the answer is read from its reply from the approved backend address only:\n${where}\n\nThe exact text typed:\n\n${prepared.question}`
+            : `Sent through your Chrome, signed in as you, to the web chat's approved backend address only:\n${where}\n\nThe exact text sent:\n\n${prepared.question}`,
       }
     },
     async execute(params, context: ToolExecutionContext): Promise<ToolResult> {
@@ -80,7 +96,10 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
       const problem = await deps.problem()
       if (problem !== undefined) return { content: `Nothing was sent. ${problem}`, isError: true }
       try {
-        const answer = await deps.ask(params.question, {
+        const prepared = approved?.key === JSON.stringify(params) ? approved.prepared : await prepareQuestion(params, context)
+        approved = undefined
+        const answer = await deps.ask(prepared.question, {
+          ...(prepared.files.length > 0 ? { files: prepared.files } : {}),
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
           ...(deps.maxWaitMs !== undefined ? { waitMs: deps.maxWaitMs } : {}),
         })

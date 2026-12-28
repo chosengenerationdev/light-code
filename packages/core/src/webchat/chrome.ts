@@ -1,5 +1,6 @@
 import type { RawToolResult } from '../mcp/client.js'
 import { readAnswer } from './answer.js'
+import { ATTACH_WAYS, attachEndScript, attachGiveScript, attachPartScript, attachStartScript, attachStatusScript, PART_BYTES, type WebChatFile } from './attach.js'
 import { askScript, pageTextScript, readJobScript, readRepliesScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
 import { waitMsOf, type WebChatSetup } from './setup.js'
 
@@ -145,7 +146,7 @@ export async function runScript(chrome: ChromeAccess, source: string, pageId: nu
 
 /** Where a consultation is, reported about once a second: the answer so far, once there is any. */
 export interface WebChatProgress {
-  phase: 'thinking' | 'answering'
+  phase: 'attaching' | 'thinking' | 'answering'
   /** The answer so far - all of it each time, so a missed report loses nothing. */
   text?: string
   elapsedMs: number
@@ -160,6 +161,19 @@ export interface WebChatAskOptions {
   onProgress?: (progress: WebChatProgress) => void
   /** The id the page keeps the direct request under, so the answer can be read later (`readWebChatAnswer`). */
   jobId?: string
+  /** Put into the chat window with the question (`attach.ts`); only that way can carry them. */
+  files?: readonly WebChatFile[]
+}
+
+/** The page tried to send a file to a site the user has not allowed. Nothing went. */
+export class WebChatUploadRefused extends Error {
+  constructor(readonly origins: string[]) {
+    super(
+      `Nothing was sent. The web chat page uploads files to ${origins.join(', ')}, which is neither the chat page's site nor the approved backend's. ` +
+        'The user can allow it in Settings → Agents → Web chat → Files, if it belongs to the organisation. A file\'s text can go in the question instead (filesAs "text").',
+    )
+    this.name = 'WebChatUploadRefused'
+  }
 }
 
 /**
@@ -281,6 +295,75 @@ export async function askWebChat(chrome: ChromeAccess, setup: WebChatSetup, ques
   return answer
 }
 
+/**
+ * Puts files into the chat window and waits until the page has them. The ways are tried in turn, the next only when the
+ * page showed no sign of taking them the last way. Throws before any question is typed when it cannot be done.
+ */
+export async function attachFiles(
+  chrome: ChromeAccess,
+  setup: WebChatSetup,
+  pageId: number | undefined,
+  files: readonly WebChatFile[],
+  options: Pick<WebChatAskOptions, 'signal' | 'sleep'> & { until: number; onLook?: () => void },
+): Promise<void> {
+  const sleep = options.sleep ?? pause
+  const origin = new URL(setup.pageUrl).origin
+  const backend = new URL(setup.backendUrl ?? new URL(setup.request.path, origin).href).origin
+  const names = files.map((file) => file.name).join(', ')
+  const run = async (source: string): Promise<Record<string, unknown>> => {
+    if (options.signal?.aborted === true) throw new Error('Stopped before anything was sent.')
+    const result = await runScript(chrome, source, pageId)
+    if (result['ok'] !== true) throw new Error(`Nothing was sent. ${String(result['error'] ?? 'The web chat page could not be given the file.')}`)
+    options.onLook?.()
+    return result
+  }
+  const stop = async (error: Error): Promise<never> => {
+    await runScript(chrome, attachEndScript(origin, 0), pageId).catch(() => undefined)
+    throw error
+  }
+  const instead = 'Its text can go in the question instead (filesAs "text"), if it has any.'
+  /** Throws when the page's uploads were stopped or turned down. */
+  const look = async (): Promise<Record<string, unknown>> => {
+    const status = await run(attachStatusScript(origin))
+    const blocked = (status['blocked'] as string[] | undefined) ?? []
+    if (blocked.length > 0) return stop(new WebChatUploadRefused(blocked))
+    if (typeof status['problem'] === 'string') return stop(new Error(`Nothing was sent. The web chat did not take ${names}: "${status['problem']}". ${instead}`))
+    const failed = (status['failed'] as number[] | undefined) ?? []
+    if (failed.length > 0) return stop(new Error(`Nothing was sent. The web chat's upload of ${names} failed${(failed[0] ?? 0) > 0 ? ` (HTTP ${String(failed[0])})` : ''}. ${instead}`))
+    return status
+  }
+
+  await run(attachStartScript(origin, [backend, ...(setup.uploadOrigins ?? [])]))
+  for (const file of files) {
+    for (let from = 0; from < file.bytes.length; from += PART_BYTES) {
+      const part = file.bytes.subarray(from, from + PART_BYTES)
+      await run(attachPartScript(origin, file, Buffer.from(part).toString('base64'), from + PART_BYTES >= file.bytes.length))
+    }
+  }
+  let accept = ''
+  let taken = false
+  for (const way of ATTACH_WAYS) {
+    const given = await run(attachGiveScript(origin, way))
+    accept = String(given['accept'] ?? '') || accept
+    // Looked at even when it said no: a page can take a file without saying so.
+    for (let looks = given['given'] === true ? 8 : 1; looks > 0 && !taken; looks -= 1) {
+      await sleep(750)
+      taken = (await look())['taken'] === true
+    }
+    if (taken) break
+  }
+  if (!taken) {
+    return stop(new Error(`Nothing was sent. No way was found to attach ${names} to the web chat${accept.length > 0 ? ` (it takes ${accept})` : ''}. ${instead}`))
+  }
+  // Uploading, then settled for a moment: a page often makes a second request once the first is in.
+  for (let calm = 0; calm < 3; ) {
+    if (Date.now() > options.until) return stop(new Error(`Nothing was sent. The web chat was still uploading ${names} when the wait ended.`))
+    await sleep(750)
+    const status = await look()
+    calm = Number(status['pending'] ?? 0) > 0 || (status['busy'] === true && calm === 0 && Date.now() < options.until - 60_000) ? 0 : calm + 1
+  }
+}
+
 /** Text that is a page saying it is working, not an answer: "Thinking…", "Analysing your request". */
 function looksLikeWaiting(text: string): boolean {
   return text.length < 200 && /^\W*(thinking|reasoning|generating|working|analy[sz]ing|searching|loading|processing|please wait|just a (moment|sec))/i.test(text)
@@ -309,12 +392,23 @@ export async function askThroughWindow(
   const before = String(first['text'] ?? '')
   // A page that always shows a Stop button (or something busy) says nothing by it.
   const alwaysBusy = first['busy'] === true
+  const files = options.files ?? []
+  const started = Date.now()
+  if (files.length > 0) {
+    options.onProgress?.({ phase: 'attaching', elapsedMs: 0 })
+    await attachFiles(chrome, setup, pageId, files, { ...options, until: started + waitMs, onLook: () => options.onProgress?.({ phase: 'attaching', elapsedMs: Date.now() - started }) })
+  }
   const watched = await runScript(chrome, watchScript(origin, undefined, backend), pageId)
   if (watched['ok'] !== true) throw new Error(String(watched['error'] ?? 'The web chat page could not be prepared.'))
-  const typed = await runScript(chrome, typeTextScript(origin, question), pageId)
+  const typed = await runScript(chrome, typeTextScript(origin, question, { afterFiles: files.length > 0 }), pageId)
+  if (files.length > 0) {
+    // The message itself may carry the file: watched a little longer, then the page's requests are its own again.
+    const ended = await runScript(chrome, attachEndScript(origin, 60_000), pageId).catch(() => ({}) as Record<string, unknown>)
+    const blocked = (ended['blocked'] as string[] | undefined) ?? []
+    if (blocked.length > 0) throw new WebChatUploadRefused(blocked)
+  }
   if (typed['ok'] !== true) throw new Error(String(typed['error'] ?? 'The question could not be typed into the web chat.'))
 
-  const started = Date.now()
   let lastText = ''
   let stableSince = Date.now()
   let missed = 0

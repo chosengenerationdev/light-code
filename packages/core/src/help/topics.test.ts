@@ -174,6 +174,8 @@ describe('finding the right topic', () => {
       ['the web chat has already responded but the assistant says it did not', 'web-chat'],
       ['can the web chat be the expert', 'web-chat'],
       ['save what the web chat wrote into a file', 'web-chat'],
+      ['how do I attach a file to the web chat', 'web-chat'],
+      ['send a document to gemini in the web chat', 'web-chat'],
       ['how do I stop it using ask_claude', 'agents'],
       ['another chat cannot use ask_web_chat, can all chats share one web chat session', 'web-chat'],
       ['how do I use D3 to pick the specialist', 'decision-model'],

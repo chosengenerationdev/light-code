@@ -16,7 +16,9 @@ import { shortenPaths } from './startupPaths.js'
 import { DEFAULT_WAIT_MINUTES, readWebChatSetup, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from '../webchat/guard.js'
 import { replyShape } from '../webchat/answer.js'
-import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
+import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
+import type { WebChatFile } from '../webchat/attach.js'
+import { webChatImagesNote } from '../webchat/files.js'
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
@@ -5992,14 +5994,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       webChatJobs.push({ question, jobId })
       if (webChatJobs.length > 20) webChatJobs.shift()
       const throughWindow = async (why?: string): Promise<WebChatAnswered> => {
-        const read = await askThroughWindow(chromeAccess(server), setup, question, options)
+        const read = await askThroughWindow(chromeAccess(server), setup, question, options).catch(async (error: unknown) => {
+          if (error instanceof WebChatUploadRefused) await noteUploadSites(error.origins)
+          throw error
+        })
         const notes = [
           ...(read.from === 'screen' ? ["Read off the web chat's screen: no reply from its backend was seen."] : []),
           ...(why === undefined ? [] : [`Sent through the chat window: the direct request did not work - ${why.replace(/\s+/g, ' ')}`]),
         ]
         return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
       }
-      if (setup.method === 'window') return throughWindow()
+      // Files go through the page's own picker, so only the chat window can carry them.
+      if (setup.method === 'window' || (options.files ?? []).length > 0) return throughWindow()
       // Direct to the approved address first (asked for: "even if the api site is different, it should work if I approved
       // it"); the chat window only when that was turned away before reaching the model. Any other failure - a slow
       // answer above all - used to send the question a second time while the first was still being answered.
@@ -6025,6 +6031,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ]
       return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
     },
+  }
+
+  /** Sites the page was stopped from uploading to, kept for the user to allow in Settings (any window's: one file). */
+  async function noteUploadSites(origins: string[]): Promise<void> {
+    const setup = await loadWebChat()
+    if (setup === undefined || webChatFile === undefined) return
+    await writeWebChatSetup(webChatFile, { ...setup, uploadAsked: [...new Set([...(setup.uploadAsked ?? []), ...origins])].slice(-10) })
+    await postWebChat()
   }
 
   /** The requests this host started in the web chat page, by question - its own and those it relayed for other chats. */
@@ -6123,7 +6137,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     destination: webChatTool.destination,
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
-    ask: (question: string, options: RelayedAskOptions = {}): Promise<WebChatAnswered> => webChatRelayCall({ op: 'ask', question }, relayOptions(options)),
+    ask: (question: string, { files, ...options }: RelayedAskOptions & { files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
+      webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)),
     read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
   }
@@ -6138,7 +6153,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * on its own - so the user sees which way works here, rather than only that the fallback hid a failure.
    */
   let webChatTesting = false
-  async function testWebChat(): Promise<void> {
+  async function testWebChat(withFile: boolean): Promise<void> {
     if (webChatTesting) return
     webChatTesting = true
     try {
@@ -6146,7 +6161,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const server = webChatServer()
       const results: WebChatTestResult[] = []
       const fail = (text: string): void => {
-        post({ type: 'webChatTest', results: [{ way: 'direct', ok: false, text, ms: 0 }, { way: 'window', ok: false, text, ms: 0 }] })
+        post({ type: 'webChatTest', results: withFile ? [{ way: 'file', ok: false, text, ms: 0 }] : [{ way: 'direct', ok: false, text, ms: 0 }, { way: 'window', ok: false, text, ms: 0 }] })
       }
       if (setup === undefined) return fail('The web chat is not set up.')
       if (server === undefined) return fail('The Chrome DevTools MCP server chosen for the web chat is not connected.')
@@ -6154,6 +6169,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (problem !== undefined && problem.length > 0) return fail(problem)
       const question = 'Reply with the single word: ready'
       const clip = (text: string): string => (text.length > 300 ? `${text.slice(0, 300)}…` : text)
+      if (withFile) {
+        // A code only the file holds: an answer with it is proof the model was given the file.
+        post({ type: 'webChatTest', running: 'file' })
+        const at = Date.now()
+        const code = `LC-${randomUUID().slice(0, 8)}`
+        try {
+          const file: WebChatFile = { name: 'light-code-test.txt', mediaType: 'text/plain', bytes: new TextEncoder().encode(`A test file from Light Code.\nThe code in this file is ${code}.\n`) }
+          const answer = await webChatTool.ask('What is the code in the attached file? Reply with the code only.', { files: [file] })
+          const read = answer.text.includes(code)
+          post({ type: 'webChatTest', results: [{ way: 'file', ok: read, text: read ? clip(answer.text) : `The file went in, but the answer does not hold the code in it: ${clip(answer.text)}`, ms: Date.now() - at }] })
+        } catch (error) {
+          post({ type: 'webChatTest', results: [{ way: 'file', ok: false, text: error instanceof Error ? error.message : String(error), ms: Date.now() - at }] })
+        }
+        return
+      }
       post({ type: 'webChatTest', running: 'direct' })
       let started = Date.now()
       let reply: string | undefined
@@ -6197,6 +6227,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               fromPage: setup.request.fromPage,
               capturedAt: setup.capturedAt,
               waitMinutes: setup.waitMinutes ?? DEFAULT_WAIT_MINUTES,
+              uploadOrigins: setup.uploadOrigins ?? [],
+              uploadAsked: setup.uploadAsked ?? [],
             },
           }
         : {}),
@@ -9268,6 +9300,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         if (visionForTurn !== undefined && hasSpecialists()) {
           const saved = await saveImages(path.join(droppedFilesDir, 'images'), images, 'attached').catch(() => [])
           if (saved.length > 0) messageText = `${messageText}\n\n${pathsForSpecialistsNote(saved)}`
+        } else if (cachedWebChat !== undefined) {
+          // Saved for ask_web_chat, which can only be given a file.
+          const saved = await saveImages(path.join(droppedFilesDir, 'images'), images, 'attached').catch(() => [])
+          if (saved.length > 0) messageText = `${messageText}\n\n${webChatImagesNote(saved)}`
         }
       } else if (images !== undefined && images.length > 0 && visionForTurn !== undefined) {
         // The chat model cannot see them; the vision model reads them through look_at_image (vision/vision.ts).
@@ -21691,7 +21727,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         void postWebChat('Nothing to save: capture again.')
       } else {
         const waitMinutes = cachedWebChat?.waitMinutes
-        void writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}) })
+        const uploads = cachedWebChat?.pageUrl === chosen.setup.pageUrl ? cachedWebChat?.uploadOrigins : undefined
+        void writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}), ...(uploads !== undefined ? { uploadOrigins: uploads } : {}) })
           .then(() => postWebChat(`Saved. Consultations go to ${chosen.backend} only.`))
           .then(() => postAgents())
           .catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
@@ -21728,7 +21765,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         await postWebChat('Saved.')
       })()
     } else if (message.type === 'testWebChat') {
-      reportFailure('testWebChat', testWebChat())
+      reportFailure('testWebChat', testWebChat(message.file === true))
+    } else if (message.type === 'setWebChatUpload') {
+      void (async () => {
+        const setup = await loadWebChat()
+        if (setup === undefined || webChatFile === undefined) return
+        const { origin } = message
+        const others = (setup.uploadOrigins ?? []).filter((entry) => entry !== origin)
+        // Only a site the page was seen uploading to can be allowed.
+        const allow = message.allow && (setup.uploadAsked ?? []).includes(origin)
+        await writeWebChatSetup(webChatFile, { ...setup, uploadOrigins: allow ? [...others, origin] : others, uploadAsked: (setup.uploadAsked ?? []).filter((entry) => entry !== origin) })
+        await postWebChat(allow ? `The web chat page may now upload files to ${origin}.` : `The web chat page may not upload files to ${origin}.`)
+      })()
     } else if (message.type === 'setWebChatChrome') {
       reportFailure('setWebChatChrome', setWebChatChrome(message.server, message.mode))
     } else if (message.type === 'fixWebChatServer') {

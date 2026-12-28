@@ -39,6 +39,12 @@ describe('the web chat in the conversation', () => {
     expect(still.textContent).toContain('still working on its answer after 30 minutes')
   })
 
+  it('names the files sent with the question', () => {
+    const shown = show({ kind: 'tool', toolCall: { ...call, webChat: { question: 'Q', files: ['report.xlsx', 'screen.png'] } }, webChatProgress: { question: 'Q', phase: 'attaching', elapsedMs: 2000 } })
+    expect(shown.textContent).toContain('With report.xlsx, screen.png')
+    expect(shown.querySelector('[role="status"]')?.textContent).toBe('attaching the files (2 s)')
+  })
+
   it('shows a specialist answered by the web chat the same way, even before its result', () => {
     const shown = show({ kind: 'tool', toolCall: { id: 'c2', name: 'ask_agent', arguments: '{}', consultingRole: 'expert' }, webChatProgress: { question: 'Plan it', phase: 'thinking', elapsedMs: 4000 } })
     expect(shown.textContent).toContain('Plan it')

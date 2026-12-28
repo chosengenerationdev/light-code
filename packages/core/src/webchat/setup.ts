@@ -72,6 +72,10 @@ export interface WebChatSetup {
   capturedAt: string
   /** Minutes to wait for an answer before saying it is still coming; `DEFAULT_WAIT_MINUTES` when absent. */
   waitMinutes?: number | undefined
+  /** Sites the user allowed the page to upload files to, beside its own and the approved backend's (`attach.ts`). */
+  uploadOrigins?: string[] | undefined
+  /** Sites it tried to upload to and was stopped, waiting for the user to allow or not. */
+  uploadAsked?: string[] | undefined
 }
 
 /**

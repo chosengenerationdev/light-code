@@ -7,8 +7,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { candidatesFrom, capturePhrase, type CapturedRequest } from './capture.js'
-import { askWebChat, readWebChatAnswer, runScript, selectWebChatPage, type ChromeAccess } from './chrome.js'
+import type { WebChatFile } from './attach.js'
+import { askThroughWindow, askWebChat, readWebChatAnswer, runScript, selectWebChatPage, WebChatUploadRefused, type ChromeAccess } from './chrome.js'
 import { readCaptureScript, typePhraseScript, watchScript } from './inpage.js'
+import type { WebChatSetup } from './setup.js'
 
 /**
  * The web chat against the real thing: chrome-devtools-mcp@1.13.0 (the version reported failing - "evaluate_script:
@@ -196,7 +198,6 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
   })
 
   it('captures it, asks the other site directly, and through the chat window by typing', async () => {
-    const { askThroughWindow } = await import('./chrome.js')
     const origin = new URL(windowPageUrl).origin
     const pageId = await selectWebChatPage(chrome, windowPageUrl)
     const phrase = capturePhrase()
@@ -225,4 +226,152 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
     expect(fromScreen.from).toBe('screen')
     expect(fromScreen.answer).toContain('gemini-pro says: And 3 + 3?')
   }, 180_000)
+})
+
+/*
+ * Files into the web chat ("Provide ways to attach files to web chat too"): stand-in pages that take a file each in their
+ * own way, whose server answers with what it was really sent.
+ */
+const FILES_HTML = (way: string, uploads: string): string => `<!doctype html><html><head><title>Internal AI Chat</title></head><body>
+<input type="file" id="avatar" accept="image/*" style="display:none">
+<div id="out"></div>
+<div id="composer"><div id="chips"></div><textarea id="box" style="width:500px"></textarea><span id="tools"></span><button id="send" aria-label="Send">&gt;</button></div>
+<script>
+const ids = []
+let busy = 0
+const box = document.getElementById('box'), sendButton = document.getElementById('send'), tools = document.getElementById('tools')
+async function take(files) {
+  for (const file of files) {
+    if (/\\.exe$/.test(file.name)) { const t = document.createElement('div'); t.textContent = 'File type not supported: ' + file.name; document.body.appendChild(t); continue }
+    busy += 1; sendButton.disabled = true
+    const form = new FormData(); form.append('file', file)
+    const r = await fetch('${uploads}/upload', { method: 'POST', body: form })
+    ids.push((await r.json()).id)
+    const chip = document.createElement('span'); chip.textContent = file.name; document.getElementById('chips').appendChild(chip)
+    busy -= 1; sendButton.disabled = busy > 0
+  }
+}
+const picker = () => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.onchange = () => take(i.files); return i }
+const WAY = '${way}'
+if (WAY === 'picker') { const i = picker(); i.style.display = 'none'; tools.appendChild(i) }
+if (WAY === 'button') { const b = document.createElement('button'); b.setAttribute('aria-label', 'Attach files'); b.textContent = '+'; b.onclick = () => picker().click(); tools.appendChild(b) }
+if (WAY === 'menu') {
+  const b = document.createElement('button'); b.setAttribute('aria-label', 'Add content'); b.textContent = '+'
+  b.onclick = () => { const m = document.createElement('ul'); for (const label of ['Add from Drive', 'Upload from computer']) { const li = document.createElement('li'); li.setAttribute('role', 'menuitem'); li.textContent = label; li.onclick = () => { m.remove(); if (label.startsWith('Upload')) picker().click() }; m.appendChild(li) } document.getElementById('composer').appendChild(m) }
+  tools.appendChild(b)
+}
+if (WAY === 'drop') { document.addEventListener('dragover', (e) => e.preventDefault()); document.addEventListener('drop', (e) => { e.preventDefault(); take([...e.dataTransfer.files]) }) }
+if (WAY === 'paste') box.addEventListener('paste', (e) => { if (e.clipboardData.files.length) { e.preventDefault(); take([...e.clipboardData.files]) } })
+document.getElementById('avatar').onchange = () => { document.title = 'WRONG PICKER' }
+async function send() {
+  const text = box.value
+  if (busy || !text) return
+  box.value = ''
+  const line = document.createElement('div'); line.textContent = 'You: ' + text; document.getElementById('out').appendChild(line)
+  const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, files: ids.splice(0) }) })
+  const j = await r.json(); document.getElementById('chips').textContent = ''
+  const reply = document.createElement('div'); reply.textContent = j.reply; document.getElementById('out').appendChild(reply)
+}
+box.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send() } })
+sendButton.onclick = send
+</script></body></html>`
+
+describe.skipIf(!run)('files into the web chat window', () => {
+  const kept: { name: string; bytes: Buffer }[] = []
+  let chat: Server
+  let store: Server
+  let storeOrigin = ''
+  let base = ''
+  let storeHits = 0
+
+  /** The one file of a multipart body, whole. */
+  const partOf = (raw: Buffer): { name: string; bytes: Buffer } => {
+    const head = raw.indexOf('\r\n\r\n')
+    const boundary = raw.subarray(0, raw.indexOf('\r\n'))
+    const name = /filename="([^"]+)"/.exec(raw.subarray(0, head).toString('utf8'))?.[1] ?? ''
+    return { name, bytes: raw.subarray(head + 4, raw.indexOf(boundary, head) - 2) }
+  }
+
+  beforeAll(async () => {
+    const serve = (other: boolean): Server =>
+      createServer((request, response) => {
+        const parts: Buffer[] = []
+        request.on('data', (chunk: Buffer) => parts.push(chunk))
+        request.on('end', () => {
+          const raw = Buffer.concat(parts)
+          const headers = { 'Content-Type': 'application/json', Connection: 'close', 'Access-Control-Allow-Origin': '*' }
+          if (request.url === '/upload') {
+            if (other) storeHits += 1
+            // Slow enough that sending before it finished would go without the file.
+            setTimeout(() => { kept.push(partOf(raw)); response.writeHead(200, headers).end(JSON.stringify({ id: kept.length - 1 })) }, 1200)
+            return
+          }
+          if (request.url === '/api/chat') {
+            const body = JSON.parse(raw.toString('utf8')) as { text: string; files: number[] }
+            response.writeHead(200, headers).end(JSON.stringify({ reply: `Got "${body.text}" with ${body.files.map((id) => `${kept[id]?.name ?? '?'} of ${String(kept[id]?.bytes.length)}`).join(' and ') || 'nothing'}` }))
+            return
+          }
+          const way = new URL(request.url ?? '/', 'http://x').pathname.slice(1)
+          response.writeHead(200, { 'Content-Type': 'text/html', Connection: 'close' }).end(FILES_HTML(way === 'elsewhere' ? 'picker' : way, way === 'elsewhere' ? storeOrigin : ''))
+        })
+      })
+    chat = serve(false)
+    store = serve(true)
+    await new Promise<void>((resolve) => chat.listen(0, '127.0.0.1', () => resolve()))
+    await new Promise<void>((resolve) => store.listen(0, '127.0.0.1', () => resolve()))
+    base = `http://127.0.0.1:${String((chat.address() as AddressInfo).port)}`
+    storeOrigin = `http://127.0.0.1:${String((store.address() as AddressInfo).port)}`
+  })
+
+  afterAll(() => {
+    for (const server of [chat, store]) { server.closeAllConnections(); server.close() }
+  })
+
+  const setupFor = (): WebChatSetup => ({
+    version: 1,
+    pageUrl: `${base}/`,
+    request: { path: '/api/chat', method: 'POST', headers: {}, fromPage: [], body: '', encoding: 'json' },
+    response: { kind: 'json', path: ['reply'] },
+    capturedAt: '2026-12-25T00:00:00Z',
+  })
+  /** The same tab, on the page that takes files this way. */
+  const onPage = async (way: string): Promise<void> => {
+    const pageId = await selectWebChatPage(chrome, `${base}/`)
+    await runScript(chrome, `async () => { setTimeout(() => { location.href = ${JSON.stringify(`${base}/${way}`)} }, 0); return { ok: true } }`, pageId)
+    await new Promise((resolve) => setTimeout(resolve, 700))
+  }
+  const text: WebChatFile = { name: 'trades.csv', mediaType: 'text/csv', bytes: new TextEncoder().encode('id,amount\n1,20\n') }
+  // Every byte value, over more than one part: a byte lost or changed on the way shows.
+  const big: WebChatFile = { name: 'chart.png', mediaType: 'image/png', bytes: Uint8Array.from({ length: 1_600_001 }, (_, i) => (i * 31) % 256) }
+
+  it.each(['picker', 'button', 'menu', 'drop', 'paste'])('puts files in by %s, whole, and sends only once they are up', async (way) => {
+    await onPage(way)
+    const from = kept.length
+    const read = await askThroughWindow(chrome, setupFor(), 'Summarise these.', { waitMs: 60_000, files: [text, big] })
+    expect(read).toEqual({ answer: 'Got "Summarise these." with trades.csv of 15 and chart.png of 1600001', from: 'reply' })
+    expect(kept.slice(from)).toHaveLength(2)
+    expect(kept.at(-1)?.bytes.equals(Buffer.from(big.bytes))).toBe(true)
+    // The next question goes without them.
+    expect((await askThroughWindow(chrome, setupFor(), 'And now?', { waitMs: 60_000 })).answer).toBe('Got "And now?" with nothing')
+  }, 90_000)
+
+  it('sends nothing when the page takes no files, or turns one down, and says so', async () => {
+    await onPage('none')
+    await expect(askThroughWindow(chrome, setupFor(), 'Never sent', { waitMs: 60_000, files: [text] })).rejects.toThrow(/Nothing was sent\. No way was found to attach trades\.csv/)
+    await onPage('picker')
+    await expect(askThroughWindow(chrome, setupFor(), 'Never sent', { waitMs: 60_000, files: [{ ...text, name: 'run.exe' }] })).rejects.toThrow('File type not supported: run.exe')
+    const page = await runScript(chrome, `async () => ({ ok: true, text: document.body.innerText })`, await selectWebChatPage(chrome, `${base}/`))
+    expect(page['text']).not.toContain('Never sent')
+  }, 90_000)
+
+  it('stops an upload to a site nobody allowed before it leaves, and lets it through once allowed', async () => {
+    await onPage('elsewhere')
+    const refused = await askThroughWindow(chrome, setupFor(), 'Read it.', { waitMs: 60_000, files: [text] }).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(WebChatUploadRefused)
+    expect((refused as WebChatUploadRefused).origins).toEqual([storeOrigin])
+    expect(storeHits).toBe(0)
+    await onPage('elsewhere')
+    expect((await askThroughWindow(chrome, { ...setupFor(), uploadOrigins: [storeOrigin] }, 'Read it.', { waitMs: 60_000, files: [text] })).answer).toBe('Got "Read it." with trades.csv of 15')
+    expect(storeHits).toBe(1)
+  }, 90_000)
 })

@@ -77,7 +77,7 @@ describe('Settings → Agents → Web chat', () => {
       type: 'webChat',
       available: true,
       chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
-      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', fromPage: [], capturedAt: '2026-11-21' },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
     })
     act(() => button(container, 'Test both ways').click())
     expect(sent.some((m) => m['type'] === 'testWebChat')).toBe(true)
@@ -94,6 +94,25 @@ describe('Settings → Agents → Web chat', () => {
     expect(shown).toContain('Direct to the approved address: failed (0.8 s) - The web chat answered HTTP 405.')
     expect(shown).toContain('Through the chat window: works (4.2 s) - ready')
     expect(button(container, 'Test both ways').disabled).toBe(false)
+  })
+
+  it('tests a file, and lets a site the page uploads to be allowed or not', () => {
+    const { container, sent, deliver } = mount()
+    deliver({
+      type: 'webChat',
+      available: true,
+      chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: ['https://old.example.internal'], uploadAsked: ['https://files.example.internal'] },
+    })
+    act(() => button(container, 'Test a file').click())
+    expect(sent.at(-1)).toEqual({ type: 'testWebChat', file: true })
+    deliver({ type: 'webChatTest', results: [{ way: 'file', ok: true, text: 'LC-1', ms: 5000 }] })
+    expect(container.querySelector('[data-testid="webchat-test"]')?.textContent).toBe('With a file: works (5.0 s) - LC-1')
+    expect(container.querySelector('[data-testid="webchat-uploads"]')?.textContent).toContain('tried to upload a file to https://files.example.internal')
+    act(() => button(container, 'Allow').click())
+    expect(sent.at(-1)).toEqual({ type: 'setWebChatUpload', origin: 'https://files.example.internal', allow: true })
+    act(() => button(container, 'Stop allowing').click())
+    expect(sent.at(-1)).toEqual({ type: 'setWebChatUpload', origin: 'https://old.example.internal', allow: false })
   })
 })
 

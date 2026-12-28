@@ -158,7 +158,7 @@ the model, visible while it runs and recorded by the Auditor. See [Strategies](#
 - **Confluence, Jira, Bitbucket, Jenkins and AutoSys** — read and write with your own token; every
   change shown and approved first. AutoSys answers run times, ETAs, usual start times and every
   predecessor of a job.
-- **Your organisation's own web chat** (such as an internal Gemini) as a consultant, through your
+- **Your organisation's own web chat** (such as an internal Gemini) as a consultant, files included, through your
   own Chrome — only to the backend address you approved. It waits for models that think for a
   long time, shows the answer as it is written, can hold the expert's role, and its documents and
   code go into files exactly as written.

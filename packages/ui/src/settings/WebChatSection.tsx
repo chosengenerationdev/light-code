@@ -211,12 +211,56 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
               >
                 Test both ways
               </button>
+              <button
+                type="button"
+                style={secondaryButtonStyle()}
+                onClick={() => {
+                  setTest({ type: 'webChatTest', running: 'file' })
+                  post({ type: 'testWebChat', file: true })
+                }}
+                {...disabledWhen(
+                  [!chromeReady, 'Choose a Chrome DevTools MCP server that can be used (step 1).'],
+                  [test?.running !== undefined, 'A test is running.'],
+                  { enabledTitle: 'Attach a small text file in the chat window and ask for the code written in it.' },
+                )}
+              >
+                Test a file
+              </button>
             </div>
+            {(setup.uploadAsked.length > 0 || setup.uploadOrigins.length > 0) && (
+              <div data-testid="webchat-uploads" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <strong>Files</strong>
+                {setup.uploadAsked.map((origin) => (
+                  <div key={origin} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                    <span>
+                      The chat page tried to upload a file to <code style={{ fontFamily: monospaceFamily }}>{origin}</code>, and was stopped. Allow it only if it
+                      belongs to your organisation.
+                    </span>
+                    <button type="button" style={secondaryButtonStyle()} onClick={() => post({ type: 'setWebChatUpload', origin, allow: true })}>
+                      Allow
+                    </button>
+                    <button type="button" style={secondaryButtonStyle()} onClick={() => post({ type: 'setWebChatUpload', origin, allow: false })}>
+                      Do not allow
+                    </button>
+                  </div>
+                ))}
+                {setup.uploadOrigins.map((origin) => (
+                  <div key={origin} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                    <span>
+                      May upload files to <code style={{ fontFamily: monospaceFamily }}>{origin}</code>
+                    </span>
+                    <button type="button" style={secondaryButtonStyle()} onClick={() => post({ type: 'setWebChatUpload', origin, allow: false })}>
+                      Stop allowing
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {test !== undefined && (
               <div data-testid="webchat-test" style={{ display: 'flex', flexDirection: 'column', gap: 4, border: `1px solid ${colors.border}`, borderRadius: 4, padding: 6 }}>
-                {(['direct', 'window'] as const).map((way) => {
+                {(test.running === 'file' || test.results?.[0]?.way === 'file' ? (['file'] as const) : (['direct', 'window'] as const)).map((way) => {
                   const result = test.results?.find((entry) => entry.way === way)
-                  const label = way === 'direct' ? 'Direct to the approved address' : 'Through the chat window'
+                  const label = way === 'direct' ? 'Direct to the approved address' : way === 'file' ? 'With a file' : 'Through the chat window'
                   return (
                     <div key={way}>
                       <strong>{label}: </strong>

@@ -4411,6 +4411,16 @@ setup". `packages/core/src/webchat/`.
   window would refuse the whole shared config over an unknown kind; consulted through `ask_web_chat` with its own
   approval, without this workspace's tool and skill names. **`agents.useClaude: false`** (`claudeAllowed`, the one owner):
   no ask_claude, no default or given seat, not even detected. `chromeReal.test.ts` passed with a 65 s answer on real Chrome.
+- **Files** (VS Code 0.286.0, host 0.267.0, Fire Code 0.174.0, Fire Open Code 0.3.50; asked for: "Provide ways to attach files to
+  web chat too"). `ask_web_chat` `files` / `filesAs` (`attach` | `text`). Attached files always go through the chat window: the
+  bytes are carried into the page in parts (`attach.ts`) and given to it four ways in turn (picker nearest the message box,
+  attach button with the dialog intercepted, drop, paste), the next only when the page showed no sign of taking them (read
+  it, uploaded it, or shows its name). Sent only once uploads settle; any failure means nothing was sent, never a silent
+  switch to text. **Uploads are held to the approved-address rule**: a page request carrying a file to a site other than the
+  page's, the approved backend's or `uploadOrigins` is stopped in the page and recorded as `uploadAsked` for the user to
+  allow (only a site seen there can be). Workers and form posts are not seen - said in the help. The approval's bytes are what
+  is sent (kept from preview to execute). The relay sends contents, never paths, as op `askFiles`, so an older owner refuses
+  rather than asking without them. `chromeReal.test.ts` drives every way in real Chrome. **Not verified against the office's page.**
 - **First real use failed** (reported: "evaluate_script: pageId: Invalid input: expected number, received undefined"):
   chrome-devtools-mcp 1.x requires `pageId` on `evaluate_script` (older releases ran on the selected tab), and its
   "## Pages" lines are `id: Title (url) [selected]` - the first parser took the title's first word as the address, so an

@@ -209,8 +209,9 @@ export function typePhraseScript(origin: string, marker: string): string {
 /**
  * Types text into the chat's message box and sends it, as a person would: Enter, and when the text is still in the box
  * afterwards (an app that sends on its button only), the Send button beside it. The chat window method's way in.
+ * `afterFiles`: a page keeps Send off while a file is still being taken in, so it is waited for first.
  */
-export function typeTextScript(origin: string, text: string): string {
+export function typeTextScript(origin: string, text: string, options: { afterFiles?: boolean } = {}): string {
   return `async () => {
   if (location.origin !== ${JSON.stringify(origin)}) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
   const visible = (el) => el.offsetParent !== null
@@ -225,6 +226,19 @@ export function typeTextScript(origin: string, text: string): string {
     if (setter) setter.call(box, text); else box.value = text
     box.dispatchEvent(new Event('input', { bubbles: true }))
   }
+  const says = (b) => (b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.textContent || '') + ' ' + (b.type || '')
+  if (${String(options.afterFiles === true)}) {
+    const off = () => {
+      for (let scope = box.parentElement, i = 0; i < 6 && scope; i += 1, scope = scope.parentElement) {
+        const send = [...scope.querySelectorAll('button, [role="button"], input[type="submit"]')].find((b) => visible(b) && /send|submit/i.test(says(b)))
+        if (send) return send.disabled === true || send.getAttribute('aria-disabled') === 'true'
+      }
+      return false
+    }
+    await new Promise((r) => setTimeout(r, 300))
+    for (let i = 0; i < 80 && off(); i += 1) await new Promise((r) => setTimeout(r, 500))
+    if (off()) return { ok: false, error: 'The web chat keeps its Send button off with the file attached, so nothing was sent.' }
+  }
   box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
   await new Promise((r) => setTimeout(r, 400))
   const still = box.isContentEditable ? (box.innerText || '').trim().length > 0 : String(box.value || '').trim().length > 0
@@ -233,7 +247,7 @@ export function typeTextScript(origin: string, text: string): string {
     let button
     for (let i = 0; i < 6 && scope && !button; i += 1, scope = scope.parentElement) {
       const buttons = [...scope.querySelectorAll('button, [role="button"], input[type="submit"]')].filter((b) => b.offsetParent !== null && !b.disabled)
-      button = buttons.find((b) => /send|submit|ask/i.test((b.getAttribute('aria-label') || '') + ' ' + (b.title || '') + ' ' + (b.textContent || '') + ' ' + (b.type || ''))) || (buttons.length === 1 ? buttons[0] : undefined)
+      button = buttons.find((b) => /send|submit|ask/i.test(says(b))) || (buttons.length === 1 ? buttons[0] : undefined)
     }
     // An app that keeps the text after sending looks the same as one that did not send: without a button to press, carry
     // on - the wait for the reply (or for the capture) says whether it went.

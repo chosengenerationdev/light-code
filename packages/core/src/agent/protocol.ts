@@ -736,7 +736,7 @@ export interface ToolCallSummary {
    */
   why?: string
   /** The question and answer of a consultation of the web chat, shown open in the chat. See `webchat/answers.ts`. */
-  webChat?: { question: string; answer?: string }
+  webChat?: { question: string; answer?: string; files?: string[] }
   /**
    * Which specialist this call consults, when it consults one.
    *
@@ -1052,13 +1052,16 @@ export type UiToHostMessage =
   | { type: 'setWebChatModel'; model?: string }
   /** Minutes to wait for an answer; absent for the default. */
   | { type: 'setWebChatWait'; minutes?: number }
+  /** A site the chat page uploads files to: allowed, or not (no longer). */
+  | { type: 'setWebChatUpload'; origin: string; allow: boolean }
   | { type: 'clearWebChat' }
   /** Adds what the web chat needs to that Chrome DevTools server's entry (Settings → MCP) and restarts it. */
   | { type: 'fixWebChatServer'; server: string }
   /** Which Chrome that server uses: the person's own (--autoConnect) or one it starts. */
   | { type: 'setWebChatChrome'; server: string; mode: 'own' | 'started' }
   /** Asks the web chat one fixed question both ways - direct to the approved address, and through the chat window. */
-  | { type: 'testWebChat' }
+  /** `file`: attach a small file through the chat window, instead of asking both ways. */
+  | { type: 'testWebChat'; file?: boolean }
   /** The page asks what the chat is still getting ready, when it loads. */
   | { type: 'requestStartupProgress' }
   | { type: 'requestSubAgentRuns' }
@@ -1760,7 +1763,7 @@ export type UiToHostMessage =
 
 /** One way of asking the web chat, as the Test button tried it. */
 export interface WebChatTestResult {
-  way: 'direct' | 'window'
+  way: 'direct' | 'window' | 'file'
   ok: boolean
   /** The answer (start of it), or why it failed. */
   text: string
@@ -2416,7 +2419,7 @@ export type HostToUiMessage =
       /** False on a shared server: there is no personal folder to keep it in. */
       available: boolean
       /** `method`: the HTTP method; `via`: replay (Light Code sends the request) or window (typed into the chat window). */
-      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string; waitMinutes: number }
+      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
       /** Every connected Chrome DevTools MCP server with what stops it being used for the web chat, and the one chosen. */
       /** `registry`: where an npx-started server downloads from (npm's own setting), shown to the user. */
       chrome: { servers: { name: string; problems: string[]; fixable?: boolean; mode?: 'own' | 'started' | 'address'; registry?: string }[]; chosen?: string }
@@ -2428,12 +2431,12 @@ export type HostToUiMessage =
    * The web chat's answer as it is being written, for the call running in this chat: all of it each time.
    * `queued`: another chat's question is being answered first.
    */
-  | { type: 'webChatProgress'; question: string; phase: 'queued' | 'thinking' | 'answering'; text?: string; elapsedMs: number }
+  | { type: 'webChatProgress'; question: string; phase: 'queued' | 'attaching' | 'thinking' | 'answering'; text?: string; elapsedMs: number }
   | {
       type: 'webChatTest'
       /** Absent while running; one entry per way, in order: direct, then chat window. */
       results?: WebChatTestResult[]
-      running?: 'direct' | 'window'
+      running?: 'direct' | 'window' | 'file'
     }
   | {
       type: 'webChatCapture'
