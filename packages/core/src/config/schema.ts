@@ -447,6 +447,11 @@ export const vectorStoreSchema = z.object({
    */
   local: z.boolean().optional(),
   /**
+   * For reference only: searched, never written to (`rag/readOnlyStore.ts`). Never the active connection, never chosen to
+   * keep anything in, and a write is refused before it is sent. Also held in `readOnlyStoreIds`, below.
+   */
+  readOnly: z.boolean().optional(),
+  /**
    * Per-cluster TLS, layered over the global block. Usually empty: a corporate cluster sits
    * behind the same intercepting proxy the gateway does, so the global CA already covers it.
    */
@@ -1183,6 +1188,13 @@ export const configSchema = z
     /** User-scope only (invariant 5): it holds a bucket and a key that can write to it. */
     s3: s3ConfigSchema,
     vectorStores: z.record(z.string(), vectorStoreSchema),
+    /**
+     * The ids of the read-only connections in `vectorStores`, written by `ConfigManager` on every save of them and applied
+     * by `parseConfig`. A second copy on purpose: a window still running an older version drops a field it does not know
+     * *inside* a connection when it saves anything, which would quietly make the connection writable - but it carries an
+     * unknown top-level key through (§12u).
+     */
+    readOnlyStoreIds: z.array(z.string()),
     activeVectorStoreId: z.string(),
     embedder: embedderConfigSchema,
     retrieval: retrievalConfigSchema,
@@ -1894,5 +1906,10 @@ export function parseConfig(raw: string | undefined): LightCodeConfig {
       result.error.issues,
     )
   }
-  return result.data
+  const config = result.data
+  for (const id of config.readOnlyStoreIds ?? []) {
+    const store = config.vectorStores?.[id]
+    if (store !== undefined) store.readOnly = true
+  }
+  return config
 }

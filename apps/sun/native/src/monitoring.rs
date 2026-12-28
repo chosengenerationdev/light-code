@@ -817,14 +817,29 @@ impl App {
         open
     }
 
+    /// The search connections marked read-only there: read for alert feeds, never written to.
+    fn read_only_stores(&self) -> Vec<String> {
+        let Some(project) = self.executor_project() else { return Vec::new() };
+        let Ok(text) = std::fs::read_to_string(self.state.config_file(&project.id)) else { return Vec::new() };
+        serde_json::from_str::<Value>(&text).map(|config| read_only_ids(&config)).unwrap_or_default()
+    }
+
+    /// The OpenSearch connections for the pages, each saying whether it is read-only.
+    pub(crate) fn team_store_views(&self) -> Vec<Value> {
+        let read_only = self.read_only_stores();
+        self.team_stores().into_iter().map(|(id, label)| json!({ "readOnly": read_only.contains(&id), "id": id, "label": label })).collect()
+    }
+
     /// The OpenSearch connections in the executor codebase's settings: id and label.
     fn team_stores(&self) -> Vec<(String, String)> {
         self.search_stores().into_iter().filter(|(_, _, kind)| kind == "opensearch").map(|(id, label, _)| (id, label)).collect()
     }
 
-    /// Every search connection for a feed's meanings cache: a local Qdrant first, then the rest.
+    /// Every search connection a feed's meanings cache may be kept in: a local Qdrant first, then the rest.
     fn vector_store_choices(&self) -> Vec<Value> {
+        let read_only = self.read_only_stores();
         let mut all = self.search_stores();
+        all.retain(|(id, _, _)| !read_only.contains(id));
         all.sort_by_key(|(_, label, _)| !label.ends_with("(local Qdrant)"));
         all.into_iter().map(|(id, label, kind)| json!({ "id": id, "label": label, "kind": kind })).collect()
     }
@@ -881,6 +896,9 @@ impl App {
         let project = self.executor_project().ok_or("Add a codebase first: team history is reached with a codebase's settings.")?;
         if !self.team_stores().iter().any(|(sid, _)| *sid == id) {
             return Err(format!("The OpenSearch connection \"{id}\" is not in the settings of {} (Settings → Monitoring → Run tools with the settings of).", project.name));
+        }
+        if self.read_only_stores().contains(&id) {
+            return Err("The OpenSearch connection chosen for team history is read-only: choose one the history may be written to, in Settings → Monitoring → Team history.".into());
         }
         Ok((id, s.team_index.clone()))
     }
@@ -2149,7 +2167,7 @@ impl App {
             "teamReady": team.is_ok(),
             "teamProblem": problem,
             "teamError": self.monitoring.team_error,
-            "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+            "teamStores": self.team_store_views(),
             // Every search connection, for a feed's meanings cache (a local Qdrant first, then the rest).
             "vectorStores": self.vector_store_choices(),
             "profiles": self.agent_profiles().into_iter().map(|(id, label, model)| json!({ "id": id, "label": label, "model": model })).collect::<Vec<_>>(),
@@ -2772,8 +2790,36 @@ pub fn grid_command(app: &mut App, name: &str, body: &str, webview: &WebView) ->
     }
 }
 
+/// The read-only search connections of a settings file: the flag on the connection, or the second copy of it an older
+/// version cannot drop (`readOnlyStoreIds`, config/schema.ts).
+fn read_only_ids(config: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = config
+        .get("readOnlyStoreIds")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|id| id.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    for (id, store) in config.get("vectorStores").and_then(Value::as_object).into_iter().flatten() {
+        if store.get("readOnly").and_then(Value::as_bool) == Some(true) && !ids.contains(id) {
+            ids.push(id.clone());
+        }
+    }
+    ids
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_read_only_search_connection_is_known_by_its_flag_or_the_list() {
+        let config = serde_json::json!({
+            "vectorStores": { "a": { "kind": "opensearch", "readOnly": true }, "b": { "kind": "opensearch" }, "c": { "kind": "opensearch" } },
+            "readOnlyStoreIds": ["c"]
+        });
+        let mut ids = super::read_only_ids(&config);
+        ids.sort();
+        assert_eq!(ids, vec!["a", "c"]);
+        assert!(super::read_only_ids(&serde_json::json!({})).is_empty());
+    }
+
     use super::*;
 
     #[test]

@@ -161,7 +161,7 @@ impl App {
             "monitors": file.monitors.iter().map(|m| json!({
                 "name": m.name, "title": m.title, "exists": self.monitoring.found.iter().any(|f| f.name == m.name), "valid": safe_monitor_name(&m.name),
             })).collect::<Vec<_>>(),
-            "teamStores": self.team_stores().into_iter().map(|(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>(),
+            "teamStores": self.team_store_views(),
         })
     }
 

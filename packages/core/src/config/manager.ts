@@ -172,6 +172,12 @@ export class ConfigManager {
   private async saveNow(scope: ConfigScope, patch: LightCodeConfig): Promise<void> {
     const existing = await this.readScope(scope)
     const next = { ...existing, ...patch }
+    // Which connections are read-only is also kept where an older version cannot drop it - see `readOnlyStoreIds`.
+    if ('vectorStores' in patch) {
+      const readOnly = Object.entries(patch.vectorStores ?? {}).filter(([, store]) => store.readOnly === true).map(([id]) => id)
+      if (readOnly.length > 0) next.readOnlyStoreIds = readOnly
+      else delete next.readOnlyStoreIds
+    }
     // Round-trip through the schema so a bad save fails the same way a bad hand-edit does.
     const validated = parseConfig(JSON.stringify(next))
     await this.store.write(scope, JSON.stringify({ ...validated, ...(await this.keysFromNewerVersions(scope)) }, null, 2))

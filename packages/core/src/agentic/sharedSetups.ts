@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../rag/readOnlyStore.js'
 import path from 'node:path'
 
 import type { HttpClient, HttpRequestOptions } from '../platform/http.js'
@@ -103,6 +104,7 @@ export class SharedSetupStore {
     try {
       response = await this.http.request(`${this.connection.url.replace(/\/+$/, '')}/${this.index}${suffix}`, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new Error(`Could not reach ${this.connection.url}: ${describeTlsError(error)}`, { cause: error })
     }
     const text = await response.text().catch(() => '')

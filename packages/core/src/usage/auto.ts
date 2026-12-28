@@ -1,4 +1,5 @@
 import type { LightCodeConfig, UsageStoreConfig } from '../config/schema.js'
+import { writableStores } from '../rag/readOnlyStore.js'
 
 /**
  * Which store usage goes to when nobody chose one - so collection starts by itself wherever the team
@@ -29,7 +30,7 @@ export function chooseUsageStore(
 ): UsageStoreChoice | undefined {
   if (config.usage?.store !== undefined) return { store: config.usage.store, automatic: false, reason: 'chosen in Settings → Usage' }
 
-  const stores = Object.entries(config.vectorStores ?? {})
+  const stores = writableStores(config)
   const active = config.activeVectorStoreId
   const activeEntry = stores.find(([id]) => id === active)
   const opensearch =

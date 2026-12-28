@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.175.0 (Fire Open Code 0.3.51)
+
+- **Read-only OpenSearch connections.** Tick **Read-only: for reference and querying** on a connection in Settings → Search. The assistant can search it beside your main connection - it is told each one's name and indexes - and Light Code never adds, changes or deletes anything in it: a write is refused before it is sent, whatever asked for it, and API requests to that server that would change something are refused too. Usage, team reviews, the Auditor's record and everything else Light Code keeps in OpenSearch go only to connections that are not read-only.
+- **Monitoring** can read alert feeds from a read-only connection; team history, which is written, cannot be kept in one.
+
 ## 0.174.0 (Fire Open Code 0.3.50)
 
 - **Files can be attached to the web chat.** Ask for it in plain words: up to 10 files, put into the chat page in your Chrome the way it takes them (its file picker, attach button, drop or paste), and sent once they are uploaded. The approval lists each file. For a web chat that takes no files, a file's text can go in the question instead - Word, Excel and PDF included. If the page takes no file or turns one down, nothing is sent.

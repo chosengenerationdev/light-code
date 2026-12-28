@@ -3,6 +3,7 @@ import type { HttpClient } from '../platform/http.js'
 import { ChromaIndexWriter, ChromaSearcher } from './chroma/chroma.js'
 import { OpenSearchClient } from './opensearch/client.js'
 import { OpenSearchIndexWriter } from './opensearch/writer.js'
+import { readOnlyGuard } from './readOnlyStore.js'
 import { QdrantIndexWriter, QdrantSearcher } from './qdrant/qdrant.js'
 import {
   VectorStoreError,
@@ -37,11 +38,17 @@ function unsupported(kind: string): never {
   throw new VectorStoreError(`"${kind}" is not a vector store backend Light Code can use.`)
 }
 
+/** A read-only connection's writer can still list and read what is there - read-only skills do - and nothing else. */
+function guarded(http: HttpClient, store: Pick<VectorStoreConfig, 'kind' | 'readOnly'>, connection: VectorStoreConnection): HttpClient {
+  return store.readOnly === true ? readOnlyGuard(http, { kind: store.kind, label: connection.label ?? connection.url }, () => true) : http
+}
+
 export function createVectorSearcher(
-  http: HttpClient,
-  store: Pick<VectorStoreConfig, 'kind'>,
+  plain: HttpClient,
+  store: Pick<VectorStoreConfig, 'kind' | 'readOnly'>,
   connection: VectorStoreConnection,
 ): VectorSearcher {
+  const http = guarded(plain, store, connection)
   switch (store.kind) {
     case 'opensearch':
       return new OpenSearchClient(http, connection)
@@ -55,10 +62,11 @@ export function createVectorSearcher(
 }
 
 export function createVectorIndexWriter(
-  http: HttpClient,
-  store: Pick<VectorStoreConfig, 'kind'>,
+  plain: HttpClient,
+  store: Pick<VectorStoreConfig, 'kind' | 'readOnly'>,
   connection: VectorStoreConnection,
 ): VectorIndexWriter {
+  const http = guarded(plain, store, connection)
   switch (store.kind) {
     case 'opensearch':
       return new OpenSearchIndexWriter(http, connection)

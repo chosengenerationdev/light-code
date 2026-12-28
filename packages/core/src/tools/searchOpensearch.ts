@@ -20,9 +20,10 @@ const paramsSchema = z.object({
   before: z.string().optional().describe('ISO timestamp; only documents older than this.'),
   size: z.number().int().min(1).max(100).optional().describe('How many results. Capped by the connection limit.'),
 })
-export type SearchOpensearchParams = z.infer<typeof paramsSchema>
+export type SearchOpensearchParams = z.infer<typeof paramsSchema> & { connection?: string | undefined }
 
-export interface SearchOpensearchOptions {
+/** One cluster the tool may query. */
+export interface OpenSearchTarget {
   client: OpenSearchClient
   /** Label of the active connection, so previews and errors name it. */
   connectionLabel: string
@@ -31,6 +32,8 @@ export interface SearchOpensearchOptions {
   availableIndexes?: string[]
   /** Guard rails against a query that could hurt a production cluster. */
   limits?: QueryLimits | undefined
+  /** A reference-only connection (`rag/readOnlyStore.ts`). The tool only ever reads; this is for the description. */
+  readOnly?: boolean
 }
 
 /**
@@ -43,23 +46,36 @@ export interface SearchOpensearchOptions {
  * index we did not design otherwise matches nothing useful, because the fields that exist
  * and their types are unknowable from the query alone.
  */
-export function createSearchOpensearchTool(options: SearchOpensearchOptions): Tool<SearchOpensearchParams> {
-  const describeIndexes =
-    options.availableIndexes !== undefined && options.availableIndexes.length > 0
+export function createSearchOpensearchTool(targets: readonly OpenSearchTarget[]): Tool<SearchOpensearchParams> {
+  const first = targets[0]
+  if (first === undefined) throw new Error('search_opensearch needs at least one connection.')
+  const several = targets.length > 1
+  const labels = targets.map((target) => target.connectionLabel)
+  /** The connection named, exactly or ignoring case; the first when none was. */
+  const targetFor = (name: string | undefined): OpenSearchTarget | undefined =>
+    name === undefined || name.trim() === '' ? first : (targets.find((t) => t.connectionLabel === name) ?? targets.find((t) => t.connectionLabel.toLowerCase() === name.trim().toLowerCase()))
+  const describeTarget = (options: OpenSearchTarget): string =>
+    (options.defaultIndex !== undefined ? ` Defaults to the "${options.defaultIndex}" index.` : '') +
+    (options.availableIndexes !== undefined && options.availableIndexes.length > 0
       ? ` Available indexes: ${options.availableIndexes.slice(0, 20).join(', ')}.`
-      : ''
+      : '')
 
   return {
     name: 'search_opensearch',
     group: 'read',
     description:
-      `Search the "${options.connectionLabel}" OpenSearch cluster for existing data — logs, ` +
+      (several ? 'Search one of the configured OpenSearch clusters for existing data — logs, ' : `Search the "${first.connectionLabel}" OpenSearch cluster for existing data — logs, `) +
       'tickets, documentation, or anything else indexed there. Not for searching this ' +
       `codebase; use search_files or search_codebase for that.` +
-      (options.defaultIndex !== undefined ? ` Defaults to the "${options.defaultIndex}" index.` : '') +
-      describeIndexes,
-    parametersSchema: paramsSchema,
+      (several
+        ? ` Choose with "connection":\n${targets.map((t) => `- "${t.connectionLabel}"${t.readOnly === true ? ' (reference only)' : ''}.${describeTarget(t)}`).join('\n')}`
+        : describeTarget(first)),
+    parametersSchema: several
+      ? paramsSchema.extend({ connection: z.string().optional().describe(`Which cluster to search, by name. Omit for "${first.connectionLabel}".`) })
+      : paramsSchema,
     async preview(params) {
+      const options = targetFor(params.connection)
+      if (options === undefined) return { kind: 'text' as const, text: `No connection is called "${params.connection ?? ''}".` }
       const index = params.index ?? options.defaultIndex ?? '(no index selected)'
       return {
         kind: 'text' as const,
@@ -69,6 +85,10 @@ export function createSearchOpensearchTool(options: SearchOpensearchOptions): To
       }
     },
     async execute(params, context): Promise<ToolResult> {
+      const options = targetFor(params.connection)
+      if (options === undefined) {
+        return { content: `No OpenSearch connection is called "${params.connection ?? ''}". There are: ${labels.join(', ')}.`, isError: true }
+      }
       const limits = resolveQueryLimits(options.limits)
       const index = params.index ?? options.defaultIndex
       if (index === undefined) {

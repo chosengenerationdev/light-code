@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from './readOnlyStore.js'
 import type { HttpClient, HttpRequestOptions } from '../platform/http.js'
 import { describeTlsError } from '../providers/auth/apigeeMtls.js'
 import { VectorStoreError, type VectorStoreConnection } from './vectorStore.js'
@@ -70,6 +71,7 @@ export class RestTransport {
     try {
       response = await this.http.request(url, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       // `describeTlsError` walks undici's cause chain: without it the single most likely
       // corporate failure — an untrusted intercepting root — surfaces as "fetch failed".
       throw new VectorStoreError(`Could not reach ${url}: ${describeTlsError(error)}`)

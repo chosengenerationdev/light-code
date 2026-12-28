@@ -100,6 +100,8 @@ export const USER_SCOPE_ONLY_KEYS = [
   // threat and the `embedder` threat in one key, on a timer.
   'datasets',
   'vectorStores',
+  // A repository able to clear it would make a reference-only cluster writable.
+  'readOnlyStoreIds',
   'activeVectorStoreId',
   'embedder',
   // Adding a trusted root is how interception becomes undetectable, and turning off

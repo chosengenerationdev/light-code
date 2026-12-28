@@ -613,6 +613,8 @@ export interface SearchConnectionSummary {
   url: string
   /** Fire Code's local Qdrant: its address is found at each use, so `url` is a placeholder. */
   local?: boolean
+  /** For reference only: searched, never written to. */
+  readOnly?: boolean
   defaultIndex?: string
   caFile?: string
   rejectUnauthorized?: boolean
@@ -708,6 +710,7 @@ export interface SearchConnectionInput {
   rejectUnauthorized?: boolean
   username?: string
   password?: string
+  readOnly?: boolean
   limits?: SearchQueryLimits | undefined
 }
 

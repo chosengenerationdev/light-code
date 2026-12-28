@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../rag/readOnlyStore.js'
 import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 
@@ -159,6 +160,7 @@ export class TeamStore {
     try {
       response = await this.http.request(url, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new TeamStoreError(`Could not reach ${this.connection.url}: ${describeTlsError(error)}`)
     }
     const text = await response.text().catch(() => '')

@@ -200,6 +200,7 @@ export function SearchTab(props: SearchTabProps): ReactElement {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [limits, setLimits] = useState<SearchQueryLimits>({})
+  const [readOnly, setReadOnly] = useState(false)
   const [saving, setSaving] = useState(false)
 
   /*
@@ -229,6 +230,7 @@ export function SearchTab(props: SearchTabProps): ReactElement {
     setUsername('')
     setPassword('')
     setLimits(source.limits ?? {})
+    setReadOnly(source.readOnly === true)
   }, [editing])
 
   const currentInput = (): SearchConnectionInput => ({
@@ -242,6 +244,7 @@ export function SearchTab(props: SearchTabProps): ReactElement {
     ...(username.length > 0 ? { username } : {}),
     ...(password.length > 0 ? { password } : {}),
     ...(Object.keys(limits).length > 0 ? { limits } : {}),
+    ...(readOnly && kind === 'opensearch' ? { readOnly: true } : {}),
   })
 
   if (editing !== undefined) {
@@ -314,6 +317,22 @@ export function SearchTab(props: SearchTabProps): ReactElement {
             style={textFieldStyle()}
           />
         </div>
+
+        {kind === 'opensearch' && (
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 12, fontSize: fs(12) }}>
+            <input type="checkbox" style={{ marginTop: 2 }} checked={readOnly} onChange={(event) => setReadOnly(event.target.checked)} />
+            <span style={{ color: colors.foreground }}>
+              Read-only: for reference and querying
+              <span style={{ display: 'block', color: colors.muted, fontSize: fs(11) }}>
+                The assistant can search it beside your main connection. Light Code never adds, changes or deletes anything in
+                it, and keeps none of its own indexes there.
+                {editing.id.length > 0 && editing.id === props.activeConnectionId && readOnly
+                  ? ' This is the connection in use now: saving stops using it for your code, tool and skill indexes, so choose another for those.'
+                  : ''}
+              </span>
+            </span>
+          </label>
+        )}
 
         <div style={{ marginBottom: 12 }}>
           <label htmlFor="lc-os-user" style={labelStyle()}>
@@ -723,19 +742,27 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
                   OpenSearch address looked identical to a correct one here (reported). */}
               <span style={{ color: colors.muted, fontSize: fs(11) }}>· {KIND_NAMES[connection.kind]}</span>
               {isActive && <span style={{ color: colors.muted, fontSize: fs(11) }}>· active</span>}
+              {connection.readOnly === true && (
+                <span style={{ color: colors.accent, fontSize: fs(11) }} title="Nothing in it is ever added, changed or deleted.">
+                  · read-only
+                </span>
+              )}
             </div>
             <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 8 }}>
               {connection.url}
               {connection.defaultIndex !== undefined ? ` — ${connection.defaultIndex}` : ' — no default index'}
+              {connection.readOnly === true && <div>For reference: the assistant can search it whichever connection is in use.</div>}
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                style={secondaryButtonStyle()}
-                onClick={() => props.onSetActive(isActive ? undefined : connection.id)}
-              >
-                {isActive ? 'Turn off' : 'Use in chat'}
-              </button>
+              {connection.readOnly !== true && (
+                <button
+                  type="button"
+                  style={secondaryButtonStyle()}
+                  onClick={() => props.onSetActive(isActive ? undefined : connection.id)}
+                >
+                  {isActive ? 'Turn off' : 'Use in chat'}
+                </button>
+              )}
               {/*
                 The same choice, remembered for this project rather than as the default.
 
@@ -745,7 +772,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
                 distrust. Stored in user config keyed by path, so a repository still cannot pick
                 its own vector store.
               */}
-              {props.project.workspaceOpen && !isActive && (
+              {props.project.workspaceOpen && !isActive && connection.readOnly !== true && (
                 <button
                   type="button"
                   style={secondaryButtonStyle()}
@@ -779,7 +806,7 @@ Usually blank — the CA in Settings → Network already covers this cluster. An
       {/* Stating the session rule where the choice is made, since "why did the tool vanish?"
           is otherwise a mystery. */}
       <p style={{ color: colors.muted, fontSize: fs(11), marginTop: 16 }}>
-        Search tools are offered only while a connection is active. Switching starts a fresh
+        Search tools are offered while a connection is active; a read-only one can always be searched. Switching starts a fresh
         prompt, so change it between messages rather than mid-reply.
       </p>
       </Panel>

@@ -129,7 +129,7 @@ export const GROUPS: FeatureGroup[] = [
     items: [
       { name: 'Skills', line: 'Short guides it reads when relevant, with templates it can fill in; standing instructions in every chat.', topic: 'skills' },
       { name: 'Codebase instructions and memory', line: 'Rules for one codebase, and lessons it keeps.', topic: 'codebase-instructions' },
-      { name: 'Semantic search', line: 'Your code, tool and skill documentation and team skills in OpenSearch, Qdrant or Chroma.', topic: 'search' },
+      { name: 'Semantic search', line: 'Your code, tool and skill documentation and team skills in OpenSearch, Qdrant or Chroma - and other clusters connected read-only, just to query.', topic: 'search' },
       { name: 'Qdrant on this computer', line: 'Fire Code carries it - vector search with nothing else to install.', topic: 'local-qdrant' },
       { name: 'Built-in help', line: 'Ask it how any feature works - it answers from its own handbook.' },
     ],

@@ -252,6 +252,8 @@ describe('finding the right topic', () => {
       ['add pictures to a skill', 'skills'],
       ['preview a skill with its images', 'skills'],
       ['how much space is used in opensearch and how much is available', 'search'],
+      ['add a read-only opensearch connection', 'search'],
+      ['make sure nothing is changed in my opensearch cluster, only query it', 'search'],
       ['what can light code do that roo code cannot', 'product-overview'],
       ['create a confluence page about fire code', 'product-overview'],
       ['make an onboarding page for light code on confluence', 'product-overview'],

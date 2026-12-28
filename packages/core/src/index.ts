@@ -333,6 +333,7 @@ export { Embedder, EmbedderError, type EmbedderConfig } from './rag/embedder.js'
 export {
   createSearchOpensearchTool,
   type SearchOpensearchParams,
+  type OpenSearchTarget,
 } from './tools/searchOpensearch.js'
 export { createSearchCodebaseTool, type SearchCodebaseParams } from './tools/searchCodebase.js'
 export {

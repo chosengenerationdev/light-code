@@ -4516,7 +4516,12 @@ function openMonitorSettings() {
                   'div',
                   { class: 'choice-list' },
                   el('button', { class: !s.teamStore ? 'on' : '', onclick: () => patch({ teamStore: null }) }, 'None - no team monitors'),
-                  ...data.teamStores.map((store) => el('button', { class: s.teamStore === store.id ? 'on' : '', onclick: () => patch({ teamStore: store.id }) }, store.label)),
+                  ...data.teamStores.map((store) =>
+                    why(
+                      el('button', { class: s.teamStore === store.id ? 'on' : '', disabled: store.readOnly === true, onclick: () => patch({ teamStore: store.id }) }, store.readOnly === true ? `${store.label} (read-only)` : store.label),
+                      store.readOnly === true ? 'This connection is read-only, and team history is written to. Choose another.' : undefined,
+                    ),
+                  ),
                 ),
             el('div', { class: 'inline' }, el('span', { class: 'hint', text: 'Index (the same for the whole team):' }), teamIndex),
             data.teamReady ? el('p', { class: 'hint', text: data.teamError ? `Last problem: ${data.teamError}` : 'Ready.' }) : el('p', { class: 'hint', text: data.teamProblem ?? '' }),

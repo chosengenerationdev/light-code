@@ -706,6 +706,7 @@ configured per workspace when credentials may not.
       'index not updated', 'not indexed', 'reindex', 'index failed', 'new mcp tools not found', 'skill not found by search',
       'dimensional vectors', 'embedding width', '1536', '1024', 'dimensions mismatch', 'collection stores',
       'opensearch space', 'space used in opensearch', 'space is used in opensearch', 'available in opensearch', 'space used', 'disk space', 'disk used', 'how full', 'storage used', 'used and available', 'cluster disk', 'index size', 'how big are the indexes', 'opensearch full',
+      'read-only opensearch', 'readonly opensearch', 'opensearch read only', 'opensearch connection', 'opensearch cluster', 'only query', 'query only',
     ],
     body: `
 **How full each OpenSearch cluster is**: Settings → Search → **Storage** shows, for every OpenSearch connection, the disk
@@ -737,6 +738,16 @@ Three backends behind one interface: OpenSearch, Qdrant and Chroma. config:vecto
 connections, config:activeVectorStoreId the current one, config:embedder the embedding endpoint and
 model, and config:retrieval the rest. All user-scope only — a repository able to set the embedder
 URL would exfiltrate your source the moment you opened it.
+
+**A read-only OpenSearch connection** is for reference and querying only. In Settings → Search → Connections, add
+or edit an OpenSearch connection and tick **Read-only: for reference and querying**. The assistant can then search it
+with \`search_opensearch\` whichever connection is in use, choosing it by name, so several clusters can be asked in one
+chat. Nothing in it is ever added, changed or deleted: Light Code refuses the write before sending it, an
+\`http_request\` that would change something on that server is refused as well, and it is never chosen for the codebase
+index, usage, learnings, team reviews, the Auditor's record or team monitoring history. It can still supply read-only
+skills and, in Fire Code, alert feeds. It has no "Use in chat" button because it needs none. Commands and Python tools
+run as you and are not covered, so for a guarantee from the server's side also give the connection an account that may
+only read.
 
 **Each connection has a Type, and it must match the server.** A new connection starts as Qdrant;
 for a team OpenSearch cluster set Type to OpenSearch. Every connection in the list shows its type,

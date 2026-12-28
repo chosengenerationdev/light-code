@@ -5622,6 +5622,25 @@ Hallucinator's (§12bf); **no prompt**, shown in the chat with Undo.
   learned unasked, reminded at the next chat's `npm install`, undone). **Not verified against a live embedder or the real
   local Qdrant** - the index against a fake store.
 
+## 12cc. Read-only OpenSearch connections (VS Code 0.287.0, host 0.268.0, Fire Code 0.175.0, Fire Open Code 0.3.51)
+
+Asked for: OpenSearch connections "which can only be used for reference and querying but no changes or updates should be
+able to made to it". `rag/readOnlyStore.ts`; `readOnly` on a `vectorStores` entry, a tick box for OpenSearch only.
+
+- **The promise is `readOnlyGuard`**, around the HTTP client a connection is reached with: GET, HEAD and the backend's own
+  query POSTs pass, anything else is `ReadOnlyStoreError` before it is sent, asked afresh at each write. **In the bridge every
+  client of a connection is built with `storeHttp(store, id)`, never `httpClient`** - `readOnlyStore.test.ts` reads
+  `bridge.ts` for it. The factory guards too. `http_request` refuses a write to that host (`readOnlyHostRefusal`).
+  Commands and Python tools are not covered; the help says to use a read-only account as well.
+- **Nothing chooses one**: `writableStores` / `writableOpenSearch` own every "which store do we keep this in" (five copies of
+  that expression before). Never active: saving clears `activeVectorStoreId`, the host refuses to set it, and `resolveSearch`
+  answers undefined for one.
+- **The assistant searches it always**: `search_opensearch` takes a list of `OpenSearchTarget`s - the active one, then
+  `referenceSearch` - with a `connection` parameter only when there are several, so one connection's tool is unchanged.
+- **`readOnlyStoreIds` is a deliberate second copy**, top level, because an older window saving anything drops an unknown field
+  *inside* a connection - which would quietly make it writable. `ConfigManager.saveNow` writes it, `parseConfig` applies it.
+- Fire Code: feeds may read from one; team history and meanings caches may not (`read_only_ids`).
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

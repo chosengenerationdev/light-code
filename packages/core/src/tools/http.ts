@@ -96,6 +96,8 @@ export interface HttpToolOptions {
   secret: (name: string) => Promise<string | undefined>
   /** Kerberos/NTLM through the OS. Absent where there is none (not Windows). */
   negotiate?: (request: NegotiateRequest, signal?: AbortSignal) => Promise<RawResponse>
+  /** Why this request may not be made at all, e.g. a write to a read-only search connection's cluster. */
+  refuse?: (method: string, url: URL) => Promise<string | undefined>
   /** Settings → Network's proxy, passwords included, or undefined for none. */
   proxy?: () => Promise<{ http?: string; https?: string; noProxy?: string } | undefined>
 }
@@ -257,6 +259,7 @@ export function createHttpTool(options: HttpToolOptions): Tool<HttpParams> {
       try {
         url = buildUrl(params)
         if (!userNamedHost(url, context.userText?.() ?? '')) problem = `${url.hostname} is not a host you named in this chat.`
+        else problem = await options.refuse?.(params.method, url)
       } catch (error) {
         problem = error instanceof Error ? error.message : String(error)
       }
@@ -320,6 +323,8 @@ async function send(options: HttpToolOptions, params: HttpParams, context: ToolE
   const proxy = await options.proxy?.()
 
   const once = async (method: string, target: URL, sendBody: string | undefined): Promise<RawResponse> => {
+    const refused = await options.refuse?.(method, target)
+    if (refused !== undefined) throw new Error(refused)
     if (authType === 'negotiate') {
       const passphrase = params.tls?.passphraseSecret !== undefined ? await options.secret(params.tls.passphraseSecret) : undefined
       const via = proxyFor(target, proxy)

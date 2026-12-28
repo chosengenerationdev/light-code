@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../rag/readOnlyStore.js'
 import { createHash } from 'node:crypto'
 
 import type { HttpClient, HttpRequestOptions } from '../platform/http.js'
@@ -87,6 +88,7 @@ export class AuditIndex {
     try {
       response = await this.http.request(url, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new Error(`Could not reach ${this.connection.url}: ${describeTlsError(error)}`, { cause: error })
     }
     const text = await response.text().catch(() => '')

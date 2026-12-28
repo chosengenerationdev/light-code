@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../rag/readOnlyStore.js'
 import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
@@ -237,6 +238,7 @@ export class WorkUsageIndex {
     try {
       response = await this.http.request(`${this.connection.url.replace(/\/+$/, '')}/${encodeURIComponent(this.index)}${suffix}`, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new Error(`Could not reach ${this.connection.url}: ${describeTlsError(error)}`, { cause: error })
     }
     const text = await response.text().catch(() => '')

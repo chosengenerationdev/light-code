@@ -107,6 +107,7 @@ import { agentWrites, artifactKey, describeArtifact, kindOf, listArtifacts } fro
 import { splitProxyLogin } from '../platform/proxy.js'
 import { createPythonLibraryTool } from '../tools/pythonLibrary.js'
 import { isOffloadable, offloadedCatalogue } from '../tools/offload.js'
+import { readOnlyGuard, readOnlyHostRefusal, referenceStores, writableOpenSearch, writableStores } from '../rag/readOnlyStore.js'
 import { createHttpTool, type NegotiateRequest } from '../tools/http.js'
 import { negotiateRequest } from '../platform/node/negotiateHttp.js'
 import { forgetGitCredential, gitCredentialFor } from '../platform/node/gitCredential.js'
@@ -333,6 +334,7 @@ import {
   createRecallExpertTool,
   type ExpertConsultationRecord,
   createSearchOpensearchTool,
+  type OpenSearchTarget,
   createSearchCodebaseTool,
   createSearchDocsTool,
   SearchLog,
@@ -3680,8 +3682,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const detailId = detailField !== undefined && detailField !== '' ? await tokenFieldId(jira, detailField, 'text') : undefined
     const { config } = await configManager.load()
     const stores = config.vectorStores ?? {}
-    const active = config.activeVectorStoreId !== undefined && stores[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : undefined
-    const storeId = active ?? Object.keys(stores).find((id) => stores[id]?.kind === 'opensearch')
+    const storeId = writableOpenSearch(config)
     const store = storeId !== undefined ? stores[storeId] : undefined
     const project = projectName(config, workspaceRoot)
     const index = workIndexName(projectSlug(project))
@@ -3708,7 +3709,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         let detail = json
         let recorded = ''
         if (store !== undefined && storeId !== undefined) {
-          const writer = new WorkUsageIndex(httpClient, await vectorStoreConnectionFor(store, storeId), index, cachedAttribution.author ?? os.userInfo().username)
+          const writer = new WorkUsageIndex(storeHttp(store, storeId), await vectorStoreConnectionFor(store, storeId), index, cachedAttribution.author ?? os.userInfo().username)
           const id = await writer.write(usage, { project })
           detail = `opensearch:${id}`
           recorded = ` The full record is ${id} in OpenSearch.`
@@ -4571,11 +4572,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     },
     ...(windowsHelper() !== undefined ? { negotiate: (request: NegotiateRequest, signal?: AbortSignal) => negotiateRequest(windowsHelper() as string, request, signal) } : {}),
     proxy: () => httpToolProxy(),
+    refuse: async (method, url) => readOnlyHostRefusal((await configManager.load()).config, method, url),
   })
 
   function currentToolRegistry(
     expert?: { cli: ClaudeCliInfo; model?: string },
-    search?: { client: OpenSearchClient; store: VectorStoreConfig; indexes: string[] },
+    /** The OpenSearch connections `search_opensearch` may query: the active one first, then the read-only ones. */
+    search?: OpenSearchTarget[],
     codebase?: {
       searcher: VectorSearcher
       embedder: Embedder
@@ -4999,17 +5002,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (teamSkills !== undefined) {
       combined.register(createSearchTeamSkillsTool({ ...teamSkills, observer: searchLog, currentProject: currentProjectNames, defaultScope: defaultSearchScope, ...withReranking('teamSkills') }))
     }
-    if (search !== undefined) {
+    if (search !== undefined && search.length > 0) {
       combined.register(
-        createSearchOpensearchTool({
-          client: search.client,
-          connectionLabel: search.store.label,
-          ...(search.store.defaultIndex !== undefined
-            ? { defaultIndex: search.store.defaultIndex }
-            : {}),
-          availableIndexes: search.indexes,
-          ...(search.store.limits !== undefined ? { limits: search.store.limits } : {}),
-        }),
+        createSearchOpensearchTool(search),
       )
     }
     /*
@@ -7006,16 +7001,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const effective = auditorOf(config)
     if (!effective.enabled || !effective.opensearch) return undefined
     const stores = config.vectorStores ?? {}
-    const active = config.activeVectorStoreId !== undefined && stores[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : undefined
-    const id = auditor?.storeId ?? active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
+    const id = auditor?.storeId ?? writableOpenSearch(config)
     const store = id !== undefined ? stores[id] : undefined
-    if (id === undefined || store === undefined || store.kind !== 'opensearch') return undefined
+    if (id === undefined || store === undefined || store.kind !== 'opensearch' || store.readOnly === true) return undefined
     // The index or alias chosen in the panel, else this user's own.
     const name = auditor?.indexName?.trim() || auditIndexName(cachedAttribution.author ?? os.userInfo().username)
     if (observerIndex !== undefined && observerIndex.index === name && observerIndexStore === id) return observerIndex
     observerIndexStore = id
     try {
-      return new AuditIndex(httpClient, await vectorStoreConnectionFor(store, id), name)
+      return new AuditIndex(storeHttp(store, id), await vectorStoreConnectionFor(store, id), name)
     } catch (error) {
       logger.warn(`audit index: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
@@ -7235,15 +7229,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       state: observerHub.panel(observerIndex?.index),
       profiles: (config.profiles ?? []).map((p) => ({ id: p.id, label: p.label, model: p.model, usable: p.wireFormat !== 'vscode-lm' })),
       helper: watcher !== undefined,
-      opensearch: Object.values(config.vectorStores ?? {}).some((store) => store.kind === 'opensearch'),
+      opensearch: writableOpenSearch(config) !== undefined,
       ...auditIndexChoices(config),
     })
   }
 
   /** The OpenSearch connections the Auditor's record may go to, and what it uses when none is chosen. */
   function auditIndexChoices(config: LightCodeConfig): { stores: { id: string; label: string }[]; defaultStoreId?: string; defaultIndex: string } {
-    const stores = Object.entries(config.vectorStores ?? {}).filter(([, store]) => store.kind === 'opensearch').map(([id, store]) => ({ id, label: store.label ?? id }))
-    const active = config.activeVectorStoreId !== undefined && config.vectorStores?.[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : stores[0]?.id
+    const stores = writableStores(config).filter(([, store]) => store.kind === 'opensearch').map(([id, store]) => ({ id, label: store.label ?? id }))
+    const active = writableOpenSearch(config)
     return { stores, ...(active !== undefined ? { defaultStoreId: active } : {}), defaultIndex: auditIndexName(cachedAttribution.author ?? os.userInfo().username) }
   }
 
@@ -7343,8 +7337,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** The team's index on the active OpenSearch connection (else the first one), named after the project. */
   async function resolveTeamStore(config: LightCodeConfig): Promise<TeamStore | undefined> {
     const stores = config.vectorStores ?? {}
-    const active = config.activeVectorStoreId !== undefined && stores[config.activeVectorStoreId]?.kind === 'opensearch' ? config.activeVectorStoreId : undefined
-    const id = active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
+    const id = writableOpenSearch(config)
     const store = id !== undefined ? stores[id] : undefined
     if (id === undefined || store === undefined || store.kind !== 'opensearch') {
       teamStoreProblem = 'Team admins and reviews are kept in OpenSearch: connect one in Settings → Search first.'
@@ -7355,7 +7348,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     try {
       teamStoreProblem = undefined
       teamAdminsCache = undefined
-      return new TeamStore(httpClient, await vectorStoreConnectionFor(store, id), index)
+      return new TeamStore(storeHttp(store, id), await vectorStoreConnectionFor(store, id), index)
     } catch (error) {
       teamStoreProblem = error instanceof Error ? error.message : String(error)
       return undefined
@@ -8293,15 +8286,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       case 'shared': {
         const settings = await loadSettings()
         const stores = settings.vectorStores ?? {}
-        const active = settings.activeVectorStoreId !== undefined && stores[settings.activeVectorStoreId]?.kind === 'opensearch' ? settings.activeVectorStoreId : undefined
-        const storeId = active ?? Object.keys(stores).find((key) => stores[key]?.kind === 'opensearch')
+        const storeId = writableOpenSearch(settings)
         const store = storeId !== undefined ? stores[storeId] : undefined
         if (storeId === undefined || store === undefined) {
           return { available: false, reason: 'Shared setups are kept in OpenSearch: add an OpenSearch connection in this codebase’s chat, Settings → Search.' }
         }
         if (workspaceRoot === undefined) throw new Error('This chat has no codebase folder.')
         const codebase = workspaceRoot
-        const shared = new SharedSetupStore(httpClient, await vectorStoreConnectionFor(store, storeId))
+        const shared = new SharedSetupStore(storeHttp(store, storeId), await vectorStoreConnectionFor(store, storeId))
         const action = args['action']
         if (action === 'save') {
           const name = typeof args['name'] === 'string' ? args['name'] : ''
@@ -8623,6 +8615,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function registryFor(config: LightCodeConfig, r: TurnRetrieval, surface?: 'opencode'): Promise<ToolRegistry> {
     const { expertCliInfo, search, embedder, codebaseIndex, docsIndex, teamSkillsResolved, mailCollection, mailSearch, searchIndexes, skillsSearchable } = r
     // OpenCode always gets the dispatcher: search docs first is the rule there (docs/fire-open-code.md).
+    const references = await referenceSearch(config)
     const dispatcherFor = (retrieval: LightCodeConfig['retrieval']): boolean => surface === 'opencode' || dispatcherEnabled(retrieval)
     return currentToolRegistry(
     expertCliInfo !== undefined
@@ -8631,9 +8624,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ...(config.expert?.model !== undefined ? { model: config.expert.model } : {}),
         }
       : undefined,
-    search?.opensearch !== undefined
-      ? { client: search.opensearch, store: search.store, indexes: searchIndexes }
-      : undefined,
+    [...(search?.opensearch !== undefined ? [openSearchTarget(search.opensearch, search.store, searchIndexes)] : []), ...references],
     /*
      * Only when all three exist. Resolved once per turn like everything else feeding
      * the prefix, so the tool block stays byte-stable for the whole loop (§12).
@@ -11381,13 +11372,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (wanted !== undefined) {
       const store = stores[wanted]
       if (store === undefined) return { problem: `the search connection chosen for learnings ("${wanted}") no longer exists - choose another under Settings -> Project -> Memory.` }
+      if (store.readOnly === true) return { problem: `the search connection chosen for learnings ("${store.label}") is read-only - choose another under Settings -> Project -> Memory.` }
       chosen = [wanted, store]
     } else {
+      const writable = writableStores(config)
       chosen =
-        Object.entries(stores).find(([, store]) => store.kind === 'opensearch') ??
-        Object.entries(stores).find(([, store]) => store.local === true) ??
+        writable.find(([, store]) => store.kind === 'opensearch') ??
+        writable.find(([, store]) => store.local === true) ??
         (localQdrant !== undefined ? [LOCAL_QDRANT_ID, { kind: 'qdrant', label: 'Local Qdrant (Fire Code)', url: 'http://127.0.0.1', local: true }] : undefined) ??
-        Object.entries(stores)[0]
+        writable[0]
     }
     if (chosen === undefined) return { problem: 'there is no search connection to keep them in - add OpenSearch under Settings -> Search, or install Fire Code for its local Qdrant.' }
     const [id, store] = chosen
@@ -11401,8 +11394,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       index: new LearningIndex({
         embedder,
         model: config.embedder?.model ?? '',
-        writer: createVectorIndexWriter(httpClient, store, connection),
-        searcher: createVectorSearcher(httpClient, store, connection),
+        writer: createVectorIndexWriter(storeHttp(store, id), store, connection),
+        searcher: createVectorSearcher(storeHttp(store, id), store, connection),
         collection: learningCollection(owner),
         owner,
         storeKey: id,
@@ -11411,6 +11404,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     learningIndexCache = { key, at: Date.now(), handle }
     return handle
+  }
+
+  /**
+   * The HTTP client for one search connection: a write to a read-only one is refused before it is sent
+   * (`rag/readOnlyStore.ts`). Every client of a connection is built with this, never with `httpClient` -
+   * `readOnlyStore.test.ts` reads this file for it. Asked afresh at each write, so ticking Read-only in another window
+   * stops the clients already built here.
+   */
+  function storeHttp(store: VectorStoreConfig, id: string): HttpClient {
+    return readOnlyGuard(httpClient, store, async () => store.readOnly === true || (await configManager.load()).config.vectorStores?.[id]?.readOnly === true)
   }
 
   async function vectorStoreConnectionFor(
@@ -11460,12 +11463,48 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     store: VectorStoreConfig,
     id: string,
   ): Promise<OpenSearchClient> {
-    return new OpenSearchClient(httpClient, await vectorStoreConnectionFor(store, id))
+    return new OpenSearchClient(storeHttp(store, id), await vectorStoreConnectionFor(store, id))
+  }
+
+  function openSearchTarget(client: OpenSearchClient, store: VectorStoreConfig, indexes: string[]): OpenSearchTarget {
+    return {
+      client,
+      connectionLabel: store.label,
+      ...(store.defaultIndex !== undefined ? { defaultIndex: store.defaultIndex } : {}),
+      availableIndexes: indexes,
+      ...(store.limits !== undefined ? { limits: store.limits } : {}),
+      ...(store.readOnly === true ? { readOnly: true } : {}),
+    }
+  }
+
+  /**
+   * The read-only OpenSearch connections, for `search_opensearch`: always on, beside the active connection. Clients are
+   * kept five minutes so `indexNamesFor` keeps their index lists too; one that cannot be built is left out and logged.
+   */
+  const referenceClients = new Map<string, { at: number; key: string; client: OpenSearchClient }>()
+  async function referenceSearch(config: LightCodeConfig): Promise<OpenSearchTarget[]> {
+    const found = await Promise.all(
+      referenceStores(config).map(async ([id, store]) => {
+        try {
+          const key = JSON.stringify(store)
+          let held = referenceClients.get(id)
+          if (held === undefined || held.key !== key || Date.now() - held.at > 5 * 60_000) {
+            held = { at: Date.now(), key, client: await openSearchClientFor(store, id) }
+            referenceClients.set(id, held)
+          }
+          return openSearchTarget(held.client, store, await indexNamesFor(held.client))
+        } catch (error) {
+          logger.warn(`read-only search connection ${store.label}: ${error instanceof Error ? error.message : String(error)}`)
+          return undefined
+        }
+      }),
+    )
+    return found.filter((target) => target !== undefined)
   }
 
   /** The read half of whichever backend the active store names. Never a writer. */
   async function vectorSearcherFor(store: VectorStoreConfig, id: string): Promise<VectorSearcher> {
-    return createVectorSearcher(httpClient, store, await vectorStoreConnectionFor(store, id))
+    return createVectorSearcher(storeHttp(store, id), store, await vectorStoreConnectionFor(store, id))
   }
 
   /**
@@ -11500,7 +11539,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const id = storeId ?? config.activeVectorStoreId
     if (id === undefined) return undefined
     const store = config.vectorStores?.[id]
-    if (store === undefined) return undefined
+    // A read-only connection keeps nothing of Light Code's; the assistant searches it through `referenceSearch`.
+    if (store === undefined || store.readOnly === true) return undefined
     try {
       return {
         searcher: await vectorSearcherFor(store, id),
@@ -11600,7 +11640,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
     try {
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -11788,7 +11828,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               semantic: {
                 embedder,
                 writer: createVectorIndexWriter(
-                  httpClient,
+                  storeHttp(search.store, search.id),
                   search.store,
                   await vectorStoreConnectionFor(search.store, search.id),
                 ),
@@ -11893,7 +11933,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       embedder,
       collection,
       writer: createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       ),
@@ -12112,7 +12152,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * is the `py__` prefix and the mcp group, not a permission category. Reported as the picker
        * listing only built-in tools.
        */
-      stores: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({
+      stores: writableStores(config).map(([id, store]) => ({
         id,
         label: store.label,
       })),
@@ -12204,7 +12244,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * config file to be edited by hand. The mail store was reachable only that way for one
        * release, which from the outside is the same as not existing.
        */
-      stores: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({
+      stores: writableStores(config).map(([id, store]) => ({
         id,
         label: store.label,
       })),
@@ -12373,7 +12413,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       if (search !== undefined && collection !== undefined && records.length > 0) {
         const writer = createVectorIndexWriter(
-          httpClient,
+          storeHttp(search.store, search.id),
           search.store,
           await vectorStoreConnectionFor(search.store, search.id),
         )
@@ -12492,7 +12532,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               semantic: {
                 embedder,
                 writer: createVectorIndexWriter(
-                  httpClient,
+                  storeHttp(search.store, search.id),
                   search.store,
                   await vectorStoreConnectionFor(search.store, search.id),
                 ),
@@ -12536,7 +12576,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? {
               semantic: {
                 writer: createVectorIndexWriter(
-                  httpClient,
+                  storeHttp(search.store, search.id),
                   search.store,
                   await vectorStoreConnectionFor(search.store, search.id),
                 ),
@@ -12574,7 +12614,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? {
               semantic: {
                 writer: createVectorIndexWriter(
-                  httpClient,
+                  storeHttp(search.store, search.id),
                   search.store,
                   await vectorStoreConnectionFor(search.store, search.id),
                 ),
@@ -13879,12 +13919,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const store = config.vectorStores?.[storeId]
     if (store === undefined) throw new Error(`There is no search connection "${storeId}" in the settings monitoring runs with.`)
     if (store.kind !== 'opensearch') throw new Error(`"${store.label || storeId}" is not an OpenSearch connection; team monitoring keeps its history in OpenSearch.`)
+    if (store.readOnly === true) throw new Error(`"${store.label || storeId}" is a read-only connection; team monitoring needs one it may write its history to.`)
     if (!monitorSettingsLoaded) {
       monitorSettingsLoaded = true
       await loadSettings()
     }
     const by = cachedAttribution.author ?? os.userInfo().username
-    const made = new MonitorHistoryStore(httpClient, await vectorStoreConnectionFor(store, storeId), index, by)
+    const made = new MonitorHistoryStore(storeHttp(store, storeId), await vectorStoreConnectionFor(store, storeId), index, by)
     monitorStores.set(key, made)
     return made
   }
@@ -13954,7 +13995,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const store = config.vectorStores?.[storeId]
     if (store === undefined) throw new Error(`There is no search connection "${storeId}" in the settings monitoring runs with (Fire Code → Settings → Monitoring → "Run tools with the settings of").`)
     if (store.kind !== 'opensearch') throw new Error(`"${store.label || storeId}" is not an OpenSearch connection; alert feeds are read from OpenSearch.`)
-    return new OpenSearchClient(httpClient, await vectorStoreConnectionFor(store, storeId))
+    return new OpenSearchClient(storeHttp(store, storeId), await vectorStoreConnectionFor(store, storeId))
   }
 
   /** One alert explained by this host's model (`monitoring/explain.ts`). */
@@ -14071,11 +14112,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function meaningsStoreFor(storeId: string): Promise<MeaningsStore | undefined> {
     const { config } = await configManager.load()
     const store = config.vectorStores?.[storeId]
-    if (store === undefined) return undefined
+    if (store === undefined || store.readOnly === true) return undefined
     const embedder = await resolveEmbedder(config)
     if (embedder === undefined) return undefined
     const connection = await vectorStoreConnectionFor(store, storeId)
-    return { embedder, writer: createVectorIndexWriter(httpClient, store, connection), searcher: createVectorSearcher(httpClient, store, connection) }
+    return { embedder, writer: createVectorIndexWriter(storeHttp(store, storeId), store, connection), searcher: createVectorSearcher(storeHttp(store, storeId), store, connection) }
   }
 
   /**
@@ -15370,7 +15411,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         readOnlyIndexStatus.set(key, { ...last, syncing: true })
         postReadOnlySkills()
         try {
-          const writer = createVectorIndexWriter(httpClient, store, await vectorStoreConnectionFor(store, source.storeId))
+          const writer = createVectorIndexWriter(storeHttp(store, source.storeId), store, await vectorStoreConnectionFor(store, source.storeId))
           const result = await syncReadOnlyIndex({ writer, source, folder: readOnlyIndexFolder(mirrorRoot, source), sourceLabel: `index ${source.index} on ${store.label}` })
           readOnlyIndexStatus.set(key, result)
         } catch (error) {
@@ -15392,7 +15433,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const config = await loadSettings()
       const store = config.vectorStores?.[storeId]
       if (store === undefined) throw new Error('That search connection no longer exists.')
-      const writer = createVectorIndexWriter(httpClient, store, await vectorStoreConnectionFor(store, storeId))
+      const writer = createVectorIndexWriter(storeHttp(store, storeId), store, await vectorStoreConnectionFor(store, storeId))
       if (writer.listNames !== undefined) {
         const { all, aliases } = await writer.listNames()
         post({ type: 'readOnlySkillIndexes', storeId, indexes: all, aliases })
@@ -16199,6 +16240,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (store === undefined) {
       return `The active search connection ("${id}") no longer exists. Choose one again in Settings → Search.`
     }
+    if (store.readOnly === true) {
+      return `The active search connection ("${store.label}") is read-only, so nothing can be sent to it. Use another connection in chat.`
+    }
 
     const settings = config.embedder
     if (
@@ -16337,7 +16381,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const owner = indexOwner(config)
       const project = indexProject(config)
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -16495,7 +16539,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     reportIndexing('teamSkills', 'Finding what was published')
     try {
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -16564,7 +16608,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     try {
       // No filtering by source — see the function comment above.
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -17122,7 +17166,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
 
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -17473,12 +17517,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       const result = await syncVectorStores({
         from: createVectorIndexWriter(
-          httpClient,
+          storeHttp(source, fromId),
           source,
           await vectorStoreConnectionFor(source, fromId),
         ),
         to: createVectorIndexWriter(
-          httpClient,
+          storeHttp(target.store, target.id),
           target.store,
           await vectorStoreConnectionFor(target.store, target.id),
         ),
@@ -17934,7 +17978,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         post({ type: 'indexRenames', running: false, plans: [], note: 'No search connection is configured, so there are no indexes to rename.' })
         return
       }
-      const writer = createVectorIndexWriter(httpClient, search.store, await vectorStoreConnectionFor(search.store, search.id))
+      const writer = createVectorIndexWriter(storeHttp(search.store, search.id), search.store, await vectorStoreConnectionFor(search.store, search.id))
       const candidates = planIndexRenames({
         codebase: { legacy: codebaseIndexName(config, false), current: codebaseIndexName(config) },
         docs: { legacy: docsIndexName(config, false), current: docsIndexName(config) },
@@ -17998,7 +18042,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const exists = async (file: string): Promise<boolean> => fs.stat(file).then(() => true, () => false)
     if (await exists(manifestPath(current, search.id))) return
     if (!(await exists(manifestPath(legacy, search.id)))) return
-    const writer = createVectorIndexWriter(httpClient, search.store, await vectorStoreConnectionFor(search.store, search.id))
+    const writer = createVectorIndexWriter(storeHttp(search.store, search.id), search.store, await vectorStoreConnectionFor(search.store, search.id))
     if (!(await hasDocuments(writer, legacy))) return
     post({ type: 'indexRenames', running: true, plans: [{ kind: 'codebase', from: legacy, to: current }], current, copied: 0 })
     const copied = await copyIndex({
@@ -18037,7 +18081,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     reportIndexing('codebase', 'Finding what is indexed')
     try {
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -18087,7 +18131,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
     try {
       const writer = createVectorIndexWriter(
-        httpClient,
+        storeHttp(search.store, search.id),
         search.store,
         await vectorStoreConnectionFor(search.store, search.id),
       )
@@ -18291,7 +18335,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         // The one place a writer is built. Not reachable from any tool — a user starts this
         // from Settings, which is what keeps the model unable to write to a cluster at all.
         writer: createVectorIndexWriter(
-          httpClient,
+          storeHttp(search.store, search.id),
           search.store,
           await vectorStoreConnectionFor(search.store, search.id),
         ),
@@ -18562,7 +18606,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const id = chosen.storeId
     const vector = id === undefined ? undefined : config.vectorStores?.[id]
     if (id === undefined || vector === undefined) return { problem: `The vector store "${id ?? ''}" is not configured any more. Choose another in Settings → Usage.` }
-    const writer = createVectorIndexWriter(httpClient, vector, await vectorStoreConnectionFor(vector, id))
+    if (vector.readOnly === true) return { problem: `The search connection "${vector.label}" is read-only, so usage cannot be written to it. Choose another in Settings → Usage.` }
+    const writer = createVectorIndexWriter(storeHttp(vector, id), vector, await vectorStoreConnectionFor(vector, id))
     const collection = (chosen.collection?.trim() ?? '') || 'light-code-usage'
     return { store: new VectorShardStore(writer, collection.toLowerCase(), vector.label), target }
   }
@@ -18945,7 +18990,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         bucket: target.bucket,
         ...(target.readOnly === true ? { readOnly: true } : {}),
       })),
-      vectorStores: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({ id, label: store.label, kind: store.kind })),
+      vectorStores: writableStores(config).map(([id, store]) => ({ id, label: store.label, kind: store.kind })),
     }
   }
 
@@ -19607,7 +19652,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         const base = { id, label: store.label || id }
         try {
           const connection = await vectorStoreConnectionFor(store, id)
-          const usage = await new OpenSearchClient(httpClient, connection).storage(AbortSignal.timeout(10_000))
+          const usage = await new OpenSearchClient(storeHttp(store, id), connection).storage(AbortSignal.timeout(10_000))
           return { ...base, ...usage }
         } catch (error) {
           return { ...base, problems: [], error: error instanceof Error ? error.message : String(error) }
@@ -19683,6 +19728,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           : {}),
         ...(store.limits !== undefined ? { limits: store.limits } : {}),
         ...(store.local === true ? { local: true } : {}),
+        ...(store.readOnly === true ? { readOnly: true } : {}),
         // Booleans only — the values never cross the bridge (invariant 7).
         hasUsername: (await secrets.get(searchUserRefFor(id))) !== undefined,
         hasPassword: (await secrets.get(searchPasswordRefFor(id))) !== undefined,
@@ -19723,6 +19769,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     // Editing Fire Code's local Qdrant keeps it local: the form has no field for it.
     if ((await configManager.load()).config.vectorStores?.[id]?.local === true) store.local = true
+    if (input.readOnly === true) store.readOnly = true
     return { store, id }
   }
 
@@ -19760,9 +19807,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ? { rejectUnauthorized: input.rejectUnauthorized }
           : {}),
         ...(input.limits !== undefined ? { limits: input.limits } : {}),
+        ...(config.vectorStores?.[id]?.local === true ? { local: true } : {}),
+        ...(input.readOnly === true ? { readOnly: true } : {}),
       }
 
-      await configManager.save('user', { vectorStores: { ...config.vectorStores, [id]: store } })
+      // A read-only connection is never the one Light Code keeps its own indexes in.
+      await configManager.save('user', {
+        vectorStores: { ...config.vectorStores, [id]: store },
+        ...(store.readOnly === true && config.activeVectorStoreId === id ? { activeVectorStoreId: undefined } : {}),
+      })
+      referenceClients.clear()
       await postSearch()
       // Only after the write succeeded: the form uses this to decide it can close.
       post({ type: 'searchConnectionSaved', id })
@@ -19804,7 +19858,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // Spoken in the connection's own type: testing everything as OpenSearch let a Qdrant-typed
       // connection to an OpenSearch address pass here and fail at indexing (`rag/serverKind.ts`).
       const { store, id } = await storeFromInput(input)
-      const detail = await probeVectorStore(httpClient, store.kind, await vectorStoreConnectionFor(store, id))
+      const detail = await probeVectorStore(storeHttp(store, id), store.kind, await vectorStoreConnectionFor(store, id))
       post({ type: 'searchTestResult', ok: true, detail })
     } catch (error) {
       post({
@@ -22192,11 +22246,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } else if (message.type === 'deleteSearchConnection') {
       reportFailure('handleDeleteSearchConnection', handleDeleteSearchConnection(message.id))
     } else if (message.type === 'setActiveSearchConnection') {
-      void (
-        message.forProject === true
-          ? configManager.saveForWorkspace({ activeVectorStoreId: message.id })
-          : configManager.save('user', { activeVectorStoreId: message.id })
-      )
+      void configManager
+        .load()
+        .then(({ config }) => {
+          const chosen = message.id === undefined ? undefined : config.vectorStores?.[message.id]
+          if (chosen?.readOnly === true) throw new Error(`"${chosen.label}" is read-only: the assistant can already search it, and Light Code cannot keep its own indexes there.`)
+          return message.forProject === true
+            ? configManager.saveForWorkspace({ activeVectorStoreId: message.id })
+            : configManager.save('user', { activeVectorStoreId: message.id })
+        })
         .then(async () => {
           await postSearch()
           await postProjectSettings()

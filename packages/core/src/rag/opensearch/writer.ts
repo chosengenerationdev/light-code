@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../readOnlyStore.js'
 import type { VectorStoreKind } from '../../config/schema.js'
 import type { HttpClient, HttpRequestOptions } from '../../platform/http.js'
 import { describeTlsError } from '../../providers/auth/apigeeMtls.js'
@@ -104,6 +105,7 @@ export class OpenSearchIndexWriter implements VectorIndexWriter {
     try {
       response = await this.http.request(url, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new OpenSearchError(`Could not reach ${url}: ${describeTlsError(error)}`)
     }
     if (response.status < 200 || response.status >= 300) {

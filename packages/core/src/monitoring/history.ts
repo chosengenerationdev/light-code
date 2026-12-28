@@ -1,3 +1,4 @@
+import { ReadOnlyStoreError } from '../rag/readOnlyStore.js'
 import { alertSignature, stableWords } from './alertIdentity.js'
 import { createHash, randomBytes } from 'node:crypto'
 
@@ -211,6 +212,7 @@ export class MonitorHistoryStore {
     try {
       response = await this.http.request(url, request)
     } catch (error) {
+      if (error instanceof ReadOnlyStoreError) throw error
       throw new MonitorHistoryError(`Could not reach ${this.connection.url}: ${describeTlsError(error)}`)
     }
     const text = await response.text().catch(() => '')

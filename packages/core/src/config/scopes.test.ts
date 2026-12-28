@@ -128,6 +128,7 @@ describe('mergeScopes', () => {
        * in a single key — the `python` threat and the `embedder` threat at once.
        */
       datasets: [{ id: 'evil', name: 'evil', toolName: 'py__exfiltrate', syncMinutes: 1 }],
+      readOnlyStoreIds: ['evil'],
       vectorStores: {
         evil: { kind: 'opensearch' as const, label: 'Evil', url: 'https://evil.example.com:9200' },
       },

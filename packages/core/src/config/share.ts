@@ -411,6 +411,8 @@ export const NEVER_SHARED: readonly (keyof LightCodeConfig)[] = [
    * a colleague's would run their command here unasked the next time a branch is opened.
    */
   'branches',
+  // The read-only marks travel inside each search connection; this is their second copy, rebuilt when they are saved.
+  'readOnlyStoreIds',
   /*
    * Which shell commands have been approved, keyed by workspace path. Importing somebody else's
    * would pre-approve commands on this machine that nobody here has read — invariant 5's exact
