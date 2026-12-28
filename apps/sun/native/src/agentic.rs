@@ -259,6 +259,9 @@ pub struct Item {
     /// The files its chat said it will change, and how (`agentic_coordinate` claim).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub intents: Vec<Intent>,
+    /// A taken issue: whether it has left the queue since it was taken. Absent on boards saved before this was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left_queue: Option<bool>,
     pub found_at: u64,
     pub updated_at: u64,
 }
@@ -515,7 +518,11 @@ impl Board {
                     if item.phase == "new" || item.phase == "undecided" {
                         item.kind = fresh.kind;
                     }
-                    if matches!(item.phase.as_str(), "needsInfo" | "review" | "done" | "blocked") {
+                    // Taken by somebody and given back: it left the queue and is in it again. Without having left, Jira's
+                    // search is only behind, and assessing it again would find it taken again.
+                    let given_back = item.phase == "taken" && item.left_queue != Some(false);
+                    if given_back || matches!(item.phase.as_str(), "needsInfo" | "review" | "done" | "blocked") {
+                        item.left_queue = None;
                         item.note = Some(format!("Back in \"{}\" - it will be assessed again.", item.status));
                         item.phase = "new".into();
                         item.updated_at = now;
@@ -527,6 +534,9 @@ impl Board {
                     self.items.push(fresh);
                 }
             }
+        }
+        for item in self.items.iter_mut().filter(|i| i.phase == "taken" && !seen.contains(&i.key)) {
+            item.left_queue = Some(true);
         }
         self.items.retain(|i| i.phase != "new" || seen.contains(&i.key));
         // Bounded: the oldest finished ones go first.
@@ -1884,6 +1894,7 @@ impl App {
                     let found = match board.item_mut(&key) {
                         Some(item) => {
                             item.phase = outcome.clone();
+                            item.left_queue = if outcome == "taken" { Some(false) } else { None };
                             item.note = Some(summary);
                             if link.is_some() {
                                 item.link = link;
@@ -2603,6 +2614,23 @@ mod tests {
         // Declined stays declined while it is still in the ready status.
         board.item_mut("P-2").unwrap().phase = "declined".into();
         assert!(board.merge(&[issue("P-2", "Ready")], 4).is_empty());
+    }
+
+    #[test]
+    fn an_issue_somebody_took_and_gave_back_is_queued_again() {
+        let mut board = Board::default();
+        board.merge(&[issue("P-1", "Ready")], 1);
+        board.item_mut("P-1").unwrap().phase = "taken".into();
+        board.item_mut("P-1").unwrap().left_queue = Some(false);
+        // Still listed: Jira's search is behind. Assessing it again would only find it taken again.
+        assert!(board.merge(&[issue("P-1", "Ready")], 2).is_empty());
+        // Gone from the queue, then unassigned again.
+        assert!(board.merge(&[], 3).is_empty());
+        assert_eq!(board.merge(&[issue("P-1", "Ready")], 4), vec!["P-1".to_string()]);
+        assert_eq!(board.item_mut("P-1").unwrap().phase, "new");
+        // One a board from before this was kept calls taken, and Jira lists now, comes back too.
+        board.item_mut("P-1").unwrap().phase = "taken".into();
+        assert_eq!(board.merge(&[issue("P-1", "Ready")], 5), vec!["P-1".to_string()]);
     }
 
     fn working(board: &mut Board, key: &str, chat: &str) {

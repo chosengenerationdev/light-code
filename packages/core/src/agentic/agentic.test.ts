@@ -52,6 +52,8 @@ describe('what the workspace asks Jira', () => {
     )
     expect(buildJql({ ...config, who: 'unassigned', extraJql: 'labels = agent ORDER BY created' })).toContain('assignee is EMPTY AND (labels = agent) ORDER BY priority DESC')
     expect(buildJql({ ...config, who: 'anyone' })).not.toContain('assignee')
+    expect(buildJql(config, ['nobody'])).toContain('AND (assignee = currentUser() OR assignee is EMPTY OR assignee in ("nobody")) ORDER BY')
+    expect(buildJql({ ...config, who: 'unassigned' }, ['nobody'])).toContain('AND (assignee is EMPTY OR assignee in ("nobody")) ORDER BY')
   })
 
   it('reads the four kinds of work from the field the user chose, by exact value only', () => {
@@ -299,6 +301,8 @@ describe('reading the queue', () => {
   it('classifies each issue by the configured field, resolved from its name once', async () => {
     let fieldsAsked = 0
     const jira = {
+      site: () => 'https://one/',
+      unassignedAccounts: async () => [],
       fields: async () => {
         fieldsAsked += 1
         return [{ id: 'customfield_10200', name: 'Request type' }]
@@ -412,13 +416,15 @@ describe('issues being worked at the same time', () => {
 })
 
 describe('the readiness check before Turn On', () => {
-  function deps(overrides: { statuses?: string[]; head?: string | undefined; model?: { ok: boolean; detail: string }; skill?: string | undefined; usable?: boolean } = {}) {
+  function deps(overrides: { statuses?: string[]; head?: string | undefined; model?: { ok: boolean; detail: string }; skill?: string | undefined; usable?: boolean; search?: (jql: string) => unknown[] } = {}) {
     const jira = {
       currentUser: async () => 'A Person',
       project: async () => ({ name: 'Payments', issueTypes: [] }),
       projectStatuses: async () => overrides.statuses ?? ['Ready for Work', 'Triaged "now"', 'In Progress', 'In Review'],
       fields: async () => [],
-      searchWithField: async () => [],
+      site: () => 'https://two/',
+      unassignedAccounts: async () => [],
+      searchWithField: async (jql: string) => overrides.search?.(jql) ?? [],
     } as unknown as JiraClient
     const bitbucket = {
       currentUser: async () => 'a.person',
@@ -447,6 +453,18 @@ describe('the readiness check before Turn On', () => {
     expect(result.checks.map((c) => c.id)).toEqual(['jira', 'jiraProject', 'statuses', 'moves', 'field', 'jql', 'bitbucket', 'repo', 'projectSkill', 'finalSkill', 'strategies', 'model'])
   })
 
+  it('says what keeps unassigned issues out of the queue', async () => {
+    const query = async (search: (jql: string) => unknown[]): Promise<string> =>
+      (await verifyAgenticSetup(deps({ search }), config)).checks.find((c) => c.id === 'jql')!.detail
+    const at = (status: string, assignee?: string): unknown => ({ key: 'PAY-1', status, assignee })
+    expect(await query((jql) => (jql.includes('EMPTY') ? [at('Ready for Work')] : []))).toContain('Unassigned: 1.')
+    const elsewhere = await query((jql) => (jql.includes('status in') ? (jql.includes('assignee') ? [] : [at('Ready for Work', 'Triage Team')]) : [at('Open'), at('Open')]))
+    expect(elsewhere).toContain('Unassigned issues are in: Open (2).')
+    expect(elsewhere).toContain('assigned to: Triage Team (1)')
+    const filtered = await verifyAgenticSetup(deps({ search: (jql) => (jql.includes('labels') ? [] : [at('Ready for Work')]) }), { ...config, extraJql: 'labels = agent' })
+    expect(filtered.checks.find((c) => c.id === 'jql')!.detail).toContain('No unassigned issue passes the extra JQL')
+  })
+
   it('names each thing that would fail later: a status, the base branch, a skill, the strategies, the model', async () => {
     const bad = async (o: Parameters<typeof deps>[0], id: string): Promise<string> => {
       const result = await verifyAgenticSetup(deps(o), config)
@@ -466,6 +484,10 @@ describe('two workspaces watching one project', () => {
     const free = harness({ submitted: true, values: { decision: 'start', kind: 'bug', strategy: '__none' } })
     await free.propose(proposal)
     expect(free.world.assigned).toEqual(['PAY-9:a.person'])
+    // An account called "Unassigned" is nobody: some Jira sites allow no empty assignee.
+    const placeholder = harness({ submitted: true, values: { decision: 'start', kind: 'bug', strategy: '__none' } }, { role: 'master', config }, { issue: { assignee: 'Unassigned' } })
+    await placeholder.propose(proposal)
+    expect(placeholder.world.assigned).toEqual(['PAY-9:a.person'])
     const taken = harness({ submitted: true, values: { decision: 'start', kind: 'bug' } }, { role: 'master', config }, { issue: { status: 'In Progress', assignee: 'Someone Else' } })
     const result = await taken.propose(proposal)
     expect(result.content).toContain('Nothing was started')

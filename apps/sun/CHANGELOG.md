@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.176.0 (Fire Open Code 0.3.52)
+
+- **Agentic workspace: unassigned issues are picked up** when "Mine or unassigned" or "Unassigned" is chosen. Three things kept them out: an issue somebody took and then gave back stayed closed on the board; only the first 50 issues by priority were read, so a long list of your own could hide them (now 300); and an account called "Unassigned", which some Jira sites use because they allow no empty assignee, was not counted as unassigned.
+- **The settings say why there are none.** Beside **The query**, the check names how many unassigned issues it finds and, when none, which statuses they are in, whether the extra JQL excludes them, or who has the issues in the watched statuses.
+
 ## 0.175.0 (Fire Open Code 0.3.51)
 
 - **Read-only OpenSearch connections.** Tick **Read-only: for reference and querying** on a connection in Settings → Search. The assistant can search it beside your main connection - it is told each one's name and indexes - and Light Code never adds, changes or deletes anything in it: a write is refused before it is sent, whatever asked for it, and API requests to that server that would change something are refused too. Usage, team reviews, the Auditor's record and everything else Light Code keeps in OpenSearch go only to connections that are not read-only.

@@ -110,16 +110,29 @@ function quote(value: string): string {
 }
 
 /** The JQL that finds work waiting for the agent. Statuses are quoted, so a custom one with spaces works. */
-export function buildJql(config: Pick<AgenticConfig, 'jiraProject' | 'who' | 'statuses' | 'extraJql'>): string {
+export function buildJql(
+  config: Pick<AgenticConfig, 'jiraProject' | 'who' | 'statuses' | 'extraJql'>,
+  /** Accounts that stand for "nobody" (`JiraClient.unassignedAccounts`), by username. */
+  nobody: readonly string[] = [],
+): string {
+  const unassigned = nobody.length === 0 ? 'assignee is EMPTY' : `assignee is EMPTY OR assignee in (${nobody.map(quote).join(', ')})`
   const parts = [`project = ${quote(config.jiraProject)}`]
   const statuses = config.statuses.map((s) => s.trim()).filter((s) => s.length > 0)
   if (statuses.length > 0) parts.push(`status in (${statuses.map(quote).join(', ')})`)
   if (config.who === 'me') parts.push('assignee = currentUser()')
-  else if (config.who === 'unassigned') parts.push('assignee is EMPTY')
-  else if (config.who === 'meOrUnassigned') parts.push('(assignee = currentUser() OR assignee is EMPTY)')
+  else if (config.who === 'unassigned') parts.push(nobody.length === 0 ? unassigned : `(${unassigned})`)
+  else if (config.who === 'meOrUnassigned') parts.push(`(assignee = currentUser() OR ${unassigned})`)
   const extra = config.extraJql?.trim()
   if (extra !== undefined && extra.length > 0) parts.push(`(${extra.replace(/\s+order\s+by\s+.*$/i, '')})`)
   return `${parts.join(' AND ')} ORDER BY priority DESC, created ASC`
+}
+
+/**
+ * Some Jira sites do not allow an empty assignee and use an account called "Unassigned" instead. It reads as unassigned
+ * to a person and is not EMPTY to Jira, so it is recognised by exactly that name.
+ */
+export function isNobody(assignee: string | undefined): boolean {
+  return assignee === undefined || /^\s*unassigned\s*$/i.test(assignee)
 }
 
 /** Which kind of work an issue is, from the configured field (or its type). Unknown leaves it to the agent. */

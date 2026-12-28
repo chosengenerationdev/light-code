@@ -4367,7 +4367,7 @@ and a year when it is another year; the full date and time on hover. Chats saved
       'final steps', 'deployment skill', 'start work', 'start working on a jira', 'permission to work', 'share agentic setup', 'shared agentic settings', 'agentic setup name', 'team agentic setup', 'extra instructions for the skill',
       'branch per jira', 'bitbucket branch', 'tests first', 'kind of work', 'work type', 'new enhancement bug support',
       'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'needs info', 'max jira at a time',
-      'assigned to me', 'unassigned', 'custom status', 'turn on disabled', 'cannot turn on', 'ready to turn on',
+      'assigned to me', 'unassigned', 'mine or unassigned', 'unassigned jira issues', 'custom status', 'turn on disabled', 'cannot turn on', 'ready to turn on',
       'readiness', 'check the setup', 'more than 5', 'more agents', 'how many at once', 'same file', 'conflict between agents',
       'agents talk', 'agents discuss', 'shared files', 'two jiras same file', 'stuck talk', 'claim files', 'merge conflict',
       'dropdown', 'searchable', 'base branch list', 'status list', 'kind field',
@@ -4388,7 +4388,10 @@ files it changed. The final steps skill says what happens after that.
 
 **The settings**: the Jira project; whose issues (assigned to you, unassigned, either, anyone); the statuses that
 mean "ready for the agent" - custom ones too, offered from the project; optional extra JQL; how often to check; how
-many issues at once. **Kinds of work**: New, Enhancement, Bug fix and Support, read from a field you choose (the
+many issues at once. An account called exactly "Unassigned" counts as unassigned, for Jira sites that allow no empty
+assignee. **If unassigned issues are not picked up**, open the settings: under "ready to turn on", **The query** says how
+many it finds and, when none, which statuses they are in, whether the extra JQL excludes them, or who the issues in the
+watched statuses are assigned to. **Kinds of work**: New, Enhancement, Bug fix and Support, read from a field you choose (the
 issue type by default), each with the values that mean it and **a strategy to follow** - "New strategy…" opens the
 Strategy window (the whole Fire Code window) and brings the settings back when you close it. **Two skills**, found by
 a search that understands meaning across this codebase's skills and the team's: the **project skill** (how things

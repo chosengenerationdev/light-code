@@ -9,6 +9,7 @@ import {
   buildJql,
   classifyWork,
   composeWorkOrder,
+  isNobody,
   isSafeBranchName,
   overlapsWith,
   skillRef,
@@ -213,6 +214,48 @@ export async function agenticSetup(clients: AgenticClients, args: { repo?: Agent
   return out
 }
 
+/** As many as the board holds: a cut at 50, by priority, hid unassigned issues behind a long list of your own. */
+const QUEUE_LIMIT = 300
+
+/** The accounts standing for "nobody", asked at most every ten minutes per Jira: the queue is read far more often. */
+const nobodyAccounts = new Map<string, { at: number; names: string[] }>()
+
+async function nobodyIn(jira: JiraClient, config: AgenticConfig): Promise<string[]> {
+  if (config.who !== 'unassigned' && config.who !== 'meOrUnassigned') return []
+  const site = jira.site()
+  const known = nobodyAccounts.get(site)
+  if (known !== undefined && Date.now() - known.at < 600_000) return known.names
+  // A token that may not search users still gets the issues whose assignee is empty.
+  const names = await jira.unassignedAccounts().catch(() => known?.names ?? [])
+  nobodyAccounts.set(site, { at: Date.now(), names })
+  return names
+}
+
+const tally = (values: readonly string[]): string => {
+  const counts = new Map<string, number>()
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([value, n]) => `${value} (${String(n)})`).join(', ')
+}
+
+/**
+ * How many unassigned issues the queue finds and, when none, what is keeping them out - reported as "mine or
+ * unassigned doesn't pick unassigned", where the query alone does not show whether it is the status, the extra filter
+ * or an assignee that only looks like nobody.
+ */
+async function unassignedNote(jira: JiraClient, config: AgenticConfig, nobody: readonly string[]): Promise<string> {
+  const queued = await jira.searchWithField(buildJql({ ...config, who: 'unassigned' }, nobody), 50, undefined)
+  if (queued.length > 0) return ` Unassigned: ${String(queued.length)}${queued.length === 50 ? ' or more' : ''}.`
+  const elsewhere = await jira.searchWithField(buildJql({ jiraProject: config.jiraProject, who: 'unassigned', statuses: [] }, nobody), 50, undefined)
+  const watched = new Set(config.statuses.map((s) => s.trim().toLowerCase()))
+  if (elsewhere.some((issue) => watched.has(issue.status.toLowerCase()))) return ' No unassigned issue passes the extra JQL, though some are in the watched statuses.'
+  const held = await jira.searchWithField(buildJql({ jiraProject: config.jiraProject, who: 'anyone', statuses: config.statuses }), 50, undefined)
+  return (
+    ' No unassigned issue is in the watched statuses.' +
+    (elsewhere.length > 0 ? ` Unassigned issues are in: ${tally(elsewhere.map((i) => i.status))}.` : ` ${config.jiraProject} has no unassigned issue in any status.`) +
+    (held.length > 0 ? ` Issues in the watched statuses are assigned to: ${tally(held.map((i) => i.assignee ?? 'nobody'))}.` : '')
+  )
+}
+
 /** The issues waiting for the agent now. */
 export async function agenticPoll(
   clients: AgenticClients,
@@ -222,8 +265,8 @@ export async function agenticPoll(
 ): Promise<AgenticPollResult> {
   const jira = await clients.jira()
   const field = await workFieldId(jira, config.workTypeField)
-  const jql = buildJql(config)
-  const found = await jira.searchWithField(jql, 50, field)
+  const jql = buildJql(config, await nobodyIn(jira, config))
+  const found = await jira.searchWithField(jql, QUEUE_LIMIT, field)
   const issues = found.map((issue): AgenticItem => {
     const workValue = 'fieldValue' in issue ? issue.fieldValue : undefined
     return {
@@ -351,10 +394,12 @@ export async function verifyAgenticSetup(
         add({ id, label, ok: false, detail: messageOf(error) })
       }
     }
-    const jql = buildJql(config)
+    const nobody = await nobodyIn(jira, config)
+    const jql = buildJql(config, nobody)
     try {
       const found = await jira.searchWithField(jql, 5, field)
-      add({ id: 'jql', label: 'The query', ok: true, detail: `${jql} - ${found.length === 0 ? 'nothing waiting now' : `finds ${String(found.length)}${found.length === 5 ? ' or more' : ''} now`}.` })
+      const unassigned = config.who === 'unassigned' || config.who === 'meOrUnassigned' ? await unassignedNote(jira, config, nobody).catch(() => '') : ''
+      add({ id: 'jql', label: 'The query', ok: true, detail: `${jql} - ${found.length === 0 ? 'nothing waiting now' : `finds ${String(found.length)}${found.length === 5 ? ' or more' : ''} now`}.${unassigned}` })
     } catch (error) {
       add({ id: 'jql', label: 'The query', ok: false, detail: `${jql}: ${messageOf(error)}` })
     }
@@ -553,14 +598,15 @@ export function createAgenticTools(options: {
      * ready statuses (somebody started it) or that somebody else was assigned meanwhile is not started here.
      */
     const me = await jira.resolveUser('me').catch(() => undefined)
-    const mine = issue.assignee !== undefined && me !== undefined && issue.assignee === me.displayName
+    const assignee = isNobody(issue.assignee) ? undefined : issue.assignee
+    const mine = assignee !== undefined && me !== undefined && assignee === me.displayName
     const ready = ctx.config.statuses.some((status) => status.toLowerCase() === issue.status.toLowerCase())
     const startedHere =
-      ctx.config.statusInProgress !== undefined && ctx.config.statusInProgress.toLowerCase() === issue.status.toLowerCase() && (mine || issue.assignee === undefined)
+      ctx.config.statusInProgress !== undefined && ctx.config.statusInProgress.toLowerCase() === issue.status.toLowerCase() && (mine || assignee === undefined)
     const taken = !ready && !startedHere
-      ? `${issue.key} is now "${issue.status}"${issue.assignee !== undefined ? ` and assigned to ${issue.assignee}` : ''} - someone else may have started it`
-      : issue.assignee !== undefined && !mine && ctx.config.who !== 'anyone'
-        ? `${issue.key} is now assigned to ${issue.assignee}`
+      ? `${issue.key} is now "${issue.status}"${assignee !== undefined ? ` and assigned to ${assignee}` : ''} - someone else may have started it`
+      : assignee !== undefined && !mine && ctx.config.who !== 'anyone'
+        ? `${issue.key} is now assigned to ${assignee}`
         : undefined
     const item: AgenticItem = {
       key: issue.key,
@@ -576,7 +622,7 @@ export function createAgenticTools(options: {
       config: ctx.config,
       kind,
       ...(taken !== undefined ? { taken } : {}),
-      ...(issue.assignee === undefined && me !== undefined && me.name.length > 0 ? { assignTo: me } : {}),
+      ...(assignee === undefined && me !== undefined && me.name.length > 0 ? { assignTo: me } : {}),
     }
     if (kind !== 'support' && ctx.config.hub === true) {
       result.onHub = true

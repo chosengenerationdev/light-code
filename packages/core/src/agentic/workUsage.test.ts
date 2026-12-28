@@ -105,6 +105,8 @@ describe('the token fields in Jira', () => {
       currentUser: async () => 'A Person',
       project: async () => ({ name: 'Payments', issueTypes: [] }),
       projectStatuses: async () => ['Ready for Work', 'In Progress'],
+      site: () => 'https://three/',
+      unassignedAccounts: async () => [],
       searchWithField: async () => [],
     } as unknown as JiraClient
     const bitbucket = { currentUser: async () => 'a.person', defaultBranch: async () => 'main', branchHead: async () => 'abc' } as unknown as BitbucketClient

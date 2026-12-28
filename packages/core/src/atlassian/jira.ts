@@ -161,6 +161,11 @@ export class JiraClient {
     this.rest = new AtlassianRest(http, 'jira', connection)
   }
 
+  /** The site's address, to keep answers of one Jira apart from another's. */
+  site(): string {
+    return this.rest.url('/')
+  }
+
   async currentUser(signal?: AbortSignal): Promise<string> {
     const me = await this.me(signal)
     return me.displayName ?? me.name ?? 'an unnamed user'
@@ -186,14 +191,33 @@ export class JiraClient {
    */
   async searchWithField(jql: string, limit: number, field: string | undefined, signal?: AbortSignal): Promise<(JiraIssueSummary & { fieldValue?: string })[]> {
     const wanted = ['summary', 'status', 'issuetype', 'assignee', 'priority', 'updated', ...(field !== undefined && field !== 'issuetype' ? [field] : [])]
-    const query = new URLSearchParams({ jql, maxResults: String(limit), fields: wanted.join(',') })
-    const result = await this.rest.json<{ issues?: RawIssue[] }>('searching', `/rest/api/2/search?${query.toString()}`, { method: 'GET' }, signal)
-    return (result.issues ?? []).map((raw) => {
+    // Read page by page: a server may give fewer than asked for, and says how many there are in `total`.
+    const found: RawIssue[] = []
+    while (found.length < limit) {
+      const size = Math.min(100, limit - found.length)
+      const query = new URLSearchParams({ jql, startAt: String(found.length), maxResults: String(size), fields: wanted.join(',') })
+      const page = await this.rest.json<{ issues?: RawIssue[]; total?: number }>('searching', `/rest/api/2/search?${query.toString()}`, { method: 'GET' }, signal)
+      const issues = page.issues ?? []
+      found.push(...issues)
+      if (issues.length === 0 || (page.total === undefined ? issues.length < size : found.length >= page.total)) break
+    }
+    return found.map((raw) => {
       const summary = this.summary(raw)
       if (field === undefined || field === 'issuetype') return summary
       const value = renderValue((raw.fields as Record<string, unknown> | undefined)?.[field])
       return value === undefined ? summary : { ...summary, fieldValue: value }
     })
+  }
+
+  /** Usernames of accounts called exactly "Unassigned", which some sites use because they allow no empty assignee. */
+  async unassignedAccounts(signal?: AbortSignal): Promise<string[]> {
+    const people = await this.rest.json<{ name?: string; displayName?: string }[]>(
+      'looking for an "Unassigned" account',
+      `/rest/api/2/user/search?${new URLSearchParams({ username: 'unassigned', maxResults: '20' }).toString()}`,
+      { method: 'GET' },
+      signal,
+    )
+    return people.filter((p) => p.displayName?.trim().toLowerCase() === 'unassigned').flatMap((p) => (p.name !== undefined && p.name.length > 0 ? [p.name] : []))
   }
 
   /** Every project the token can see, for a picker. */

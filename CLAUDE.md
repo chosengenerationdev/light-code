@@ -4784,6 +4784,13 @@ one first". Design in `packages/core/src/agentic/workspace.ts`; Rust in `apps/su
   `work` with the strategy in use), `apps/sun/native/ui/agentic.test.ts`. **Not verified against a live Jira, Bitbucket
   or a running Fire Code window.**
 
+**Unassigned issues that were not picked up** (Fire Code 0.176.0, host 0.269.0; reported for "Mine or unassigned"; the
+JQL was right). `Board::merge` revives a `taken` item only after it has **left the queue** (`Item.left_queue`; absent on
+older boards counts as left) - reviving it at once would assess it on every poll while Jira's search index is behind.
+`searchWithField` pages (`QUEUE_LIMIT` 300, was one read of 50 by priority). `isNobody` / `unassignedAccounts`: an
+account called exactly "Unassigned" is nobody, in the JQL, the start form and the claim. `unassignedNote` puts the reason
+beside "The query" in the readiness check. **Which of these the reporter hit is not known** - that line is what to ask for.
+
 ## 12bo. Thinking levels per model (VS Code 0.247.0, host 0.224.0, Fire Code 0.122.0)
 
 Asked for: "the vertical slider should show more options to increase the effort ... study qwen, glm and gemini ... show
