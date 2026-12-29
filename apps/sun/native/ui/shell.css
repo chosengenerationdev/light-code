@@ -3112,6 +3112,11 @@ input[type='password']:focus {
 .feed-map tr.missing td:first-child b { color: var(--lv-red); }
 .feed-map select, .feed-map input { width: 100%; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font: inherit; }
 .feed-example { color: var(--text-2); font-family: var(--font-mono, Consolas, monospace); font-size: 11.5px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The newest alert of a feed whose colour stands for an older, worse one: its own line, in its own colour. */
+.feed-latest { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 11.5px; color: color-mix(in srgb, var(--lv) 55%, var(--text-2)); }
+.feed-latest .mon-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lv); }
+.feed-latest > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* "By group": groups as folders (asked for: opened with a double-click, each with its members' states). */
 .folder-tile .folder-icon { display: inline-flex; width: 26px; height: 26px; color: var(--group, var(--lv)); }
 .folder-tile .folder-icon svg { width: 26px; height: 26px; fill: color-mix(in srgb, var(--group, var(--lv)) 22%, transparent); stroke: currentColor; }

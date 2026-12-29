@@ -5492,6 +5492,10 @@ right-click → create a skill **with the agent**.
   open parts share the height when it is folded; "Only this" (`sectionAlone`, or a double-click) folds the rest. The window's body is pinned to
   the last grid row (`.a-app > .a-body { grid-row: 5 }`): a hidden bulk bar takes no row, which left the message frame and the
   tile drawer half height. List divider `#a-split` (`--a-list-w`, localStorage `alerts-list-width`).
+- **A feed's tile names the alert its colour stands for** (Fire Code 0.177.0; reported: a success newer than open warnings
+  was the text of the amber tile). `FeedData::worst_open` is `worst` in `feeds_view`; `newest` (`newest_shown`, never a hidden
+  or dismissed one) is the tile's **Latest** line, in its own colour, when it is another alert. A success never closes a
+  warning by itself - the monitoring agent's recovery (`resolve_problems`) or a person does.
 - Tests: `alertFeed.test.ts`, `alerts.rs` tests, `setup.rs` round trip, `ui/dashboard.test.ts` (feed tiles, groups,
   arranging, the feed dialog's Test and save), `ui/alerts.test.ts` (filters, grouping, actions, no skill, right-click
   create skill), `apps/host/src/prepare.test.ts`. **Not verified against a live OpenSearch alert index or in a running

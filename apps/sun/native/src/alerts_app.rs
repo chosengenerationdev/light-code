@@ -737,7 +737,7 @@ impl App {
                         entry.0 = entry.0.max(a.level);
                     }
                 }
-                let newest = data.alerts.first();
+                let brief = |a: &alerts::Alert| json!({ "key": a.key, "title": a.title, "at": a.at, "severity": a.severity, "source": a.source, "level": a.level });
                 json!({
                     "kind": "feed",
                     "name": feed.name,
@@ -753,7 +753,8 @@ impl App {
                     "paused": data.paused || !feed.enabled,
                     "snoozeUntil": data.snooze_until.filter(|u| *u > now),
                     "polling": self.monitoring.feeds.polling.contains(&feed.name),
-                    "newest": newest.map(|a| json!({ "title": a.title, "at": a.at, "severity": a.severity, "source": a.source, "level": a.level })),
+                    "newest": data.newest_shown().map(brief),
+                    "worst": data.worst_open(feed, now).map(brief),
                 })
             })
             .collect()

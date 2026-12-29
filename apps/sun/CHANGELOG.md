@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.177.0 (Fire Open Code 0.3.53)
+
+- **Monitoring: a success is no longer shown as a warning.** An alert feed's tile took its colour from the worst alert still open and its text from the newest alert, so a success arriving after warnings was written on an amber tile. The tile now names the alert its colour stands for, and the newest one is on its own line, **Latest**, in its own colour. An alert you hid or dismissed is no longer shown as the newest.
+
 ## 0.176.0 (Fire Open Code 0.3.52)
 
 - **Agentic workspace: unassigned issues are picked up** when "Mine or unassigned" or "Unassigned" is chosen. Three things kept them out: an issue somebody took and then gave back stayed closed on the board; only the first 50 issues by priority were read, so a long list of your own could hide them (now 300); and an account called "Unassigned", which some Jira sites use because they allow no empty assignee, was not counted as unassigned.

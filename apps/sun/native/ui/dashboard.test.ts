@@ -380,6 +380,26 @@ describe('alert feeds and groups on the dashboard', () => {
     expect(document.querySelector('#monitoring')?.textContent).not.toContain('null')
   })
 
+  // Reported: "there are some warning alerts. But most recent one is a success alert, in the folder it shows success
+  // alert message as warning alert".
+  it('names the alert its colour stands for, and a newer success on its own line in its own colour', () => {
+    const ok = { key: 'k2', title: 'Nightly load finished', at: Date.now(), severity: 'success', source: 'db1', level: 'green' }
+    const warning = { key: 'k1', title: 'Nightly load is slow', at: Date.now() - 60_000, severity: 'warning', source: 'db1', level: 'amber' }
+    withFeeds([], { feeds: [feed('payments', 'amber', { newest: ok, worst: warning })] })
+    open()
+    const tile = () => document.querySelector<HTMLElement>('.feed-tile[data-feed="payments"]')
+    expect(tile()?.classList.contains('lv-amber')).toBe(true)
+    expect(tile()?.querySelector('.tile-headline')?.textContent).toBe('Nightly load is slow')
+    expect(tile()?.querySelector('.feed-latest')?.textContent).toBe('Latest: Nightly load finished')
+    expect(tile()?.querySelector('.feed-latest')?.classList.contains('lv-green')).toBe(true)
+    // The same alert is not said twice, and with nothing open the newest is the headline.
+    withFeeds([], { feeds: [feed('payments', 'amber', { newest: warning, worst: warning })] })
+    expect(tile()?.querySelector('.feed-latest')).toBeNull()
+    withFeeds([], { feeds: [feed('payments', 'green', { newest: ok, worst: null })] })
+    expect(tile()?.querySelector('.tile-headline')?.textContent).toBe('Nightly load finished')
+    expect(tile()?.querySelector('.feed-latest')).toBeNull()
+  })
+
   it('arranges by group and by source', () => {
     withFeeds([{ id: 'g1', name: 'Payments', color: '#3b82f6', members: ['f:payments', 'm:disks'], shared: true, by: 'ana', at: 1 }])
     open()

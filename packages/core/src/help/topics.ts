@@ -2407,7 +2407,8 @@ notifies, extra severity words (\`sev1 = red\`; critical/error/high are red, war
 resolved/ok green, anything else purple), and how far back the first read goes - alerts already there are shown, not
 notified one by one.
 
-**On the dashboard**: a tile per feed with its worst open alert's colour, the open count, the newest alert and a chip
+**On the dashboard**: a tile per feed with its worst open alert's colour and title, the open count, the newest alert
+(**Latest**, on its own line in its own colour, when a newer one arrived - a success does not close an earlier warning) and a chip
 per source (click a chip for only that source). Right-click: read now, pause, snooze notifications, edit, delete. The
 arrange menu shows **Team and personal**, **By group**, or **Alerts by source** (a tile per source of each feed).
 **By group** shows each group as a **folder**: its colour, its worst state glowing, a bar and chips counting its monitors

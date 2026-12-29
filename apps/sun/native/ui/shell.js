@@ -4583,7 +4583,7 @@ function feedMatches(f) {
   if (dash.level !== undefined && f.level !== dash.level) return false
   const needle = dash.search.trim().toLowerCase()
   if (!needle) return true
-  return [f.title, f.name, f.feed?.index, f.newest?.title, f.newest?.source, ...(f.sources ?? []).map((s) => s.source), MON_LABEL[f.level]].some((t) => (t ?? '').toLowerCase().includes(needle))
+  return [f.title, f.name, f.feed?.index, f.newest?.title, f.newest?.source, f.worst?.title, f.worst?.source, ...(f.sources ?? []).map((s) => s.source), MON_LABEL[f.level]].some((t) => (t ?? '').toLowerCase().includes(needle))
 }
 
 function arrangeSelect() {
@@ -4612,9 +4612,15 @@ function feedSection(title, list, hint) {
   return el('section', { class: 'dash-section' }, el('h3', {}, title, el('span', { class: 'dash-section-n', text: String(list.length) }), hint ? el('span', { class: 'dash-section-hint', text: hint }) : null), el('div', { class: 'tiles' }, ...list.map(feedTile)))
 }
 
-/** An alert feed's tile: its worst open alert's colour, the open count, the newest alert, and its sources. */
+/**
+ * An alert feed's tile: its worst open alert's colour and title, the open count, and its sources. The newest alert is
+ * a line of its own, in its own colour, when it is another one (reported: a success newer than the warnings still open
+ * was written on the amber tile as if it were a warning).
+ */
 function feedTile(f) {
   const sources = (f.sources ?? []).filter((s) => s.total > 0)
+  const shown = f.worst ?? f.newest
+  const latest = f.worst && f.newest && f.newest.key !== f.worst.key ? f.newest : undefined
   const node = el(
     'button',
     {
@@ -4640,7 +4646,10 @@ function feedTile(f) {
               : null,
     ),
     el('span', { class: 'tile-title', text: f.title }),
-    el('span', { class: 'tile-headline', text: f.error ? f.error : f.newest ? f.newest.title : f.lastPoll ? 'No alerts recorded yet.' : 'Reading the index…' }),
+    el('span', { class: 'tile-headline', text: f.error ? f.error : shown ? shown.title : f.lastPoll ? 'No alerts recorded yet.' : 'Reading the index…' }),
+    latest && !f.error
+      ? el('span', { class: `feed-latest lv-${latest.level}`, title: `The newest alert (${MON_LABEL[latest.level]}): ${latest.title}` }, el('i', { class: 'mon-dot' }), el('span', { text: `Latest: ${latest.title}` }))
+      : null,
     sources.length
       ? el(
           'span',

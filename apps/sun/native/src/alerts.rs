@@ -714,6 +714,15 @@ impl FeedData {
         }
         self.alerts.iter().filter(|a| alert_state(a, now, feed.open_hours) == "open").map(|a| a.level).max().unwrap_or(Level::Green)
     }
+    /// The alert a feed's colour stands for: the newest of its worst open ones. The tile names this one (reported: a
+    /// success that arrived after warnings was shown as the text of the amber tile, so it read as a warning).
+    pub fn worst_open(&self, feed: &Feed, now: i64) -> Option<&Alert> {
+        self.alerts.iter().filter(|a| alert_state(a, now, feed.open_hours) == "open").max_by_key(|a| (a.level, a.at))
+    }
+    /// The newest alert still shown: not one the user hid or dismissed.
+    pub fn newest_shown(&self) -> Option<&Alert> {
+        self.alerts.iter().filter(|a| !a.hidden && !a.dismissed).max_by_key(|a| a.at)
+    }
     pub fn open(&self, feed: &Feed, now: i64) -> usize {
         self.alerts.iter().filter(|a| alert_state(a, now, feed.open_hours) == "open").count()
     }
@@ -1551,6 +1560,23 @@ mod tests {
         assert_eq!(data.alerts.len(), 2);
         assert_eq!(data.alerts.iter().find(|a| a.doc == "a").unwrap().acked_at, Some(5));
         assert_eq!(data.cursor, Some(1_000_500));
+    }
+
+    #[test]
+    fn a_later_success_does_not_stand_for_the_warnings_still_open() {
+        let now = 1_000_000;
+        let feed = Feed { open_hours: 24, ..Default::default() };
+        let alert = |key: &str, level: Level, ago: i64| Alert { key: key.into(), level, at: (now - ago) * 1000, ..Default::default() };
+        let mut data = FeedData { last_poll: Some(now), alerts: vec![alert("ok", Level::Green, 10), alert("w2", Level::Amber, 60), alert("w1", Level::Amber, 120)], ..Default::default() };
+        assert_eq!(data.level(&feed, now), Level::Amber);
+        assert_eq!(data.worst_open(&feed, now).map(|a| a.key.as_str()), Some("w2"));
+        assert_eq!(data.newest_shown().map(|a| a.key.as_str()), Some("ok"));
+        // Nothing open: no alert stands for the colour, and a dismissed one is not the newest shown.
+        data.alerts[1].dismissed = true;
+        data.alerts[2].acked_at = Some(now);
+        assert!(data.worst_open(&feed, now).is_none());
+        data.alerts[0].dismissed = true;
+        assert_eq!(data.newest_shown().map(|a| a.key.as_str()), Some("w1"));
     }
 
     #[test]
