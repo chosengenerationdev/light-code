@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.178.0 (Fire Open Code 0.3.54)
+
+- **Restart agents automatically** (the window's Settings, off at first). An agent that stops unexpectedly is started again by itself and carries on with what it was doing, whether or not its chat is on screen: after 3 seconds, then 15, then a minute. After three restarts in ten minutes Fire Code stops trying and says so. One you stopped, closed or put to sleep is never restarted.
+- **Fire Open Code**: the same setting also starts OpenCode again when it ends with an error or its server stops. The conversation is reopened; a reply that was cut off has to be asked for again.
+
 ## 0.177.0 (Fire Open Code 0.3.53)
 
 - **Monitoring: a success is no longer shown as a warning.** An alert feed's tile took its colour from the worst alert still open and its text from the newest alert, so a success arriving after warnings was written on an amber tile. The tile now names the alert its colour stands for, and the newest one is on its own line, **Latest**, in its own colour. An alert you hid or dismissed is no longer shown as the newest.

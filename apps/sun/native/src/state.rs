@@ -231,6 +231,8 @@ pub struct Settings {
     /// Keep the next chat of the codebase on screen started, so + opens at once (spare.rs). Off unless chosen, for the
     /// same reason; was `warmChat` (on) before Fire Code 0.142.0.
     pub keep_chat_ready: bool,
+    /// Start an agent again by itself when it stops unexpectedly (restart.rs): at most three times in ten minutes.
+    pub auto_restart: bool,
     /// Windows notifications when a background agent finishes or needs you.
     pub notifications: bool,
     /// system, light or dark. Every codebase's chat pane follows it.
@@ -273,6 +275,7 @@ impl Default for Settings {
             last_project: None,
             start_at_launch: false,
             keep_chat_ready: false,
+            auto_restart: false,
             notifications: true,
             theme: "system".into(),
             // Fire Open Code starts in OpenCode's own blue, so the window, the panel and OpenCode's web page match.

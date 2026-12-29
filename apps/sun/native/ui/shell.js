@@ -2967,6 +2967,14 @@ function openSettings() {
           el(
             'div',
             { class: 'row' },
+            el('span', { class: 'meta' }, el('b', { text: 'Restart agents automatically' }), el('span', { text: model.openCode
+              ? 'When an agent, or its OpenCode, stops unexpectedly, it is started again and its conversation reopened. A reply that was cut off is not continued by itself: ask for it again. At most three times in ten minutes. Never one you stopped or put to sleep.'
+              : 'When an agent stops unexpectedly, it is started again and carries on with what it was doing. At most three times in ten minutes. Never one you stopped or put to sleep.' })),
+            toggle(s.autoRestart === true, (on) => patch({ autoRestart: on })),
+          ),
+          el(
+            'div',
+            { class: 'row' },
             el(
               'span',
               { class: 'meta' },

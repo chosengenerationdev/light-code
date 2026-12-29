@@ -6309,6 +6309,11 @@ contained. The pane is the host's ordinary browser UI in an iframe, kept mounted
   own host and each ran the same job. **Their Schedules tab says so** (`SchedulerStatus.elsewhere`, 0.161.0):
   it used to say "not running - nothing will fire", and its Restart started a timer there, overriding the
   flag - reported as "the scheduler was stopped and started after a restart". Restart is a no-op there now. **Verified live**: woken before due, ran on time, slept again.
+- **Automatic restart** (`restart.rs`, `Settings.auto_restart`, off; Fire Code 0.178.0, Fire Open Code 0.3.54, asked for):
+  only an unexpected `HostEvent::Exited` plans one (3 s, 15 s, 60 s; three in ten minutes, then it waits; a Restart by
+  hand clears the count), run by `restart_tick`. A crashed chat now starts with `--eager-session` however it is
+  restarted, so a hidden chat resumes its turn. Fire Open Code: OpenCode 1.x ending with an error and 2.x's server
+  ending (`server_gone`) plan one too; OpenCode's own cut-off reply is not resumed.
 - **Install copies files and nothing else.** No install scripts, no dependencies: the reason Electron
   fails at the office is its postinstall download. The package carries the exe, the host built from
   the same commit, rg.exe (`LIGHT_CODE_RIPGREP`, so `@vscode/ripgrep`'s GitHub download is never

@@ -36,6 +36,7 @@ mod prepare;
 mod state;
 mod system;
 mod share;
+mod restart;
 mod setup;
 mod vault;
 
@@ -220,6 +221,8 @@ struct Runtime {
     /// Its last process stopped unexpectedly. The next start tells the host to carry on with the turn it was
     /// cut off in, rather than waiting for a message (asked for: "it waits for me to give a message to continue").
     crashed: bool,
+    /// Its automatic restarts, when Settings asks for them (restart.rs).
+    restarts: restart::AutoRestart,
     /// Fire Open Code: the token OpenCode's relay presents to this chat's host, and OpenCode's terminal.
     opencode_token: Option<String>,
     pty: Option<pty::Pty>,
@@ -255,6 +258,7 @@ impl Runtime {
             schedule_wake: None,
             waiting_for: None,
             crashed: false,
+            restarts: restart::AutoRestart::default(),
             opencode_token: None,
             pty: None,
             pty_size: (120, 32),
@@ -1735,6 +1739,9 @@ impl App {
             Command::Select { id } => self.select(&id, webview),
             Command::Start { id } | Command::Restart { id } => {
                 self.stop(&id, Phase::Stopped);
+                if let Some(rt) = self.runtime.get_mut(&id) {
+                    rt.restarts.forget();
+                }
                 self.start(&id, webview);
             }
             Command::Sleep { id } => {
@@ -2569,11 +2576,13 @@ impl App {
     fn start(&mut self, id: &str, webview: &WebView) {
         lifecycle_log(&self.paths, "start", id, std::panic::Location::caller(), self.active.as_deref());
         let Some(project) = self.state.project(id).cloned() else { return };
-        let eager_session = self.agentic_chat(id) || self.acceptance.fixing(id);
+        // After a crash its session opens at once, so the turn carries on whether or not the chat is on screen.
+        let eager_session = self.agentic_chat(id) || self.acceptance.fixing(id) || self.runtime.get(id).is_some_and(|rt| rt.crashed);
         let rt = self.runtime.entry(id.to_string()).or_insert_with(Runtime::new);
         if rt.process.is_some() {
             return;
         }
+        rt.restarts.cancel();
         if matches!(self.script, ScriptState::Running) {
             // Shown as starting; it starts when the script has said what the environment is.
             rt.phase = Phase::Starting;
@@ -2866,6 +2875,7 @@ impl App {
                 process.stop();
             }
             rt.phase = phase;
+            rt.restarts.cancel();
             rt.url = None;
             rt.agent = "idle".into();
             rt.memory = 0;
@@ -2927,6 +2937,7 @@ impl App {
                 // one after that overwrites it (reported - the crash was never in the log being read).
                 let kept = host::keep_crash_log(&self.paths.log_file(&id));
                 let report = host::recent_crash_report(&self.paths.project_dir(&id));
+                let next = self.plan_restart(&id);
                 let mut found = String::new();
                 if let Some(kept) = &kept {
                     found.push_str(&format!("\nThis run's log is kept at {}", kept.display()));
@@ -2934,8 +2945,9 @@ impl App {
                 if let Some(report) = &report {
                     found.push_str(&format!("\nNode wrote a crash report: {}", report.display()));
                 }
+                let Some(rt) = self.runtime.get_mut(&id) else { return };
                 rt.error = Some(format!(
-                    "The agent process stopped{}. {}{}\nRestart it and it carries on with the turn it was in.\n\n{}",
+                    "The agent process stopped{}. {}{}\n{next}\n\n{}",
                     code.map(|c| format!(" (exit code {c})")).unwrap_or_default(),
                     host::describe_exit(code),
                     found,
@@ -2943,15 +2955,7 @@ impl App {
                 ));
                 send(webview, json!({ "type": "unload", "id": id }));
                 send(webview, self.statuses());
-                if self.state.settings.notifications {
-                    if let Some(title) = self.state.chat_title(&id) {
-                        let proxy = self.proxy.clone();
-                        let pid = id.clone();
-                        system::notify(&title, "The agent stopped unexpectedly.", Some("Restart it in Fire Code and it carries on with what it was doing."), &self.icon_file, &[], move |action| {
-                            let _ = proxy.send_event(UserEvent::Toast { id: pid.clone(), action });
-                        });
-                    }
-                }
+                self.notify_stopped(&id, &next);
             }
             HostEvent::Notify { id, message, level, report_path } => {
                 if let Some(rt) = self.runtime.get_mut(&id) {
@@ -3047,6 +3051,8 @@ impl App {
         freeze::step("running the 3-second timer: acceptance tests");
         self.acceptance_tick(webview);
         self.prepare_tick(webview);
+        freeze::step("running the 3-second timer: restarting agents that stopped");
+        self.restart_tick(webview);
         freeze::step("running the 3-second timer: archiving answered agent tabs");
         self.archive_answered_agent_tabs(webview);
         self.ticks += 1;

@@ -3766,7 +3766,7 @@ a scheduled job. Asking it to "show how Jira is set up" changes nothing.
     title: 'Resuming after an agent crash (Fire Code)',
     keywords: [
       'agent crashed', 'agent stopped', 'crashed', 'stopped unexpectedly', 'continue after crash', 'resume after crash', 'restart agent',
-      'lost my progress', 'carry on after restart', 'resume interrupted',
+      'lost my progress', 'carry on after restart', 'resume interrupted', 'automatic restart', 'restart automatically', 'auto restart',
     ],
     body: `
 The conversation is saved while a turn runs, not only when it ends. When a chat's agent process stops
@@ -3774,6 +3774,12 @@ unexpectedly, Fire Code shows why and keeps the crash log; press **Restart** and
 by itself** with the task it was in the middle of - you do not need to type "continue". It is told the
 process stopped, so it checks whether its last step (a command, a file write) already took effect before
 repeating it. Approvals still apply.
+
+**To have it restarted for you**, turn on **Restart agents automatically** in the window's own Settings (the gear beside
+your codebases) in Fire Code or Fire Open Code. It is off at first. An agent that stops unexpectedly is started again after 3 seconds, on screen or not; if it
+stops again, after 15 seconds and then a minute. After three restarts in ten minutes Fire Code stops trying and waits for you. A
+chat you stopped, closed or put to sleep is never restarted. In Fire Open Code this also covers OpenCode ending with
+an error; the conversation is reopened, but a reply that was cut off has to be asked for again.
 
 It resumes after a crash only. A chat you stopped yourself, or one reopened from History, waits for
 you. If a task crashes the agent three times in a row, it stops resuming and says so - look at the crash

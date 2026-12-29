@@ -117,6 +117,17 @@ pub(crate) fn stop_server(rt: &mut crate::Runtime) {
     }
 }
 
+/// OpenCode 2's server for this tab has ended by itself. Its port is tried as well, because a launcher may end and leave
+/// the server running - loopback answers at once when it is up, and this is asked only once the process is gone.
+pub(crate) fn server_gone(rt: &mut crate::Runtime) -> bool {
+    if rt.opencode_screen.is_none() {
+        return false; // still starting: that has its own limit
+    }
+    let ended = rt.opencode_server.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(Some(_))));
+    let Some(port) = rt.opencode_port.filter(|_| ended) else { return false };
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(200)).is_err()
+}
+
 /// Arguments the host may ask OpenCode to be started with. Only these two options, each with one value that cannot
 /// itself be an option - the line comes from our own host, but nothing on it becomes a free-form command line.
 fn safe_args(args: Option<&Value>) -> Vec<String> {
@@ -427,6 +438,7 @@ impl App {
             rt.opencode_port = None;
         }
         send(webview, json!({ "type": "ptyExited", "id": id, "code": code }));
+        self.opencode_ended(id, code);
     }
 
     pub(crate) fn pty_input(&mut self, id: &str, data: &str) {

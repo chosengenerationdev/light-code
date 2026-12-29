@@ -523,3 +523,16 @@ describe('chats waiting for Fire Code to prepare', () => {
     expect(document.querySelector('.pane[data-id="p2"] .caption')?.textContent).toContain('Starting Light Code for Two')
   })
 })
+
+describe('restarting agents automatically', () => {
+  const row = (): Element => {
+    document.querySelector<HTMLElement>('#settings-btn, [title^="Settings"]')!.click()
+    return [...document.querySelectorAll('.row')].find((r) => r.querySelector('b')?.textContent === 'Restart agents automatically')!
+  }
+
+  it('is off until it is switched on in Settings', () => {
+    const toggle = row().querySelector<HTMLElement>('button, input')!
+    toggle.click()
+    expect(sent.filter((m) => m.cmd === 'settings')).toEqual([{ cmd: 'settings', patch: { autoRestart: true } }])
+  })
+})

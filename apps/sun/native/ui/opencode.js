@@ -748,6 +748,7 @@ Object.assign(HANDLERS, {
     const entry = terminals[m.id]
     if (entry === undefined) return
     entry.running = false
+    if (m.gone === true) entry.up = false // its server ended, not only its screen
     if (entry.up && entry.view === 'web') return
     showNotice(m.id, `OpenCode ended (exit code ${m.code}).`, el('button', { text: 'Start OpenCode again', onclick: () => send('ptyRestart', { id: m.id }) }))
   },

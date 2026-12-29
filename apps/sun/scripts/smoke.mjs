@@ -58,7 +58,7 @@ fs.writeFileSync(
   path.join(home, 'state.json'),
   JSON.stringify({
     projects: [{ id: 'psmoke', name: 'smoke', path: repo, configMode: 'new', configFile: path.join(home, 'projects', 'psmoke', 'config.json'), keepAwake: false, lastUsed: 1 }],
-    settings: { lastProject: 'psmoke', startRecent: false, notifications: false },
+    settings: { lastProject: 'psmoke', startRecent: false, notifications: false, autoRestart: true },
   }),
 )
 const exe = spawn(path.join(installed, 'dist', 'fire-code.exe'), [], {
@@ -87,6 +87,25 @@ const agents = () =>
     .split(/\r?\n/)
     .filter((line) => line.includes(home))
 if (agents().length === 0) fail('no agent process found for the smoke home')
+
+// Restart agents automatically: an agent ended from outside comes back by itself, within its 3-second pause and a tick.
+const agentIds = () =>
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"], { encoding: 'utf8' })
+    .split(/\r?\n/)
+    .filter((line) => line.includes(home) && line.includes('--data-dir'))
+    .map((line) => line.split(' ')[0])
+const [first] = agentIds()
+execFileSync('taskkill', ['/PID', first, '/F'], { stdio: 'ignore' })
+let back = false
+for (let waited = 0; waited < 45_000 && !back; waited += 1000) {
+  await sleep(1000)
+  back = fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('listening') && agentIds().some((id) => id !== first)
+}
+if (!back) {
+  exe.kill()
+  fail('the agent was ended and did not come back with "Restart agents automatically" on')
+}
+ok('an agent that stopped unexpectedly was restarted by itself')
 execFileSync('taskkill', ['/PID', String(exe.pid), '/F'], { stdio: 'ignore' })
 await sleep(1500)
 if (agents().length > 0) fail('the agent outlived the window - the job object did not take it down')
