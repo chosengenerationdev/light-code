@@ -243,9 +243,9 @@ impl App {
 
     fn poll_feed(&mut self, feed: &Feed, now: i64, webview: &WebView) {
         self.monitoring.feeds.last_poll.insert(feed.name.clone(), Instant::now());
-        self.monitoring.feeds.more.remove(&feed.name);
+        let catching_up = self.monitoring.feeds.more.remove(&feed.name);
         let cursor = self.monitoring.feeds.data(&feed.name).cursor;
-        let after = cursor.unwrap_or((now - feed.first_hours.max(1) as i64 * 3600) * 1000);
+        let after = alerts::read_from(cursor, feed.first_hours, catching_up, now);
         let mut args = feed.spec();
         args["after"] = json!(after);
         args["size"] = json!(200);
@@ -648,6 +648,7 @@ impl App {
         if self.fire_code_does_the_telling() {
             return;
         }
+        let feed = &alerts::telling_feed(feed, &self.monitoring.settings);
         let now = monitor::now_secs();
         let added: std::collections::HashSet<&String> = added.iter().collect();
         // Only the alerts that arrived are copied out, never the feed's whole list.
@@ -655,7 +656,7 @@ impl App {
             let data = self.monitoring.feeds.data_ref(&feed.name);
             (
                 data.snooze_until.map(|u| u > now).unwrap_or(false),
-                data.alerts.iter().filter(|a| added.contains(&a.key) && a.level >= feed.notify_from && alert_state(a, now, feed.open_hours) == "open").cloned().collect(),
+                data.alerts.iter().filter(|a| added.contains(&a.key) && alerts::tells(feed, a, now)).cloned().collect(),
             )
         };
         if snoozed {
@@ -664,7 +665,7 @@ impl App {
         let fresh: Vec<&Alert> = fresh.iter().collect();
         let Some(worst) = fresh.iter().map(|a| a.level).max() else { return };
         let settings = &self.monitoring.settings;
-        let mut mode = feed.mode.unwrap_or_else(|| settings.mode_for(worst));
+        let mut mode = feed.mode.unwrap_or_else(|| settings.mode_from(worst, feed.notify_from));
         if let Some(window) = settings.quiet_hours.as_deref().and_then(monitor::parse_window) {
             if monitor::in_window(window, monitor::local_now().minutes) && !(worst == Level::Red && settings.quiet_lets_red_through) {
                 mode = mode.min(Mode::Dashboard);
@@ -688,7 +689,9 @@ impl App {
         };
         self.monitoring.feeds.announced.insert(feed.name.clone(), fresh.iter().map(|a| a.key.clone()).collect());
         let (proxy, name) = (self.proxy.clone(), format!("{FEED_PREFIX}{}", feed.name));
-        system::notify_styled(&head, &body, Some("Alert feed"), &self.icon_file, &[("Open", "open"), ("Acknowledge", "ack"), ("Snooze 1 hour", "snooze60")], style, move |action| {
+        // Nothing to acknowledge about information or a success.
+        let buttons: &[(&str, &str)] = if worst.needs_attention() { &[("Open", "open"), ("Acknowledge", "ack"), ("Snooze 1 hour", "snooze60")] } else { &[("Open", "open"), ("Snooze 1 hour", "snooze60")] };
+        let _ = system::notify_styled(&head, &body, Some("Alert feed"), &self.icon_file, buttons, style, move |action| {
             let _ = proxy.send_event(UserEvent::MonitorToast { name: name.clone(), action });
         });
         if mode >= Mode::Toast && !self.focused {

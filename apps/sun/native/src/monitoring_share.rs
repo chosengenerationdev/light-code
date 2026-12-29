@@ -21,7 +21,7 @@ pub const VERSION: u32 = 1;
 /// A monitor skill bigger than this is not carried (a monitor block is a few kilobytes).
 const MONITOR_TEXT_MAX: usize = 256 * 1024;
 /// The monitoring settings that travel. The rest describe this computer.
-const SETTINGS_KEYS: [&str; 11] = ["red", "amber", "purple", "blue", "green", "repeatMinutes", "recovery", "quietHours", "quietLetsRedThrough", "retentionDays", "teamIndex"];
+const SETTINGS_KEYS: [&str; 12] = ["red", "amber", "purple", "blue", "green", "repeatMinutes", "recovery", "quietHours", "quietLetsRedThrough", "retentionDays", "teamIndex", "notifyAllAlerts"];
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]

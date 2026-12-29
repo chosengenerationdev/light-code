@@ -4505,6 +4505,8 @@ function openMonitorSettings() {
             el('span', { class: 'meta' }, el('b', { text: 'Quiet hours' }), el('span', { text: 'Only counted then — failures still get through if you say so.' })),
             el('div', { class: 'inline' }, quiet, el('label', { class: 'check-label' }, monToggle(s.quietLetsRedThrough !== false, (on) => patch({ quietLetsRedThrough: on })), ' Failures get through')),
           ),
+          el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Notify about every alert' }), el('span', { text: 'Every alert feed and monitor, information and all clear included - not only warnings and failures. One whose own notifications are Off or Count stays quiet.' })), monToggle(s.notifyAllAlerts === true, (on) => patch({ notifyAllAlerts: on }))),
+          el('div', { class: 'row' }, el('span', { class: 'meta' }, el('b', { text: 'Check that notifications appear' }), el('span', { text: 'Sends one now, or says what in Windows stops it.' })), el('button', { class: 'secondary', text: 'Send a test', onclick: () => monitorOp('testNotification') })),
           el('h3', { class: 'group', text: 'Team history (OpenSearch)' }),
           el(
             'div',
@@ -5454,7 +5456,7 @@ function feedDialog(existing) {
             { class: 'feed-grid' },
             field('Read', '', every),
             field('Open for', 'hours an unhandled alert colours the tile (0: until handled)', input('openHours', '24', { type: 'number', label: 'Open for' })),
-            field('Notify', 'least severe that notifies', from),
+            field('Notify', 'least severe that notifies - Information and All clear too, if chosen', from),
             field('First read', 'hours back - shown, not notified', input('firstHours', '24', { type: 'number', label: 'First read' })),
           ),
           field('Notifications', '', mode),

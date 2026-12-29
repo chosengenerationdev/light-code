@@ -2175,7 +2175,8 @@ things.
 title bar), Silent, Sound, Stays (on screen until dismissed) or Alarm (loops until dismissed); a reminder
 while it stays red or amber, a quiet word when it clears, and quiet hours when only failures get through.
 Each monitor can override it (right-click → How this one notifies), and its own \`notify\` sets the least
-severe level that notifies. Notifications have Open, Acknowledge and Snooze buttons.
+severe level that notifies. Notifications have Open, Acknowledge and Snooze buttons. **Send a test** there shows one, or
+says which Windows setting stops them; Windows' Do not disturb keeps them in the notification centre.
 
 **Triage by a decision model** (Settings → Agents → Decision model in Light Code; config:decisionModel.triageAlerts):
 before an alert that just got worse is announced, the decision model is asked whether it needs a person now. Sure
@@ -2405,7 +2406,9 @@ breaks kept, nothing read as markup); the alert window says which each alert was
 often to read (15 seconds to an hour), how long an unhandled alert colours the tile, the least severe level that
 notifies, extra severity words (\`sev1 = red\`; critical/error/high are red, warning/medium amber, info/low blue,
 resolved/ok green, anything else purple), and how far back the first read goes - alerts already there are shown, not
-notified one by one.
+notified one by one. **Notify** set to "Information and worse" or "All clear and worse" notifies about those too, without
+sound unless the monitoring settings or the feed's **Notifications** say otherwise (Count there: only counted). For **every
+alert of every feed and monitor**, turn on **Notify about every alert** in the monitoring settings (the cog on the dashboard).
 
 **On the dashboard**: a tile per feed with its worst open alert's colour and title, the open count, the newest alert
 (**Latest**, on its own line in its own colour, when a newer one arrived - a success does not close an earlier warning) and a chip

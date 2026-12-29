@@ -65,6 +65,16 @@ beforeEach(() => {
 })
 
 describe('the monitoring dashboard', () => {
+  it('sends a test notification from the settings, and shows what stops it', () => {
+    document.querySelector<HTMLButtonElement>('#monitoring-btn')?.click()
+    document.querySelector<HTMLButtonElement>('[aria-label="Monitoring settings"]')?.click()
+    const test = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Send a test')
+    test?.click()
+    expect(sent.at(-1)).toMatchObject({ cmd: 'monitor', op: 'testNotification' })
+    receive({ type: 'monitorReply', op: 'testNotification', ok: false, error: 'Notifications are turned off in Windows.' })
+    expect(document.body.textContent).toContain('Notifications are turned off in Windows.')
+  })
+
   it('shows a button with the alert count, and opens from it over the whole window', () => {
     const button = document.querySelector<HTMLButtonElement>('#monitoring-btn')
     expect(button?.hidden).toBe(false)

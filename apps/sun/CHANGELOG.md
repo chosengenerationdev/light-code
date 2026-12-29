@@ -1,5 +1,12 @@
 # @chosengeneration/fire-code
 
+## 0.179.0 (Fire Open Code 0.3.55)
+
+- **Alert feeds notify about information and all clear when you ask for them.** With **Notify** set to "Information and worse" or "All clear and worse", those alerts never sent a notification, whatever else was set. They now do, without sound unless Settings → Monitoring or the feed's **Notifications** says otherwise. To have them only counted, choose Count under the feed's **Notifications**.
+- **Notify about every alert** (the monitoring settings, off at first): all alert feeds and monitors at once, information and all clear included, not only warnings and failures.
+- **Alerts written late are no longer missed.** One that reached the index up to five minutes after a newer one was never shown or notified, and one dated in the future kept out those after it.
+- **Send a test notification** from the monitoring settings: it shows one, or says which Windows setting stops them. Unusual characters in an alert's text no longer stop its notification.
+
 ## 0.178.0 (Fire Open Code 0.3.54)
 
 - **Restart agents automatically** (the window's Settings, off at first). An agent that stops unexpectedly is started again by itself and carries on with what it was doing, whether or not its chat is on screen: after 3 seconds, then 15, then a minute. After three restarts in ten minutes Fire Code stops trying and says so. One you stopped, closed or put to sleep is never restarted.

@@ -70,6 +70,29 @@ pub enum ToastStyle {
     Alarm,
 }
 
+/// Text a notification can hold. Alert text comes from other systems: one character XML forbids would have made Windows
+/// refuse the whole notification, and there is room for a few lines only.
+fn toast_text(text: &str) -> String {
+    let clean: String = text.chars().map(|c| if c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}') { ' ' } else { c }).collect();
+    let mut out: String = clean.chars().take(300).collect();
+    if clean.chars().count() > 300 {
+        out.push('…');
+    }
+    out
+}
+
+/// Why Windows would show none of our notifications, when its settings say so: all of them off, or ours.
+pub fn notifications_blocked() -> Option<String> {
+    let off = |path: &str, value: &str| RegKey::predef(HKEY_CURRENT_USER).open_subkey(path).and_then(|k| k.get_value::<u32, _>(value)).map(|v| v == 0).unwrap_or(false);
+    if off("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "ToastEnabled") {
+        return Some("Notifications are turned off in Windows. Turn them on in Windows Settings → System → Notifications.".into());
+    }
+    if off(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\{}", app_id()), "Enabled") {
+        return Some(format!("Notifications from {0} are turned off in Windows. Turn on {0} in Windows Settings → System → Notifications.", crate::edition::name()));
+    }
+    None
+}
+
 /// A monitoring notification: `notify` with a style. Buttons carry their action back to `on_click`.
 pub fn notify_styled(
     title: &str,
@@ -79,9 +102,9 @@ pub fn notify_styled(
     buttons: &[(&str, &str)],
     style: ToastStyle,
     on_click: impl Fn(Option<String>) + Send + 'static,
-) {
+) -> Result<(), String> {
     use tauri_winrt_notification::{LoopableSound, Scenario, Sound};
-    let mut toast = Toast::new(app_id()).title(title).text1(body);
+    let mut toast = Toast::new(app_id()).title(&toast_text(title)).text1(&toast_text(body));
     toast = match style {
         ToastStyle::Silent => toast.duration(Duration::Short).sound(None),
         ToastStyle::Normal => toast.duration(Duration::Short),
@@ -89,7 +112,7 @@ pub fn notify_styled(
         ToastStyle::Alarm => toast.duration(Duration::Long).scenario(Scenario::Alarm).sound(Some(Sound::Loop(LoopableSound::Alarm))),
     };
     if let Some(detail) = detail {
-        toast = toast.text2(detail);
+        toast = toast.text2(&toast_text(detail));
     }
     if icon.is_file() {
         toast = toast.icon(icon, tauri_winrt_notification::IconCrop::Square, crate::edition::name());
@@ -101,7 +124,7 @@ pub fn notify_styled(
         on_click(action);
         Ok(())
     });
-    let _ = toast.show();
+    toast.show().map_err(|error| error.to_string())
 }
 
 /// The user's personal skills, shared with the VS Code extension and the Node host

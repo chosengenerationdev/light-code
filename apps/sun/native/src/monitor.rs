@@ -1580,6 +1580,9 @@ pub struct Settings {
     /// The dashboard's Stop: no check starts by itself until Start. Run now still works, colleagues' checks still
     /// show. Kept across restarts - a stop that undid itself when Fire Code restarted would not be one.
     pub scheduler_stopped: bool,
+    /// Every alert feed and monitor notifies about every alert - information and all clear too - whatever its own Notify
+    /// level (asked for).
+    pub notify_all_alerts: bool,
 }
 
 impl Default for Settings {
@@ -1601,6 +1604,7 @@ impl Default for Settings {
             team_store: None,
             team_index: "fire-code-monitoring".into(),
             scheduler_stopped: false,
+            notify_all_alerts: false,
         }
     }
 }
@@ -1615,6 +1619,14 @@ impl Settings {
             Level::Green => self.green,
             Level::Grey => Mode::Off,
         }
+    }
+
+    /// The mode for a level somebody asked to be told about from `from` up. Information and all clear are only counted, or
+    /// ignored, unless changed here - so naming one of them as the least level that notifies did nothing (reported). Named,
+    /// it is at least a silent notification; problems are announced exactly as set.
+    pub fn mode_from(&self, level: Level, from: Level) -> Mode {
+        let set = self.mode_for(level);
+        if level < Level::Amber && level > Level::Grey && level >= from { set.max(Mode::Silent) } else { set }
     }
 }
 
@@ -1925,7 +1937,7 @@ pub fn should_notify(
     if state.snooze_until.map(|u| u > now).unwrap_or(false) {
         return None;
     }
-    let from = state.notify_from.unwrap_or(monitor.notify_from);
+    let from = if settings.notify_all_alerts { Level::Green } else { state.notify_from.unwrap_or(monitor.notify_from) };
     let last = state.notified_level.unwrap_or(Level::Green);
     let telling = if level > last && level >= from && level > Level::Green {
         Telling::Worse
@@ -1939,7 +1951,7 @@ pub fn should_notify(
     let mut mode = match telling {
         // Good news is told quietly, and not at all where the bad news was not told either.
         Telling::Recovered => settings.mode_for(last).min(Mode::Silent),
-        _ => state.mode.unwrap_or_else(|| settings.mode_for(level)),
+        _ => state.mode.unwrap_or_else(|| settings.mode_from(level, from)),
     };
     // A repeat never sounds an alarm again: it is a reminder, not a new emergency.
     if telling == Telling::StillBad && mode > Mode::Toast {
@@ -2631,6 +2643,11 @@ mod tests {
         assert_eq!(should_notify(&m, Level::Amber, &fresh, &s, 1000, day), Some((Mode::Toast, Telling::Worse)));
         // Below the monitor's notify level (amber by default): only counted on the tile.
         assert_eq!(should_notify(&m, Level::Blue, &fresh, &s, 1000, day), None);
+        // Asked for from information up: told, quietly.
+        let info = MonitorState { notify_from: Some(Level::Blue), ..Default::default() };
+        assert_eq!(should_notify(&m, Level::Blue, &info, &s, 1000, day), Some((Mode::Silent, Telling::Worse)));
+        let every = Settings { notify_all_alerts: true, ..Settings::default() };
+        assert_eq!(should_notify(&m, Level::Blue, &fresh, &every, 1000, day), Some((Mode::Silent, Telling::Worse)));
         let told = MonitorState { notified_level: Some(Level::Red), notified_at: Some(1000), ..Default::default() };
         assert_eq!(should_notify(&m, Level::Red, &told, &s, 1000 + 1800, day), None);
         // A reminder an hour on, never as loud as the first time.

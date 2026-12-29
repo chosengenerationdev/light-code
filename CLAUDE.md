@@ -5492,6 +5492,11 @@ right-click → create a skill **with the agent**.
   open parts share the height when it is folded; "Only this" (`sectionAlone`, or a double-click) folds the rest. The window's body is pinned to
   the last grid row (`.a-app > .a-body { grid-row: 5 }`): a hidden bulk bar takes no row, which left the message frame and the
   tile drawer half height. List divider `#a-split` (`--a-list-w`, localStorage `alerts-list-width`).
+- **A feed's Notify level includes information and all clear** (Fire Code 0.179.0; reported: "All clear and worse" sent
+  nothing for them). `alert_state` calls them "info", never "open", and `announce_feed` told only of open ones;
+  `alerts::tells` and `Settings::mode_from` own it now - a level below amber that is named is at least Silent, the feed's or
+  monitor's own mode always wins. `read_from` re-reads five minutes (alerts indexed late were missed) and never starts past
+  now. `Settings.notify_all_alerts` covers every feed (`telling_feed`) and monitor. `system::toast_text` drops characters XML forbids; "Send a test" (`testNotification`) names a Windows setting that is off.
 - **A feed's tile names the alert its colour stands for** (Fire Code 0.177.0; reported: a success newer than open warnings
   was the text of the amber tile). `FeedData::worst_open` is `worst` in `feeds_view`; `newest` (`newest_shown`, never a hidden
   or dismissed one) is the tile's **Latest** line, in its own colour, when it is another alert. A success never closes a

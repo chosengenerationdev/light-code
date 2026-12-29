@@ -677,6 +677,41 @@ pub fn alert_state(a: &Alert, now: i64, open_hours: u32) -> &'static str {
     }
 }
 
+/// Whether an alert that just arrived is one this feed notifies about. Information and all clear are never "open", so
+/// they are asked about by themselves (reported: "All clear and worse" sent nothing for an information alert) - with the
+/// same age limit, so an old one arriving late is shown, not announced.
+pub fn tells(feed: &Feed, a: &Alert, now: i64) -> bool {
+    a.level >= feed.notify_from
+        && a.level > Level::Grey
+        && match alert_state(a, now, feed.open_hours) {
+            "open" => true,
+            "info" => feed.open_hours == 0 || now - a.at / 1000 <= feed.open_hours as i64 * 3600,
+            _ => false,
+        }
+}
+
+/// The feed as its notifications see it: every level when the settings say every alert is told.
+pub fn telling_feed(feed: &Feed, settings: &crate::monitor::Settings) -> Feed {
+    let mut feed = feed.clone();
+    if settings.notify_all_alerts {
+        feed.notify_from = Level::Green;
+    }
+    feed
+}
+
+/// How far back each read looks past the newest alert it has: one written to the index late, with an earlier time, was
+/// otherwise never shown or told. Alerts already here are known by their key.
+const LATE_BY_MS: i64 = 5 * 60 * 1000;
+
+/// The time (epoch ms) to read a feed from. Never later than now, so one alert dated in the future does not keep out
+/// everything after it; while a long backlog is read page by page (`catching_up`) it goes on from where it was.
+pub fn read_from(cursor: Option<i64>, first_hours: u32, catching_up: bool, now: i64) -> i64 {
+    match cursor {
+        Some(at) => at.min(now * 1000) - if catching_up { 0 } else { LATE_BY_MS },
+        None => (now - first_hours.max(1) as i64 * 3600) * 1000,
+    }
+}
+
 /// A feed's alerts and what has happened to them.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -1950,6 +1985,43 @@ mod tests {
         assert_eq!(group_parent(&odd, "c"), None);
     }
 
+
+    #[test]
+    fn a_feed_told_to_notify_about_information_and_all_clear_does() {
+        use crate::monitor::{Mode, Settings};
+        let settings = Settings::default();
+        let now = 1_000_000;
+        let alert = |level: Level, hours_old: i64| Alert { level, at: (now - hours_old * 3600) * 1000, ..Alert::default() };
+        let from = |notify_from: Level| Feed { notify_from, open_hours: 24, ..Feed::default() };
+
+        let all = from(Level::Green);
+        for level in [Level::Green, Level::Blue, Level::Purple, Level::Amber, Level::Red] {
+            assert!(tells(&all, &alert(level, 0), now), "{level:?}");
+            assert!(settings.mode_from(level, all.notify_from) >= Mode::Silent, "{level:?}");
+        }
+        let info = from(Level::Blue);
+        assert!(tells(&info, &alert(Level::Blue, 0), now));
+        assert!(!tells(&info, &alert(Level::Green, 0), now));
+        // The default stays about problems only.
+        assert!(!tells(&from(Level::Amber), &alert(Level::Blue, 0), now));
+        // Old ones arriving late, and dismissed ones, are not announced.
+        assert!(!tells(&all, &alert(Level::Blue, 48), now));
+        assert!(!tells(&all, &Alert { dismissed: true, ..alert(Level::Blue, 0) }, now));
+        assert_eq!(settings.mode_from(Level::Red, Level::Green), settings.red);
+        // One setting for every feed.
+        assert!(tells(&telling_feed(&from(Level::Red), &Settings { notify_all_alerts: true, ..Settings::default() }), &alert(Level::Green, 0), now));
+        assert!(!tells(&telling_feed(&from(Level::Red), &settings), &alert(Level::Green, 0), now));
+    }
+
+    #[test]
+    fn an_alert_written_late_or_dated_in_the_future_does_not_hide_others() {
+        let now = 1_000_000;
+        assert_eq!(read_from(None, 24, false, now), (now - 86_400) * 1000);
+        assert_eq!(read_from(Some((now - 60) * 1000), 24, false, now), (now - 360) * 1000);
+        assert_eq!(read_from(Some((now + 86_400) * 1000), 24, false, now), (now - 300) * 1000);
+        // A backlog goes forward, or its first page would be read for ever.
+        assert_eq!(read_from(Some((now - 60) * 1000), 24, true, now), (now - 60) * 1000);
+    }
 
     #[test]
     fn alert_feeds_and_groups_are_shared_with_fire_code_and_the_ones_only_fire_open_code_had_join_once() {

@@ -1751,7 +1751,7 @@ impl App {
         );
         let buttons: Vec<(&str, &str)> = if telling == monitor::Telling::Recovered { vec![("Open", "open")] } else { vec![("Open", "open"), ("Acknowledge", "ack"), ("Snooze 1 hour", "snooze60")] };
         let (proxy, name) = (self.proxy.clone(), f.name.clone());
-        system::notify_styled(&title, &summary.headline, Some(&detail), &self.icon_file, &buttons, style, move |action| {
+        let _ = system::notify_styled(&title, &summary.headline, Some(&detail), &self.icon_file, &buttons, style, move |action| {
             let _ = proxy.send_event(UserEvent::MonitorToast { name: name.clone(), action });
         });
         if mode >= Mode::Toast && !self.focused {
@@ -2286,6 +2286,18 @@ impl App {
                 }
                 system::open_with_default_app(&log.to_string_lossy());
                 Ok(json!({}))
+            }
+            // Settings → Monitoring's "Send a test": shows one, or says what stops it.
+            "testNotification" => {
+                if origin == Origin::Agent {
+                    return Err("Only the user sends a test notification, from the monitoring settings.".into());
+                }
+                if let Some(reason) = system::notifications_blocked() {
+                    return Err(reason);
+                }
+                system::notify_styled("Monitoring notifications work", "This is what an alert looks like.", Some("Test"), &self.icon_file, &[], system::ToastStyle::Normal, |_| {})
+                    .map_err(|error| format!("Windows did not show the notification: {error}"))?;
+                Ok(json!({ "message": "Test sent. If no notification appeared, turn off Do not disturb (Focus assist) in Windows - it keeps them in the notification centre." }))
             }
             "schedulerStop" | "schedulerStart" => {
                 // Asked for: see whether the scheduler is working, start it when it is not, and stop it.
