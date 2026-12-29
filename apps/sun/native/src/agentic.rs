@@ -419,7 +419,24 @@ pub struct Board {
     /// issue and asks you with the start-work form. Kept and reused; a chat closed since is dropped.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub helpers: Vec<String>,
+    /// Every issue completed, for the report: kept when its card is removed, pruned, or the issue comes back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub completed: Vec<Completed>,
 }
+
+/// One issue finished, and when.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Completed {
+    pub key: String,
+    pub summary: String,
+    pub url: String,
+    pub at: u64,
+}
+
+const KEEP_COMPLETED: usize = 5000;
+/// The most issues one report covers, newest first: each is read from Jira and summarised by the model.
+pub const REPORT_MAX: usize = 300;
 
 /// At most this many extra master chats per codebase.
 pub const MAX_HELPERS: usize = 3;
@@ -478,6 +495,42 @@ pub fn choose_master(master: Seat, helpers: &[Seat]) -> MasterChoice {
 impl Board {
     fn enabled(&self) -> Option<&Config> {
         self.config.as_ref().filter(|c| c.enabled)
+    }
+
+    /// Notes an issue as completed, for the report. Called when it becomes done, not again while it stays done.
+    fn note_completed(&mut self, key: &str, at: u64) {
+        let Some(item) = self.item(key) else { return };
+        let done = Completed { key: item.key.clone(), summary: item.summary.clone(), url: item.url.clone(), at };
+        self.completed.push(done);
+        if self.completed.len() > KEEP_COMPLETED {
+            let extra = self.completed.len() - KEEP_COMPLETED;
+            self.completed.drain(..extra);
+        }
+    }
+
+    /// Issues already done on a board from before completions were kept: their card's last change is when.
+    fn adopt_completed(&mut self) {
+        let known: Vec<(String, u64)> = self.items.iter().filter(|i| i.phase == "done" && !self.completed.iter().any(|c| c.key == i.key)).map(|i| (i.key.clone(), i.updated_at)).collect();
+        for (key, at) in known {
+            self.note_completed(&key, at);
+        }
+    }
+
+    /// What was completed from `from` up to (not including) `until`, newest first, each issue once - at its latest
+    /// completion in the range. `reopened`: it is on the board again and not done.
+    pub fn completed_between(&self, from: u64, until: u64) -> Vec<Value> {
+        let mut found: Vec<&Completed> = Vec::new();
+        let mut in_range: Vec<&Completed> = self.completed.iter().filter(|c| c.at >= from && c.at < until).collect();
+        in_range.sort_by(|a, b| b.at.cmp(&a.at));
+        for done in in_range {
+            if !found.iter().any(|f| f.key == done.key) {
+                found.push(done);
+            }
+        }
+        found
+            .into_iter()
+            .map(|c| json!({ "key": c.key, "summary": c.summary, "url": c.url, "completedAt": c.at, "reopened": self.item(&c.key).map(|i| i.phase != "done").unwrap_or(false) }))
+            .collect()
     }
 
     /// Takes in what Jira answered. New issues join as `new`; one that went back to a ready status after we left it
@@ -573,6 +626,7 @@ impl Board {
     /// what waited for it ("start after X is merged"); a pull request that starts to conflict is said once.
     pub fn take_prs(&mut self, prs: &[Value], now: u64) -> PrNews {
         let mut news = PrNews::default();
+        let mut finished: Vec<String> = Vec::new();
         for pr in prs {
             let Some(key) = pr.get("key").and_then(Value::as_str) else { continue };
             let Ok(info) = serde_json::from_value::<PrInfo>(pr.clone()) else { continue };
@@ -583,6 +637,7 @@ impl Board {
                 item.note = Some(format!("Pull request #{} was merged into {}.", info.id, if info.to.is_empty() { "the base branch" } else { info.to.as_str() }));
                 item.updated_at = now;
                 news.merged.push(item.key.clone());
+                finished.push(item.key.clone());
             } else if info.state == "DECLINED" && item.pr.as_ref().map(|p| p.state.as_str()) != Some("DECLINED") {
                 item.note = Some(format!("Pull request #{} was declined.", info.id));
                 item.updated_at = now;
@@ -595,6 +650,9 @@ impl Board {
                 news.conflicted.push(item.key.clone());
             }
             item.pr = Some(info);
+        }
+        for key in finished {
+            self.note_completed(&key, now);
         }
         news.released = self.release_waiting(&news.merged, now);
         news
@@ -1036,6 +1094,8 @@ enum Pending {
     Skills { project: String, query: String },
     /// The team's named setups in OpenSearch: listed, saved or removed by the master host.
     Shared { project: String },
+    /// The board's report: descriptions and requestors for the issues listed. `run` is the window's own number for it.
+    Report { project: String, run: u64 },
     /// A message from another issue's chat, or Fire Code's notice, handed to a chat.
     Deliver { project: String, to: String },
     /// The readiness check for Turn On, of these settings (as saved, cleaned).
@@ -1213,7 +1273,8 @@ fn board_file(paths: &state::Paths, id: &str) -> PathBuf {
 impl App {
     fn board(&mut self, id: &str) -> &mut Board {
         if !self.agentic.boards.contains_key(id) {
-            let board = std::fs::read_to_string(board_file(&self.paths, id)).ok().and_then(|t| serde_json::from_str::<Board>(&t).ok()).unwrap_or_default();
+            let mut board = std::fs::read_to_string(board_file(&self.paths, id)).ok().and_then(|t| serde_json::from_str::<Board>(&t).ok()).unwrap_or_default();
+            board.adopt_completed();
             self.agentic.boards.insert(id.to_string(), board);
         }
         self.agentic.boards.get_mut(id).expect("inserted above")
@@ -1439,6 +1500,17 @@ impl App {
         }
         let project = state::project_of(key).to_string();
         self.agentic.assessing.remove(key);
+        // A report asked of the codebase's own chat will not be answered: its window is told at the next look.
+        if key == project {
+            let long_ago = Instant::now().checked_sub(Duration::from_secs(1000));
+            for (pending, at) in self.agentic.pending.values_mut() {
+                if let (Pending::Report { project: of, .. }, Some(then)) = (&*pending, long_ago) {
+                    if *of == project {
+                        *at = then;
+                    }
+                }
+            }
+        }
         let mut changed = false;
         for item in self.board(&project).items.iter_mut() {
             if matches!(item.phase.as_str(), "assessing" | "asking") && item.chat.as_deref() == Some(key) {
@@ -1457,13 +1529,17 @@ impl App {
     pub fn agentic_tick(&mut self, webview: &WebView) {
         let now = state::now_millis();
         // Answers that will not come.
-        let lost: Vec<String> = self.agentic.pending.iter().filter(|(_, (_, at))| at.elapsed() > Duration::from_secs(180)).map(|(id, _)| id.clone()).collect();
+        let lost: Vec<String> = self.agentic.pending.iter().filter(|(_, (p, at))| at.elapsed() > Duration::from_secs(if matches!(p, Pending::Report { .. }) { 900 } else { 180 })).map(|(id, _)| id.clone()).collect();
         let mut changed = false;
         for id in lost {
             if let Some((pending, _)) = self.agentic.pending.remove(&id) {
-                if let Pending::Poll { project } = pending {
-                    self.board(&project).last_error = Some("Jira did not answer in time.".into());
-                    changed = true;
+                match pending {
+                    Pending::Poll { project } => {
+                        self.board(&project).last_error = Some("Jira did not answer in time.".into());
+                        changed = true;
+                    }
+                    Pending::Report { project, run } => send(webview, json!({ "type": "agenticReport", "id": project, "run": run, "error": "The master chat's agent stopped or did not answer in time. Run the report again." })),
+                    _ => {}
                 }
             }
         }
@@ -1710,6 +1786,13 @@ impl App {
                 };
                 send(webview, message);
             }
+            Pending::Report { project, run } => {
+                let message = match result {
+                    Ok(data) => json!({ "type": "agenticReport", "id": project, "run": run, "data": data }),
+                    Err(error) => json!({ "type": "agenticReport", "id": project, "run": run, "error": error }),
+                };
+                send(webview, message);
+            }
             Pending::Skills { project, query } => {
                 let message = match result {
                     Ok(data) => json!({ "type": "agenticSkills", "id": project, "query": query, "data": data }),
@@ -1891,8 +1974,10 @@ impl App {
                 let found = {
                     let board = self.board(&project);
                     let mut finished = false;
+                    let mut newly_done = false;
                     let found = match board.item_mut(&key) {
                         Some(item) => {
+                            newly_done = outcome == "done" && item.phase != "done";
                             item.phase = outcome.clone();
                             item.left_queue = if outcome == "taken" { Some(false) } else { None };
                             item.note = Some(summary);
@@ -1906,6 +1991,9 @@ impl App {
                         }
                         None => false,
                     };
+                    if newly_done {
+                        board.note_completed(&key, now);
+                    }
                     if finished {
                         board.release_waiting(std::slice::from_ref(&key), now);
                     }
@@ -2201,6 +2289,25 @@ impl App {
                 let config = args.get("config").cloned().unwrap_or(Value::Null);
                 self.agentic_request(&pid, "shared", json!({ "action": action, "name": name, "config": config }), Pending::Shared { project: pid.clone() });
             }
+            // Finished issues in a date range: the rows at once from the board, then - from the master chat's host -
+            // each one's description in the agent's words and who asked for it.
+            "report" => {
+                let millis = |k: &str| args.get(k).and_then(Value::as_u64).unwrap_or(0);
+                let (from, until, run) = (millis("from"), millis("until"), millis("run"));
+                let mut rows = self.board(&pid).completed_between(from, until);
+                let left_out = rows.len().saturating_sub(REPORT_MAX);
+                rows.truncate(REPORT_MAX);
+                let items: Vec<Value> = rows.iter().map(|r| json!({ "key": r["key"], "summary": r["summary"] })).collect();
+                send(webview, json!({ "type": "agenticReport", "id": pid, "run": run, "rows": rows, "leftOut": left_out }));
+                if items.is_empty() {
+                    return;
+                }
+                let master_up = self.runtime.get(&pid).map(|rt| rt.process.is_some()).unwrap_or(false);
+                if !master_up {
+                    self.start(&pid, webview);
+                }
+                self.agentic_request(&pid, "doneReport", json!({ "items": items }), Pending::Report { project: pid.clone(), run });
+            }
             "lookup" => {
                 let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
                 self.agentic_request(&pid, "setup", json!({ "repo": checks.repo, "jiraProject": args.get("jiraProject"), "hub": checks.hub }), Pending::Setup { project: pid.clone() });
@@ -2380,10 +2487,14 @@ impl App {
                             }
                         }
                         "done" => {
+                            let newly_done = board.item(&key).is_some_and(|i| i.phase != "done");
                             if let Some(item) = board.item_mut(&key) {
                                 item.phase = "done".into();
                                 item.note = Some("Marked done by you.".into());
                                 item.updated_at = now;
+                            }
+                            if newly_done {
+                                board.note_completed(&key, now);
                             }
                             board.release_waiting(std::slice::from_ref(&key), now);
                         }
@@ -2711,6 +2822,41 @@ mod tests {
         // A new file in common is said; one the pair already talks about is not.
         let inflight = vec![json!({ "key": "P-1", "files": ["src/b.ts", "src/c.ts"] }), json!({ "key": "P-2", "files": ["src/b.ts", "src/c.ts"] })];
         assert_eq!(board.unsettled(&inflight, 3)[0].2, vec!["src/c.ts".to_string()]);
+    }
+
+    #[test]
+    fn the_report_keeps_what_was_completed_whatever_happens_to_its_card() {
+        let mut board = Board::default();
+        for key in ["P-1", "P-2", "P-3"] {
+            working(&mut board, key, "c~2");
+        }
+        // P-1 by its merge, said again at the next look; P-2 on a board from before completions were kept.
+        let merged = json!({ "key": "P-1", "id": 7, "url": "u", "state": "MERGED", "conflicted": false, "to": "main" });
+        board.take_prs(&[merged.clone()], 100);
+        board.take_prs(&[merged], 150);
+        let old = board.item_mut("P-2").unwrap();
+        old.phase = "done".into();
+        old.updated_at = 200;
+        board.adopt_completed();
+        board.adopt_completed();
+        assert_eq!(board.completed.len(), 2);
+        let keys = |rows: &[Value]| rows.iter().map(|r| r["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(keys(&board.completed_between(0, 1000)), vec!["P-2", "P-1"], "newest first; the one still being worked is not there");
+        assert_eq!(keys(&board.completed_between(0, 200)), vec!["P-1"], "the end is not included");
+        // Its card removed: still reported. Back in Jira's queue: reported, and marked as open again.
+        board.items.retain(|i| i.key != "P-1");
+        board.merge(&[issue("P-2", "Ready")], 300);
+        let rows = board.completed_between(0, 1000);
+        assert_eq!(keys(&rows), vec!["P-2", "P-1"]);
+        assert_eq!((&rows[0]["reopened"], &rows[1]["reopened"]), (&json!(true), &json!(false)));
+        // Finished a second time: one row, at the later time.
+        board.item_mut("P-2").unwrap().phase = "done".into();
+        board.note_completed("P-2", 400);
+        let rows = board.completed_between(0, 1000);
+        assert_eq!((rows.len(), &rows[0]["completedAt"]), (2, &json!(400)));
+        // Kept in the board's file.
+        let again: Board = serde_json::from_str(&serde_json::to_string(&board).unwrap()).unwrap();
+        assert_eq!(again.completed, board.completed);
     }
 
     #[test]

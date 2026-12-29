@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.180.0 (Fire Open Code 0.3.56)
+
+- **Agentic board: a report of completed work.** **Report…** on the board lists the issues completed in a date range, the last week at first: the Jira ID, a short description the agent writes from the issue, the requestor and when it was completed. **Copy table** pastes into Excel, Word, a wiki or a mail, and **Export to Excel…** saves a workbook with links to the issues and real dates.
+- **Completed issues are remembered** for the report from now on, even after their card is removed from the board or the issue comes back. Work finished earlier is included if its card is still on the board.
+
 ## 0.179.0 (Fire Open Code 0.3.55)
 
 - **Alert feeds notify about information and all clear when you ask for them.** With **Notify** set to "Information and worse" or "All clear and worse", those alerts never sent a notification, whatever else was set. They now do, without sound unless Settings → Monitoring or the feed's **Notifications** says otherwise. To have them only counted, choose Count under the feed's **Notifications**.

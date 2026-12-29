@@ -1,5 +1,9 @@
 # @chosengeneration/light-code
 
+## 0.270.0
+
+- **Agentic workspace (Fire Code): a report of completed work.** This host reads each issue's requestor from Jira and has the model write its description, for the board's new **Report…**.
+
 ## 0.269.0
 
 - **Agentic workspace: unassigned issues are picked up** when "Mine or unassigned" or "Unassigned" is chosen. Three things kept them out: an issue somebody took and then gave back stayed closed on the board; only the first 50 issues by priority were read, so a long list of your own could hide them (now 300); and an account called "Unassigned", which some Jira sites use because they allow no empty assignee, was not counted as unassigned.

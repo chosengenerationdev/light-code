@@ -4791,6 +4791,15 @@ older boards counts as left) - reviving it at once would assess it on every poll
 account called exactly "Unassigned" is nobody, in the JQL, the start form and the claim. `unassignedNote` puts the reason
 beside "The query" in the readiness check. **Which of these the reporter hit is not known** - that line is what to ask for.
 
+**A report of completed work** (Fire Code 0.180.0, host 0.270.0, Fire Open Code 0.3.56; asked for: a date range, last week by default;
+Jira ID, description summarised by the agent, requestor, when completed; "copiable and exportable to excel").
+`Board::completed` (5000, `note_completed` at **every** place a phase becomes done - merge, `report`, Mark done - so a new one
+must call it; `adopt_completed` takes in older boards' done cards) is the record: cards are pruned, removed and reopened.
+The rows go to the window at once from Rust; the master host's `doneReport` op (`agentic/doneReport.ts`) fills in the reporter
+and a description, eight issues per model call, no tools, issue text as data, cached per exact text; a failure keeps the
+Jira titles. 300 issues a report. `shell.js` writes the .xlsx itself (`agZip`, stored zip; inline strings, never formulas;
+`saveFile` through Rust's dialog); clipboard cells carry `mso-number-format:'\@'` for the same reason. Opened in real Excel.
+
 ## 12bo. Thinking levels per model (VS Code 0.247.0, host 0.224.0, Fire Code 0.122.0)
 
 Asked for: "the vertical slider should show more options to increase the effort ... study qwen, glm and gemini ... show

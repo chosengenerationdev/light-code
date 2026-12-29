@@ -2623,7 +2623,7 @@ input[type='password']:focus {
 .review-item .mon-spec { margin: 6px 0 0 24px; max-height: 220px; overflow: auto; }
 .dash-banner .spacer { flex: 1; }
 .dash-banner button.small { padding: 4px 10px; }
-.modal input[type='datetime-local'] { font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); color: var(--text); color-scheme: inherit; }
+.modal input[type='datetime-local'], .modal input[type='date'] { font: inherit; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2); color: var(--text); color-scheme: inherit; }
 
 /* Secondary text in a dialog or list: what to know, not what to do. */
 .muted {
@@ -2791,6 +2791,16 @@ input[type='password']:focus {
 .ag-empty b { color: var(--text); font-size: 14px; }
 .ag-empty p { margin: 0; line-height: 1.5; }
 .ag-jql { display: block; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); font: 11.5px/1.5 var(--mono); color: var(--text-2); white-space: pre-wrap; word-break: break-word; text-align: left; }
+
+.ag-report-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 14px; }
+.ag-report-range .primary { margin-left: auto; }
+.ag-report .sub { margin: 0 0 10px; }
+.ag-report .ag-status { margin: 0 0 10px; }
+.ag-report-table { width: 100%; border-collapse: collapse; font-size: 13px; user-select: text; }
+.ag-report-table th { position: sticky; top: -14px; background: var(--surface); text-align: left; font-weight: 600; color: var(--text-2); }
+.ag-report-table th, .ag-report-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.45; }
+.ag-report-table th, .ag-report-table td:first-child, .ag-report-table .when { white-space: nowrap; }
+.ag-report-table .ag-spin { display: inline-block; margin-left: 6px; }
 
 .agentic-modal .ag-title h2 { margin: 0; }
 .ag-checks { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); margin-bottom: 6px; }

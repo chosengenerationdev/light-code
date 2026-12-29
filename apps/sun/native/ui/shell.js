@@ -281,6 +281,10 @@ const HANDLERS = {
     if (openModal?.kind === 'reportList') openModal.list(m.reports)
   },
   fileSaved(m) {
+    if (String(m.requestId).startsWith('agentic-report-')) {
+      if (openModal?.kind === 'agenticReport') openModal.onSaved?.(m)
+      return
+    }
     if (m.requestId === 'opencode-web') {
       window.__oc?.pictureSaved(m.id, m.path, m.error)
       return
@@ -5951,6 +5955,7 @@ HANDLERS.agenticSetup = (m) => openModal?.kind === 'agentic' && openModal.projec
 HANDLERS.agenticVerify = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onVerify?.(m)
 HANDLERS.agenticBranches = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onBranches?.(m)
 HANDLERS.agenticShared = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onShared?.(m)
+HANDLERS.agenticReport = (m) => openModal?.kind === 'agenticReport' && openModal.projectId === m.id && openModal.onReport?.(m)
 HANDLERS.agenticSkills = (m) => openModal?.kind === 'agentic' && openModal.projectId === m.id && openModal.onSkills?.(m)
 HANDLERS.agenticSkill = (m) => {
   if (openModal?.kind === 'agentic' && openModal.projectId === m.id) openModal.onSkillCreated?.(m)
@@ -6230,6 +6235,7 @@ function renderAgenticBoard() {
       on ? el('button', { class: 'secondary', text: 'Check Jira now', onclick: () => agenticOp(p.id, 'pollNow') }) : null,
       el('button', { class: 'secondary', text: on ? 'Pause' : 'Resume', onclick: () => agenticOp(p.id, on ? 'disable' : 'enable') }),
       el('span', { class: 'spacer' }),
+      el('button', { class: 'secondary', text: 'Report…', title: 'A table of the issues completed in a date range', onclick: () => openAgenticReport(p) }),
       el('button', { class: 'secondary', text: 'Settings…', onclick: () => openAgenticSettings(p) }),
     ),
     items.length === 0
@@ -6265,6 +6271,259 @@ function renderAgenticBoard() {
         ),
   )
   agTickTimes()
+}
+
+// ─── The board's report ────────────────────────────────────────────────────────────────
+
+/** A Date as the date box wants it, in local time (`toISOString` would give yesterday's date east of Greenwich). */
+const agDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** A date box's day as local midnight, `plus` days later. NaN when it is empty. */
+function agMidnight(day, plus = 0) {
+  const [y, m, d] = String(day).split('-').map(Number)
+  return new Date(y, m - 1, d + plus).getTime()
+}
+const agDaysAgo = (n) => {
+  const now = new Date()
+  return agDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n))
+}
+const agWhen = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const AG_REPORT_COLUMNS = ['Jira ID', 'Description', 'Requestor', 'Completed']
+const agLink = (url) => (/^https?:\/\//i.test(url ?? '') ? url : undefined)
+const agXml = (text) =>
+  // eslint-disable-next-line no-control-regex
+  String(text ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** The table for the clipboard: HTML for Excel, Word and mail, tab-separated text for the rest. */
+function agReportClipboard(rows) {
+  const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
+  const text = [AG_REPORT_COLUMNS, ...rows.map((r) => [r.key, flat(r.description), flat(r.requestor), agWhen(r.completedAt)])].map((line) => line.join('\t')).join('\r\n')
+  // "\@" is Excel's text format: a description starting with "=" stays words instead of becoming a formula.
+  const cell = 'border:1px solid #bbb;padding:4px 8px;vertical-align:top;mso-number-format:\'\\@\''
+  const html = `<table style="border-collapse:collapse"><tr>${AG_REPORT_COLUMNS.map((c) => `<th style="${cell};background:#eee;text-align:left">${c}</th>`).join('')}</tr>${rows
+    .map((r) => {
+      const url = agLink(r.url)
+      const key = url === undefined ? agXml(r.key) : `<a href="${agXml(url)}">${agXml(r.key)}</a>`
+      return `<tr><td style="${cell}">${key}</td><td style="${cell}">${agXml(flat(r.description))}</td><td style="${cell}">${agXml(flat(r.requestor))}</td><td style="${cell}">${agXml(agWhen(r.completedAt))}</td></tr>`
+    })
+    .join('')}</table>`
+  return { text, html }
+}
+function agCopy({ text, html }) {
+  let done = false
+  const put = (e) => {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    e.clipboardData.setData('text/plain', text)
+    e.clipboardData.setData('text/html', html)
+    done = true
+  }
+  document.addEventListener('copy', put, true)
+  try {
+    document.execCommand('copy')
+  } finally {
+    document.removeEventListener('copy', put, true)
+  }
+  return done
+}
+
+/** The files of an .xlsx workbook, uncompressed in a zip: small enough to write here, so no library is packed. */
+function agZip(files) {
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  const crc = (bytes) => {
+    let c = 0xffffffff
+    for (const b of bytes) c = table[(c ^ b) & 255] ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const encoder = new TextEncoder()
+  const parts = []
+  const central = []
+  let at = 0
+  const header = (signature, fields) => {
+    const view = new DataView(new ArrayBuffer(4 + fields.reduce((n, [size]) => n + size, 0)))
+    view.setUint32(0, signature, true)
+    let o = 4
+    for (const [size, value] of fields) {
+      if (size === 2) view.setUint16(o, value, true)
+      else view.setUint32(o, value, true)
+      o += size
+    }
+    return new Uint8Array(view.buffer)
+  }
+  for (const [name, content] of files) {
+    const n = encoder.encode(name)
+    const data = encoder.encode(content)
+    // Version, flags, stored, time, date (1980-01-01), checksum, sizes, name length, no extra field.
+    const common = [[2, 20], [2, 0], [2, 0], [2, 0], [2, 33], [4, crc(data)], [4, data.length], [4, data.length], [2, n.length], [2, 0]]
+    const local = header(0x04034b50, common)
+    central.push(header(0x02014b50, [[2, 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]]), n)
+    parts.push(local, n, data)
+    at += local.length + n.length + data.length
+  }
+  const size = central.reduce((sum, p) => sum + p.length, 0)
+  const end = header(0x06054b50, [[2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, at], [2, 0]])
+  const all = [...parts, ...central, end]
+  const out = new Uint8Array(all.reduce((sum, p) => sum + p.length, 0))
+  let o = 0
+  for (const p of all) {
+    out.set(p, o)
+    o += p.length
+  }
+  return out
+}
+
+/** The report as an Excel workbook: the ids are links, the times are real dates, every other cell is plain text. */
+function agReportWorkbook(rows) {
+  const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+  const main = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const pkg = 'http://schemas.openxmlformats.org/package/2006'
+  const words = (ref, text, style) => `<c r="${ref}" t="inlineStr" s="${style}"><is><t xml:space="preserve">${agXml(text)}</t></is></c>`
+  // Excel counts days from 1900 with no time zone: the local clock's reading is what it should show.
+  const serial = (ms) => {
+    const d = new Date(ms)
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) / 86400000 + 25569
+  }
+  const links = []
+  const body = rows.map((r, i) => {
+    const n = i + 2
+    const url = agLink(r.url)
+    if (url !== undefined) links.push([`A${n}`, url])
+    return `<row r="${n}">${words(`A${n}`, r.key, url === undefined ? 2 : 3)}${words(`B${n}`, r.description, 2)}${words(`C${n}`, r.requestor ?? '', 2)}<c r="D${n}" s="4"><v>${serial(r.completedAt)}</v></c></row>`
+  })
+  const sheet =
+    `${head}<worksheet xmlns="${main}" xmlns:r="${rel}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+    '<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/><col min="3" max="3" width="26" customWidth="1"/><col min="4" max="4" width="19" customWidth="1"/></cols>' +
+    `<sheetData><row r="1">${AG_REPORT_COLUMNS.map((c, i) => words(`${'ABCD'[i]}1`, c, 1)).join('')}</row>${body.join('')}</sheetData><autoFilter ref="A1:D${rows.length + 1}"/>` +
+    `${links.length > 0 ? `<hyperlinks>${links.map(([ref], i) => `<hyperlink ref="${ref}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>` : ''}</worksheet>`
+  const styles =
+    `${head}<styleSheet xmlns="${main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd\\ hh:mm"/></numFmts>` +
+    '<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font></fonts>' +
+    '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>' +
+    '<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' +
+    '<xf numFmtId="49" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment vertical="top"/></xf>' +
+    '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="left" vertical="top"/></xf></cellXfs></styleSheet>'
+  const type = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+  return agZip([
+    ['[Content_Types].xml', `${head}<Types xmlns="${pkg}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${type}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${type}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${type}.styles+xml"/></Types>`],
+    ['_rels/.rels', `${head}<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `${head}<workbook xmlns="${main}" xmlns:r="${rel}"><sheets><sheet name="Completed" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `${head}<Relationships xmlns="${pkg}/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/worksheets/sheet1.xml', sheet],
+    ['xl/styles.xml', styles],
+    ...(links.length > 0 ? [['xl/worksheets/_rels/sheet1.xml.rels', `${head}<Relationships xmlns="${pkg}/relationships">${links.map(([, url], i) => `<Relationship Id="rId${i + 1}" Type="${rel}/hyperlink" Target="${agXml(url)}" TargetMode="External"/>`).join('')}</Relationships>`]] : []),
+  ])
+}
+function agBase64(bytes) {
+  let text = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(text)
+}
+
+let agReportRun = 0
+/**
+ * Finished issues in a date range, the last week at first: id, what it asked for in the agent's words, who asked and when
+ * it was completed. The rows show at once from the board; Jira and the model fill in the rest.
+ */
+function openAgenticReport(p) {
+  showModal('agenticReport', (scrim, modal) => {
+    const state = { run: 0, rows: undefined, working: false, error: undefined, problem: undefined, leftOut: 0, saving: false }
+    const from = el('input', { type: 'date', 'aria-label': 'From', value: agDaysAgo(7) })
+    const to = el('input', { type: 'date', 'aria-label': 'To', value: agDaysAgo(0) })
+    const result = el('div', { class: 'ag-report', 'aria-live': 'polite' })
+    const runButton = el('button', { class: 'primary', text: 'Run report', onclick: () => run() })
+    const copyButton = el('button', { class: 'secondary', text: 'Copy table', title: 'Paste it into Excel, Word, a wiki or a mail' })
+    const excelButton = el('button', { class: 'secondary', text: 'Export to Excel…', title: 'Saves an .xlsx workbook' })
+    copyButton.onclick = () => notice(agCopy(agReportClipboard(state.rows)) ? 'Table copied.' : 'The table could not be copied.', 'info')
+    excelButton.onclick = () => {
+      state.saving = true
+      update()
+      const name = `${p.name} completed ${state.from} to ${state.to}.xlsx`
+      send('saveFile', { id: p.id, requestId: `agentic-report-${state.run}`, name, data: agBase64(agReportWorkbook(state.rows)) })
+    }
+    const problem = () => {
+      const [a, b] = [agMidnight(from.value), agMidnight(to.value)]
+      return Number.isNaN(a) || Number.isNaN(b) ? 'Choose both dates' : a > b ? 'The first date is after the last one' : undefined
+    }
+    const update = () => {
+      why(runButton, problem() ?? (state.working ? 'The report is being made' : undefined))
+      const nothing = state.rows === undefined ? 'Run the report first' : state.rows.length === 0 ? 'Nothing was completed in these dates' : state.working ? 'The descriptions are still being written' : undefined
+      why(copyButton, nothing)
+      why(excelButton, nothing ?? (state.saving ? 'Choose where to save it' : undefined))
+      result.replaceChildren(
+        state.error ? el('div', { class: 'ag-status failing' }, el('b', { text: 'Descriptions and requestors could not be read. ' }), el('span', { text: state.error })) : null,
+        state.problem ? el('p', { class: 'sub', text: `${state.problem}.` }) : null,
+        state.leftOut > 0 ? el('p', { class: 'sub', text: `Showing the ${state.rows.length} newest; ${state.leftOut} earlier in these dates are left out. Choose fewer days to see them.` }) : null,
+        state.rows === undefined
+          ? el('p', { class: 'sub', text: 'Issues the agentic workspace completed in these dates, both days included.' })
+          : state.rows.length === 0
+            ? el('p', { class: 'sub', text: 'No issue was completed in these dates.' })
+            : el(
+                'table',
+                { class: 'ag-report-table' },
+                el('thead', {}, el('tr', {}, ...AG_REPORT_COLUMNS.map((c) => el('th', { text: c })))),
+                el(
+                  'tbody',
+                  {},
+                  ...state.rows.map((r) =>
+                    el(
+                      'tr',
+                      {},
+                      el('td', {}, agLink(r.url) ? el('button', { class: 'ag-key', text: r.key, title: `Open ${r.key} in Jira`, onclick: () => send('openExternal', { url: r.url }) }) : el('span', { text: r.key })),
+                      el('td', {}, r.description, state.working ? el('span', { class: 'ag-spin', title: 'The agent is summarising it' }) : null, r.reopened ? el('span', { class: 'muted', text: ' (open again since)' }) : null, r.problem ? el('div', { class: 'form-error-soft', text: r.problem }) : null),
+                      el('td', { text: r.requestor ?? (state.working ? '…' : 'Not known') }),
+                      el('td', { class: 'when', text: agWhen(r.completedAt) }),
+                    ),
+                  ),
+                ),
+              ),
+      )
+    }
+    const run = () => {
+      Object.assign(state, { run: ++agReportRun, rows: undefined, working: true, error: undefined, problem: undefined, leftOut: 0, from: from.value, to: to.value })
+      update()
+      agenticOp(p.id, 'report', { from: agMidnight(from.value), until: agMidnight(to.value, 1), run: state.run })
+    }
+    modal.projectId = p.id
+    modal.onReport = (m) => {
+      if (m.run !== state.run) return
+      if (m.rows) {
+        state.rows = m.rows.map((r) => ({ ...r, description: r.summary }))
+        state.leftOut = m.leftOut ?? 0
+        state.working = m.rows.length > 0
+      } else {
+        state.working = false
+        state.error = m.error
+        state.problem = m.data?.problem
+        const found = new Map((m.data?.rows ?? []).map((r) => [r.key, r]))
+        state.rows = (state.rows ?? []).map((r) => ({ ...r, ...found.get(r.key) }))
+      }
+      update()
+    }
+    modal.onSaved = (m) => {
+      if (m.requestId !== `agentic-report-${state.run}`) return
+      state.saving = false
+      update()
+      if (m.error) notice(m.error, 'error')
+      else if (m.path) notice(`Saved ${m.path}`)
+    }
+    for (const box of [from, to]) box.addEventListener('input', update)
+    const range = (label, days) => el('button', { class: 'ag-act', text: label, onclick: () => ((from.value = agDaysAgo(days)), (to.value = agDaysAgo(0)), update()) })
+    scrim.append(
+      el(
+        'div',
+        { class: 'modal', style: 'width: min(960px, calc(100vw - 48px))' },
+        el('header', {}, el('h2', { text: `Completed work — ${p.name}` })),
+        el('div', { class: 'body' }, el('div', { class: 'ag-report-range' }, el('label', {}, 'From ', from), el('label', {}, 'to ', to), range('Last week', 7), range('Last 2 weeks', 14), range('Last 30 days', 30), runButton), result),
+        el('footer', {}, copyButton, excelButton, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Close', onclick: closeModal })),
+      ),
+    )
+    update()
+  })
 }
 
 /** The "checked … · next …" line keeps counting while the board is open. */

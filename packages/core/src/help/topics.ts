@@ -4376,7 +4376,7 @@ and a year when it is another year; the full date and time on hover. Chats saved
       'master chat', 'master tab', 'master chat is busy', 'master 2', 'another master chat', 'next chat', 'first chat is busy', 'assess', 'assessment', 'feasible', 'project skill', 'final steps skill',
       'final steps', 'deployment skill', 'start work', 'start working on a jira', 'permission to work', 'share agentic setup', 'shared agentic settings', 'agentic setup name', 'team agentic setup', 'extra instructions for the skill',
       'branch per jira', 'bitbucket branch', 'tests first', 'kind of work', 'work type', 'new enhancement bug support',
-      'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'needs info', 'max jira at a time',
+      'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'report of completed jiras', 'completed work report', 'done items report', 'report of done jiras', 'export the report to excel', 'jira report', 'needs info', 'max jira at a time',
       'assigned to me', 'unassigned', 'mine or unassigned', 'unassigned jira issues', 'custom status', 'turn on disabled', 'cannot turn on', 'ready to turn on',
       'readiness', 'check the setup', 'more than 5', 'more agents', 'how many at once', 'same file', 'conflict between agents',
       'agents talk', 'agents discuss', 'shared files', 'two jiras same file', 'stuck talk', 'claim files', 'merge conflict',
@@ -4425,8 +4425,17 @@ always asks you. The master chat is kept awake while the workspace is on; you ca
 
 **The board**: the pill at the right of the tab bar (or the codebase menu → Agentic board) shows every issue -
 waiting for you, in progress, queued, waiting on others, closed - with Open chat, Assess again, Skip and Mark done,
-plus Check Jira now and Pause. Settings travel with Settings → Setup → Export (imported paused, to be checked on the
+plus Check Jira now, Pause and Report. Settings travel with Settings → Setup → Export (imported paused, to be checked on the
 new computer); the board does not.
+
+**A report of completed work**: on the board, press **Report…**, choose the dates (the last week at first, both days
+included) and press **Run report**. The table has the Jira ID (opens the issue), a short description the agent writes from
+the issue, the requestor (Jira's reporter) and when it was completed. **Copy table** puts it on the clipboard for Excel,
+Word, a wiki or a mail; **Export to Excel…** saves an .xlsx workbook with links and real dates. "Completed" is when the
+workspace marked the issue done: its pull request was merged, its chat reported it done, or you pressed Mark done. Issues
+finished in Jira without the workspace are not in it. Completed issues are kept for the report after their card is removed
+(for work finished before this was added, only those whose card was still on the board). One report covers up to 300
+issues. The issues' text goes to the chat's model; if it or Jira does not answer, the table still shows the Jira titles.
 
 **Turn On waits for a full check.** Every change in the settings window asks the master chat's host to check the
 whole setup against the real systems: the Jira sign-in, the project, every status and status move, the field that

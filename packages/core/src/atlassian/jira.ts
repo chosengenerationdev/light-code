@@ -254,6 +254,13 @@ export class JiraClient {
       }))
   }
 
+  /** An issue's title, description and reporter only, for a report over many. */
+  async brief(key: string, signal?: AbortSignal): Promise<{ summary: string; description: string; reporter: string | undefined }> {
+    if (!isIssueKey(key)) throw new AtlassianError(`"${key}" is not an issue key — those look like ABC-123.`)
+    const raw = await this.rest.json<RawIssue>(`reading ${key}`, `/rest/api/2/issue/${key}?fields=summary,description,reporter`, { method: 'GET' }, signal)
+    return { summary: raw.fields?.summary ?? '', description: raw.fields?.description ?? '', reporter: raw.fields?.reporter?.displayName }
+  }
+
   async getIssue(key: string, signal?: AbortSignal): Promise<JiraIssue> {
     if (!isIssueKey(key)) throw new AtlassianError(`"${key}" is not an issue key — those look like ABC-123.`)
     // Every field, with display names, so a custom field is readable rather than `customfield_10010`.

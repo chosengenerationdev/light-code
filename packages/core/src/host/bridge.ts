@@ -149,6 +149,7 @@ import { CONSULT_MAX_STEPS, runConsultation, runConsultTool, toolsForConsultatio
 import { toAnthropicTools, toGeminiTools, toOpenAITools } from '../providers/schema.js'
 import { isGeminiModel } from '../providers/geminiCompat.js'
 import { answerFromConversation, composeTaskMessage, createAskCodebaseAgentTool } from '../agents/codebaseAgents.js'
+import { buildDoneReport } from '../agentic/doneReport.js'
 import { agenticGuidance, agenticPoll, agenticSetup, createAgenticTools, inflightFrom, tokenFieldId, verifyAgenticSetup, type AgenticContext, type SkillRefLike, type WorkTokenReport } from '../agentic/tools.js'
 import type { SetupSummary } from '../overview/featurePage.js'
 import { compactUsageJson, describeUsage, totalTokens, workIndexName, WorkUsageIndex, WorkUsageStore, type Counted } from '../agentic/workUsage.js'
@@ -6984,8 +6985,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const chosen = byId(auditor.profileId)
       return chosen === undefined ? undefined : withSeatModel(chosen, auditor.model)
     }
-    // In Fire Open Code the chat's model is the one picked for OpenCode.
-    const picked = services.openCode === true && config.openCode?.profileId !== undefined ? byId(config.openCode.profileId) : undefined
+    return chatProfile(config)
+  }
+
+  /** What the chat is using now. In Fire Open Code that is the model picked for OpenCode. */
+  function chatProfile(config: LightCodeConfig): ProviderProfile | undefined {
+    const picked = services.openCode === true && config.openCode?.profileId !== undefined ? (config.profiles ?? []).find((p) => p.id === config.openCode?.profileId) : undefined
     if (picked !== undefined) return withSeatModel(picked, config.openCode?.model)
     try {
       return resolveActiveProfile(config)
@@ -8305,6 +8310,34 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
         const setups = await shared.list()
         return { available: true, store: store.label, setups: setups.map((setup) => ({ ...setup, config: forThisCodebase(setup.config, codebase) })) }
+      }
+      // The board's report: what each finished issue asked for, in the agent's words, and who asked.
+      case 'doneReport': {
+        const items = (Array.isArray(args['items']) ? (args['items'] as unknown[]) : [])
+          .filter((i): i is { key: string; summary?: unknown } => typeof i === 'object' && i !== null && typeof (i as { key?: unknown }).key === 'string')
+          .map((i) => ({ key: i.key, summary: typeof i.summary === 'string' ? i.summary : '' }))
+        const settings = await loadSettings()
+        const deadline = AbortSignal.timeout(10 * 60_000)
+        const report = await buildDoneReport(
+          await agenticClients.jira(),
+          async (messages) => {
+            const profile = chatProfile(settings)
+            if (profile === undefined) throw new Error('no model is chosen (Settings → Providers)')
+            const provider = createChatProvider(profile, httpClient, observerStrategy(settings, profile), logger, services.languageModels)
+            const redacted = messages.map((m) => (m.role === 'user' ? { ...m, content: redact(m.content, cachedSecretValues) } : m))
+            const signal = AbortSignal.any([deadline, AbortSignal.timeout(120_000)])
+            let text = ''
+            for await (const chunk of provider.streamChat(redacted, { signal })) {
+              if (chunk.type === 'text') text += chunk.text
+              if (chunk.type === 'error') throw new Error(chunk.error)
+            }
+            if (signal.aborted) throw new Error('it did not answer in time')
+            return text
+          },
+          items,
+        )
+        agenticNote(`Report of ${String(items.length)} finished issue(s) for the board.`)
+        return report
       }
       // Everything needed before Turn On, checked against the settings being saved.
       case 'verify': {

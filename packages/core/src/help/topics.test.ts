@@ -230,6 +230,8 @@ describe('finding the right topic', () => {
       ['mine or unassigned does not pick up unassigned jira issues', 'agentic-workspace'],
       ['create a jira for the agent to work on', 'agentic-workspace'],
       ['a new jira came in while the first chat is busy, can it use the next chat', 'agentic-workspace'],
+      ['generate a report of completed jiras for last week', 'agentic-workspace'],
+      ['export the agentic board report to excel', 'agentic-workspace'],
       ['what is the master chat', 'agentic-workspace'],
       ['set a strategy for bug fixes in the agentic workspace', 'agentic-workspace'],
       ['where do I choose the final steps skill', 'agentic-workspace'],

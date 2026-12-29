@@ -113,6 +113,92 @@ describe('another master chat, used while the master chat is busy', () => {
   })
 })
 
+// Asked for: "generate report ... specify date range, default should be last 1 week ... jira id, description of jira
+// summarized by agent, requestor and when it was completed", then "copiable and exportable to excel".
+describe('the report of completed work', () => {
+  const day = (ago: number): number => {
+    const now = new Date()
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime()
+  }
+  const open = (): HTMLElement => {
+    receive({ type: 'agentic', boards: { p1: { config, items, lastPoll: 1, nextPoll: 2 } } })
+    ;(document.querySelector('.agentic-pill') as HTMLButtonElement).click()
+    button('Report…').click()
+    return document.querySelector('.modal') as HTMLElement
+  }
+  const run = (modal: HTMLElement): number => {
+    button('Run report', modal).click()
+    return agenticSent('report').at(-1)?.args?.['run'] as number
+  }
+  const done = new Date(2026, 11, 28, 15, 30).getTime()
+  const row = { key: 'PAY-7', summary: 'Login fails', url: 'https://jira.example.com/browse/PAY-7', completedAt: done, reopened: false }
+
+  it('covers the last week at first, shows the rows at once and fills in what the agent wrote', () => {
+    const modal = open()
+    expect(button('Copy table', modal).title).toBe('Run the report first')
+    const id = run(modal)
+    expect(agenticSent('report').at(-1)?.args).toEqual({ from: day(7), until: day(-1), run: id })
+    receive({ type: 'agenticReport', id: 'p1', run: id, rows: [row], leftOut: 0 })
+    expect([...modal.querySelectorAll('th')].map((h) => h.textContent)).toEqual(['Jira ID', 'Description', 'Requestor', 'Completed'])
+    expect(modal.querySelector('tbody')!.textContent).toContain('Login fails')
+    expect(button('Export to Excel…', modal).disabled).toBe(true)
+    // An answer to an earlier run changes nothing.
+    receive({ type: 'agenticReport', id: 'p1', run: id - 1, data: { rows: [{ key: 'PAY-7', description: 'old' }] } })
+    receive({ type: 'agenticReport', id: 'p1', run: id, data: { rows: [{ key: 'PAY-7', description: 'People could not sign in after a reset.', summarised: true, requestor: 'Dana' }] } })
+    const cells = [...modal.querySelectorAll('tbody td')].map((c) => c.textContent)
+    expect(cells.slice(0, 3)).toEqual(['PAY-7', 'People could not sign in after a reset.', 'Dana'])
+    expect(button('Copy table', modal).disabled).toBe(false)
+  })
+
+  it('refuses dates the wrong way round, and says when nothing was completed or Jira failed', () => {
+    const modal = open()
+    const [from] = [...modal.querySelectorAll('input[type="date"]')] as HTMLInputElement[]
+    from!.value = '2999-01-01'
+    from!.dispatchEvent(new Event('input'))
+    expect(button('Run report', modal).title).toBe('The first date is after the last one')
+    button('Last 2 weeks', modal).click()
+    const id = run(modal)
+    expect(agenticSent('report').at(-1)?.args?.['from']).toBe(day(14))
+    receive({ type: 'agenticReport', id: 'p1', run: id, rows: [], leftOut: 0 })
+    expect(modal.textContent).toContain('No issue was completed in these dates')
+    const again = run(modal)
+    receive({ type: 'agenticReport', id: 'p1', run: again, rows: [row], leftOut: 0 })
+    receive({ type: 'agenticReport', id: 'p1', run: again, error: 'Jira said 401' })
+    expect(modal.textContent).toContain('Jira said 401')
+    expect(modal.querySelector('tbody')!.textContent).toContain('PAY-7')
+  })
+
+  it('copies the table and exports a workbook, keeping text that looks like a formula as text', () => {
+    const modal = open()
+    const id = run(modal)
+    receive({ type: 'agenticReport', id: 'p1', run: id, rows: [row], leftOut: 0 })
+    receive({ type: 'agenticReport', id: 'p1', run: id, data: { rows: [{ key: 'PAY-7', description: '=1+1 <b> & "more"', requestor: 'Dana' }] } })
+    const copied: Record<string, string> = {}
+    ;(document as unknown as { execCommand: (c: string) => boolean }).execCommand = () => {
+      const event = new Event('copy', { bubbles: true, cancelable: true })
+      Object.assign(event, { clipboardData: { setData: (type: string, value: string) => (copied[type] = value) } })
+      return document.dispatchEvent(event)
+    }
+    button('Copy table', modal).click()
+    expect(copied['text/plain']!.split('\r\n')[1]).toMatch(/^PAY-7\t=1\+1 <b> & "more"\tDana\t/)
+    expect(copied['text/html']).toContain('=1+1 &lt;b&gt; &amp;')
+    expect(copied['text/html']).toContain("mso-number-format:'\\@'")
+    button('Export to Excel…', modal).click()
+    const save = sent.find((m) => m.cmd === 'saveFile') as unknown as { id: string; requestId: string; name: string; data: string }
+    expect(save.name).toMatch(/^Payments completed \d{4}-\d\d-\d\d to \d{4}-\d\d-\d\d\.xlsx$/)
+    if (process.env['LC_XLSX_OUT']) fs.writeFileSync(process.env['LC_XLSX_OUT'], Buffer.from(save.data, 'base64'))
+    const workbook = Buffer.from(save.data, 'base64').toString('utf8')
+    expect(workbook.startsWith('PK')).toBe(true)
+    expect(workbook).toContain('=1+1 &lt;b&gt; &amp; &quot;more&quot;')
+    expect(workbook).not.toContain('<f>')
+    expect(workbook).toContain('Target="https://jira.example.com/browse/PAY-7"')
+    // The dialog closed without choosing: it can be asked again.
+    expect(button('Export to Excel…', modal).disabled).toBe(true)
+    receive({ type: 'fileSaved', id: 'p1', requestId: save.requestId })
+    expect(button('Export to Excel…', modal).disabled).toBe(false)
+  })
+})
+
 describe('the board', () => {
   it('groups issues by who they wait for, and every action names the issue', () => {
     receive({ type: 'agentic', boards: { p1: { config, items, lastPoll: Date.now() - 5000, nextPoll: Date.now() + 60000 } } })

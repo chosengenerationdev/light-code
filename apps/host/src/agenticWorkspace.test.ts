@@ -61,7 +61,7 @@ async function standInAtlassian(): Promise<{ jira: string; bitbucket: string; ca
         }
         if (url.pathname === '/rest/api/2/issue/PAY-9/transitions' && request.method === 'GET') return json(response, { transitions: [{ id: '21', name: 'Start', to: { name: 'In Progress' } }] })
         if (url.pathname === '/rest/api/2/issue/PAY-9/transitions') return response.writeHead(204).end()
-        if (url.pathname === '/rest/api/2/issue/PAY-9') return json(response, { key: 'PAY-9', fields: { summary: 'Refund rounding', status: { name: 'Ready for Work' }, issuetype: { name: 'Bug' } } })
+        if (url.pathname === '/rest/api/2/issue/PAY-9') return json(response, { key: 'PAY-9', fields: { summary: 'Refund rounding', status: { name: 'Ready for Work' }, issuetype: { name: 'Bug' }, description: 'Refunds are a cent short.', reporter: { displayName: 'Dana Requestor' } } })
         json(response, { errorMessages: ['not here'] }, 404)
       })
     }),
@@ -93,6 +93,13 @@ async function standInModel(): Promise<{ baseUrl: string; prompts: string[] }> {
       request.on('end', () => {
         if (!request.url?.endsWith('/chat/completions')) return response.writeHead(404).end()
         const sent = JSON.parse(body) as { messages: { role: string; content: string | null }[]; tools?: { function: { name: string } }[] }
+        // The board's report asks for descriptions, with no tools.
+        if (String(sent.messages[0]?.content).includes('report of finished Jira issues')) {
+          expect(sent.tools).toBeUndefined()
+          response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+          response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: '[{"key":"PAY-9","description":"Refunds came out a cent short."}]' }, finish_reason: 'stop' }] })}\n\n`)
+          return response.end('data: [DONE]\n\n')
+        }
         prompts.push(body)
         const last = sent.messages[sent.messages.length - 1]
         const call = (name: string, args: object): string =>
@@ -210,6 +217,9 @@ describe('the agentic workspace on a running host', () => {
       statusInProgress: 'In Progress',
       repo,
     }
+    // The board's report: who asked, and the description in the agent's words.
+    request('r1', 'doneReport', { items: [{ key: 'PAY-9', summary: 'Refund rounding' }] })
+    expect((await answerTo('r1')).data).toEqual({ rows: [{ key: 'PAY-9', description: 'Refunds came out a cent short.', summarised: true, requestor: 'Dana Requestor' }] })
     // 2. The queue.
     request('w2', 'poll', { config })
     const polled = (await answerTo('w2')).data as { issues: { key: string; kind: string }[] }
