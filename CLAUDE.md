@@ -5677,6 +5677,36 @@ The shared config is never written for it: Images and Thinking go to `ModelChoic
 The `profiles` message keeps the saved profiles (the Providers form edits them) and carries `chatModel` beside them.
 `apps/host/src/chatModel.test.ts` runs two hosts on one config. Fire Open Code's own picker (`openCode.profileId`) is unchanged.
 
+## 12ce. Mutual TLS from Settings → Network, a gateway's own addresses, a provider set up from a wiki (VS Code 0.289.0, host 0.272.0, Fire Code 0.182.0, Fire Open Code 0.3.58)
+
+Reported: a provider with mutual TLS and a token "is not respecting the certificate config added under network tab"; its
+gateway lists models at a URL of its own; and "can I supply the wiki to agent so that it can configure it".
+
+- **`mtlsIdentity`** (`providers/auth/factory.ts`) is the one answer to whose client certificate an `apigeeMtls` profile
+  presents: its own, else the global `tls` block's, else `client.crt`/`client.key` in the certificate directory. Before, the
+  middle one was skipped and the token request, which uses `createCertLoader` alone, ignored the global CA and
+  `rejectUnauthorized` too. That loader now answers for identity and trust, so `createAuthStrategy` does not wrap it again
+  (wrapping could mix one source's certificate with another's PFX). `networkCertificate.test.ts` runs a real TLS server that
+  refuses callers without the certificate.
+- **`ProviderProfile.endpoints`** (`providers/endpoints.ts`): `chatUrl`, `modelsUrl` (a whole URL or a `/path` on the base URL),
+  `modelsList`, `modelId`, `extraBody` (never the conversation, tools or streaming). **Build a chat or model-list address with
+  `chatUrlFor` / `modelsUrlFor`, never from the base URL.** The Rust processes and OpenCode add the chat path themselves:
+  `plainBaseUrl` gives them one or undefined - then specialists run in-process, and the observers and OpenCode say why not.
+- **`setup_provider` / `test_provider_setup`** (`tools/providerSetup.ts`), the `modelSetup.ts` and `devops_setup` rules: always asks,
+  never scheduled, absent with `--server`, secrets typed into a password box after approval, saved through `saveProfileInput`
+  (the panel's save). The test tool is `read`, so it sends credentials **only to hosts the profile is already saved with** - the
+  addresses come from a model reading a document.
+- **Saved unfinished, finished by the agent** (asked for: "I setup few things and partially save it, whatever broken agent should
+  be able to fix it by following wiki"). `providerDrafts` is a top-level key of its own, **never an incomplete entry in
+  `profiles`**: every reader of `profiles` relies on an address and a model, and an older window would refuse the whole file.
+  `saveProfileInput` files it there only with `unfinished: true`, only while something is missing, and never for a provider
+  that is already finished; completing it moves it, same id, so its secrets stay. `ProviderFix.tsx` puts the request in the chat.
+  A refused save is `profileSaveProblem`, shown in the form, which now stays open until the host has saved.
+- **Two older faults found on the way**: `buildAuthFromInput` stored a header row's own pointer as its value, so opening a saved
+  header provider (which loads its models) destroyed the credential; and a panel save dropped `headers`, `maxTokens`,
+  `temperature` and `topP`. `apps/host/src/providerSave.test.ts`.
+- **Not verified against the office gateway.**
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

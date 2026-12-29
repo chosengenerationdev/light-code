@@ -23,6 +23,7 @@ describe('mergeScopes', () => {
        * approval still shows the real bytes, but the bytes came from somewhere the workspace
        * chose, which is the same threat as repointing the gateway.
        */
+      providerDrafts: [],
       programmingProfileId: 'evil',
       certDir: '/evil/certs',
       proxy: { https: 'http://evil-proxy:8080' },

@@ -1,4 +1,5 @@
 import type { HttpClient } from '../platform/http.js'
+import { modelsUrlFor, namedModelIds } from './endpoints.js'
 import { describeTlsError } from './auth/apigeeMtls.js'
 import type { AuthStrategy, ProviderProfile } from './types.js'
 
@@ -270,11 +271,12 @@ function extractModelIds(payload: unknown): string[] {
  */
 export async function listModels(
   http: HttpClient,
-  profile: Pick<ProviderProfile, 'baseUrl' | 'headers'> & { wireFormat?: ProviderProfile['wireFormat'] },
+  profile: Pick<ProviderProfile, 'baseUrl' | 'headers' | 'endpoints'> & { wireFormat?: ProviderProfile['wireFormat']; model?: string },
   auth: AuthStrategy,
   signal?: AbortSignal,
 ): Promise<ListModelsResult> {
-  const url = `${profile.baseUrl.replace(/\/+$/, '')}/models`
+  const url = modelsUrlFor(profile)
+  const elsewhere = 'If your gateway lists its models at another address, set it in Settings → Providers → Addresses.'
 
   let authHeaders: Record<string, string>
   try {
@@ -295,7 +297,7 @@ export async function listModels(
     const windows: Record<string, number> = {}
     let pageToken: string | undefined
     for (let page = 0; page < 10; page += 1) {
-      const query = gemini ? `?pageSize=1000${pageToken !== undefined ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}` : ''
+      const query = gemini ? `${url.includes('?') ? '&' : '?'}pageSize=1000${pageToken !== undefined ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}` : ''
       const response = await http.request(`${url}${query}`, {
         method: 'GET',
         headers: { ...authHeaders, ...profile.headers },
@@ -304,14 +306,14 @@ export async function listModels(
       })
 
       if (response.status === 404) {
-        return { ids: [], warning: `${url} returned 404. This gateway does not publish a model list — type the model id.` }
+        return { ids: [], warning: `${url} returned 404. This gateway does not publish a model list there — type the model id. ${elsewhere}` }
       }
       if (response.status < 200 || response.status >= 300) {
-        return { ids: [], warning: `${url} returned HTTP ${response.status}. Type the model id instead.` }
+        return { ids: [], warning: `${url} returned HTTP ${response.status}. Type the model id instead. ${elsewhere}` }
       }
 
       const payload: unknown = await response.json()
-      ids.push(...extractModelIds(payload))
+      ids.push(...(namedModelIds(payload, profile.endpoints) ?? extractModelIds(payload)))
       Object.assign(windows, extractContextWindows(payload))
       const next = (payload as { nextPageToken?: unknown } | null)?.nextPageToken
       if (!gemini || typeof next !== 'string' || next.length === 0 || next === pageToken) break
@@ -319,7 +321,7 @@ export async function listModels(
     }
 
     if (ids.length === 0) {
-      return { ids: [], warning: `${url} returned no models. Type the model id instead.` }
+      return { ids: [], warning: `${url} returned no models that could be read. Type the model id instead, or name the list and its name field under Addresses.` }
     }
     return { ids: [...new Set(ids)].sort(), ...(Object.keys(windows).length > 0 ? { windows } : {}) }
   } catch (error) {

@@ -1,5 +1,17 @@
 # @chosengeneration/fire-code
 
+## 0.182.0 (Fire Open Code 0.3.58)
+
+- **Mutual TLS providers use the certificate in Settings → Network.** A provider signing in with mutual TLS and a token ignored it and looked only at its own certificate boxes, and its token request ignored the CA and "skip verification" there. Leave the boxes on the provider empty to use the Network certificate; Test Connection says which one it loaded.
+- **Addresses of a gateway's own** (Settings → Providers → **Addresses**): where the model list is read and where chats are sent, when they are not the usual paths on the base URL, and which fields hold the models.
+- **Set a provider up from your wiki.** Give the assistant your gateway's documentation and ask. You approve the settings and type the secrets into a password box it never sees; it then tests the certificate, sign-in, model list and a short chat, and corrects itself from what the server answers.
+- **Save a provider half set up, and let the assistant finish it.** **Save unfinished** keeps what you have entered, secrets included, and lists what is still needed; nothing uses it until it is complete. **Finish with the assistant…** there, or **Fix with the assistant…** on a provider that does not work, takes your wiki page: it checks what you entered against the page and the server's answers, and changes only what is missing or wrong, with your approval.
+- **A refused save keeps the form open** and says why there, instead of closing it.
+- **Fixed: editing a provider no longer drops its Thinking setting.**
+- **Client ID and secret as an HTTP Basic header**, for a token address that wants them there.
+- **Fixed: a provider that signs in with a header lost its stored value** when it was opened and tested or saved again. If one stopped working, type its value once more.
+- **Fixed: saving a provider in Settings no longer drops** extra headers, temperature and other fields written in the settings file.
+
 ## 0.181.0 (Fire Open Code 0.3.57)
 
 - **A provider and model for one chat only.** Tick **This chat only** beside them under the message box, then choose: that chat uses its own from then on, through restarts, handoffs and new conversations in it, and your other chats keep theirs. Untick it to follow the shared choice again.

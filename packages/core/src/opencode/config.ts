@@ -10,6 +10,7 @@
  * `{env:VAR}` reference, and the value is put only into the environment of the OpenCode process we start
  * (`secretEnvironment`), the way Fire Code hands secrets to its hosts.
  */
+import { plainBaseUrl } from '../providers/endpoints.js'
 import { protectedFolderRules, readableFolderRules } from './skillFolders.js'
 import { createHash } from 'node:crypto'
 import { SECRET_EXTENSIONS, SECRET_FILE_NAMES, SECRET_FOLDERS, SYSTEM_FOLDERS } from '../fs/reach.js'
@@ -231,7 +232,12 @@ export function toOpenCodeProviders(
     }
     const headers: Record<string, string> = {}
     for (const [name, value] of Object.entries(profile.headers ?? {})) headers[name] = translateValue(value, secrets)
-    const options: Record<string, unknown> = { baseURL: profile.baseUrl }
+    const baseURL = plainBaseUrl(profile)
+    if (baseURL === undefined) {
+      skipped.push({ label: profile.label, reason: 'OpenCode always adds the usual chat path to an address and sends no extra fields, so it cannot use this gateway.' })
+      continue
+    }
+    const options: Record<string, unknown> = { baseURL }
     const auth = profile.auth
     if (auth.type === 'apiKey') options['apiKey'] = referenceToEnv(auth.apiKeyRef, secrets)
     else if (auth.type === 'header') {

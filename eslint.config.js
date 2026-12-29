@@ -123,6 +123,8 @@ export default tseslint.config(
       'apps/host/src/storageUsage.test.ts',
       'apps/host/src/readOnlySearch.test.ts',
       'apps/host/src/profileModel.test.ts',
+      // A gateway that requires a client certificate, on loopback. Ingress only.
+      'packages/core/src/providers/auth/networkCertificate.test.ts',
       // One chat's own model: two hosts on one config, against a loopback model. Ingress only.
       'apps/host/src/chatModel.test.ts',
       'apps/host/src/typeAhead.test.ts',
@@ -199,6 +201,7 @@ export default tseslint.config(
       'apps/host/src/storageUsage.test.ts',
       'apps/host/src/readOnlySearch.test.ts',
       'apps/host/src/profileModel.test.ts',
+      'apps/host/src/providerSave.test.ts',
       // One chat's own model: two hosts on one config, against a loopback model. Ingress only.
       'apps/host/src/chatModel.test.ts',
       'apps/host/src/memory.test.ts',

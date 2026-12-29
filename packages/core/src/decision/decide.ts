@@ -1,3 +1,4 @@
+import { chatUrlFor } from '../providers/endpoints.js'
 import type { HttpClient } from '../platform/http.js'
 import { checkTemplate, fillTemplate, formatPathProblem, pickPath, responsePathProblem, serverSays, type TemplateScope } from '../providers/requestFormat.js'
 import type { AuthStrategy, ProviderProfile } from '../providers/types.js'
@@ -632,7 +633,7 @@ async function decideWithFormat(
 export async function decide(model: DecisionModel, question: DecisionQuestion, options: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<Decision> {
   const started = Date.now()
   const base = model.profile.baseUrl.replace(/\/+$/, '')
-  const url = `${base}/chat/completions`
+  const url = chatUrlFor(model.profile)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 10_000)
   const onAbort = (): void => controller.abort()

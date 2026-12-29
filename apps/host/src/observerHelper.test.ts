@@ -25,7 +25,7 @@ const folders: string[] = []
 afterEach(async () => {
   await running?.close()
   running = undefined
-  for (const folder of folders.splice(0)) await fs.rm(folder, { recursive: true, force: true })
+  for (const folder of folders.splice(0)) await fs.rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
 })
 
 async function reviewerAvailable(helpers: { fastFs?: string; windowsHelper?: string }): Promise<boolean> {

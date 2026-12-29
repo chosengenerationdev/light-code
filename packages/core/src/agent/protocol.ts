@@ -321,6 +321,9 @@ export type IndexingKind =
 
 export interface ApigeeSummary {
   tokenUrl?: string | undefined
+  clientAuthentication?: 'body' | 'header' | undefined
+  extraTokenParams?: Record<string, string> | undefined
+  extraHeaders?: Record<string, string> | undefined
   grantType?: string | undefined
   clientId?: string | undefined
   scope?: string | undefined
@@ -371,6 +374,16 @@ export interface AgentRoleState {
   enabled: boolean
   /** This seat's thinking override. Absent means the profile decides. */
   thinking?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+}
+
+/** Addresses and fields of a gateway's own (`providers/endpoints.ts`). Nothing here is a secret. */
+export interface EndpointsInput {
+  chatUrl?: string | undefined
+  modelsUrl?: string | undefined
+  modelsList?: string | undefined
+  modelId?: string | undefined
+  extraBody?: Record<string, unknown> | undefined
+  source?: string | undefined
 }
 
 /** Cert *paths* are not secrets (§15) — only the passphrase is, and it never crosses. */
@@ -447,6 +460,8 @@ export interface NetworkSettingsSummary {
  */
 export interface ProfileSummary {
   id: string
+  /** An unfinished provider: what still has to be filled in. */
+  missing?: string[]
   label: string
   wireFormat: WireFormat
   baseUrl: string
@@ -474,6 +489,7 @@ export interface ProfileSummary {
   hasClientSecret: boolean
   hasCertPassphrase: boolean
   apigee?: ApigeeSummary
+  endpoints?: EndpointsInput
   certs?: CertSummary
   modelCapabilities?: ModelCapabilityInput
   /** Corrections for every model the user corrected on this profile, by model id. */
@@ -511,6 +527,8 @@ export interface TokenCommandInput {
  */
 export interface ProfileInput {
   id?: string
+  /** Keep it even though the address or model is missing, as an unfinished provider. A finished one is saved as usual. */
+  unfinished?: boolean
   label: string
   wireFormat: WireFormat
   baseUrl: string
@@ -528,6 +546,7 @@ export interface ProfileInput {
   /** Present when `authType` is `header`. A value typed here is stored and replaced by a ref. */
   authHeaders?: { name: string; valueRef: string; prefix?: string | undefined }[]
   apigee?: ApigeeSummary
+  endpoints?: EndpointsInput
   /** Write-only, like `apiKey`. */
   clientSecret?: string
   certs?: CertSummary
@@ -2312,8 +2331,10 @@ export type HostToUiMessage =
   /** The answer to `saveEditorFile`. `conflict` means the file changed on disk after it was opened. */
   | { type: 'editorSaved'; path: string; ok: boolean; mtimeMs?: number; conflict?: boolean; message?: string }
   /** `chatModel` is set while this chat has a provider and model of its own; `activeProfileId` is always the shared one. */
-  | { type: 'profiles'; profiles: ProfileSummary[]; activeProfileId: string | undefined; chatModel?: { profileId: string; model: string } }
+  | { type: 'profiles'; profiles: ProfileSummary[]; activeProfileId: string | undefined; chatModel?: { profileId: string; model: string }; drafts?: ProfileSummary[]; agentCanFix?: boolean }
   | { type: 'profileSaved' }
+  /** Settings → Providers could not save; the form stays open and shows why. */
+  | { type: 'profileSaveProblem'; message: string }
   /**
    * `warning` set with an empty `models` is the normal case for a gateway that doesn't
    * publish a catalogue — the UI shows it beside a still-usable free-text field (§9).

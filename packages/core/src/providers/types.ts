@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { TlsOptions } from '../platform/http.js'
+import { endpointProblem } from './endpoints.js'
 
 /**
  * The three wire formats from Phase 7, plus `vscode-lm`: models the host provides - GitHub Copilot
@@ -65,6 +66,8 @@ export const apigeeMtlsSettingsSchema = z.object({
   /** A SecretStore reference, never the secret itself (§15). */
   clientSecretRef: z.string().optional(),
   scope: z.string().optional(),
+  /** Client id and secret as form fields (`body`, the default) or as HTTP Basic (`header`) on the token request. */
+  clientAuthentication: z.enum(['body', 'header']).optional(),
   extraTokenParams: z.record(z.string(), z.string()).optional(),
   tokenHeaderName: z.string().optional(),
   tokenHeaderPrefix: z.string().optional(),
@@ -157,6 +160,28 @@ const thinkingSettingsSchema = z.object({
   style: z.enum(['effort', 'qwen']).optional(),
 })
 
+const endpointSchema = z.string().superRefine((value, ctx) => {
+  const problem = endpointProblem(value)
+  if (problem !== undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, message: problem })
+})
+
+/** Addresses and fields of a gateway's own (`providers/endpoints.ts`). Everything absent: the usual paths on the base URL. */
+export const endpointsSchema = z.object({
+  /** Where chats are sent: a whole URL, or a path added to the base URL. `{model}` is the model's name. */
+  chatUrl: endpointSchema.optional(),
+  /** Where the model list is read, likewise. */
+  modelsUrl: endpointSchema.optional(),
+  /** Dotted path to the list in the catalogue's answer. Default: data, models, or the answer itself. */
+  modelsList: z.string().max(200).optional(),
+  /** The field holding a model's name in each entry. Default: id, then name. */
+  modelId: z.string().max(200).optional(),
+  /** Fields sent with every chat request, for a gateway that wants more than the usual ones. Never a credential. */
+  extraBody: z.record(z.string(), z.unknown()).optional(),
+  /** Where the settings came from (a page title or address), when the assistant set them up. */
+  source: z.string().max(300).optional(),
+})
+export type ProfileEndpoints = z.infer<typeof endpointsSchema>
+
 export const providerProfileSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1, 'Label is required'),
@@ -165,6 +190,7 @@ export const providerProfileSchema = z.object({
   model: z.string().min(1, 'Model is required'),
   auth: authSchema,
   headers: z.record(z.string(), z.string()).optional(),
+  endpoints: endpointsSchema.optional(),
   /**
    * Connection trust, independent of authentication.
    *
@@ -224,6 +250,20 @@ export const providerProfileSchema = z.object({
    */
   modelOverrides: z.record(z.string(), modelCapabilitiesSchema).optional(),
 })
+
+/**
+ * A provider saved before it is finished (asked for: "I setup few things and partially save it, whatever broken agent
+ * should be able to fix it by following wiki"). Kept beside `profiles`, never in it: everything that reads `profiles`
+ * may rely on an address and a model, and an older window refuses the whole settings file over one without them.
+ * `signIn` and `headerName` are the choice made in the form when no credential came with it yet.
+ */
+export const providerDraftSchema = providerProfileSchema.extend({
+  baseUrl: z.string(),
+  model: z.string(),
+  signIn: z.enum(['none', 'apiKey', 'tokenCommand', 'header', 'apigeeMtls']).optional(),
+  headerName: z.string().optional(),
+})
+export type ProviderDraft = z.infer<typeof providerDraftSchema>
 export type ProviderProfile = z.infer<typeof providerProfileSchema>
 
 export interface AuthStrategy {

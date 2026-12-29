@@ -152,7 +152,8 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
             <strong style={{ fontSize: fs(12), color: colors.foreground }}>Client certificate</strong>
             <p style={{ color: colors.muted, fontSize: fs(11), margin: '4px 0 8px' }}>
               Must live outside the workspace — a repository must not be able to read or replace your key material.
-              Filenames resolve against the directory; absolute paths override it.
+              Filenames resolve against the directory; absolute paths override it. <strong>Leave these empty to use the
+              certificate in Settings → Network</strong>, passphrase included.
             </p>
           </div>
 
@@ -161,21 +162,21 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
             label="Certificate directory"
             value={props.certs.certDir}
             placeholder="C:\\Users\\you\\certs"
-            hint="Leave blank to use the global certDir from config."
+            hint="Only for a certificate of this provider's own. Blank uses Settings → Network."
             onChange={(value) => setCerts({ certDir: value })}
           />
           <TextRow
             id="lc-cert-file"
             label="Certificate file"
             value={props.certs.certFile}
-            placeholder="client.crt"
+            placeholder="(from Settings → Network)"
             onChange={(value) => setCerts({ certFile: value })}
           />
           <TextRow
             id="lc-key-file"
             label="Private key file"
             value={props.certs.keyFile}
-            placeholder="client.key"
+            placeholder="(from Settings → Network)"
             onChange={(value) => setCerts({ keyFile: value })}
           />
           <TextRow
@@ -191,7 +192,7 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
             label="Extra CA bundle"
             value={props.certs.caFile}
             placeholder="corp-root.pem"
-            hint="Needed when your network intercepts TLS. NODE_EXTRA_CA_CERTS also works."
+            hint="Added to the CA in Settings → Network, which is used here too."
             onChange={(value) => setCerts({ caFile: value })}
           />
           <SecretField
@@ -236,6 +237,22 @@ export function AdvancedAuthSection(props: AdvancedAuthSectionProps): ReactEleme
             placeholder="(optional)"
             onChange={(value) => setApigee({ scope: value })}
           />
+
+          <div style={{ marginBottom: 12 }}>
+            <label htmlFor="lc-client-auth" style={labelStyle()}>
+              Client ID and secret are sent
+            </label>
+            <Select
+              id="lc-client-auth"
+              value={props.apigee.clientAuthentication ?? 'body'}
+              onChange={(value) => setApigee({ clientAuthentication: value === 'header' ? 'header' : undefined })}
+              style={{ width: '100%' }}
+              options={[
+                { value: 'body', label: 'In the request body' },
+                { value: 'header', label: 'As an HTTP Basic header' },
+              ]}
+            />
+          </div>
 
           <Disclosure title="Token response and header mapping">
             <TextRow

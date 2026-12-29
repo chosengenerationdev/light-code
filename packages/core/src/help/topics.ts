@@ -223,6 +223,7 @@ Folders you always want readable go in config:filesystem.readRoots.
     title: 'Providers, models and corporate gateways',
     keywords: [
       'glm', 'kimi', 'qwen', 'vllm', 'sglang', 'tool call parser', 'tool_call', 'tool_call tags', 'in its reply instead of calling', 'model names', 'name starts with', 'glm 400', 'http 400 glm', 'bad request glm', 'images box', 'supports images', 'thinking slider', 'thinking effort', 'thinking level', 'reasoning effort', 'thinking button', 'thinking levels', 'think harder', 'think less', 'think more', 'gemini think', 'no off for thinking', 'more thinking', 'max thinking', 'extra high', 'minimal thinking', 'thinking budget', 'thinking_token_budget', 'gemini thinking level', 'glm reasoning effort', 'image support per model', 'model supports images', 'remember images', 'remember thinking', 'reselect thinking', 'reselect images', 'images every time', 'forgets images', 'forgets thinking level', 'enable_thinking', 'reasoning_content', 'glm-latest', 'glm latest', 'no version in the model name', 'kimi thinking', 'kimi k3', 'kimi levels', 'thinking only on off', 'fuzzy model name', 'model alias thinking',
+      'model list address', 'models url', 'url to list models', 'chat address', 'chat url', 'mutual tls', 'client certificate provider', 'certificate from network', 'set up provider from wiki', 'provider from documentation', 'configure gateway from wiki', 'setup_provider', 'gateway documentation', 'extra request fields', 'save unfinished', 'unfinished provider', 'partially set up provider', 'finish provider', 'fix my provider', 'fix with the assistant', 'broken provider',
       'provider', 'api key', 'model', 'gateway', 'openai', 'anthropic', 'gemini', 'deepseek',
       'mtls', 'certificate', 'proxy', 'ca', 'token', '401', 'profile', 'gemini through a gateway', 'gemini openai compatible',
       'thought signature', 'gemini 4', 'gemini 3', 'qwen', 'choose the model', 'model dropdown', 'this chat only', 'model for one chat', 'model in one chat', 'only in one chat', 'one chat only', 'certain model', 'in all chats', 'different model per chat', 'different models in different chats', 'model changes in all chats', 'model per chat', 'provider per chat', 'switch model', 'select a model',
@@ -270,8 +271,10 @@ from a local table and can be overridden per profile; an unknown id defaults con
 - **API key** — the header name is derived from the wire format (\`x-api-key\`,
   \`x-goog-api-key\`, \`Authorization: Bearer\`). Getting that wrong is a 401 that reads like a
   bad key.
-- **Apigee mTLS** — a client-credentials grant over mutual TLS, *replacing* the API key rather
-  than supplementing it. Every gateway-specific field is configurable with a working default:
+- **Mutual TLS + OAuth (Apigee)** — a client-credentials grant over mutual TLS, *replacing* the API key rather
+  than supplementing it. **It presents the client certificate from Settings → Network** (with its passphrase, CA and
+  verification setting), for the token request too; fill in the certificate boxes on the provider only if it needs one
+  of its own. The client ID and secret go in the request body, or as an HTTP Basic header if the gateway wants that. Every gateway-specific field is configurable with a working default:
   token URL, grant type, scope, the JSON paths the token and its expiry are read from, the header
   name and prefix, and a fallback expiry for gateways that omit one.
 
@@ -280,6 +283,27 @@ gateway identifies you; a CA is how you decide the gateway is who it claims. **S
 holds config:tls — CA, client certificate, key or PFX, and passphrase — configured **once,
 globally**, and applied to every connection: the gateway, the token endpoint, search backends and
 the embedder. A single connection can layer over it. Do not configure a CA in four places.
+
+**A gateway with addresses of its own.** Settings → Providers → **Addresses**: a **Model list address** and a **Chat
+address**, each a whole address or a path starting with / that is added to the base URL ({model} in a chat address is
+the model name). If the models are still not found, name where the list is in the answer (result.items) and the field
+with the model's name (deployment). OpenCode in Fire Open Code, the Auditor and the Anti Hallucinator can use a chat
+address only when it ends in the usual path (/chat/completions, or /messages for Anthropic).
+
+**Set a provider up from your wiki.** Give the assistant the gateway's documentation - paste it, attach it, or name a
+Confluence page it can read - and ask it to set the provider up. \`setup_provider\` fills in the base URL, sign-in,
+token request, addresses, field names and any extra fields the gateway wants in every request; you approve the settings
+as shown and type the key or client secret into a password box the assistant never sees. It then tests the certificate,
+the sign-in, the model list and a one-word chat, and corrects itself from what the server answered
+(\`test_provider_setup\` tries changes without saving, only on hosts the provider already uses). The assistant needs one
+working model to do this. Not available on a shared server.
+
+**Start it yourself and let the assistant finish or repair it.** In Settings → Providers fill in what you know and press
+**Save unfinished**: the provider is listed as unfinished with what it still needs, its secrets are kept, and nothing uses
+it until it is complete. Then press **Finish with the assistant…** (or **Fix with the assistant…** on a finished provider
+that does not work), name or paste the wiki page, and send the message it puts in the chat. The assistant looks at what
+you entered and what the server answers, keeps what is right, and changes only what is missing or wrong - each change
+approved by you. If your chats use the broken provider itself, choose a working one under the message box first.
 
 Certificates and keys must live **outside the workspace**, and their paths are on a deny list for
 every file-reading tool.

@@ -206,6 +206,7 @@ export function App(props: AppProps): ReactElement {
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [profiles, setProfiles] = useState<ProfileSummary[]>([])
+  const [providerDrafts, setProviderDrafts] = useState<{ drafts: ProfileSummary[]; agentCanFix: boolean }>({ drafts: [], agentCanFix: false })
   /** The active provider's model list, for the model dropdown under the message box. */
   const [activeModels, setActiveModels] = useState<{ profileId: string; models: string[] } | undefined>(undefined)
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>(undefined)
@@ -835,6 +836,7 @@ export function App(props: AppProps): ReactElement {
         setIsStreaming(false)
       } else if (message.type === 'profiles') {
         setProfiles(message.profiles)
+        setProviderDrafts({ drafts: message.drafts ?? [], agentCanFix: message.agentCanFix === true })
         setActiveProfileId(message.activeProfileId)
         setChatModel(message.chatModel)
         setProfilesLoaded(true)
@@ -2328,6 +2330,8 @@ export function App(props: AppProps): ReactElement {
             onConfirmShare={confirmShare}
             shareNote={shareNote}
             onCancelShare={() => setShare(undefined)}
+            drafts={providerDrafts.drafts}
+            agentCanFix={providerDrafts.agentCanFix}
             {...(session !== undefined ? { sharedProfileIds: session.sharedProfileIds } : {})}
             onRequestModels={requestModels}
             onTestConnection={runTestConnection}

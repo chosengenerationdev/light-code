@@ -7,6 +7,7 @@ import { applyThinking } from './thinking.js'
 import { withTextToolCalls } from './textToolCalls.js'
 import { openModelFamily } from './families.js'
 import { ThinkTagSplitter } from './thinkTags.js'
+import { chatUrlFor, extraBodyOf } from './endpoints.js'
 import type {
   AuthStrategy,
   ChatMessage,
@@ -79,7 +80,7 @@ export class OpenAIProvider implements ChatProvider {
   ) {}
 
   async *streamChat(messages: ChatMessage[], options: ChatStreamOptions = {}): AsyncGenerator<StreamChunk> {
-    const url = `${this.profile.baseUrl.replace(/\/+$/, '')}/chat/completions`
+    const url = chatUrlFor(this.profile)
     this.logger?.debug('POST', url, `model=${this.profile.model}`)
 
     const gemini: GeminiWire | undefined = isGeminiModel(this.profile.model, this.profile.baseUrl)
@@ -104,6 +105,7 @@ export class OpenAIProvider implements ChatProvider {
       !NO_REASONING_BACK.has(familyKey)
     const lastUser = messages.map((message) => message.role).lastIndexOf('user')
     const body: Record<string, unknown> = {
+      ...extraBodyOf(this.profile),
       model: this.profile.model,
       messages: messages.map((message, index) => toWireMessage(message, gemini, interleave && index > lastUser)),
       stream: true,

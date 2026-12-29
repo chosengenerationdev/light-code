@@ -1,12 +1,13 @@
 import type { BrowseRequest } from './PathField.js'
-import type { ProfileInput, ProfileSummary, TestConnectionStep, Transport } from '@light-code/core/browser'
-import { useState, type ReactElement } from 'react'
+import type { HostToUiMessage, ProfileInput, ProfileSummary, TestConnectionStep, Transport } from '@light-code/core/browser'
+import { useEffect, useState, type ReactElement } from 'react'
 import { CheckIcon, CopyIcon, EditIcon, TrashIcon } from '../icons.js'
 import { badgeStyle, colors, fontFamily, iconButtonStyle, primaryButtonStyle, secondaryButtonStyle, fs } from '../theme.js'
 import { ProviderForm, type ProviderFormValues } from './ProviderForm.js'
 import { ConfigShare, type ShareSectionView } from './ConfigShare.js'
 import { ScopeBadge } from './ScopeBadge.js'
 import { Panel } from './Panel.js'
+import { ProviderFix } from './ProviderFix.js'
 import { OpenCodeImport } from './OpenCodeImport.js'
 
 export interface ProvidersTabProps {
@@ -16,6 +17,10 @@ export interface ProvidersTabProps {
   onBrowse?: ((request: BrowseRequest) => void) | undefined
   pickedPath?: { purpose: string; path: string } | undefined
   profiles: ProfileSummary[]
+  /** Providers saved unfinished: listed with what they need, and used by nothing. */
+  drafts?: ProfileSummary[] | undefined
+  /** The assistant can set providers up here (not on a shared server). */
+  agentCanFix?: boolean | undefined
   activeProfileId: string | undefined
   /** GitHub Copilot can be reached through VS Code here, so its preset is offered. */
   hostModels?: boolean
@@ -69,8 +74,26 @@ type EditingState = { mode: 'closed' } | { mode: 'create' } | { mode: 'edit'; pr
 export function ProvidersTab(props: ProvidersTabProps): ReactElement {
   const [editing, setEditing] = useState<EditingState>({ mode: 'closed' })
 
+  /* The form stays open until the host has saved, so a refusal costs nothing that was typed. */
+  const [saving, setSaving] = useState(false)
+  const [problem, setProblem] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    if (!saving) return undefined
+    return props.transport?.onMessage((raw) => {
+      const message = raw as HostToUiMessage
+      if (message.type === 'profileSaveProblem') {
+        setProblem(message.message)
+        setSaving(false)
+      } else if (message.type === 'profiles') {
+        setSaving(false)
+        setEditing({ mode: 'closed' })
+      }
+    })
+  }, [saving, props.transport])
+
   const open = (next: EditingState): void => {
     props.onEditingChange()
+    setProblem(undefined)
     setEditing(next)
   }
 
@@ -102,6 +125,8 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
               ? { modelCapabilities: editing.profile.modelCapabilities }
               : {}),
             ...(editing.profile.modelOverrides !== undefined ? { modelOverrides: editing.profile.modelOverrides } : {}),
+            ...(editing.profile.endpoints !== undefined ? { endpoints: editing.profile.endpoints } : {}),
+            ...(editing.profile.thinking !== undefined ? { thinking: { level: editing.profile.thinking.level, ...(editing.profile.thinking.style !== undefined ? { style: editing.profile.thinking.style } : {}) } } : {}),
             ...(editing.profile.connectionTls !== undefined ? { connectionTls: editing.profile.connectionTls } : {}),
           }
         : {
@@ -123,10 +148,17 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
         {...(props.pickedPath === undefined ? {} : { pickedPath: props.pickedPath })}
         initial={initial}
         onSave={(input) => {
+          setProblem(undefined)
+          if (props.transport === undefined) setEditing({ mode: 'closed' })
+          else setSaving(true)
           props.onSave(input)
+        }}
+        mayBeUnfinished={editing.mode === 'create' || editing.profile.missing !== undefined}
+        problem={problem}
+        onCancel={() => {
+          setSaving(false)
           setEditing({ mode: 'closed' })
         }}
-        onCancel={() => setEditing({ mode: 'closed' })}
         onRequestModels={props.onRequestModels}
         onTestConnection={props.onTestConnection}
         hostModels={props.hostModels === true}
@@ -138,6 +170,11 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
       />
     )
   }
+
+  const fix = (profile: ProfileSummary): ReactElement | null =>
+    props.transport !== undefined && props.agentCanFix === true ? (
+      <ProviderFix transport={props.transport} profile={profile} usedByChat={profile.id === props.activeProfileId} />
+    ) : null
 
   return (
     <div style={{ padding: 12, overflowY: 'auto' }}>
@@ -152,7 +189,7 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
         summary={`${String(props.profiles.length)} configured`}
         defaultOpen
       >
-      {props.profiles.length === 0 && (
+      {props.profiles.length === 0 && (props.drafts ?? []).length === 0 && (
         <p style={{ color: colors.muted, fontFamily }}>No providers configured yet. Add one to start chatting.</p>
       )}
 
@@ -236,9 +273,29 @@ export function ProvidersTab(props: ProvidersTabProps): ReactElement {
                 </button>
               )}
             </div>
+            {!isShared && fix(profile)}
           </div>
         )
       })}
+
+      {(props.drafts ?? []).map((draft) => (
+        <div key={draft.id} data-profile={draft.id} style={{ padding: 10, marginBottom: 8, borderRadius: 4, border: `1px dashed ${colors.border}` }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+            <strong>{draft.label}</strong>
+            <span style={{ ...badgeStyle(), fontSize: fs(9) }}>unfinished</span>
+          </div>
+          <div style={{ color: colors.muted, fontSize: fs(12), marginBottom: 8 }}>Still needed: {(draft.missing ?? []).join(', ')}</div>
+          <div style={{ display: 'flex', gap: 4 }}>
+            <button type="button" title="Edit" aria-label="Edit" style={iconButtonStyle('secondary')} onClick={() => open({ mode: 'edit', profile: draft })}>
+              <EditIcon />
+            </button>
+            <button type="button" title="Delete" aria-label="Delete" style={{ ...iconButtonStyle('secondary'), color: colors.error }} onClick={() => props.onDelete(draft.id)}>
+              <TrashIcon />
+            </button>
+          </div>
+          {fix(draft)}
+        </div>
+      ))}
 
       <button type="button" style={primaryButtonStyle(false)} onClick={() => open({ mode: 'create' })}>
         Add Provider

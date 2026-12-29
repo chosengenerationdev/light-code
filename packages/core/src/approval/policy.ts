@@ -132,6 +132,8 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   // Change which payload the decision model and reranker are sent (tools/modelSetup.ts).
   'setup_decision_model',
   'setup_reranker',
+  // Says where a provider's credentials are sent (tools/providerSetup.ts); the user types them.
+  'setup_provider',
   /*
    * Running a macro executes somebody else's VBA as the user: it can rewrite the workbook, write
    * files, or send mail. That is not something a category toggle should ever cover, and the

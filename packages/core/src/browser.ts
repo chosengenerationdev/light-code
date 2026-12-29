@@ -107,6 +107,7 @@ export type {
   ProfileInput,
   ToolCallSummary,
   ApigeeSummary,
+  EndpointsInput,
   CertSummary,
   ModelCapabilityInput,
   ConnectionTlsInput,

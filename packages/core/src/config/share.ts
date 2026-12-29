@@ -411,6 +411,8 @@ export const NEVER_SHARED: readonly (keyof LightCodeConfig)[] = [
    * a colleague's would run their command here unasked the next time a branch is opened.
    */
   'branches',
+  // Providers not finished yet: nothing a colleague could use.
+  'providerDrafts',
   // The read-only marks travel inside each search connection; this is their second copy, rebuilt when they are saved.
   'readOnlyStoreIds',
   /*

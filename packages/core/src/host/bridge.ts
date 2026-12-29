@@ -252,6 +252,10 @@ import {
 import { createExcelChartTool, createExcelPivotTool } from '../tools/excelCharts.js'
 import { createDevopsSetupTool } from '../tools/devopsSetup.js'
 import { createModelSetupTools } from '../tools/modelSetup.js'
+import type { ProviderDraft } from '../providers/types.js'
+import { createProviderSetupTools } from '../tools/providerSetup.js'
+import { endpointProblem, plainBaseUrl } from '../providers/endpoints.js'
+import { type ChatProvider, endpointsSchema } from '../providers/types.js'
 import { TurnTiming } from '../agent/turnTiming.js'
 import { createOutlookDraftTool } from '../tools/outlookDraft.js'
 import {
@@ -599,6 +603,18 @@ function searchPasswordRefFor(id: string): string {
  * "Set — leave blank to keep" for a key that isn't there — leaving the user no way to
  * fix it from the UI. Still never sends the value itself (invariant 7).
  */
+/** An unfinished provider as the panel and the assistant see it: what is there, and what is missing. */
+async function draftSummary(draft: ProviderDraft, secrets: SecretStore): Promise<ProfileSummary> {
+  const summary = await toSummary(draft, secrets)
+  if (draft.signIn !== undefined) summary.authType = draft.signIn
+  if (draft.headerName !== undefined) summary.authHeaders = [...(summary.authHeaders ?? []), { name: draft.headerName, valueRef: '' }]
+  const missing = validateProviderForm(draft).map((problem) => (problem.path === 'baseUrl' ? (draft.baseUrl === '' ? 'base URL' : 'a base URL that is a whole address') : problem.path))
+  if (draft.headerName !== undefined) missing.push(`the value of ${draft.headerName}`)
+  if (summary.authType === 'apiKey' && !summary.hasApiKey) missing.push('API key')
+  if (summary.authType === 'apigeeMtls' && !summary.hasClientSecret) missing.push('client secret')
+  return { ...summary, missing }
+}
+
 async function toSummary(profile: ProviderProfile, secrets: SecretStore): Promise<ProfileSummary> {
   const summary: ProfileSummary = {
     id: profile.id,
@@ -650,6 +666,7 @@ async function toSummary(profile: ProviderProfile, secrets: SecretStore): Promis
   if (profile.thinking !== undefined) summary.thinking = profile.thinking
   // Not a secret: a path and a boolean. Only the passphrase is withheld (§15).
   if (profile.tls !== undefined) summary.connectionTls = profile.tls
+  if (profile.endpoints !== undefined) summary.endpoints = profile.endpoints
 
   if (profile.auth.type === 'apigeeMtls') {
     // Every field below is non-secret: URLs, ids, header names, and cert *paths* (§15).
@@ -5116,6 +5133,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       combined.register(createDevopsSetupTool({ status: atlassianStatus, save: saveAtlassianSettings, test: testAtlassian }))
       // The decision model and the reranker, set up from a deployment's own documentation (tools/modelSetup.ts).
       for (const tool of modelSetupTools()) combined.register(tool)
+      // A model provider, likewise (tools/providerSetup.ts).
+      for (const tool of providerSetupTools()) combined.register(tool)
     }
     if (officeAvailable() && (cachedOffice.excel === true || cachedOffice.outlook === true)) {
       const officeOptions = { bridge: office(), budgetMs: outlookHarvestBudgetMs }
@@ -5853,6 +5872,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     post({
       type: 'profiles',
       profiles,
+      drafts: await Promise.all((config.providerDrafts ?? []).map((draft) => draftSummary(draft, secrets))),
+      agentCanFix: services.sharedServer !== true,
       activeProfileId: config.activeProfileId,
       ...(chatModel !== undefined && chatModelProfile(config) !== undefined ? { chatModel } : {}),
     })
@@ -5872,7 +5893,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedAuth: { key: string; strategy: AuthStrategy } | undefined
 
   function authStrategyFor(config: LightCodeConfig, profile: ProviderProfile): AuthStrategy {
-    const key = `${profile.id}|${profile.baseUrl}|${JSON.stringify(profile.auth)}|${config.certDir ?? ''}|${JSON.stringify(config.tls ?? {})}`
+    const key = `${profile.id}|${profile.baseUrl}|${JSON.stringify(profile.auth)}|${JSON.stringify(profile.tls ?? {})}|${config.certDir ?? ''}|${JSON.stringify(config.tls ?? {})}`
     const cached = cachedAuth
     if (cached !== undefined && cached.key === key) return cached.strategy
 
@@ -6849,6 +6870,59 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     post({ type: 'decisionModelTest', results: await runDecisionSamples(found.model) })
   }
 
+  /** A model provider set up with the assistant from its gateway's documentation (tools/providerSetup.ts). */
+  function providerSetupTools(): Tool[] {
+    return createProviderSetupTools({
+      profiles: async () => {
+        const { config } = await configManager.load()
+        return Promise.all([
+          ...(config.profiles ?? []).map(async (profile) => ({ profile, summary: await toSummary(profile, secrets) })),
+          ...(config.providerDrafts ?? []).map(async (draft) => ({ profile: draft, summary: await draftSummary(draft, secrets) })),
+        ])
+      },
+      network: async () => {
+        const tls = (await configManager.load()).config.tls
+        return { clientCertificate: [tls?.certFile, tls?.pfxFile].some((file) => (file?.trim() ?? '') !== ''), ca: (tls?.caFile?.trim() ?? '') !== '' }
+      },
+      save: async (input) => {
+        const saved = await saveProfileInput(input)
+        if ('id' in saved) {
+          await postProfiles()
+          await postAgents()
+        }
+        return saved
+      },
+      test: async (profile) => {
+        const { config } = await configManager.load()
+        const auth = createAuthStrategy(profile.auth, buildAuthContext(config, profile))
+        const [connection, listed] = await Promise.all([
+          testConnection(profile, buildAuthContext(config, profile), httpClient),
+          listModels(httpClient, profile, auth, AbortSignal.timeout(20_000)),
+        ])
+        rememberWindows(profile.baseUrl, listed.windows)
+        return { ok: connection.ok, steps: connection.steps, models: listed.ids, chat: profile.model === '' ? { ok: false, detail: 'No model is chosen yet, so no chat was tried. Choose one from the list.' } : await tryChat(createChatProvider(profile, httpClient, auth, logger, services.languageModels)) }
+      },
+    })
+  }
+
+  /** One short chat, to the first sign of an answer: whether the chat address, sign-in and model work together. */
+  async function tryChat(provider: ChatProvider): Promise<{ ok: boolean; detail: string }> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 45_000)
+    try {
+      for await (const chunk of provider.streamChat([{ role: 'user', content: 'Reply with the word OK.' }], { signal: controller.signal })) {
+        if (chunk.type === 'error') return { ok: false, detail: chunk.error }
+        if ((chunk.type === 'text' || chunk.type === 'reasoning') && chunk.text.trim() !== '') return { ok: true, detail: 'The model answered.' }
+      }
+      return { ok: false, detail: controller.signal.aborted ? 'No answer within 45 seconds.' : 'The request was accepted but no text came back.' }
+    } catch (error) {
+      return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+    } finally {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }
+
   /** The decision model and the reranker set up with the assistant (tools/modelSetup.ts). */
   function modelSetupTools(): Tool[] {
     const openAiProfiles = async (): Promise<ProviderProfile[]> => ((await loadSettings()).profiles ?? []).filter((profile) => profile.wireFormat === 'openai')
@@ -7083,6 +7157,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     const profile = role === 'auditor' ? found : withSeatModel(found, settings?.model)
     if (profile.wireFormat === 'vscode-lm') return { problem: `${name} runs in its own process and cannot use GitHub Copilot through VS Code. Choose a profile that talks OpenAI, Anthropic or Gemini.` }
+    const observerBase = plainBaseUrl(profile)
+    if (observerBase === undefined) return { problem: `${name} runs in its own process, which cannot use this provider: its chat address or extra request fields are its gateway's own. Choose another provider for it.` }
     const exe = await helperWith('watch')
     if (exe === undefined) {
       const any = services.fastFs ?? services.windowsHelper
@@ -7107,7 +7183,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       window: capabilities.contextWindow,
       model: {
         wire: profile.wireFormat,
-        baseUrl: profile.baseUrl,
+        baseUrl: observerBase,
         model: profile.model,
         ...(profile.maxTokens !== undefined ? { maxTokens: profile.maxTokens } : {}),
         ...(profile.headers !== undefined ? { headers: profile.headers } : {}),
@@ -7653,7 +7729,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     tools: readonly Tool[],
   ): Promise<RoleProcess> {
     const definitions = toToolDefinitions([...tools])
-    const key = JSON.stringify([profile.id, profile.baseUrl, profile.model, profile.maxTokens ?? null, createHash('sha256').update(system).digest('hex'), definitions.map((d) => d.name)])
+    const key = JSON.stringify([profile.id, plainBaseUrl(profile) ?? profile.baseUrl, profile.model, profile.maxTokens ?? null, createHash('sha256').update(system).digest('hex'), definitions.map((d) => d.name)])
     const existing = roleProcesses.get(agent.role)
     if (existing !== undefined && existing.key === key) return existing.process
     const strategy = observerStrategy(config, profile)
@@ -7668,7 +7744,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       window: capabilities.contextWindow,
       model: {
         wire,
-        baseUrl: profile.baseUrl,
+        baseUrl: plainBaseUrl(profile) ?? profile.baseUrl,
         model: profile.model,
         ...(profile.maxTokens !== undefined ? { maxTokens: profile.maxTokens } : {}),
         ...(profile.headers !== undefined ? { headers: profile.headers } : {}),
@@ -9827,6 +9903,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * config that claims a ref the store doesn't have is exactly the dangling-reference bug
    * that made a profile permanently unusable with no way to fix it from the UI.
    */
+  /** A provider by id, finished or not. */
+  async function storedProvider(id: string): Promise<ProviderProfile | undefined> {
+    const { config } = await configManager.load()
+    return [...(config.profiles ?? []), ...(config.providerDrafts ?? [])].find((profile) => profile.id === id)
+  }
+
   async function buildAuthFromInput(input: ProfileInput, id: string): Promise<Auth> {
     /** Stores a newly-typed secret, or reports whether a usable one is already there. */
     async function persistSecret(ref: string, typed: string | undefined): Promise<boolean> {
@@ -9886,7 +9968,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const stored = await Promise.all(
         headers.map(async (header, index) => {
           if (describeSecretRef(header.valueRef).kind === 'env') return header
-          const ref = `profile:${id}:header:${String(index)}`
+          /*
+           * An untouched row comes back as its own pointer. It used to be stored as if typed, so opening a saved
+           * provider (which loads its model list) replaced the credential with the text of its pointer.
+           */
+          if (header.valueRef.startsWith(`profile:${id}:`)) return header
+          let slot = index
+          while (headers.some((other) => other.valueRef === `profile:${id}:header:${String(slot)}`)) slot += 1
+          const ref = `profile:${id}:header:${String(slot)}`
           await secrets.set(ref, header.valueRef)
           return { ...header, valueRef: ref }
         }),
@@ -9899,9 +9988,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // profile behind — and told why, rather than silently dropping to `none`.
       if (services.executableAuthRefusal !== undefined)
         throw new Error(services.executableAuthRefusal)
-      const existing = (await configManager.load()).config.profiles?.find(
-        (profile) => profile.id === id,
-      )
+      const existing = await storedProvider(id)
       if (input.tokenCommand === undefined || input.tokenCommand.command.length === 0) {
         // Nothing sent means the form did not edit it — keep what is there rather than replacing a
         // working credential with `none`, which would fail only once the current token expired.
@@ -9940,9 +10027,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       await secrets.delete(apiKeyRefFor(id))
       return { type: 'apiKey', apiKeyRef: typed }
     }
-    const existing = (await configManager.load()).config.profiles?.find(
-      (profile) => profile.id === id,
-    )
+    const existing = await storedProvider(id)
     if (
       typed.length === 0 &&
       existing?.auth.type === 'apiKey' &&
@@ -9962,15 +10047,51 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   async function handleSaveProfile(input: ProfileInput): Promise<void> {
+    const saved = await saveProfileInput(input)
+    if ('problem' in saved) {
+      post({ type: 'profileSaveProblem', message: saved.problem })
+      return
+    }
+    // An unfinished one stays in Settings, where it is listed with what it still needs.
+    if (saved.unfinished !== true) post({ type: 'profileSaved' })
+    await postProfiles()
+    // The Agents tab lists these as the models a role can be given, so it goes stale the moment
+    // the list changes — a provider added and then not offered reads as the tab being broken.
+    await postAgents()
+  }
+
+  /** `endpoints` as a form or the assistant sent them: empty boxes removed, and refused as the config file would be. */
+  function endpointsFromInput(input: ProfileInput): ProviderProfile['endpoints'] {
+    const given = stripEmpty(input.endpoints ?? {})
+    return Object.keys(given).length > 0 ? endpointsSchema.parse(given) : undefined
+  }
+
+  const draftLabel = (baseUrl: string): string => {
+    try {
+      return new URL(baseUrl).host || 'Unfinished provider'
+    } catch {
+      return 'Unfinished provider'
+    }
+  }
+
+  /** The one save of a provider: Settings → Providers and the assistant's `setup_provider`. */
+  async function saveProfileInput(input: ProfileInput): Promise<{ id: string; unfinished?: boolean } | { problem: string }> {
     const fieldErrors = validateProviderForm({
       label: input.label,
       wireFormat: input.wireFormat,
       baseUrl: input.baseUrl,
       model: input.model,
     })
-    if (fieldErrors.length > 0) {
-      post({ type: 'error', message: fieldErrors.map((e) => `${e.path}: ${e.message}`).join('; ') })
-      return
+    // Only one that never worked can be unfinished: chats and seats may be using a finished one.
+    const headerName = input.authType === 'header' ? input.authHeaders?.find((h) => h.name.trim() !== '' && h.valueRef.trim() === '')?.name.trim() : undefined
+    const unfinished =
+      input.unfinished === true &&
+      (fieldErrors.length > 0 || headerName !== undefined) &&
+      !((await configManager.load()).config.profiles ?? []).some((p) => p.id === input.id)
+    if (fieldErrors.length > 0 && !unfinished) return { problem: fieldErrors.map((e) => `${e.path}: ${e.message}`).join('; ') }
+    for (const value of [input.endpoints?.chatUrl, input.endpoints?.modelsUrl]) {
+      const problem = endpointProblem(value)
+      if (problem !== undefined) return { problem: `${value ?? ''}: ${problem}` }
     }
 
     // Invariant 6, checked **at config time** rather than only when a handshake is
@@ -9981,8 +10102,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       try {
         assertCertDirOutsideWorkspace(certDir.trim(), workspaceRoot)
       } catch (error) {
-        post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
-        return
+        return { problem: error instanceof Error ? error.message : String(error) }
       }
     }
 
@@ -9990,7 +10110,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const { config } = await configManager.load()
       const profiles = config.profiles ?? []
       const id = input.id ?? randomUUID()
-      const existing = profiles.find((p) => p.id === id)
+      const drafts = config.providerDrafts ?? []
+      const existing = profiles.find((p) => p.id === id) ?? drafts.find((p) => p.id === id)
 
       const auth = await buildAuthFromInput(input, id)
 
@@ -10019,13 +10140,29 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (Object.keys(thinkingByModel).length > 0) saved.modelThinking = thinkingByModel
       const connectionTls = stripEmpty(input.connectionTls ?? {})
       if (Object.keys(connectionTls).length > 0) saved.tls = connectionTls
+      const endpoints = endpointsFromInput(input)
+      if (endpoints !== undefined) saved.endpoints = endpoints
+      // Settings the form does not show, written by hand: a save used to drop them without a word.
+      if (existing?.headers !== undefined) saved.headers = existing.headers
+      if (existing?.maxTokens !== undefined) saved.maxTokens = existing.maxTokens
+      if (existing?.temperature !== undefined) saved.temperature = existing.temperature
+      if (existing?.topP !== undefined) saved.topP = existing.topP
 
-      const nextProfiles = existing
+      const otherDrafts = drafts.filter((p) => p.id !== id)
+      if (unfinished) {
+        const draft: ProviderDraft = { ...saved, label: saved.label || draftLabel(saved.baseUrl) }
+        if (auth.type !== input.authType) draft.signIn = input.authType
+        if (headerName !== undefined) draft.headerName = headerName
+        await configManager.save('user', { providerDrafts: [...otherDrafts, draft] })
+        return { id, unfinished: true }
+      }
+
+      const nextProfiles = profiles.some((p) => p.id === id)
         ? profiles.map((p) => (p.id === id ? saved : p))
         : [...profiles, saved]
       // The very first profile ever created becomes active automatically.
       const activeProfileId = config.activeProfileId ?? (nextProfiles.length === 1 ? id : undefined)
-      await configManager.save('user', { profiles: nextProfiles, activeProfileId })
+      await configManager.save('user', { profiles: nextProfiles, activeProfileId, ...(otherDrafts.length !== drafts.length ? { providerDrafts: otherDrafts } : {}) })
       // The form's Images and Thinking for its model are this model's choice everywhere on this computer too.
       await modelChoices
         .remember(saved.baseUrl, saved.model, { images: saved.modelCapabilities?.supportsVision ?? null, thinking: saved.thinking?.level ?? null })
@@ -10033,14 +10170,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // The cache key can't see a *rotated* secret — the ref is unchanged — so any save
       // drops the cached strategy rather than leaving a token minted from the old one.
       cachedAuth = undefined
-
-      post({ type: 'profileSaved' })
-      await postProfiles()
-      // The Agents tab lists these as the models a role can be given, so it goes stale the moment
-      // the list changes — a provider added and then not offered reads as the tab being broken.
-      await postAgents()
+      observerAuth.delete(id)
+      return { id }
     } catch (error) {
-      post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
+      return { problem: error instanceof Error ? error.message : String(error) }
     }
   }
 
@@ -10118,7 +10251,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       const activeProfileId =
         config.activeProfileId === id ? remaining[0]?.id : config.activeProfileId
-      await configManager.save('user', { profiles: remaining, activeProfileId })
+      const drafts = config.providerDrafts ?? []
+      await configManager.save('user', { profiles: remaining, activeProfileId, ...(drafts.some((p) => p.id === id) ? { providerDrafts: drafts.filter((p) => p.id !== id) } : {}) })
       await postProfiles()
       // The Agents tab lists these as the models a role can be given, so it goes stale the moment
       // the list changes — a provider added and then not offered reads as the tab being broken.
@@ -10285,7 +10419,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const baseUrl = input.baseUrl.trim()
     if (baseUrl.length === 0) return { problem: 'Enter a base URL first.' }
 
+    for (const value of [input.endpoints?.chatUrl, input.endpoints?.modelsUrl]) {
+      const problem = endpointProblem(value)
+      if (problem !== undefined) return { problem: `${value ?? ''}: ${problem}` }
+    }
+
     const id = input.id ?? '__unsaved__'
+    const headers = (await configManager.load()).config.profiles?.find((saved) => saved.id === input.id)?.headers
+    const endpoints = endpointsFromInput(input)
     // Deliberately writes any typed secret to the store before testing: otherwise a first
     // Test Connection on a new profile could never succeed, which is when it matters most.
     const auth = await buildAuthFromInput(input, id)
@@ -10297,6 +10438,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       model: typeof input.model === 'string' && input.model.trim().length > 0 ? input.model.trim() : 'unset',
       auth,
       ...(input.connectionTls !== undefined ? { tls: stripEmpty(input.connectionTls) } : {}),
+      ...(headers !== undefined ? { headers } : {}),
+      ...(endpoints !== undefined ? { endpoints } : {}),
     }
     return { profile, auth }
   }
@@ -21062,7 +21205,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      * process does not carry it - the in-process consultation does (`providers/geminiCompat.ts`).
      */
     const gemini = isGeminiModel(seatProfile.model, seatProfile.baseUrl)
-    if (exe !== undefined && seatProfile.wireFormat !== 'vscode-lm' && !gemini) {
+    // Nor for a gateway whose chat address or extra fields that process cannot be given (`plainBaseUrl`).
+    if (exe !== undefined && seatProfile.wireFormat !== 'vscode-lm' && !gemini && plainBaseUrl(seatProfile) !== undefined) {
       const system = buildAgentPrompt({
         prompt: agent.prompt,
         question: '',

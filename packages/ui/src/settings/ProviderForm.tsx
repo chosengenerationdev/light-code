@@ -8,6 +8,7 @@ import {
   type ApigeeSummary,
   type CertSummary,
   type ConnectionTlsInput,
+  type EndpointsInput,
   type FieldError,
   type ModelCapabilityInput,
   type ProfileInput,
@@ -26,6 +27,7 @@ import {
   fs,
 } from '../theme.js'
 import { AdvancedAuthSection, type AuthType } from './AdvancedAuthSection.js'
+import { EndpointFields } from './EndpointFields.js'
 import { ModelSelect } from './ModelSelect.js'
 import { SecretField } from './SecretField.js'
 import { TestConnectionPanel } from './TestConnectionPanel.js'
@@ -46,6 +48,7 @@ export interface ProviderFormValues {
   hasClientSecret: boolean
   hasCertPassphrase: boolean
   apigee?: ApigeeSummary
+  endpoints?: EndpointsInput
   certs?: CertSummary
   modelCapabilities?: ModelCapabilityInput
   /** Corrections for every model the user corrected on this profile, by model id. */
@@ -60,6 +63,10 @@ export interface ProviderFormProps {
   onBrowse?: ((request: BrowseRequest) => void) | undefined
   pickedPath?: { purpose: string; path: string } | undefined
   onSave: (input: ProfileInput) => void
+  /** New, or saved unfinished before: it may be saved with things still missing. */
+  mayBeUnfinished?: boolean
+  /** Why the last save was refused. */
+  problem?: string | undefined
   onCancel: () => void
   /** Ask the host to fetch the catalogue for the profile as currently typed. */
   onRequestModels: (input: ProfileInput) => void
@@ -93,6 +100,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
   const [authType, setAuthType] = useState<AuthType>(props.initial.authType)
   const [apigee, setApigee] = useState<ApigeeSummary>(props.initial.apigee ?? {})
   const [clientSecret, setClientSecret] = useState('')
+  const [endpoints, setEndpoints] = useState<EndpointsInput>(props.initial.endpoints ?? {})
   const [certs, setCerts] = useState<CertSummary>(props.initial.certs ?? {})
   const [certPassphrase, setCertPassphrase] = useState('')
   /*
@@ -187,7 +195,9 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
             ...(wireFormat === 'openai' && thinkingStyle !== 'auto' ? { style: thinkingStyle } : {}),
           },
         }),
-    ...(connectionTls.caFile !== undefined || connectionTls.rejectUnauthorized !== undefined
+    ...(Object.values(endpoints).some((value) => value !== undefined && value !== '') ? { endpoints } : {}),
+    // Every field, not only the two this form shows: a certificate the assistant set would otherwise be dropped.
+    ...(Object.values(connectionTls).some((value) => value !== undefined)
       ? { connectionTls }
       : {}),
   })
@@ -203,7 +213,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
   const maybeAutoFetchModels = (): void => {
     const url = baseUrl.trim()
     // Keyed on the key too: a list that failed for a mistyped key is fetched again once it is corrected.
-    const fetchKey = `${url}|${apiKey.trim()}`
+    const fetchKey = `${url}|${apiKey.trim()}|${endpoints.modelsUrl?.trim() ?? ''}|${endpoints.modelsList ?? ''}|${endpoints.modelId ?? ''}`
     if (fetchKey === lastFetchedUrl || url.length === 0) return
     try {
       const parsed = new URL(url)
@@ -240,7 +250,7 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
   useEffect(() => {
     const timer = setTimeout(maybeAutoFetchModels, 700)
     return () => clearTimeout(timer)
-  }, [baseUrl, apiKey, authType, wireFormat])
+  }, [baseUrl, apiKey, authType, wireFormat, endpoints.modelsUrl, endpoints.modelsList, endpoints.modelId])
 
   const submit = (): void => {
     const fieldErrors = validateProviderForm({ label, wireFormat, baseUrl, model })
@@ -457,16 +467,29 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
         />
       )}
 
+      {!copilot && <EndpointFields value={endpoints} onChange={setEndpoints} wireFormat={wireFormat} />}
+
       <TestConnectionPanel
         running={props.testRunning}
         {...(props.testResult !== undefined ? { result: props.testResult } : { result: undefined })}
         onRun={() => props.onTestConnection(currentInput())}
       />
 
-      <div style={{ display: 'flex', gap: 8 }}>
+      {props.problem !== undefined && <div role="alert" style={{ ...fieldErrorStyle(), marginBottom: 8 }}>Not saved: {props.problem}</div>}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button type="button" style={primaryButtonStyle(false)} onClick={submit}>
           Save
         </button>
+        {props.mayBeUnfinished === true && !copilot && (
+          <button
+            type="button"
+            style={secondaryButtonStyle()}
+            title="Keep what you have entered so far. You, or the assistant following your documentation, can finish it later."
+            onClick={() => props.onSave({ ...currentInput(), unfinished: true })}
+          >
+            Save unfinished
+          </button>
+        )}
         <button type="button" style={secondaryButtonStyle()} onClick={props.onCancel}>
           Cancel
         </button>

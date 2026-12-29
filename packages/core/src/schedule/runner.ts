@@ -114,6 +114,7 @@ export const NEVER_AVAILABLE_TO_SCHEDULES: readonly string[] = [
   'devops_setup',
   'setup_decision_model',
   'setup_reranker',
+  'setup_provider',
   // And running one: unattended execution of arbitrary VBA, with nobody to read the source.
   'excel_run_macro',
   /*

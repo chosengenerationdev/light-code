@@ -50,9 +50,9 @@ export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
   { label: 'AutoSys', about: 'job status, definitions, logs, dependencies, events and JIL', matches: (n) => n.startsWith('autosys_') },
   { label: 'DevOps setup', about: 'set up, show or test a Confluence, Jira, Bitbucket, Jenkins or AutoSys connection for the user', matches: named('devops_setup') },
   {
-    label: 'Decision model and reranker setup',
-    about: "try and save the request format a deployment's decision model or reranker expects, from its documentation",
-    matches: named('test_decision_model_format', 'setup_decision_model', 'test_reranker_format', 'setup_reranker'),
+    label: 'Model setup',
+    about: "set up a provider, decision model or reranker from its deployment's documentation",
+    matches: named('test_decision_model_format', 'setup_decision_model', 'test_reranker_format', 'setup_reranker', 'test_provider_setup', 'setup_provider'),
   },
   { label: 'Monitoring (Fire Code)', about: 'create monitors; their status, rows and alerts; run, show, pause, snooze, acknowledge', matches: (n) => n.startsWith('monitor_') },
   { label: 'Alert feeds (Fire Code)', about: 'an alert\'s past, trends, incidents; act on alerts', matches: (n) => n.startsWith('alert_') || n === 'investigate_alert' },

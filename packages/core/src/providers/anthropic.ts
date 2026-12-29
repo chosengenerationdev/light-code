@@ -3,6 +3,7 @@ import { applyThinking } from './thinking.js'
 import type { HttpClient, HttpRequestOptions, HttpResponse } from '../platform/http.js'
 import { describeTlsError } from './auth/apigeeMtls.js'
 import { toAnthropicTools } from './schema.js'
+import { chatUrlFor, extraBodyOf } from './endpoints.js'
 import type {
   AuthStrategy,
   ChatMessage,
@@ -46,11 +47,12 @@ export class AnthropicProvider implements ChatProvider {
   ) {}
 
   async *streamChat(messages: ChatMessage[], options: ChatStreamOptions = {}): AsyncGenerator<StreamChunk> {
-    const url = `${this.profile.baseUrl.replace(/\/+$/, '')}/messages`
+    const url = chatUrlFor(this.profile)
     this.logger?.debug('POST', url, `model=${this.profile.model}`)
 
     const { system, wireMessages } = toAnthropicMessages(messages)
     const body: Record<string, unknown> = {
+      ...extraBodyOf(this.profile),
       model: this.profile.model,
       max_tokens: this.profile.maxTokens ?? DEFAULT_MAX_TOKENS,
       messages: wireMessages,

@@ -451,6 +451,8 @@ export function SettingsPanel(props: SettingsPanelProps): ReactElement {
               ? { sharedProfileIds: props.sharedProfileIds }
               : {})}
             profiles={props.profiles}
+            drafts={props.drafts}
+            agentCanFix={props.agentCanFix}
             activeProfileId={props.activeProfileId}
             onSave={props.onSave}
             onDuplicate={props.onDuplicate}

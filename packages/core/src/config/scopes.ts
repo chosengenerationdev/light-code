@@ -8,6 +8,8 @@ import type { LightCodeConfig } from './schema.js'
  */
 export const USER_SCOPE_ONLY_KEYS = [
   'profiles',
+  // Unfinished providers: they become `profiles`, with the credentials typed into them.
+  'providerDrafts',
   'activeProfileId',
   // Names where inference goes, exactly as the other two do.
   'programmingProfileId',

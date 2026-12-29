@@ -44,6 +44,30 @@ export class AuthConfigError extends Error {
 }
 
 /**
+ * Whose client certificate a mutual-TLS profile presents.
+ *
+ * Its own when it names one, else the one in Settings → Network, else `client.crt` and `client.key` in the certificate
+ * directory. The middle one was missing (reported: a provider with mutual TLS was "not respecting the certificate
+ * config added under network tab"): the profile's boxes, left empty as their hint invited, meant those two default
+ * file names and never the certificate the user had configured for every connection.
+ */
+export function mtlsIdentity(
+  auth: Extract<Auth, { type: 'apigeeMtls' }>,
+  context: Pick<AuthStrategyContext, 'connectionTls' | 'globalTls' | 'defaultCertDir'>,
+): { from: 'profile' | 'network' | 'directory'; files: TlsFileSettings; certDir: string | undefined } | undefined {
+  const set = (value: string | undefined): boolean => value !== undefined && value.trim() !== ''
+  const names = (files: TlsFileSettings | undefined): boolean => set(files?.certFile) || set(files?.keyFile) || set(files?.pfxFile)
+  const { certs } = auth
+  const certDir = set(certs.certDir) ? certs.certDir : context.defaultCertDir
+  if (names(certs) || set(certs.certDir)) return { from: 'profile', files: certs, certDir }
+  if (context.connectionTls !== undefined && names(context.connectionTls)) return { from: 'profile', files: { ...context.connectionTls, passphraseRef: context.connectionTls.passphraseRef ?? certs.passphraseRef }, certDir }
+  if (context.connectionTls?.useGlobalClientCertificate !== false && context.globalTls !== undefined && names(context.globalTls)) {
+    return { from: 'network', files: { ...context.globalTls, passphraseRef: context.globalTls.passphraseRef ?? certs.passphraseRef }, certDir }
+  }
+  return certDir === undefined ? undefined : { from: 'directory', files: certs, certDir }
+}
+
+/**
  * Reads certificate material fresh on each call. Cheap relative to a TLS handshake, and it
  * means a rotated certificate takes effect without restarting — §10 requires the cached
  * token to be dropped on cert change, and re-reading is what makes that observable.
@@ -53,27 +77,31 @@ export function createCertLoader(
   context: AuthStrategyContext,
 ): () => Promise<TlsOptions | undefined> {
   return async () => {
-    const certDir = auth.certs.certDir ?? context.defaultCertDir
-    if (certDir === undefined) {
+    const identity = mtlsIdentity(auth, context)
+    if (identity === undefined) {
       throw new AuthConfigError(
-        'This profile uses mutual TLS but no certificate directory is set. Set certDir in Settings → Advanced.',
+        'This profile uses mutual TLS but no client certificate is set. Add one in Settings → Network, which every connection uses, or under this provider.',
       )
     }
-    assertCertDirOutsideWorkspace(certDir, context.workspaceRoot)
+    const where = identity.from === 'network' ? 'Settings → Network' : 'the provider, under Client certificate'
+    if (identity.certDir !== undefined) assertCertDirOutsideWorkspace(identity.certDir, context.workspaceRoot)
 
     const passphrase =
-      auth.certs.passphraseRef !== undefined ? await context.secrets.get(auth.certs.passphraseRef) : undefined
-    if (auth.certs.passphraseRef !== undefined && passphrase === undefined) {
-      throw new AuthConfigError(
-        'The certificate passphrase is missing from secure storage. Re-enter it in Settings → Advanced.',
-      )
+      identity.files.passphraseRef !== undefined ? await context.secrets.get(identity.files.passphraseRef) : undefined
+    if (identity.files.passphraseRef !== undefined && passphrase === undefined) {
+      throw new AuthConfigError(`The certificate passphrase is missing from secure storage. Re-enter it in ${where}.`)
+    }
+    const file = (value: string | undefined): string | undefined => (value === undefined || value.trim() === '' ? undefined : value.trim())
+    const [certFile, keyFile, pfxFile] = [file(identity.files.certFile), file(identity.files.keyFile), file(identity.files.pfxFile)]
+    if (identity.from === 'network' && pfxFile === undefined && (certFile === undefined || keyFile === undefined)) {
+      throw new AuthConfigError(`Settings → Network names a ${certFile === undefined ? 'private key but no client certificate' : 'client certificate but no private key'}. Set both, or a PFX bundle.`)
     }
 
     const certConfig: CertConfig = {
-      certDir,
-      ...(auth.certs.certFile !== undefined ? { certFile: auth.certs.certFile } : {}),
-      ...(auth.certs.keyFile !== undefined ? { keyFile: auth.certs.keyFile } : {}),
-      ...(auth.certs.pfxFile !== undefined ? { pfxFile: auth.certs.pfxFile } : {}),
+      certDir: identity.certDir ?? '',
+      ...(certFile !== undefined ? { certFile } : {}),
+      ...(keyFile !== undefined ? { keyFile } : {}),
+      ...(pfxFile !== undefined ? { pfxFile } : {}),
       ...(auth.certs.caFile !== undefined ? { caFile: auth.certs.caFile } : {}),
       ...(passphrase !== undefined ? { passphrase } : {}),
     }
@@ -84,11 +112,27 @@ export function createCertLoader(
     const warning = checkExpiry(loaded.notAfter)
     if (warning !== undefined) context.onExpiryWarning?.(warning)
 
+    /*
+     * Trust comes from the network and connection settings, exactly as for every other sign-in - here rather than only in
+     * the wrapper below, because the token request uses this loader alone and so ignored the CA and "skip verification".
+     */
+    const trust = await resolveConnectionTls({
+      ...(context.globalTls !== undefined ? { global: context.globalTls } : {}),
+      connection: {
+        caFile: context.connectionTls?.caFile,
+        rejectUnauthorized: context.connectionTls?.rejectUnauthorized,
+        useGlobalClientCertificate: false,
+      },
+      ...(context.defaultCertDir !== undefined ? { certDir: context.defaultCertDir } : {}),
+      ...(context.onCertPaths !== undefined ? { onPaths: context.onCertPaths } : {}),
+    })
+
     const tls: TlsOptions = {}
     if (loaded.cert !== undefined) tls.cert = loaded.cert
     if (loaded.key !== undefined) tls.key = loaded.key
     if (loaded.pfx !== undefined) tls.pfx = loaded.pfx
-    if (loaded.ca !== undefined) tls.ca = loaded.ca
+    if (loaded.ca !== undefined || trust?.ca !== undefined) tls.ca = [...(loaded.ca ?? []), ...(trust?.ca ?? [])]
+    if (trust?.rejectUnauthorized === false) tls.rejectUnauthorized = false
     if (loaded.passphrase !== undefined) tls.passphrase = loaded.passphrase
     return tls
   }
@@ -166,6 +210,9 @@ function withConnectionTls(
 }
 
 export function createAuthStrategy(auth: Auth, context: AuthStrategyContext): AuthStrategy {
+  // Its certificate loader already answers for both identity and trust; layering the global client certificate over it
+  // again could present one side's certificate beside the other's PFX.
+  if (auth.type === 'apigeeMtls') return createBaseAuthStrategy(auth, context)
   return withConnectionTls(createBaseAuthStrategy(auth, context), createConnectionTlsLoader(context.connectionTls, context))
 }
 

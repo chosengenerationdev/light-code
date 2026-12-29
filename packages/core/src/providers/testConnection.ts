@@ -1,6 +1,6 @@
 import type { HttpClient } from '../platform/http.js'
 import { ApigeeMtlsAuthStrategy } from './auth/apigeeMtls.js'
-import { type AuthStrategyContext, createAuthStrategy, createCertLoader } from './auth/factory.js'
+import { type AuthStrategyContext, createAuthStrategy, createCertLoader, mtlsIdentity } from './auth/factory.js'
 import { listModels } from './models.js'
 import type { ProviderProfile } from './types.js'
 
@@ -90,7 +90,7 @@ export async function testConnection(
       steps.push({
         step: 'certificates',
         status: 'ok',
-        detail: `Loaded ${loaded?.pfx !== undefined ? 'PFX bundle' : 'client certificate and key'}.${expiryNote}`,
+        detail: `Loaded ${loaded?.pfx !== undefined ? 'PFX bundle' : 'client certificate and key'} from ${mtlsIdentity(profile.auth, context)?.from === 'network' ? 'Settings → Network' : "this provider's own settings"}.${expiryNote}`,
       })
     } catch (error) {
       release()
@@ -103,7 +103,7 @@ export async function testConnection(
     steps.push({
       step: 'certificates',
       status: 'skipped',
-      detail: 'This profile does not use mutual TLS.',
+      detail: 'This profile signs in without mutual TLS. A client certificate in Settings → Network is still presented when a server asks for one.',
     })
   }
 

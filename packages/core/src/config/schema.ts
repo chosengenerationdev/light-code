@@ -3,7 +3,7 @@ import { strategySchema } from '../strategy/strategy.js'
 import { z } from 'zod'
 import { mcpServersSchema } from '../mcp/types.js'
 import { schedulesSchema } from '../schedule/types.js'
-import { providerProfileSchema, type TlsSettings, tlsSettingsSchema } from '../providers/types.js'
+import { providerDraftSchema, providerProfileSchema, type TlsSettings, tlsSettingsSchema } from '../providers/types.js'
 
 /**
  * The whole config file, one schema shared by the UI and the file loader (§15) so a
@@ -1143,6 +1143,8 @@ export type UsageConfig = z.infer<typeof usageConfigSchema>
 export const configSchema = z
   .object({
     profiles: z.array(providerProfileSchema),
+    /** Providers saved unfinished: listed in Settings → Providers, used by nothing until they are complete. */
+    providerDrafts: z.array(providerDraftSchema),
     /**
      * User-scope only, and among the sharpest entries on that list: it names folders of the
      * user's mail to read and embed.
