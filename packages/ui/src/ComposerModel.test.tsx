@@ -25,7 +25,7 @@ afterEach(() => {
   container.remove()
 })
 
-function render(models: string[] | undefined, chosen: [string, string][]): void {
+function render(models: string[] | undefined, chosen: [string, string][], own?: { ticked: boolean; set: boolean[] }): void {
   act(() => {
     root.render(
       <Composer
@@ -38,6 +38,7 @@ function render(models: string[] | undefined, chosen: [string, string][]): void 
         profiles={[{ id: 'gw', label: 'Gateway', model: 'qwen3-32b', wireFormat: 'openai', baseUrl: 'http://gw.internal/v1', hasApiKey: true } as never]}
         onSelectProfile={() => undefined}
         activeProfileModels={models}
+        {...(own !== undefined ? { modelForThisChat: own.ticked, onSetModelForThisChat: (value: boolean) => own.set.push(value) } : {})}
         onSelectModel={(id, model) => chosen.push([id, model])}
         searchConnections={[]}
         onSelectSearch={() => undefined}
@@ -78,5 +79,15 @@ describe('the model dropdown', () => {
     expect(button?.textContent).toContain('qwen3-32b')
     expect(button?.disabled).toBe(true)
     expect(button?.title).toContain('does not list its models')
+  })
+
+  it('offers the provider and model for this chat only, and says what they are shared with otherwise', () => {
+    const set: boolean[] = []
+    render(['qwen3-32b'], [], { ticked: false, set })
+    const box = container.querySelector<HTMLInputElement>('input[aria-label="Use this provider and model in this chat only"]')
+    expect(box?.checked).toBe(false)
+    expect(box?.closest('label')?.title).toContain('shared by all your chats')
+    act(() => box?.click())
+    expect(set).toEqual([true])
   })
 })

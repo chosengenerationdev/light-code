@@ -66,14 +66,14 @@ describe('one owner of what has been assessed', () => {
   })
 
   /*
-   * A fresh install has no profile, and `resolveActiveProfile` reports that by throwing. Every
+   * A fresh install has no profile, and `activeProfileHere` reports that by throwing. Every
    * setting loads through `loadSettings`, so letting it escape means the one state where nothing
    * is configured cannot open its own settings - which is how it was found.
    */
   it('survives there being no profile at all', () => {
     const at = bridge.indexOf('cachedAssessment =')
     const before = bridge.slice(Math.max(0, at - 600), at)
-    expect(before).toContain('return resolveActiveProfile(config)')
+    expect(before).toContain('return activeProfileHere(config)')
     expect(before).toContain('} catch {')
   })
 

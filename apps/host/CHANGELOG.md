@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.271.0
+
+- **A provider and model for one chat only.** Tick **This chat only** beside them under the message box, then choose: that chat uses its own from then on, through restarts, handoffs and new conversations in it, and your other chats keep theirs. Untick it to follow the shared choice again.
+- **Picks stays as set** when a scheduled run borrows the chat, or the app restarts before the chat's first message.
+
 ## 0.270.0
 
 - **Agentic workspace (Fire Code): a report of completed work.** This host reads each issue's requestor from Jira and has the model write its description, for the board's new **Report…**.

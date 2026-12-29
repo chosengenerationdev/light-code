@@ -1713,6 +1713,8 @@ export type UiToHostMessage =
    * as editing the profile's Model in Settings -> Providers.
    */
   | { type: 'setProfileModel'; id: string; model: string }
+  /** This chat's own provider and model (no `model`: the profile's own), or null to follow the choice every chat shares. */
+  | { type: 'setChatModel'; value: { profileId: string; model?: string } | null }
   /** The Images box beside the model picker: whether the active profile's current model reads images. */
   | { type: 'setModelImages'; value: boolean }
   /** The Thinking slider beside the model picker: the current model's level, or null to send nothing. */
@@ -2309,7 +2311,8 @@ export type HostToUiMessage =
   | { type: 'handoffProgress'; phase: 'gathering' | 'writing' | 'starting' | 'done' | 'failed' | 'cancelled'; written?: number; message?: string; continuing?: boolean }
   /** The answer to `saveEditorFile`. `conflict` means the file changed on disk after it was opened. */
   | { type: 'editorSaved'; path: string; ok: boolean; mtimeMs?: number; conflict?: boolean; message?: string }
-  | { type: 'profiles'; profiles: ProfileSummary[]; activeProfileId: string | undefined }
+  /** `chatModel` is set while this chat has a provider and model of its own; `activeProfileId` is always the shared one. */
+  | { type: 'profiles'; profiles: ProfileSummary[]; activeProfileId: string | undefined; chatModel?: { profileId: string; model: string } }
   | { type: 'profileSaved' }
   /**
    * `warning` set with an empty `models` is the normal case for a gateway that doesn't

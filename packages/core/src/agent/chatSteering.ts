@@ -5,6 +5,7 @@ import path from 'node:path'
 import { strategySchema, type Strategy, type StrategyExchange, type StrategyProgress } from '../strategy/strategy.js'
 import { writeFileAtomically } from '../usage/events.js'
 import type { PlanProgress } from './checkpoints.js'
+import { isChatModel, type ChatModel } from '../providers/seat.js'
 import { isSkillToolPicks, type SkillToolPicks } from '../decision/more.js'
 
 /**
@@ -25,6 +26,8 @@ export interface ChatSteering {
   strategyExchanges?: StrategyExchange[]
   /** What the decision model picks for each request in this chat - skills, tools or both (per chat, carried on). */
   skillToolPicks?: SkillToolPicks
+  /** The provider and model of this chat alone; absent follows the shared choice. */
+  chatModel?: ChatModel
 }
 
 export function pendingSteeringFile(storageDir: string, workspaceRoot: string): string {
@@ -33,7 +36,7 @@ export function pendingSteeringFile(storageDir: string, workspaceRoot: string): 
 }
 
 export async function writePendingSteering(file: string, steering: ChatSteering): Promise<void> {
-  if (steering.plan === undefined && steering.strategy === undefined && steering.skillToolPicks === undefined) {
+  if (steering.plan === undefined && steering.strategy === undefined && steering.skillToolPicks === undefined && steering.chatModel === undefined) {
     await clearPendingSteering(file)
     return
   }
@@ -57,6 +60,7 @@ export async function readPendingSteering(file: string): Promise<ChatSteering | 
   const out: ChatSteering = {}
   if (typeof value['plan'] === 'string' && value['plan'].trim().length > 0) out.plan = value['plan']
   if (isSkillToolPicks(value['skillToolPicks'])) out.skillToolPicks = value['skillToolPicks']
+  if (isChatModel(value['chatModel'])) out.chatModel = { profileId: value['chatModel'].profileId, model: value['chatModel'].model }
   if (value['planProgress'] !== null && typeof value['planProgress'] === 'object') out.planProgress = value['planProgress'] as PlanProgress
   const strategy = strategySchema.safeParse(value['strategy'])
   if (strategy.success) {
@@ -64,5 +68,5 @@ export async function readPendingSteering(file: string): Promise<ChatSteering | 
     if (value['strategyProgress'] !== null && typeof value['strategyProgress'] === 'object') out.strategyProgress = value['strategyProgress'] as StrategyProgress
     if (Array.isArray(value['strategyExchanges'])) out.strategyExchanges = value['strategyExchanges'] as StrategyExchange[]
   }
-  return out.plan === undefined && out.strategy === undefined ? undefined : out
+  return Object.keys(out).length === 0 ? undefined : out
 }

@@ -24,7 +24,7 @@ import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inp
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
 import { WebChatAnswers } from '../webchat/answers.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
-import { seatLabel, seatProfile as withSeatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
+import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
 import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
 import { MAX_SPEECH_BYTES, silentWav, tidyPrompt, transcribe, type SpeechModel } from '../speech/speech.js'
 import { startWebChatRelay, webChatRelayCall, webChatRelayOffered, type RelayProgress, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
@@ -177,7 +177,7 @@ import {
 import { EXPERT_GUIDANCE, SEAT_FITS } from '../agents/seats.js'
 import { ASK_CLAUDE_TOOL } from '../tools/askExpert.js'
 import type { Tool, ToolGroup } from '../tools/types.js'
-import { applyModelChoice, ModelChoiceStore, modelChoicesFile } from '../providers/modelChoices.js'
+import { applyModelChoice, ModelChoiceStore, modelChoicesFile, type ModelChoice } from '../providers/modelChoices.js'
 import { LocalQdrant, localQdrantHome } from '../platform/node/localQdrant.js'
 import { folderUsage } from '../platform/node/folderUsage.js'
 import { SubAgentRunLog } from '../agents/subAgentRuns.js'
@@ -3043,6 +3043,42 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedSubAgentChoices: SubAgentChoice[] = []
   /** This chat: what the decision model picks for each request - skills, tools or both. Saved with the chat, carried on. */
   let chatPicks: SkillToolPicks | undefined
+  /** This chat's own provider and model; undefined follows the shared choice. Saved with the chat, carried on in it. */
+  let chatModel: ChatModel | undefined
+  /** The Images box and Thinking level remembered for `chatModel` (providers/modelChoices.ts), read with the settings. */
+  let chatModelChoice: ModelChoice | undefined
+  /** What the page was last told, so a chat coming back announces its model only when that changed. */
+  let announcedChatModel = ''
+
+  /**
+   * The profile answering in this chat: its own provider and model when it has them, else the shared choice. **Every
+   * read of "the model the chat uses" goes through here**; `resolveActiveProfile` alone is the shared choice. A chat
+   * whose provider was deleted falls back to the shared one.
+   */
+  function activeProfileHere(config: LightCodeConfig): ProviderProfile {
+    const own = chatModelProfile(config)
+    return own === undefined ? resolveActiveProfile(config) : applyModelChoice(withSeatModel(own, chatModel?.model), chatModelChoice)
+  }
+  function chatModelProfile(config: LightCodeConfig): ProviderProfile | undefined {
+    return chatModel === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === chatModel?.profileId)
+  }
+  async function readChatModelChoice(config: LightCodeConfig): Promise<void> {
+    const own = chatModelProfile(config)
+    chatModelChoice = own === undefined || chatModel === undefined ? undefined : await modelChoices.lookup(own.baseUrl, chatModel.model).catch(() => undefined)
+  }
+  /** After this chat's model was set, or another chat with its own (or none) took its place: everything that reads it. */
+  async function applyChatModel(): Promise<void> {
+    announcedChatModel = JSON.stringify(chatModel ?? null)
+    cachedAuth = undefined
+    await loadSettings()
+    await postProfiles()
+    await postAgents()
+    await postSettings()
+    await postCapabilities()
+  }
+  function announceChatModel(): void {
+    if (JSON.stringify(chatModel ?? null) !== announcedChatModel && (chatModel !== undefined || announcedChatModel !== '')) reportFailure('applyChatModel', applyChatModel())
+  }
   /** The suggestion being worked out for the chat box; a newer request stops it. */
   let completionAbort: AbortController | undefined
   /** Set by a turn that stopped at the context limit; the handoff starts once that turn has finished. */
@@ -3827,6 +3863,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedVisionSet = false
   async function loadSettings(): Promise<LightCodeConfig> {
     const { config } = await configManager.load()
+    await readChatModelChoice(config)
     cachedApprovals = approvalsFrom(config.approvals)
     cachedRiskyCommands = riskyCommandRules(config.commands)
     // Reported to the panel exactly as stored, so what is shown is what the approval path reads.
@@ -3843,7 +3880,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     cachedVisionTool = (() => {
       if (!cachedVisionSet) return false
       try {
-        const active = resolveActiveProfile(config)
+        const active = activeProfileHere(config)
         return !resolveModelCapabilities(active.model, active.modelCapabilities).supportsVision
       } catch {
         return false
@@ -3876,7 +3913,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if (cachedSubAgents === undefined) return []
       let main: ProviderProfile | undefined
       try {
-        main = resolveActiveProfile(config)
+        main = activeProfileHere(config)
       } catch {
         main = undefined
       }
@@ -3963,7 +4000,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      */
     const junior = ((): { model: string; label?: string } | undefined => {
       try {
-        return resolveActiveProfile(config)
+        return activeProfileHere(config)
       } catch {
         return undefined
       }
@@ -5813,7 +5850,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const profiles = await Promise.all(
       (config.profiles ?? []).map((profile) => toSummary(profile, secrets)),
     )
-    post({ type: 'profiles', profiles, activeProfileId: config.activeProfileId })
+    post({
+      type: 'profiles',
+      profiles,
+      activeProfileId: config.activeProfileId,
+      ...(chatModel !== undefined && chatModelProfile(config) !== undefined ? { chatModel } : {}),
+    })
   }
 
   /**
@@ -5867,6 +5909,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * differs - a codebase with its own config, or a profile an older window saved, gets what was chosen elsewhere.
    */
   async function restoreModelChoice(config: LightCodeConfig): Promise<LightCodeConfig> {
+    // This chat's own model has its choice read beside it: the shared profile is not touched for it.
+    if (chatModelProfile(config) !== undefined) {
+      await readChatModelChoice(config)
+      return config
+    }
     let active: ProviderProfile
     try {
       active = resolveActiveProfile(config)
@@ -6601,7 +6648,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const config = (await configManager.load()).config
     let main: ProviderProfile | undefined
     try {
-      main = resolveActiveProfile(config)
+      main = activeProfileHere(config)
     } catch {
       main = undefined
     }
@@ -6667,7 +6714,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       return
     }
     try {
-      const chat = resolveActiveProfile(config)
+      const chat = activeProfileHere(config)
       const provider = createChatProvider(chat, httpClient, authStrategyFor(config, chat), logger, services.languageModels)
       const tidied = await tidyPrompt(provider, heard.text)
       if (tidied.error !== undefined) logger.info(`speech: could not tidy the transcript - ${tidied.error}`)
@@ -6729,7 +6776,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const found = visionModelFrom(config)
     let chatSeesImages = false
     try {
-      const active = resolveActiveProfile(config)
+      const active = activeProfileHere(config)
       chatSeesImages = resolveModelCapabilities(active.model, active.modelCapabilities).supportsVision
     } catch {
       // No chat profile yet.
@@ -6993,7 +7040,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const picked = services.openCode === true && config.openCode?.profileId !== undefined ? (config.profiles ?? []).find((p) => p.id === config.openCode?.profileId) : undefined
     if (picked !== undefined) return withSeatModel(picked, config.openCode?.model)
     try {
-      return resolveActiveProfile(config)
+      return activeProfileHere(config)
     } catch {
       return undefined
     }
@@ -7866,6 +7913,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ...(activePlan !== undefined ? { plan: activePlan, planProgress: activePlanProgress } : {}),
           ...(activeStrategy !== undefined ? { strategy: activeStrategy, strategyProgress, strategyExchanges } : {}),
           ...(chatPicks !== undefined ? { skillToolPicks: chatPicks } : {}),
+          ...(chatModel !== undefined ? { chatModel } : {}),
         }
         await inSteeringOrder(() => writePendingSteering(pending, steering))
       }
@@ -7894,6 +7942,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // The strategy this chat follows and where its loops stand, restored with it like the plan.
       ...(activeStrategy !== undefined ? { strategy: activeStrategy, strategyProgress, strategyExchanges } : {}),
       ...(chatPicks !== undefined ? { skillToolPicks: chatPicks } : {}),
+      ...(chatModel !== undefined ? { chatModel } : {}),
     }
 
     try {
@@ -7993,6 +8042,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     activeStrategy = source.strategy
     strategyProgress = source.strategyProgress ?? {}
     chatPicks = source.skillToolPicks
+    chatModel = isChatModel(source.chatModel) ? source.chatModel : undefined
+    chatModelChoice = undefined
     strategyExchanges = source.strategyExchanges ?? []
     strategyLastRole = undefined
     resetHandOvers(0)
@@ -8004,12 +8055,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     postPlanProgress()
     void postStrategies()
     post({ type: 'chatSkillToolPicks', value: chatPicks ?? 'off' })
+    announceChatModel()
   }
 
   /** Where a chat that has no message yet keeps its plan and strategy (`agent/chatSteering.ts`). */
   const pendingSteeringPath = (): string | undefined => (workspaceRoot === undefined ? undefined : pendingSteeringFile(storageDir, workspaceRoot))
 
-  async function startNewTask(options: { keepStrategy?: Strategy | undefined; keepPicks?: SkillToolPicks | undefined } = {}): Promise<void> {
+  async function startNewTask(options: { keepStrategy?: Strategy | undefined; keepPicks?: SkillToolPicks | undefined; keepModel?: ChatModel | undefined } = {}): Promise<void> {
     // The current task is already saved after each turn, so nothing needs flushing here.
     conversation.reset()
     crashResumes = 0
@@ -8033,6 +8085,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     activeStrategy = options.keepStrategy
     // The skill-and-tool switch goes with the chat it was set in into one started from it (+), and nowhere else.
     chatPicks = options.keepPicks
+    // Its own provider and model too: the same chat, a new conversation.
+    chatModel = options.keepModel
     strategyProgress = {}
     strategyExchanges = []
     strategyLastRole = undefined
@@ -8044,7 +8098,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // strategy is written for the empty chat, so a reload before its first message keeps it too.
     const pending = pendingSteeringPath()
     if (pending !== undefined && backgroundRun !== true) {
-      if (options.keepStrategy !== undefined || options.keepPicks !== undefined) await persistActiveTask()
+      if (options.keepStrategy !== undefined || options.keepPicks !== undefined || options.keepModel !== undefined) await persistActiveTask()
       else await inSteeringOrder(() => clearPendingSteering(pending))
     }
 
@@ -8052,6 +8106,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     post({ type: 'plan', plan: '' })
     postPlanProgress()
     void postStrategies()
+    // A scheduled run's set-aside conversation uses the shared model; the page keeps showing the user's own chat.
+    if (backgroundRun !== true) announceChatModel()
     await postTasks()
   }
 
@@ -8227,7 +8283,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const { config } = await configManager.load()
     let profile: ProviderProfile
     try {
-      profile = resolveActiveProfile(config)
+      profile = activeProfileHere(config)
     } catch (error) {
       return { ok: false, detail: `No model is chosen for this chat: ${error instanceof Error ? error.message : String(error)}` }
     }
@@ -8470,7 +8526,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const previousTitle = deriveTitle(messages)
       const facts = handoffFacts(messages)
       const config = await loadSettings()
-      const profile = resolveActiveProfile(config)
+      const profile = activeProfileHere(config)
       const capabilities = withReportedWindow(
         resolveModelCapabilities(profile.model, profile.modelCapabilities),
         await reportedWindowFor(config, profile),
@@ -8532,7 +8588,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
       // The same work continues in the new chat, so its strategy and what passed under it come too.
       const carried = { strategy: activeStrategy, progress: strategyProgress, exchanges: strategyExchanges }
-      await startNewTask({ keepPicks: chatPicks })
+      await startNewTask({ keepPicks: chatPicks, keepModel: chatModel })
       activeStrategy = carried.strategy
       strategyProgress = carried.progress
       strategyExchanges = carried.exchanges
@@ -8558,7 +8614,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function deleteTask(id: string): Promise<void> {
     // Cascades to the task's spilled tool results inside the store.
     await taskStore.delete(id)
-    if (id === activeTaskId) await startNewTask()
+    if (id === activeTaskId) await startNewTask({ keepModel: chatModel })
     else await postTasks()
   }
 
@@ -8758,7 +8814,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // leave the very first turn's spilled output unredacted.
       await knownSecretValues()
 
-      const profile = resolveActiveProfile(config)
+      const profile = activeProfileHere(config)
       // The wire adapter is chosen per profile; auth composes with any of them (§10).
       const provider = createChatProvider(
         profile,
@@ -10115,11 +10171,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function handleSetModelImages(value: boolean): Promise<void> {
     try {
       const { config } = await configManager.load()
-      const active = resolveActiveProfile(config)
+      const active = activeProfileHere(config)
       const known = resolveModelCapabilities(active.model, undefined).supportsVision
-      await configManager.save('user', {
-        profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withCapability(p, 'supportsVision', value, known) : p)),
-      })
+      // A chat's own model: the remembered choice is what it reads, and the shared profile stays as it is.
+      if (chatModelProfile(config) === undefined) {
+        await configManager.save('user', {
+          profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withCapability(p, 'supportsVision', value, known) : p)),
+        })
+      }
       await modelChoices.remember(active.baseUrl, active.model, { images: value === known ? null : value }).catch((error: unknown) => logger.warn(`Could not remember the Images choice: ${String(error)}`))
       await loadSettings()
       await postProfiles()
@@ -10136,10 +10195,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (level !== null && !THINKING_ORDER.includes(level)) return
     try {
       const { config } = await configManager.load()
-      const active = resolveActiveProfile(config)
-      await configManager.save('user', {
-        profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withThinkingLevel(p, level ?? undefined) : p)),
-      })
+      const active = activeProfileHere(config)
+      if (chatModelProfile(config) === undefined) {
+        await configManager.save('user', {
+          profiles: (config.profiles ?? []).map((p) => (p.id === active.id ? withThinkingLevel(p, level ?? undefined) : p)),
+        })
+      }
       await modelChoices.remember(active.baseUrl, active.model, { thinking: level }).catch((error: unknown) => logger.warn(`Could not remember the Thinking choice: ${String(error)}`))
       await loadSettings()
       await postProfiles()
@@ -10148,6 +10209,28 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } catch (error) {
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /** This chat's own provider and model, or back to the shared choice. Kept with the chat; the config is not written. */
+  async function handleSetChatModel(value: { profileId: string; model?: string } | null): Promise<void> {
+    if (value === null) chatModel = undefined
+    else {
+      const { config } = await configManager.load()
+      const profile = (config.profiles ?? []).find((p) => p.id === value.profileId)
+      if (profile === undefined) {
+        post({ type: 'error', message: `Profile "${value.profileId}" no longer exists.` })
+        return
+      }
+      const model = value.model?.trim()
+      const next = { profileId: profile.id, model: model === undefined || model === '' ? profile.model : model }
+      if (!isChatModel(next)) {
+        post({ type: 'error', message: 'A model name is needed.' })
+        return
+      }
+      chatModel = next
+    }
+    await persistActiveTask()
+    await applyChatModel()
   }
 
   async function handleSetActiveProfile(id: string, forProject?: boolean): Promise<void> {
@@ -10303,7 +10386,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       return
     }
     const config = await loadSettings()
-    const profile = resolveActiveProfile(config)
+    const profile = activeProfileHere(config)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     const result = await compactHistory(repairUnansweredToolCalls(conversation.toModelMessages()), provider, { keepRecent: 4 })
     const summary = result.compacted ? result.messages.find(isSummaryMessage) : undefined
@@ -10375,7 +10458,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     let chatModel: string | undefined
     let chatProfileId: string | undefined
     try {
-      const active = resolveActiveProfile(config)
+      const active = activeProfileHere(config)
       chatModel = active.model
       chatProfileId = active.id
     } catch {
@@ -10411,7 +10494,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const config = await loadSettings()
       // A profile chosen for suggestions (a small, fast model), else the chat's own.
       const chosen = config.composerCompletionProfileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === config.composerCompletionProfileId)
-      const profile = withSeatModel(chosen ?? resolveActiveProfile(config), config.composerCompletionModel)
+      const profile = withSeatModel(chosen ?? activeProfileHere(config), config.composerCompletionModel)
       asking = profile.model
       /*
        * Thinking off (reported: "type suggestions doesn't seem to work", with Qwen3 and then Gemini). Both think before they answer
@@ -10502,7 +10585,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const shown = diff.out.length > 24_000 ? `${diff.out.slice(0, 24_000)}\n... (diff cut here)` : diff.out
 
     const config = await loadSettings()
-    const profile = resolveActiveProfile(config)
+    const profile = activeProfileHere(config)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     let text = ''
     for await (const chunk of provider.streamChat([
@@ -11237,7 +11320,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         post({ type: 'error', message: 'That profile no longer exists.' })
         return
       }
-      const profile = chosen ?? resolveActiveProfile(config)
+      const profile = chosen ?? activeProfileHere(config)
 
       const provider = createChatProvider(
         profile,
@@ -14041,7 +14124,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       context = { ...context, skillText: (await fs.readFile(found.filePath, 'utf8').catch(() => '')).slice(0, 16_000) }
     }
     const config = await loadSettings()
-    const profile = resolveActiveProfile(config)
+    const profile = activeProfileHere(config)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     let text = ''
     for await (const chunk of provider.streamChat(explainMessages(JSON.parse(redact(JSON.stringify(context), cachedSecretValues)) as Record<string, unknown>))) {
@@ -14280,7 +14363,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const config = await loadSettings()
     const chosen = request.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === request.profileId)
     if (request.profileId !== undefined && chosen === undefined) throw new Error(`The provider chosen for this feed's monitoring agent is not in the settings monitoring runs with. Choose another in the feed's settings.`)
-    const profile = withSeatModel(chosen ?? resolveActiveProfile(config), request.model)
+    const profile = withSeatModel(chosen ?? activeProfileHere(config), request.model)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     const alerts = JSON.parse(redact(JSON.stringify(request.alerts.slice(0, 40)), cachedSecretValues)) as AgentAlert[]
     // Every feed, as Fire Code handed them over: what the alert tools look into, and this feed among them.
@@ -14428,7 +14511,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   /** An alert's HTML repaired for display, by the model monitoring explains with. Secrets are taken out first, as for an explanation. */
   async function repairAlertHtml(html: string, problem: string | undefined): Promise<string> {
     const config = await loadSettings()
-    const profile = resolveActiveProfile(config)
+    const profile = activeProfileHere(config)
     const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
     let text = ''
     for await (const chunk of provider.streamChat(repairHtmlMessages(redact(html, cachedSecretValues), problem))) {
@@ -19949,7 +20032,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function postCapabilities(): Promise<void> {
     try {
       const config = await restoreModelChoice((await configManager.load()).config)
-      const profile = resolveActiveProfile(config)
+      const profile = activeProfileHere(config)
       const capabilities = withReportedWindow(
         resolveModelCapabilities(profile.model, profile.modelCapabilities),
         await reportedWindowFor(config, profile),
@@ -21761,7 +21844,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        */
       // Taken in the same step that clears the chat, never applied afterwards: a chat opened from History in between
       // would otherwise have its own strategy progress overwritten by the late second step.
-      reportFailure('startNewTask', startNewTask({ keepStrategy: activeStrategy, keepPicks: chatPicks }))
+      reportFailure('startNewTask', startNewTask({ keepStrategy: activeStrategy, keepPicks: chatPicks, keepModel: chatModel }))
     } else if (message.type === 'startHandoff') {
       reportFailure('handleHandoff', handleHandoff())
     } else if (message.type === 'cancelHandoff') {
@@ -22953,6 +23036,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       reportFailure('handleDeleteProfile', handleDeleteProfile(message.id))
     } else if (message.type === 'setProfileModel') {
       reportFailure('handleSetProfileModel', handleSetProfileModel(message.id, message.model))
+    } else if (message.type === 'setChatModel') {
+      reportFailure('handleSetChatModel', handleSetChatModel(message.value))
     } else if (message.type === 'setModelImages') {
       reportFailure('handleSetModelImages', handleSetModelImages(message.value))
     } else if (message.type === 'setModelThinking') {
@@ -23070,7 +23155,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         return part.finally(() => unfinished.delete(name))
       })
       if (!preparing && (config.profiles ?? []).length > 0) {
-        const profile = resolveActiveProfile(config)
+        const profile = activeProfileHere(config)
         parts.push(
           timed(
             'Model gateway sign-in',
@@ -23675,6 +23760,8 @@ ${contents}
      * that would drift (the same reasoning as threading `schedule` through in the first place).
      */
     const saved = {
+      chatPicks,
+      chatModel,
       messages: conversation.toArray(),
       taskId: activeTaskId,
       createdAt: activeTaskCreatedAt,
@@ -23743,6 +23830,10 @@ ${contents}
       strategyProgress = saved.strategyProgress
       strategyExchanges = saved.strategyExchanges
       strategyLastRole = saved.strategyLastRole
+      chatPicks = saved.chatPicks
+      chatModel = saved.chatModel
+      chatModelChoice = undefined
+      cachedAuth = undefined
       truncationStore.startTask(saved.handles)
       readFiles.clear()
       for (const file of saved.readFiles) readFiles.add(file)
@@ -23752,6 +23843,8 @@ ${contents}
       post({ type: 'plan', plan: activePlan ?? '' })
       postPlanProgress()
       void postStrategies()
+      // Anything the page asked during the run was answered with the shared model.
+      if (chatModel !== undefined) reportFailure('applyChatModel', applyChatModel())
 
       runningScheduleId = undefined
       runStartedAt = undefined

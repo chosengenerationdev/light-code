@@ -208,6 +208,8 @@ describe('finding the right topic', () => {
       ['remind the agent of what it learned at the right time', 'memory'],
       ['are learnings stored in local qdrant', 'memory'],
       ['do I need a provider for every model', 'providers'],
+      ['can I use a certain model only in one chat', 'providers'],
+      ['changing the model changes it in all chats', 'providers'],
       ['does the reranker work for codebase search too', 'reranker'],
       ['what does test reranker show', 'reranker'],
       ['can the decision model choose the right skill and tool', 'decision-model'],

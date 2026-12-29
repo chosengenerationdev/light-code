@@ -209,6 +209,9 @@ export function App(props: AppProps): ReactElement {
   /** The active provider's model list, for the model dropdown under the message box. */
   const [activeModels, setActiveModels] = useState<{ profileId: string; models: string[] } | undefined>(undefined)
   const [activeProfileId, setActiveProfileId] = useState<string | undefined>(undefined)
+  /** This chat's own provider and model; undefined follows `activeProfileId`, which every chat shares. */
+  const [chatModel, setChatModel] = useState<{ profileId: string; model: string } | undefined>(undefined)
+  const chatProfileId = chatModel?.profileId ?? activeProfileId
   const [profilesLoaded, setProfilesLoaded] = useState(false)
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | undefined>(undefined)
   const [pendingForm, setPendingForm] = useState<PendingForm | undefined>(undefined)
@@ -833,6 +836,7 @@ export function App(props: AppProps): ReactElement {
       } else if (message.type === 'profiles') {
         setProfiles(message.profiles)
         setActiveProfileId(message.activeProfileId)
+        setChatModel(message.chatModel)
         setProfilesLoaded(true)
       } else if (message.type === 'profileSaved') {
         setView('chat')
@@ -1346,15 +1350,15 @@ export function App(props: AppProps): ReactElement {
    * provider changes. A gateway with no list answers empty, and the dropdown then shows the current model alone.
    */
   useEffect(() => {
-    if (activeProfileId === undefined) return undefined
-    const id = activeProfileId
+    if (chatProfileId === undefined) return undefined
+    const id = chatProfileId
     const unsubscribe = props.transport.onMessage((raw) => {
       const message = raw as HostToUiMessage
       if (message.type === 'profileModels' && message.profileId === id) setActiveModels({ profileId: id, models: message.models })
     })
     props.transport.post({ type: 'requestProfileModels', profileId: id } satisfies UiToHostMessage)
     return unsubscribe
-  }, [props.transport, activeProfileId])
+  }, [props.transport, chatProfileId])
 
   const openSettings = (): void => {
     const outgoing: UiToHostMessage = { type: 'requestProfiles' }
@@ -3167,11 +3171,25 @@ export function App(props: AppProps): ReactElement {
             mentionCandidates={mentionCandidates}
             mentionAnsweredFor={mentionAnsweredFor}
             onQueryMentions={queryMentions}
-            profiles={profiles}
-            activeProfileId={activeProfileId}
-            onSelectProfile={setActiveProfile}
-            activeProfileModels={activeModels !== undefined && activeModels.profileId === activeProfileId ? activeModels.models : undefined}
-            onSelectModel={(id, model) => props.transport.post({ type: 'setProfileModel', id, model } satisfies UiToHostMessage)}
+            // Settings keeps the profiles as saved; only what is shown under the message box is this chat's.
+            profiles={chatModel === undefined ? profiles : profiles.map((profile) => (profile.id === chatModel.profileId ? { ...profile, model: chatModel.model } : profile))}
+            activeProfileId={chatProfileId}
+            onSelectProfile={(id) => {
+              if (chatModel === undefined) setActiveProfile(id)
+              else if (id !== chatModel.profileId) props.transport.post({ type: 'setChatModel', value: { profileId: id } } satisfies UiToHostMessage)
+            }}
+            activeProfileModels={activeModels !== undefined && activeModels.profileId === chatProfileId ? activeModels.models : undefined}
+            onSelectModel={(id, model) =>
+              props.transport.post(
+                (chatModel === undefined ? { type: 'setProfileModel', id, model } : { type: 'setChatModel', value: { profileId: id, model } }) satisfies UiToHostMessage,
+              )
+            }
+            modelForThisChat={chatModel !== undefined}
+            onSetModelForThisChat={(own) => {
+              const current = profiles.find((profile) => profile.id === chatProfileId) ?? profiles[0]
+              if (own && current === undefined) return
+              props.transport.post({ type: 'setChatModel', value: own && current !== undefined ? { profileId: current.id, model: current.model } : null } satisfies UiToHostMessage)
+            }}
             modelSeesImages={modelImages?.sees}
             imagesSetHere={modelImages?.setHere}
             onSetModelImages={(value) => props.transport.post({ type: 'setModelImages', value } satisfies UiToHostMessage)}

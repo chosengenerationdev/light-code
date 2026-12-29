@@ -1,5 +1,10 @@
 # @chosengeneration/fire-code
 
+## 0.181.0 (Fire Open Code 0.3.57)
+
+- **A provider and model for one chat only.** Tick **This chat only** beside them under the message box, then choose: that chat uses its own from then on, through restarts, handoffs and new conversations in it, and your other chats keep theirs. Untick it to follow the shared choice again.
+- **Picks stays as set** when a scheduled run borrows the chat, or the app restarts before the chat's first message.
+
 ## 0.180.0 (Fire Open Code 0.3.56)
 
 - **Agentic board: a report of completed work.** **Report…** on the board lists the issues completed in a date range, the last week at first: the Jira ID, a short description the agent writes from the issue, the requestor and when it was completed. **Copy table** pastes into Excel, Word, a wiki or a mail, and **Export to Excel…** saves a workbook with links to the issues and real dates.

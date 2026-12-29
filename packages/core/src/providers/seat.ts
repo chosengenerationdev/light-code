@@ -94,6 +94,21 @@ export function withCapability(
   }
 }
 
+/**
+ * A provider and model used by one chat only (asked for: "use a certain model and provider only in a certain chat").
+ * The shared choice - `activeProfileId` and the profile's own model - is every chat's, because they share the config.
+ */
+export interface ChatModel {
+  profileId: string
+  model: string
+}
+
+export function isChatModel(value: unknown): value is ChatModel {
+  if (value === null || typeof value !== 'object') return false
+  const { profileId, model } = value as Record<string, unknown>
+  return typeof profileId === 'string' && profileId !== '' && typeof model === 'string' && model.trim() !== '' && model.length <= 200
+}
+
 /** How a seat is named on screen: the profile, and the model when it is not the profile's own. */
 export function seatLabel(profile: { label: string; model?: string | undefined }, model: string | undefined): string {
   const chosen = model?.trim()

@@ -46,6 +46,8 @@ export interface Task {
   strategyProgress?: StrategyProgress
   /** What the decision model picks for each request in this chat: skills, tools or both. */
   skillToolPicks?: 'skills' | 'tools' | 'both'
+  /** The provider and model this chat alone uses (`providers/seat.ts`); absent follows the shared choice. */
+  chatModel?: { profileId: string; model: string }
   /** Every consultation made under it: what was asked, answered and decided (`StrategyExchange`). */
   strategyExchanges?: StrategyExchange[]
   /**

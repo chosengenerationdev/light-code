@@ -225,7 +225,7 @@ Folders you always want readable go in config:filesystem.readRoots.
       'glm', 'kimi', 'qwen', 'vllm', 'sglang', 'tool call parser', 'tool_call', 'tool_call tags', 'in its reply instead of calling', 'model names', 'name starts with', 'glm 400', 'http 400 glm', 'bad request glm', 'images box', 'supports images', 'thinking slider', 'thinking effort', 'thinking level', 'reasoning effort', 'thinking button', 'thinking levels', 'think harder', 'think less', 'think more', 'gemini think', 'no off for thinking', 'more thinking', 'max thinking', 'extra high', 'minimal thinking', 'thinking budget', 'thinking_token_budget', 'gemini thinking level', 'glm reasoning effort', 'image support per model', 'model supports images', 'remember images', 'remember thinking', 'reselect thinking', 'reselect images', 'images every time', 'forgets images', 'forgets thinking level', 'enable_thinking', 'reasoning_content', 'glm-latest', 'glm latest', 'no version in the model name', 'kimi thinking', 'kimi k3', 'kimi levels', 'thinking only on off', 'fuzzy model name', 'model alias thinking',
       'provider', 'api key', 'model', 'gateway', 'openai', 'anthropic', 'gemini', 'deepseek',
       'mtls', 'certificate', 'proxy', 'ca', 'token', '401', 'profile', 'gemini through a gateway', 'gemini openai compatible',
-      'thought signature', 'gemini 4', 'gemini 3', 'qwen', 'choose the model', 'model dropdown', 'switch model', 'select a model',
+      'thought signature', 'gemini 4', 'gemini 3', 'qwen', 'choose the model', 'model dropdown', 'this chat only', 'model for one chat', 'model in one chat', 'only in one chat', 'one chat only', 'certain model', 'in all chats', 'different model per chat', 'different models in different chats', 'model changes in all chats', 'model per chat', 'provider per chat', 'switch model', 'select a model',
     ],
     body: `
 **Seats take a provider and a model.** Every seat - each specialist role in Agents, the decision model, the
@@ -247,6 +247,14 @@ only — a repository must never be able to repoint where your prompts and your 
 provider lists; choosing one changes that profile's model, exactly as editing it in Settings → Providers does (so a seat
 using the profile with no model of its own follows). A provider that lists no models shows its current one; type
 another under Settings → Providers.
+
+**A provider and model for one chat only.** The provider and model under the message box are shared: changing them
+changes every chat (in Fire Code, every chat using the same settings file). To use another model in one chat, tick
+**This chat only** beside them **first**, then choose. That chat keeps its own provider and model through a restart, a
+sleep, a handoff and a new conversation started in it; other chats and Settings → Providers are not changed. Untick it
+to go back to the shared choice. A new Fire Code chat tab, and an older conversation opened from History that had none
+of its own, use the shared choice. So do scheduled runs. Images and Thinking stay per model: setting them in such a chat
+is remembered for that model wherever it is used. In Fire Open Code the model for OpenCode is picked in its own panel.
 
 **The model dropdown is never a hard dependency.** It is filled from the provider's models
 endpoint, which gateways frequently answer with their own catalogue or a 404, so free-text entry

@@ -5666,6 +5666,17 @@ able to made to it". `rag/readOnlyStore.ts`; `readOnly` on a `vectorStores` entr
   *inside* a connection - which would quietly make it writable. `ConfigManager.saveNow` writes it, `parseConfig` applies it.
 - Fire Code: feeds may read from one; team history and meanings caches may not (`read_only_ids`).
 
+## 12cd. A provider and model for one chat (VS Code 0.288.0, host 0.271.0, Fire Code 0.181.0, Fire Open Code 0.3.57)
+
+Asked for: "use a certain model and provider only in a certain chat" - the choice under the message box is in the config
+every chat shares. **This chat only** (Composer) sends `setChatModel`; `ChatModel` (providers/seat.ts) is kept on the task
+and in the pending file, like Picks: adopted by `adoptSteering`, kept by "+" in the chat, a handoff and a scheduled run;
+not carried to a new Fire Code tab. **`activeProfileHere(config)` is the one read of "the model this chat uses" in
+bridge.ts; `resolveActiveProfile` is the shared one** - calling it for anything the chat does ignores the chat's choice.
+The shared config is never written for it: Images and Thinking go to `ModelChoiceStore` alone and are applied from there.
+The `profiles` message keeps the saved profiles (the Providers form edits them) and carries `chatModel` beside them.
+`apps/host/src/chatModel.test.ts` runs two hosts on one config. Fire Open Code's own picker (`openCode.profileId`) is unchanged.
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into

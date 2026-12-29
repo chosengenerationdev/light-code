@@ -126,6 +126,9 @@ export interface ChatProps {
   onSelectProfile: (id: string) => void
   activeProfileModels?: readonly string[] | undefined
   onSelectModel?: (profileId: string, model: string) => void
+  /** Whether the provider and model above are this chat's own, and the box that says so. */
+  modelForThisChat?: boolean | undefined
+  onSetModelForThisChat?: (own: boolean) => void
   modelSeesImages?: boolean | undefined
   imagesSetHere?: boolean | undefined
   onSetModelImages?: (value: boolean) => void
@@ -419,6 +422,8 @@ export function Chat(props: ChatProps): ReactElement {
         onSelectProfile={props.onSelectProfile}
         activeProfileModels={props.activeProfileModels}
         {...(props.onSelectModel !== undefined ? { onSelectModel: props.onSelectModel } : {})}
+        modelForThisChat={props.modelForThisChat}
+        {...(props.onSetModelForThisChat !== undefined ? { onSetModelForThisChat: props.onSetModelForThisChat } : {})}
         modelSeesImages={props.modelSeesImages}
         imagesSetHere={props.imagesSetHere}
         {...(props.onSetModelImages !== undefined ? { onSetModelImages: props.onSetModelImages } : {})}

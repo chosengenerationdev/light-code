@@ -123,6 +123,8 @@ export default tseslint.config(
       'apps/host/src/storageUsage.test.ts',
       'apps/host/src/readOnlySearch.test.ts',
       'apps/host/src/profileModel.test.ts',
+      // One chat's own model: two hosts on one config, against a loopback model. Ingress only.
+      'apps/host/src/chatModel.test.ts',
       'apps/host/src/typeAhead.test.ts',
       'apps/host/src/memory.test.ts',
       'apps/host/src/personalDir.test.ts',
@@ -197,6 +199,8 @@ export default tseslint.config(
       'apps/host/src/storageUsage.test.ts',
       'apps/host/src/readOnlySearch.test.ts',
       'apps/host/src/profileModel.test.ts',
+      // One chat's own model: two hosts on one config, against a loopback model. Ingress only.
+      'apps/host/src/chatModel.test.ts',
       'apps/host/src/memory.test.ts',
       // A seat's own export: a running host read over fetch.
       'apps/host/src/seatShare.test.ts',

@@ -75,6 +75,9 @@ export interface ComposerProps {
    */
   activeProfileModels?: readonly string[] | undefined
   onSelectModel?: (profileId: string, model: string) => void
+  /** Whether the provider and model above are this chat's own, and the box that says so. */
+  modelForThisChat?: boolean | undefined
+  onSetModelForThisChat?: (own: boolean) => void
   /**
    * The Images box beside the model picker: whether the selected model reads images (from the capability table, or
    * as the user set it for this model), whether the user set it, and how to change it. Per model, not per provider.
@@ -1198,7 +1201,7 @@ export function Composer(props: ComposerProps): ReactElement {
           `profiles.length > 0`, which hid the expert indicator too — so "is the expert
           actually on?" was unanswerable without opening Settings. */}
       {(props.profiles.length > 0 || props.expertEnabled) && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px 8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '0 10px 8px' }}>
           {props.profiles.length > 0 && (
             <Select
               compact
@@ -1244,6 +1247,28 @@ export function Composer(props: ComposerProps): ReactElement {
               />
             )
           })()}
+          {props.onSetModelForThisChat !== undefined && props.profiles.length > 0 && (
+            <label
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: fs(11), color: props.modelForThisChat === true ? colors.accent : colors.muted, cursor: props.isStreaming ? 'default' : 'pointer', whiteSpace: 'nowrap' }}
+              title={
+                props.isStreaming
+                  ? 'A reply is running. Wait for it to finish, or press Stop.'
+                  : props.modelForThisChat === true
+                    ? 'This chat has its own provider and model: changing them here leaves other chats alone. Untick to use the choice your other chats share.'
+                    : 'Provider and model are shared by all your chats. Tick this first, then choose, to change them for this chat only.'
+              }
+            >
+              <input
+                type="checkbox"
+                aria-label="Use this provider and model in this chat only"
+                checked={props.modelForThisChat === true}
+                {...disabledWhen([props.isStreaming, 'A reply is running. Wait for it to finish, or press Stop.'], { enabledTitle: 'Keep the provider and model for this chat only' })}
+                onChange={(event) => props.onSetModelForThisChat?.(event.target.checked)}
+                style={{ margin: 0 }}
+              />
+              This chat only
+            </label>
+          )}
           {props.onSetThinking !== undefined && props.thinkingSteps !== undefined && props.thinkingSteps.length > 0 && (
             <ThinkingSlider steps={props.thinkingSteps} level={props.thinkingLevel} busy={props.isStreaming} onChange={props.onSetThinking} />
           )}
