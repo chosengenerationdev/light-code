@@ -193,7 +193,9 @@ describe('the web chat', () => {
     await until((m) => m.type === 'done')
     expect(await fs.readFile(path.join(workspace, 'data.json'), 'utf8')).toBe('{"a": 1}')
     const shown = inbox.filter((m) => m.type === 'textChunk').map((m) => String(m['text']))
-    expect(shown).toContain('I will write it.')
+    // Reported: "it shows lot of informational message": words before a call are its thinking, not a reply.
+    expect(shown.join('')).not.toContain('I will write it.')
+    expect(inbox.some((m) => m.type === 'reasoningChunk' && m['text'] === 'I will write it.')).toBe(true)
     expect(shown.at(-1)).toBe('All done.')
     expect(shown.join('')).not.toContain('tool_call')
     expect(inbox.filter((m) => m.type === 'error')).toEqual([])

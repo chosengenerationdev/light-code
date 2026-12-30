@@ -37,6 +37,8 @@ export interface FreshId {
   as: 'uuid' | 'null'
 }
 
+export type CapturedModel = Pick<WebChatSetup, 'request' | 'response' | 'method' | 'backendUrl' | 'freshIds'>
+
 export interface WebChatSetup {
   version: 1
   /** The chat page the user opens in Chrome, e.g. https://ai-chat.example.internal/chat. */
@@ -76,6 +78,10 @@ export interface WebChatSetup {
   /** The model the captured request named, for showing; `modelOverride` replaces it in a JSON body. */
   model?: string
   modelOverride?: string
+  /** Other models this web chat has, by the name its request uses: any chat may pick one. */
+  models?: string[] | undefined
+  /** The request of each model captured, whole: models may differ by more than a name. Every one was approved. */
+  captured?: Record<string, CapturedModel> | undefined
   capturedAt: string
   /** The longest message the coding test saw arrive whole, when a long one did not. */
   maxChars?: number | undefined
@@ -159,18 +165,70 @@ export function bodyTemplate(body: string, marker: string, contentType: string |
   return { body: body.split(marker).join(QUESTION_PLACEHOLDER), encoding }
 }
 
-/** The model a JSON body names, if any (a top-level `model`, or `model` one level down). */
-export function modelIn(body: string): string | undefined {
+const MODEL_KEY = /^(llm|chat|selected)?_?(model|llm|engine|deployment)_?(id|name|slug|key)?$/i
+
+/** Every place a JSON body names its model, nearest the top first; only those naming the same one as the first. */
+export function modelPlaces(body: string): { model: string; path: (string | number)[] }[] {
+  let value: unknown
   try {
-    const value = JSON.parse(body) as Record<string, unknown>
-    if (typeof value['model'] === 'string') return value['model']
-    for (const nested of Object.values(value)) {
-      if (nested !== null && typeof nested === 'object' && typeof (nested as Record<string, unknown>)['model'] === 'string') return (nested as Record<string, string>)['model']
-    }
+    value = JSON.parse(body)
   } catch {
-    // Not JSON.
+    return []
   }
-  return undefined
+  const found: { model: string; path: (string | number)[] }[] = []
+  const walk = (node: unknown, at: (string | number)[]): void => {
+    if (node === null || typeof node !== 'object' || at.length > 8) return
+    for (const [key, entry] of Array.isArray(node) ? node.map((item, index) => [index, item] as const) : Object.entries(node as Record<string, unknown>)) {
+      if (typeof key === 'string' && MODEL_KEY.test(key.replace(/([a-z])([A-Z])/g, '$1_$2')) && typeof entry === 'string' && entry.length > 0 && !entry.includes(QUESTION_PLACEHOLDER)) found.push({ model: entry, path: [...at, key] })
+      else walk(entry, [...at, key])
+    }
+  }
+  walk(value, [])
+  // Of two at one depth, the one called just "model" is the one that decides.
+  const plain = (path: (string | number)[]): number => (path.at(-1) === 'model' ? 0 : 1)
+  found.sort((a, b) => a.path.length - b.path.length || plain(a.path) - plain(b.path))
+  return found.filter((entry) => entry.model === found[0]?.model)
+}
+
+/** The model a JSON body names, if any. */
+export function modelIn(body: string): string | undefined {
+  return modelPlaces(body)[0]?.model
+}
+
+/** The body naming `model` instead, wherever it named one. */
+export function withModel(body: string, model: string): string {
+  const places = modelPlaces(body)
+  if (places.length === 0) return body
+  const value = JSON.parse(body) as unknown
+  for (const { path: at } of places) {
+    let node = value as Record<string | number, unknown>
+    for (const key of at.slice(0, -1)) node = node[key] as Record<string | number, unknown>
+    node[at.at(-1) as string | number] = model
+  }
+  return JSON.stringify(value)
+}
+
+/** Every model this web chat is known to have, the one it uses unless a chat says otherwise first. */
+export function webChatModels(setup: WebChatSetup): string[] {
+  const all = [setup.modelOverride, setup.model, ...Object.keys(setup.captured ?? {}), ...(setup.models ?? [])]
+  return [...new Set(all.flatMap((model) => (model === undefined || model.trim().length === 0 ? [] : [model.trim()])))]
+}
+
+/** The setup to ask one model with: its own captured request when there is one, else the captured one naming it. */
+export function setupFor(setup: WebChatSetup, model?: string): WebChatSetup {
+  const wanted = model?.trim() || setup.modelOverride?.trim()
+  if (wanted === undefined || wanted.length === 0) return setup
+  return { ...setup, ...(wanted === setup.model ? {} : setup.captured?.[wanted]), modelOverride: wanted }
+}
+
+/** A new capture of the same web chat: the models known before stay, each with the request it was captured with. */
+export function keepModels(next: WebChatSetup, before: WebChatSetup | undefined): WebChatSetup {
+  if (before === undefined || new URL(before.pageUrl).origin !== new URL(next.pageUrl).origin) return next
+  const { request, response, method, backendUrl, freshIds } = before
+  const captured = { ...(before.captured ?? {}), ...(before.model !== undefined ? { [before.model]: { request, response, method, backendUrl, freshIds } } : {}) }
+  if (next.model !== undefined) delete captured[next.model]
+  const models = webChatModels(before).filter((model) => model !== next.model && captured[model] === undefined)
+  return { ...next, ...(Object.keys(captured).length > 0 ? { captured } : {}), ...(models.length > 0 ? { models } : {}) }
 }
 
 /** The body for one question: the question written in the way the body expects, and the model replaced if asked. */
@@ -181,15 +239,7 @@ export function fillBody(setup: WebChatSetup, question: string): string {
   let body = template.split(QUESTION_PLACEHOLDER).join(written)
   const override = setup.modelOverride?.trim()
   if (override !== undefined && override.length > 0 && setup.request.encoding === 'json') {
-    try {
-      const value = JSON.parse(body) as Record<string, unknown>
-      if (typeof value['model'] === 'string') {
-        value['model'] = override
-        body = JSON.stringify(value)
-      }
-    } catch {
-      // Left as it is.
-    }
+    body = withModel(body, override)
   }
   return body
 }

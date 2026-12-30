@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest'
 import type { ChatMessage, StreamChunk, ToolDefinition } from '../providers/types.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import { testCoding, type CodingCheck } from './codingTest.js'
-import { createWebChatModels, toolCallIn, visibleReply, webChatPrompt, webChatWindow, type WebChatDriverDeps } from './driver.js'
+import { splitReply, readAnswer } from './answer.js'
+import { createWebChatModels, inAskedForm, splitThinking, toolCallIn, visibleReply, webChatPrompt, webChatWindow, type WebChatDriverDeps } from './driver.js'
 import { conversationIds, withFreshIds } from './fresh.js'
-import { fillBody, type FreshId, type WebChatSetup } from './setup.js'
+import { fillBody, keepModels, modelIn, setupFor, webChatModels, type FreshId, type WebChatSetup } from './setup.js'
 
 /** Asked for: the web chat's model "as coding assistant, instead of just consultant". */
 
@@ -15,6 +16,7 @@ const TOOLS: ToolDefinition[] = [
   { name: 'read_file', description: 'Read a file.', parameters: { type: 'object', properties: { path: string, limit: { type: 'number' } } } },
   { name: 'call_tool', description: 'Call another.', parameters: { type: 'object', properties: { name: string, arguments: { type: 'object' } } } },
 ]
+const FINISH: ToolDefinition = { name: 'attempt_completion', description: 'Finish.', parameters: { type: 'object', properties: { result: string } } }
 const args = (reply: string): unknown => {
   const call = toolCallIn(reply, TOOLS)
   return call === undefined || call === 'cut' ? call : { name: call.name, ...(JSON.parse(call.arguments) as object) }
@@ -83,12 +85,116 @@ describe('the message for one step', () => {
 const deps = (ask: WebChatDriverDeps['ask'], problem?: string): WebChatDriverDeps => ({ setup: () => Promise.resolve(SETUP), problem: () => Promise.resolve(problem), ask })
 async function run(models: ReturnType<typeof createWebChatModels>): Promise<StreamChunk[]> {
   const chunks: StreamChunk[] = []
-  for await (const chunk of models.chat({ model: 'web-chat', messages: [{ role: 'user', content: 'Hi' }], tools: TOOLS })) chunks.push(chunk)
+  for await (const chunk of models.chat({ model: 'web-chat', messages: [{ role: 'user', content: 'Hi' }], tools: [...TOOLS, FINISH] })) chunks.push(chunk)
   return chunks
 }
 
+const textOf = (chunks: StreamChunk[]): string => chunks.map((chunk) => (chunk.type === 'text' ? chunk.text : '')).join('')
+const thoughtOf = (chunks: StreamChunk[]): string => chunks.map((chunk) => (chunk.type === 'reasoning' || chunk.type === 'textWasReasoning' ? chunk.text : '')).join('')
+const CALL = '\n<tool_call name="read_file"><param name="path">a</param></tool_call>'
+
+// Reported: "When web chat drives it, it shows lot of informational message, I guess they are supposed to be shown as thought process?"
+describe('what is thinking and what is a reply', () => {
+  const steps = (progress: Partial<WebChatProgress>[], text: string): Promise<StreamChunk[]> =>
+    run(
+      createWebChatModels(
+        deps(async (_question, { onProgress }) => {
+          for (const entry of progress) {
+            onProgress({ phase: 'answering', elapsedMs: 1, ...entry })
+            await new Promise((resolve) => setTimeout(resolve, 5))
+          }
+          return { text }
+        }),
+      ),
+    )
+  it('shows a long reply as it comes, and takes it back as thinking when a call follows', async () => {
+    const long = 'I look at one thing after another. '.repeat(30).trim()
+    const chunks = await steps([{ text: long }], `${long} Now.${CALL}`)
+    expect(chunks).toContainEqual({ type: 'textWasReasoning', text: long })
+    expect(thoughtOf(chunks)).toBe(`${long} Now.`)
+    const plain = await steps([{ text: long }], `${long} The end.`)
+    expect(textOf(plain)).toBe(`${long} The end.`)
+    expect(thoughtOf(plain)).toBe('')
+  })
+  it('shows what the web chat reports on its way as thinking, once', async () => {
+    const chunks = await steps([{ phase: 'thinking', thoughts: 'Searching the wiki' }, { text: 'It is', thoughts: 'Searching the wiki\nReading 3 pages' }], 'It is blue.')
+    expect(thoughtOf(chunks)).toBe('Searching the wiki\nReading 3 pages')
+    expect(textOf(chunks)).toBe('It is blue.')
+    expect(thoughtOf(await steps([], '<think>Hm, blue?</think>\nIt is blue.'))).toBe('Hm, blue?')
+  })
+  it('keeps an answer written out before the turn is finished with less', async () => {
+    const done = '<tool_call name="attempt_completion"><param name="result">Done.</param></tool_call>'
+    expect(textOf(await steps([], `The colour is blue, because the sky is.\n${done}`))).toContain('The colour is blue')
+    expect(textOf(await steps([], `Ok.\n${done}`))).toBe('')
+  })
+  it('takes thinking tags apart, closed, unclosed before a call, or never opened', () => {
+    expect(splitThinking('<thought>a</thought>b')).toEqual({ thoughts: 'a', rest: 'b' })
+    expect(splitThinking(`<think>a${CALL}`)).toMatchObject({ thoughts: 'a' })
+    expect(toolCallIn(splitThinking(`<think>a${CALL}`).rest, TOOLS)).toMatchObject({ name: 'read_file' })
+    expect(splitThinking('a\n</think>\nb')).toEqual({ thoughts: 'a', rest: 'b' })
+    expect(splitThinking('Use <think> tags.')).toEqual({ thoughts: '', rest: 'Use <think> tags.' })
+  })
+})
+
+describe('events that share one field', () => {
+  const spec: WebChatSetup['response'] = { kind: 'sse', path: ['content'], mode: 'delta' }
+  const sse = (...events: [string, string][]): string => events.map(([type, content]) => `data: ${JSON.stringify({ type, content })}`).join('\n\n')
+  it('sets progress and thinking apart from the answer', () => {
+    const reply = sse(['progress', 'Searching the wiki'], ['progress', 'Searching the wiki'], ['thinking', 'Hm, '], ['thinking', 'blue'], ['completion', 'The sky '], ['completion', 'is blue.'])
+    expect(splitReply(reply, spec)).toEqual({ answer: 'The sky is blue.', thoughts: 'Hm, blue\nSearching the wiki' })
+    expect(readAnswer(reply, spec)).toBe('The sky is blue.')
+  })
+  it('never loses an answer that comes as progress', () => {
+    expect(readAnswer(sse(['progress', 'The sky'], ['progress', ' is '], ['completion', 'blue.']), spec)).toBe('The sky is blue.')
+    expect(readAnswer(sse(['progress', 'The sky '], ['progress', 'is blue.'], ['completion', 'The sky is blue.']), spec)).toBe('The sky is blue.')
+    expect(readAnswer(sse(['progress', 'All of it.'], ['finish', '']), spec)).toBe('All of it.')
+    expect(readAnswer(sse(['progress', 'Reading.\n<tool_call name="x"></tool_call>'], ['finish', 'All done now']), spec)).toContain('<tool_call')
+    expect(readAnswer(sse(['thinking', 'only this']), spec)).toBe('only this')
+  })
+  it("reads the event's own name, and Gemini's mark on a thought", () => {
+    expect(splitReply('event: thinking\ndata: {"content":"Hm"}\n\nevent: answer\ndata: {"content":"Blue it is"}\n', spec)).toEqual({ answer: 'Blue it is', thoughts: 'Hm' })
+    expect(splitReply('data: {"content":"Hm","thought":true}\n\ndata: {"content":"Blue it is"}\n', spec)).toEqual({ answer: 'Blue it is', thoughts: 'Hm' })
+  })
+})
+
+// Asked for: "Please make it adaptable to use different model in webchat too".
+describe('different models in one web chat', () => {
+  const body = '{"chat":{"modelId":"gemini","other":"gemini"},"q":"%%LIGHT_CODE_QUESTION%%"}'
+  const first: WebChatSetup = { ...SETUP, request: { ...SETUP.request, body }, model: 'gemini' }
+  it('names another wherever the request names its model, and nowhere else', () => {
+    expect(modelIn(body)).toBe('gemini')
+    expect(JSON.parse(fillBody(setupFor(first, 'gpt'), 'Hi'))).toEqual({ chat: { modelId: 'gpt', other: 'gemini' }, q: 'Hi' })
+    expect(fillBody(setupFor(first), 'Hi')).toBe(body.replace('%%LIGHT_CODE_QUESTION%%', 'Hi'))
+    expect(modelIn('{"model_version":"2","q":"model"}')).toBeUndefined()
+  })
+  it('keeps each captured model with its own request', () => {
+    const second: WebChatSetup = { ...first, request: { ...first.request, body: '{"chat":{"modelId":"claude","effort":3},"q":"%%LIGHT_CODE_QUESTION%%"}' }, model: 'claude' }
+    const both = keepModels(second, { ...first, models: ['gpt'] })
+    expect(webChatModels(both)).toEqual(['claude', 'gemini', 'gpt'])
+    expect(JSON.parse(fillBody(setupFor(both, 'gemini'), 'Hi'))).toMatchObject({ chat: { modelId: 'gemini', other: 'gemini' } })
+    expect(JSON.parse(fillBody(setupFor(both), 'Hi'))).toMatchObject({ chat: { effort: 3 } })
+    expect(webChatModels(keepModels(second, { ...first, pageUrl: 'https://other.example.internal/' }))).toEqual(['claude'])
+  })
+  it('asks the one the chat picked', async () => {
+    const asked: (string | undefined)[] = []
+    const models = createWebChatModels({ ...deps((_question, options) => { asked.push(options.model); return Promise.resolve({ text: 'Hi.' }) }), setup: () => Promise.resolve({ ...first, models: ['gpt'] }) })
+    expect((await models.listModels()).map((model) => model.id)).toEqual(['web-chat', 'gemini', 'gpt'])
+    for (const model of ['web-chat', 'gpt']) for await (const chunk of models.chat({ model, messages: [], tools: [] })) void chunk
+    expect(asked).toEqual([undefined, 'gpt'])
+  })
+  it('reads a call in the way each family writes it', () => {
+    const read = (reply: string): unknown => toolCallIn(inAskedForm(reply, TOOLS), TOOLS)
+    const call = { name: 'read_file', arguments: '{"path":"a.ts"}' }
+    expect(read('On it.\n<function_calls>\n<invoke name="read_file">\n<parameter name="path">a.ts</parameter>\n</invoke>\n</function_calls>')).toEqual(call)
+    expect(read('<tool_call name="read_file"><parameter name="path">a.ts</parameter></tool_call>')).toEqual(call)
+    expect(read('On it.\n```json\n{"name":"read_file","arguments":{"path":"a.ts"}}\n```')).toEqual(call)
+    expect(read('&lt;tool_call name=&quot;read_file&quot;&gt;&lt;param name=&quot;path&quot;&gt;a.ts&lt;/param&gt;&lt;/tool_call&gt;')).toEqual(call)
+    expect(read('Put this in package.json:\n```json\n{"name":"my-app","arguments":{}}\n```')).toBeUndefined()
+  })
+})
+
 describe('a step', () => {
-  it('streams what the user reads, says it is waiting, and ends with the call', async () => {
+  it('keeps the words before a call as thinking, says it is waiting, and ends with the call', async () => {
     const whole = 'Reading it now.\n\n<tool_call name="read_file"><param name="path">a</param></tool_call>'
     const chunks = await run(
       createWebChatModels(
@@ -105,7 +211,8 @@ describe('a step', () => {
       ),
     )
     expect(chunks.some((chunk) => chunk.type === 'waiting')).toBe(true)
-    expect(chunks.map((chunk) => (chunk.type === 'text' ? chunk.text : '')).join('')).toBe('Reading it now.')
+    expect(textOf(chunks)).toBe('')
+    expect(thoughtOf(chunks)).toBe('Reading it now.')
     expect(chunks.at(-2)).toMatchObject({ type: 'toolCall', toolCall: { name: 'read_file', arguments: '{"path":"a"}' } })
     expect(chunks.at(-1)).toEqual({ type: 'done' })
   })

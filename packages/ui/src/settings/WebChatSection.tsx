@@ -48,6 +48,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
   const [capture, setCapture] = useState<CaptureMessage | undefined>(undefined)
   const [pageUrl, setPageUrl] = useState('')
   const [model, setModel] = useState('')
+  const [models, setModels] = useState('')
   const [server, setServer] = useState('')
   const [test, setTest] = useState<TestMessage | undefined>(undefined)
 
@@ -60,6 +61,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
         if (message.setup !== undefined) {
           setPageUrl((current) => (current.length > 0 ? current : (message.setup?.pageUrl ?? '')))
           setModel(message.setup.modelOverride ?? '')
+          setModels(message.setup.models.join(', '))
         }
         if (message.message !== undefined) setCapture(undefined)
       } else if (message.type === 'webChatTest') {
@@ -196,6 +198,23 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
               onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}) })}
               style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
             />
+            <label style={labelStyle()} htmlFor="webchat-models">
+              Other models to choose from
+            </label>
+            <input
+              id="webchat-models"
+              value={models}
+              placeholder="Names as the web chat's own request writes them, separated by commas"
+              onChange={(event) => setModels(event.target.value)}
+              onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}), models: models.split(',') })}
+              style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
+            />
+            {setup.capturedModels.length > 0 && <span>Also captured: {setup.capturedModels.join(', ')}</span>}
+            <span style={{ color: setup.namesModel ? colors.muted : colors.warning }}>
+              {setup.namesModel
+                ? 'Each chat the web chat drives can pick its own under the message box. The surest way to add one: press Capture again with that model selected in the web chat. Its name and request are kept beside those you have.'
+                : "This web chat's request does not name its model, so a name here changes nothing: it answers with the model it was captured with. To change it, press Capture again with the other model selected."}
+            </span>
             <span>Wait for an answer up to</span>
             <Select
               value={String(setup.waitMinutes)}

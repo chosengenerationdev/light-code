@@ -5726,6 +5726,21 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
   last message sent while the assistant was idle) go with **every** step, since each is a new conversation, plus what the model
   asked for with `view_files` (read group, only while driving). Files force the chat window. Refused by the page: the step
   goes on without them, starting with "Not attached", and they are not tried again. `supportsVision` is true on its profile.
+- **Words before a call are thinking** (VS Code 0.291.0, host 0.274.0, Fire Code 0.184.0, Fire Open Code 0.3.60; reported: "lot of
+  informational message"). A reply under 600 characters is held back while tools are offered; one already shown is taken back
+  with the chunk `textWasReasoning`. `splitReply` (answer.ts) sets events labelled progress/thinking apart when they share the
+  answer's field - progress only when what is left is plainly a whole answer, since some chats send the answer that way.
+- **Several models** (asked for: "make it adaptable to use different model in webchat"). `setupFor(setup, model)` is the one way to ask
+  a given model: its own captured request (`captured`, kept by `keepModels` at a new capture), else the name put wherever the
+  request names one (`modelPlaces`). The profile's model id is the web chat's own model name; `web-chat` means the one set in the
+  panel. Through the chat window the page's request is rewritten once (`watchScript` `useModel`, same key rule as `MODEL_KEY`: keep
+  the two equal), and `otherModel` says when that did not happen. `inAskedForm` reads calls as other families write them.
+- **Several chats at once** (same release; reported: "it can be used with only one chat at a time"). chrome-devtools-mcp starts Chrome at
+  its first call, so a second host's server reads as ready and only then says "already running for": `throughHolder` in the
+  bridge goes to the relay on it (`isHeldElsewhere`) and stops offering itself; a relay that is not the holder answers `notHolder`
+  and the asker tries the next. `askHere`/`readHere` never pass on - what the relay serves. `webchat/tabs.ts`: a question leases
+  its tab in the tab's own sessionStorage (two servers can be on one Chrome): typed ones alone, direct ones shared. A new tab gets
+  the sign-in headers from its sibling over a BroadcastChannel, never through Light Code. Relay: 4 at once (`AT_ONCE`).
 - **Not verified against the office's web chat.**
 
 ---

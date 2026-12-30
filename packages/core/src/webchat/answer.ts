@@ -28,23 +28,57 @@ function at(value: unknown, path: Path): unknown {
   return current
 }
 
-/** The JSON documents in a server-sent-events body; undefined when the body is not one. */
-export function sseEvents(text: string): unknown[] | undefined {
-  const lines = text.split(/\r?\n/)
-  const data = lines.filter((line) => line.startsWith('data:'))
-  if (data.length === 0) return undefined
-  const events: unknown[] = []
-  for (const line of data) {
+/** The JSON documents in a server-sent-events body, each with its `event:` name; undefined when the body is not one. */
+function namedEvents(text: string): { name?: string; data: unknown }[] | undefined {
+  const events: { name?: string; data: unknown }[] = []
+  let any = false
+  let name: string | undefined
+  for (const line of text.split(/\r?\n/)) {
+    if (line.length === 0) name = undefined
+    else if (line.startsWith('event:')) name = line.slice(6).trim()
+    if (!line.startsWith('data:')) continue
+    any = true
     const payload = line.slice(5).trim()
     if (payload.length === 0 || payload === '[DONE]') continue
     try {
-      events.push(JSON.parse(payload))
+      events.push({ ...(name !== undefined ? { name } : {}), data: JSON.parse(payload) as unknown })
     } catch {
       // A data line that is not JSON (a keep-alive, a plain word): skipped.
     }
   }
-  return events
+  return any ? events : undefined
 }
+
+/** The JSON documents in a server-sent-events body; undefined when the body is not one. */
+export function sseEvents(text: string): unknown[] | undefined {
+  return namedEvents(text)?.map((event) => event.data)
+}
+
+const THINKING_LABEL = /think|thought|reason|analysis|scratch/i
+/** What a chat reports on the way to its answer: "Searching the wiki", "Reading 3 documents". */
+const PROGRESS_LABEL = /progress|status|step|plan|search|tool|info|notice|intermediate|activity|working/i
+const LABEL_KEYS = ['type', 'event', 'kind', 'phase', 'stage', 'channel', 'category', 'role']
+
+/** What an event says its text at `path` is, from its own labels: a thought, a progress note, or the answer. */
+function roleOf(event: { name?: string; data: unknown }, path: Path): 'thinking' | 'progress' | 'answer' {
+  const labels = event.name === undefined ? [] : [event.name]
+  for (let depth = 0; depth < path.length; depth += 1) {
+    const holder = at(event.data, path.slice(0, depth))
+    if (holder === null || typeof holder !== 'object' || Array.isArray(holder)) continue
+    for (const [key, value] of Object.entries(holder)) {
+      // Gemini's own mark on a part: `{ text, thought: true }`.
+      if (value === true && THINKING_LABEL.test(key)) return 'thinking'
+      if (typeof value === 'string' && LABEL_KEYS.includes(key) && value.length <= 40 && nameLike(value)) labels.push(value)
+    }
+  }
+  if (labels.some((label) => THINKING_LABEL.test(label))) return 'thinking'
+  return labels.some((label) => PROGRESS_LABEL.test(label)) ? 'progress' : 'answer'
+}
+
+/** Pieces of one text (they begin or end with a space), rather than a note each. */
+const inPieces = (values: string[]): boolean => values.some((value) => value.trim().length > 0 && /^[ \t]|[ \t]$/.test(value))
+const asNotes = (values: string[], mode: 'delta' | 'cumulative'): string =>
+  mode === 'cumulative' || inPieces(values) ? combine(values, mode) : [...new Set(values.map((value) => value.trim()).filter((value) => value.length > 0))].join('\n')
 
 /** Text with no whitespace and only name-like characters: an event type, a status, an id - not prose. */
 const nameLike = (text: string): boolean => /^[A-Za-z0-9_.:/#@+-]*$/.test(text)
@@ -146,11 +180,63 @@ export function findAnswer(responseText: string, contentType: string | undefined
 }
 
 /**
- * The answer in a reply, read the way the capture found. Undefined when it is not where it was. A capture saved before
+ * A reply's answer apart from what the web chat said on the way to it. Many send both in one field and tell them apart by
+ * the event's label (`{"type":"progress","content":"Searching…"}` then `{"type":"completion","content":"…"}`), so joined
+ * they read as an answer full of status messages (reported from real use). "Progress" may just as well be how a chat
+ * labels the pieces of its answer, so those are set aside only when what is left is plainly a whole answer.
+ */
+export function splitReply(responseText: string, spec: WebChatResponseSpec): { answer?: string; thoughts?: string } {
+  const whole = (): { answer?: string } => {
+    const answer = readWhole(responseText, spec)
+    return answer === undefined ? {} : { answer }
+  }
+  if (spec.kind !== 'sse') return whole()
+  const events = namedEvents(responseText) ?? []
+  const by = { thinking: [] as string[], progress: [] as string[], answer: [] as string[] }
+  for (const event of events) {
+    const value = at(event.data, spec.path ?? [])
+    if (typeof value === 'string') by[roleOf(event, spec.path ?? [])].push(value)
+  }
+  if (by.thinking.length === 0 && by.progress.length === 0) return whole()
+  if (labelsEvents([...by.thinking, ...by.progress, ...by.answer], events.length)) return whole()
+  const mode = spec.mode === 'cumulative' ? 'cumulative' : 'delta'
+  const given = (thoughts: string, answer: string): { answer?: string; thoughts?: string } => ({
+    ...(answer.trim().length > 0 ? { answer } : {}),
+    ...(thoughts.trim().length > 0 ? { thoughts } : {}),
+  })
+  const thinking = asNotes(by.thinking, mode)
+  const answer = combine(by.answer, mode)
+  const progress = combine(by.progress, mode)
+  if (progress.trim().length === 0) return given(thinking, answer)
+  const answerIsWhole =
+    answer.trim().length > 0 &&
+    !inPieces(by.progress) &&
+    !/^[\s,.;:)\]a-z]/.test(answer) &&
+    (isProse(answer) || !isProse(progress)) &&
+    !(progress.includes('<tool_call') && !answer.includes('<tool_call'))
+  if (answer.trim() === progress.trim()) return given(thinking, answer)
+  if (answerIsWhole) return given([thinking, asNotes(by.progress, mode)].filter((part) => part.length > 0).join('\n'), answer)
+  // The answer itself, sent as progress: in the order it came, without the thoughts.
+  const inOrder = events.flatMap((event) => {
+    const value = at(event.data, spec.path ?? [])
+    return typeof value === 'string' && roleOf(event, spec.path ?? []) !== 'thinking' ? [value] : []
+  })
+  return given(thinking, combine(inOrder, mode))
+}
+
+/** The answer in a reply; undefined when it is not where the capture found it. */
+export function readAnswer(responseText: string, spec: WebChatResponseSpec): string | undefined {
+  const { answer, thoughts } = splitReply(responseText, spec)
+  // Nothing but thoughts in a finished reply: they are all there is to show.
+  return answer ?? thoughts
+}
+
+/**
+ * Everything in a reply, read the way the capture found. Undefined when it is not where it was. A capture saved before
  * event labels were recognised may point at one (`type`); that reply is read afresh instead, so it need not be captured
  * again.
  */
-export function readAnswer(responseText: string, spec: WebChatResponseSpec): string | undefined {
+function readWhole(responseText: string, spec: WebChatResponseSpec): string | undefined {
   if (spec.kind === 'text') return responseText
   if (spec.kind === 'json') {
     try {

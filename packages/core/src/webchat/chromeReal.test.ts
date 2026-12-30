@@ -10,7 +10,8 @@ import { candidatesFrom, capturePhrase, type CapturedRequest } from './capture.j
 import type { WebChatFile } from './attach.js'
 import { askThroughWindow, askWebChat, readWebChatAnswer, runScript, selectWebChatPage, WebChatUploadRefused, type ChromeAccess } from './chrome.js'
 import { readCaptureScript, typePhraseScript, watchScript } from './inpage.js'
-import type { WebChatSetup } from './setup.js'
+import { inTab } from './tabs.js'
+import { setupFor, type WebChatSetup } from './setup.js'
 
 /**
  * The web chat against the real thing: chrome-devtools-mcp@1.13.0 (the version reported failing - "evaluate_script:
@@ -131,11 +132,18 @@ describe.skipIf(!run)('the web chat through the real chrome-devtools-mcp 1.13.0 
     const after = (await chrome.call('list_pages', {})).text.split('\n').filter((line) => line.includes(origin)).length
     expect(after).toBe(before)
 
+    // A tab opened beside it has not seen the sign-in header: it is given it by the first, never by Light Code.
+    const token = await inTab(chrome, siteUrl, 'window', () => askWebChat(chrome, candidate.setup, 'from a second tab'))
+    expect(token).toBe('Echo from gemini-pro: from a second tab')
+
     // Reported: a slow model was given up on after a minute and asked a second time. Waited for, and asked once.
     const asked = seen.length
-    const stopped = askWebChat(chrome, candidate.setup, 'think hard', { waitMs: 3000, jobId: 'slow' })
+    let tab = -1
+    const stopped = askWebChat(chrome, candidate.setup, 'think hard', { waitMs: 3000, jobId: 'slow', onTab: (id) => (tab = id) })
     await expect(stopped).rejects.toThrow('still working')
-    expect(await readWebChatAnswer(chrome, candidate.setup, { question: 'think hard', jobId: 'slow' }, { waitMs: 90_000 })).toEqual({ answer: 'Thought it through.', from: 'reply' })
+    expect(await readWebChatAnswer(chrome, candidate.setup, { question: 'think hard', jobId: 'slow', pageId: tab }, { waitMs: 90_000 })).toEqual({ answer: 'Thought it through.', from: 'reply' })
+    // Never another chat's answer, when that tab is gone.
+    await expect(readWebChatAnswer(chrome, candidate.setup, { jobId: 'slow', pageId: 999 })).rejects.toThrow('has been closed')
     expect(seen.length).toBe(asked + 1)
   }, 240_000)
 })
@@ -220,6 +228,25 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
     const read = await askThroughWindow(chrome, setup, 'What is 2 + 2?', { waitMs: 60_000 })
     expect(read).toEqual({ answer: 'gemini-pro says: What is 2 + 2?', from: 'reply' })
 
+    // Another model than the one the page has selected: for the message Light Code types, and not for the user's own next one.
+    expect(await askWebChat(chrome, setupFor(setup, 'other-model'), 'Who?')).toBe('other-model says: Who?')
+    expect(await askThroughWindow(chrome, setupFor(setup, 'other-model'), 'And you?', { waitMs: 60_000 })).toEqual({ answer: 'other-model says: And you?', from: 'reply' })
+    expect(await askThroughWindow(chrome, setup, 'And now?', { waitMs: 60_000 })).toEqual({ answer: 'gemini-pro says: And now?', from: 'reply' })
+
+    // Several chats at once: each question typed gets a tab of its own, and none lands in another's.
+    const many = ['one', 'two', 'three']
+    const answers = await Promise.all([
+      ...many.map((name) => askThroughWindow(chrome, setup, `Step ${name}`, { waitMs: 60_000, fresh: true }).then((entry) => entry.answer)),
+      ...many.map((name) => askWebChat(chrome, setup, `Direct ${name}`)),
+    ])
+    expect(answers).toEqual([...many.map((name) => `gemini-pro says: Step ${name}`), ...many.map((name) => `gemini-pro says: Direct ${name}`)])
+    const tabs = async (): Promise<number> => (await chrome.call('list_pages', {})).text.split('\n').filter((line) => line.includes(origin)).length
+    const open = await tabs()
+    expect(open).toBeGreaterThanOrEqual(3)
+    // And those tabs are used again, not added to.
+    await Promise.all(many.map((name) => askThroughWindow(chrome, setup, `Again ${name}`, { waitMs: 60_000, fresh: true })))
+    expect(await tabs()).toBeLessThanOrEqual(open + 1)
+
     // A reply from a path that is not the approved one is never taken: the screen is read instead.
     const elsewhere = { ...setup, backendUrl: `${apiOrigin}/v2/other/8f3a9c2e41d7b6a0/messages` }
     const fromScreen = await askThroughWindow(chrome, elsewhere, 'And 3 + 3?', { waitMs: 60_000, quietMs: 1500 })
@@ -230,8 +257,6 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
     const step = `Step one.\n${'A line of a file, <b>as it is</b> & "quoted".\n'.repeat(2700)}The end.`
     expect(await askThroughWindow(chrome, setup, step, { waitMs: 60_000, fresh: true })).toEqual({ answer: `gemini-pro says: ${step}`, from: 'reply' })
     expect(await askThroughWindow(chrome, setup, 'Step two.', { waitMs: 60_000, fresh: true })).toEqual({ answer: 'gemini-pro says: Step two.', from: 'reply' })
-    const page = await runScript(chrome, "async () => ({ text: document.getElementById('out').textContent })", await selectWebChatPage(chrome, windowPageUrl))
-    expect(page['text']).toBe('You: Step two.Bot: gemini-pro says: Step two.')
     expect(await askWebChat(chrome, setup, step)).toBe(`gemini-pro says: ${step}`)
   }, 180_000)
 })

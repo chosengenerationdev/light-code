@@ -4040,7 +4040,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     title: "Your organisation's web chat as the coding assistant",
     keywords: [
       'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
-      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
+      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
     ],
     body: `
 **The model behind your organisation's web chat can be the assistant itself**: it reads files, makes changes and runs
@@ -4053,6 +4053,20 @@ commands with Light Code's own tools, with the same approvals, diffs and Rollbac
    Light Code keeps to it.
 3. Press **Use it as this chat's model**. It becomes a provider, chosen for this chat only. Choose another provider under
    the message box to stop; from then on it is in that list, for any chat.
+
+**Different models.** If the web chat offers several, a chat can pick one under the message box, beside the provider. Add them
+in the Web chat panel: press **Capture again** with the other model selected in the web chat (surest: its name and its own
+request are kept beside those you have), or type names under **Other models to choose from**, written as the web chat's own
+request writes them. Run **Test as a coding assistant** after changing **Model** there: some follow it better than others. Where the
+request does not name its model, the panel says so, and only capturing again changes it.
+
+**Several chats at once.** Any number of chats and windows on this PC can use the web chat, driving or consulting; up to four
+questions are answered at a time and the rest wait their turn. Extra tabs of the web chat open in its Chrome for this; leave them, they
+are used again. If one program holds the web chat's Chrome, the others go through it by themselves, so there is nothing to
+release; a window still on an older version may have to be reloaded.
+
+**What is thinking and what is a reply.** What the model says before a tool call, its thinking, and progress notes such as
+"Searching…" go into the folded thought process above the step. Replies hold only its answer.
 
 **What is sent, and that it is not asked each time.** A web chat remembers nothing reliably and has no tools, so every step
 sends everything again as one message: the instructions, the tools, your messages, the files read and what the commands

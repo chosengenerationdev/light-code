@@ -257,8 +257,8 @@ describe('the wiring', () => {
   it('saves a capture only on the user approving it', () => {
     const saves = bridge.split('writeWebChatSetup(webChatFile, chosen.setup)').length - 1
     expect(saves).toBe(0)
-    expect(bridge.split('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ').length - 1).toBe(1)
-    expect(bridge.indexOf("message.type === 'confirmWebChatCapture'")).toBeLessThan(bridge.indexOf('writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, '))
+    expect(bridge.split('writeWebChatSetup(webChatFile, { ...keepModels(chosen.setup, cachedWebChat), server: chosenServer, ').length - 1).toBe(1)
+    expect(bridge.indexOf("message.type === 'confirmWebChatCapture'")).toBeLessThan(bridge.indexOf('writeWebChatSetup(webChatFile, { ...keepModels(chosen.setup, cachedWebChat), server: chosenServer, '))
   })
 })
 

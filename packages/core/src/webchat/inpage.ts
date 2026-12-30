@@ -15,7 +15,7 @@ import { fillBody, type WebChatSetup } from './setup.js'
  * latest value of each credential-like header the page sends, so a replay can take it from the page instead of storing
  * it. Installed once per page; installing again changes only the phrase looked for.
  */
-export function watchScript(origin: string, marker: string | undefined, backendUrl?: string): string {
+export function watchScript(origin: string, marker: string | undefined, backendUrl?: string, useModel?: string): string {
   return `async () => {
   const ORIGIN = ${JSON.stringify(origin)}
   if (location.origin !== ORIGIN) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
@@ -23,11 +23,17 @@ export function watchScript(origin: string, marker: string | undefined, backendU
   w.__lcWebChat = w.__lcWebChat || { found: [], headers: {}, ws: false, marker: undefined, replies: [] }
   const state = w.__lcWebChat
   state.replies = state.replies || []
-  ${backendUrl !== undefined ? `state.watchUrl = ${JSON.stringify(backendUrl)}; state.replies = []; state.ws = false` : ''}
+  ${backendUrl !== undefined ? `state.watchUrl = ${JSON.stringify(backendUrl)}; state.replies = []; state.ws = false; state.useModel = ${JSON.stringify(useModel ?? null)}; state.useModelUntil = Date.now() + 60000; state.modelSet = false` : ''}
   ${marker !== undefined ? `state.marker = ${JSON.stringify(marker)}; state.found = []; state.ws = false` : ''}
   if (state.installed) return { ok: true }
   state.installed = true
   const secret = /^(authorization|proxy-authorization|x-csrf-token|x-xsrf-token|csrf-token|x-auth-token|x-api-key|api-key|x-access-token|x-id-token)$|token|secret|session|auth/i
+  // A tab opened beside this one has not seen the page's sign-in headers yet: given to it from this page's memory, over a
+  // channel only this site's own tabs can hear.
+  try {
+    const channel = new BroadcastChannel('__lcWebChat')
+    channel.onmessage = (e) => { if (e.data === 'headers?' && Object.keys(state.headers).length) channel.postMessage({ headers: state.headers }) }
+  } catch {}
   // The chat window method: the page's own requests to the approved backend, with their replies, wherever it is.
   const toBackend = (u) => {
     if (!state.watchUrl) return false
@@ -64,7 +70,8 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     const credentials = (init && init.credentials) || (input instanceof Request ? input.credentials : 'same-origin')
     if (body === undefined && input instanceof Request) { try { body = await input.clone().text() } catch {} }
     note(url, headers)
-    const response = await origFetch.apply(this, arguments)
+    const sent = init && typeof init.body === 'string' ? withModel(url, init.body) : undefined
+    const response = sent !== undefined && sent !== init.body ? await origFetch.call(this, input, { ...init, body: sent }) : await origFetch.apply(this, arguments)
     if (state.marker && body && body.includes(state.marker)) {
       const entry = { url: new URL(url, location.href).href, method: method.toUpperCase(), headers, body, credentials, status: response.status, contentType: response.headers.get('content-type') || '' }
       state.found.push(entry)
@@ -89,6 +96,32 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     }
     return response
   }
+  // The model asked for, in place of the one the page was about to use - in the one message Light Code just typed, never
+  // in the user's own: it is dropped once used, and after a minute.
+  const withModel = (url, body) => {
+    const use = state.useModel
+    if (!use || Date.now() > state.useModelUntil || typeof body !== 'string' || !toBackend(url)) return body
+    try {
+      const value = JSON.parse(body)
+      const key = /^(llm|chat|selected)?_?(model|llm|engine|deployment)_?(id|name|slug|key)?$/i
+      const places = []
+      const walk = (node, depth) => {
+        if (!node || typeof node !== 'object' || depth > 8) return
+        for (const k of Object.keys(node)) {
+          if (!Array.isArray(node) && key.test(k.replace(/([a-z])([A-Z])/g, '$1_$2')) && typeof node[k] === 'string' && node[k]) places.push({ node, k, depth })
+          else walk(node[k], depth + 1)
+        }
+      }
+      walk(value, 0)
+      places.sort((a, b) => a.depth - b.depth || (a.k === 'model' ? 0 : 1) - (b.k === 'model' ? 0 : 1))
+      if (!places.length) return body
+      const now = places[0].node[places[0].k]
+      for (const p of places) if (p.node[p.k] === now) p.node[p.k] = use
+      state.useModel = null
+      state.modelSet = true
+      return JSON.stringify(value)
+    } catch { return body }
+  }
   const X = XMLHttpRequest.prototype
   const open = X.open, setHeader = X.setRequestHeader, send = X.send
   X.open = function (method, url) { this.__lc = { method: String(method).toUpperCase(), url: new URL(url, location.href).href, headers: {} }; return open.apply(this, arguments) }
@@ -109,7 +142,8 @@ export function watchScript(origin: string, marker: string | undefined, backendU
         this.addEventListener('loadend', () => { reply.status = this.status; reply.contentType = this.getResponseHeader('content-type') || ''; reply.response = String(this.responseText || '').slice(0, 2000000) })
       }
     }
-    return send.apply(this, arguments)
+    const sent = info ? withModel(info.url, body) : body
+    return sent !== body ? send.call(this, sent) : send.apply(this, arguments)
   }
   const wsSend = WebSocket.prototype.send
   WebSocket.prototype.send = function (data) { if (state.marker && typeof data === 'string' && data.includes(state.marker)) state.ws = true; if (state.watchUrl) state.wsSent = true; return wsSend.apply(this, arguments) }
@@ -146,8 +180,18 @@ export function askScript(setup: WebChatSetup, question: string, jobId: string):
   ${setup.backendUrl === undefined ? "if (url.origin !== ORIGIN) return { ok: false, error: 'The saved backend address is not on the web chat site; nothing was sent.' }" : ''}
   const state = window.__lcWebChat || { headers: {} }
   const headers = Object.assign({}, ${JSON.stringify(setup.request.headers)})
+  const wanted = ${JSON.stringify(setup.request.fromPage)}
+  if (wanted.some((name) => state.headers[name] === undefined) && window.BroadcastChannel) {
+    const channel = new BroadcastChannel('__lcWebChat')
+    await new Promise((done) => {
+      setTimeout(done, 1000)
+      channel.onmessage = (e) => { if (e.data && e.data.headers) { state.headers = Object.assign({}, e.data.headers, state.headers); done() } }
+      channel.postMessage('headers?')
+    })
+    channel.close()
+  }
   const missing = []
-  for (const name of ${JSON.stringify(setup.request.fromPage)}) {
+  for (const name of wanted) {
     if (state.headers[name] !== undefined) headers[name] = state.headers[name]
     else missing.push(name)
   }
@@ -286,7 +330,7 @@ export function readRepliesScript(origin: string): string {
   const replies = state.replies || []
   const last = replies[replies.length - 1]
   const finished = replies.filter((r) => r.response !== undefined).slice(-1).map((r) => ({ status: r.status, response: r.response }))
-  return { ok: true, replies: finished, pending: replies.filter((r) => r.response === undefined).length, partial: last && last.response === undefined ? last.partial : undefined, ws: state.wsSent === true }
+  return { ok: true, replies: finished, pending: replies.filter((r) => r.response === undefined).length, partial: last && last.response === undefined ? last.partial : undefined, ws: state.wsSent === true, modelSet: state.modelSet === true }
 }`
 }
 

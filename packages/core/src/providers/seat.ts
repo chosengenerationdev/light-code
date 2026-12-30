@@ -1,3 +1,4 @@
+import { isWebChatProfile } from './hostModels.js'
 import type { ProviderProfile } from './types.js'
 
 /**
@@ -37,7 +38,8 @@ export function withProfileModel(profile: ProviderProfile, model: string): Provi
   void _own
   void _thinking
   void _map
-  const next = overrides[model]
+  // A web chat takes pictures itself, through its own page, whichever of its models answers.
+  const next = overrides[model] ?? (isWebChatProfile(profile) ? { supportsVision: true } : undefined)
   // A model with no level of its own keeps the one in use, as every model on the profile did before.
   const thinking = thinkingByModel[model] ?? profile.thinking
   return {

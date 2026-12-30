@@ -346,6 +346,11 @@ export type StreamChunk =
    * the next turn.
    */
   | { type: 'reasoning'; text: string }
+  /**
+   * The end of what this message has sent as `text` was thinking after all - known only once a tool call followed it
+   * (`webchat/driver.ts`). It moves out of the reply into the reasoning.
+   */
+  | { type: 'textWasReasoning'; text: string }
   | { type: 'toolCall'; toolCall: ToolCall }
   /**
    * What the provider says the request cost, when it says: the prompt's real size, which the token bar shows

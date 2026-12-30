@@ -53,7 +53,20 @@ describe('sharing one web chat session', () => {
     await expect(askThroughWebChatRelay('q', { dir, except: own.pipe })).rejects.toThrow(NO_WEB_CHAT_SESSION)
   })
 
-  it('answers two chats one at a time, never both at once', async () => {
+  // Reported: "it can be used with only one chat at a time".
+  it('passes over a chat that does not hold the web chat\'s Chrome itself, and asks the one that does', async () => {
+    const dir = folder()
+    servers.push(startWebChatRelay(async () => 'holder', { dir }))
+    await listening(dir)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    servers.push(startWebChatRelay(() => Promise.reject(new Error('The browser is already running for C:/profile. Use --isolated')), { dir }))
+    while (readdirSync(dir).length < 2) await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(await askThroughWebChatRelay('q', { dir })).toBe('holder')
+    servers[0]?.dispose()
+    await expect(askThroughWebChatRelay('q', { dir })).rejects.toThrow(NO_WEB_CHAT_SESSION)
+  })
+
+  it('answers several chats at the same time, up to four', async () => {
     const dir = folder()
     let running = 0
     let most = 0
@@ -70,9 +83,9 @@ describe('sharing one web chat session', () => {
       ),
     )
     await listening(dir)
-    const answers = await Promise.all([askThroughWebChatRelay('one', { dir }), askThroughWebChatRelay('two', { dir })])
-    expect(answers.sort()).toEqual(['one', 'two'])
-    expect(most).toBe(1)
+    const asked = ['1', '2', '3', '4', '5', '6']
+    expect(await Promise.all(asked.map((question) => askThroughWebChatRelay(question, { dir })))).toEqual(asked)
+    expect(most).toBe(4)
   })
 
   it('removes the file of a chat that closed without tidying up, and tries the next', async () => {

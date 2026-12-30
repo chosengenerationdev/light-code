@@ -1,5 +1,6 @@
 import type { RawToolResult } from '../mcp/client.js'
-import { readAnswer } from './answer.js'
+import { readAnswer, splitReply } from './answer.js'
+import { inTab } from './tabs.js'
 import { ATTACH_WAYS, attachEndScript, attachGiveScript, attachPartScript, attachStartScript, attachStatusScript, PART_BYTES, type WebChatFile } from './attach.js'
 import { askScript, pageReadyScript, pageTextScript, readJobScript, readRepliesScript, reopenScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
 import { waitMsOf, type WebChatSetup } from './setup.js'
@@ -27,7 +28,7 @@ export function isChromeDevToolsServer(toolNames: readonly string[]): boolean {
   return toolNames.includes('evaluate_script') && (toolNames.includes('list_pages') || toolNames.includes('new_page'))
 }
 
-function propertyNames(schema: Record<string, unknown> | undefined): string[] {
+export function propertyNames(schema: Record<string, unknown> | undefined): string[] {
   const properties = schema?.['properties']
   return properties !== null && typeof properties === 'object' ? Object.keys(properties as object) : []
 }
@@ -56,7 +57,7 @@ export function pagesIn(text: string): ChromePage[] {
   return pages
 }
 
-function sameOrigin(url: string, origin: string): boolean {
+export function sameOrigin(url: string, origin: string): boolean {
   try {
     return new URL(url).origin === origin
   } catch {
@@ -149,6 +150,8 @@ export interface WebChatProgress {
   phase: 'attaching' | 'thinking' | 'answering'
   /** The answer so far - all of it each time, so a missed report loses nothing. */
   text?: string
+  /** What it said on the way to the answer - its thinking, "Searching the wiki" - all of it each time. */
+  thoughts?: string
   elapsedMs: number
 }
 
@@ -158,11 +161,15 @@ export interface WebChatAskOptions {
   signal?: AbortSignal
   sleep?: (ms: number) => Promise<void>
   onReply?: (text: string) => void
+  /** The tab the question went to, for reading a late answer from it. */
+  onTab?: (pageId: number) => void
   onProgress?: (progress: WebChatProgress) => void
   /** The id the page keeps the direct request under, so the answer can be read later (`readWebChatAnswer`). */
   jobId?: string
   /** A new conversation for this question where it goes through the chat window: the page is opened afresh first. */
   fresh?: boolean
+  /** One of the web chat's models (`webChatModels`); the one it is set to when absent. */
+  model?: string
   /** Put into the chat window with the question (`attach.ts`); only that way can carry them. */
   files?: readonly WebChatFile[]
 }
@@ -218,9 +225,19 @@ const CHANGED_SHAPE =
 
 /** The answer in a reply that is still arriving, when there is any yet. */
 function answerSoFar(raw: string, setup: WebChatSetup): string | undefined {
-  if (setup.response.kind === 'json') return undefined
-  const answer = readAnswer(raw, setup.response)
-  return answer !== undefined && answer.trim().length > 0 ? answer : undefined
+  return soFarIn(raw, setup).answer
+}
+
+function soFarIn(raw: string, setup: WebChatSetup): { answer?: string; thoughts?: string } {
+  if (setup.response.kind === 'json') return {}
+  const { answer, thoughts } = splitReply(raw, setup.response)
+  return { ...(answer !== undefined && answer.trim().length > 0 ? { answer } : {}), ...(thoughts !== undefined ? { thoughts } : {}) }
+}
+
+/** The whole reply's thoughts, said once more with the answer: it may have come between two looks. */
+function lastThoughts(raw: string, setup: WebChatSetup, answer: string, elapsedMs: number, options: WebChatAskOptions): void {
+  const { thoughts } = splitReply(raw, setup.response)
+  if (thoughts !== undefined && thoughts !== answer) options.onProgress?.({ phase: 'answering', text: answer, thoughts, elapsedMs })
 }
 
 function refusal(status: number, text: string, afterMs: number): Error | undefined {
@@ -264,13 +281,14 @@ async function followJob(chrome: ChromeAccess, setup: WebChatSetup, pageId: numb
       options.onReply?.(raw)
       const answer = readAnswer(raw, setup.response)
       if (answer === undefined || answer.trim().length === 0) throw new Error(CHANGED_SHAPE)
+      lastThoughts(raw, setup, answer, Date.now() - started, options)
       return answer
     }
     // More of it is already there: fetched at once, not a second later.
     if (raw.length < Number(read['length'] ?? 0)) continue
     const elapsed = Date.now() - started
-    const soFar = Number(read['status'] ?? 0) < 400 ? answerSoFar(raw, setup) : undefined
-    options.onProgress?.({ phase: soFar === undefined ? 'thinking' : 'answering', ...(soFar !== undefined ? { text: soFar } : {}), elapsedMs: elapsed })
+    const { answer: soFar, thoughts } = Number(read['status'] ?? 0) < 400 ? soFarIn(raw, setup) : {}
+    options.onProgress?.({ phase: soFar === undefined ? 'thinking' : 'answering', ...(soFar !== undefined ? { text: soFar } : {}), ...(thoughts !== undefined ? { thoughts } : {}), elapsedMs: elapsed })
     if (elapsed >= waitMs || options.signal?.aborted === true) throw new WebChatStillAnswering(elapsed, soFar)
     await sleep(1000)
   }
@@ -278,9 +296,15 @@ async function followJob(chrome: ChromeAccess, setup: WebChatSetup, pageId: numb
 
 /** One consultation, start to finish. Throws with a sentence saying what to do when it cannot be answered. */
 export async function askWebChat(chrome: ChromeAccess, setup: WebChatSetup, question: string, options: WebChatAskOptions = {}): Promise<string> {
+  return inTab(chrome, setup.pageUrl, 'direct', (pageId) => {
+    if (pageId !== undefined) options.onTab?.(pageId)
+    return askDirectly(chrome, setup, question, options, pageId)
+  })
+}
+
+async function askDirectly(chrome: ChromeAccess, setup: WebChatSetup, question: string, options: WebChatAskOptions, pageId: number | undefined): Promise<string> {
   const origin = new URL(setup.pageUrl).origin
   const jobId = options.jobId ?? `q${String(Date.now())}-${Math.random().toString(36).slice(2, 10)}`
-  const pageId = await selectWebChatPage(chrome, setup.pageUrl)
   // Watching the page's own requests is what lets a credential header be taken from it rather than stored.
   // Watching the approved backend too, so the page's sign-in header is kept from its requests there (another site or not).
   const watched = await runScript(chrome, watchScript(origin, undefined, setup.backendUrl ?? new URL(setup.request.path, origin).href), pageId)
@@ -369,6 +393,10 @@ export async function attachFiles(
 /** Opens the chat page again, where it starts a new conversation, and waits until a message can be typed. */
 async function openAfresh(chrome: ChromeAccess, pageUrl: string, pageId: number | undefined, sleep: (ms: number) => Promise<void>): Promise<void> {
   await runScript(chrome, reopenScript(pageUrl), pageId)
+  await untilReady(chrome, pageUrl, pageId, sleep)
+}
+
+async function untilReady(chrome: ChromeAccess, pageUrl: string, pageId: number | undefined, sleep: (ms: number) => Promise<void>): Promise<void> {
   for (let looks = 0; looks < 40; looks += 1) {
     await sleep(750)
     // Between two pages there is nothing to ask; the next look finds the new one.
@@ -398,14 +426,31 @@ export async function askThroughWindow(
   setup: WebChatSetup,
   question: string,
   options: WebChatAskOptions & { quietMs?: number } = {},
-): Promise<{ answer: string; from: 'reply' | 'screen' }> {
+): Promise<WindowAnswer> {
+  return inTab(chrome, setup.pageUrl, 'window', (pageId, isNew) => {
+    if (pageId !== undefined) options.onTab?.(pageId)
+    return typeAndRead(chrome, setup, question, options, pageId, isNew)
+  })
+}
+
+type WindowAnswer = { answer: string; from: 'reply' | 'screen'; otherModel?: true }
+
+async function typeAndRead(
+  chrome: ChromeAccess,
+  setup: WebChatSetup,
+  question: string,
+  options: WebChatAskOptions & { quietMs?: number },
+  pageId: number | undefined,
+  isNew: boolean,
+): Promise<WindowAnswer> {
   const sleep = options.sleep ?? pause
   const waitMs = options.waitMs ?? waitMsOf(setup)
   const quietMs = options.quietMs ?? 8000
   const origin = new URL(setup.pageUrl).origin
   const backend = setup.backendUrl ?? new URL(setup.request.path, origin).href
-  const pageId = await selectWebChatPage(chrome, setup.pageUrl)
-  if (options.fresh === true) await openAfresh(chrome, setup.pageUrl, pageId, sleep)
+  // A tab just opened is a new conversation already, once it can be typed in.
+  if (isNew) await untilReady(chrome, setup.pageUrl, pageId, sleep)
+  else if (options.fresh === true) await openAfresh(chrome, setup.pageUrl, pageId, sleep)
   const first = await runScript(chrome, pageTextScript(origin), pageId)
   const before = String(first['text'] ?? '')
   // A page that always shows a Stop button (or something busy) says nothing by it.
@@ -416,7 +461,7 @@ export async function askThroughWindow(
     options.onProgress?.({ phase: 'attaching', elapsedMs: 0 })
     await attachFiles(chrome, setup, pageId, files, { ...options, until: started + waitMs, onLook: () => options.onProgress?.({ phase: 'attaching', elapsedMs: Date.now() - started }) })
   }
-  const watched = await runScript(chrome, watchScript(origin, undefined, backend), pageId)
+  const watched = await runScript(chrome, watchScript(origin, undefined, backend, setup.modelOverride), pageId)
   if (watched['ok'] !== true) throw new Error(String(watched['error'] ?? 'The web chat page could not be prepared.'))
   const typed = await runScript(chrome, typeTextScript(origin, question, { afterFiles: files.length > 0 }), pageId)
   if (files.length > 0) {
@@ -431,12 +476,15 @@ export async function askThroughWindow(
   let stableSince = Date.now()
   let missed = 0
   let unreadable = false
+  let modelSet = false
   for (;;) {
     await sleep(1000)
     const elapsed = Date.now() - started
     let soFar: string | undefined
+    let thoughts: string | undefined
     try {
       const read = await runScript(chrome, readRepliesScript(origin), pageId)
+      modelSet ||= read['modelSet'] === true
       const replies = Array.isArray(read['replies']) ? (read['replies'] as { status?: number; response?: string }[]) : []
       const reply = replies.at(-1)
       if (reply !== undefined && !unreadable) {
@@ -444,13 +492,16 @@ export async function askThroughWindow(
         if (refused !== undefined) throw new Refused(refused.message)
         options.onReply?.(String(reply.response ?? ''))
         const answer = readAnswer(String(reply.response ?? ''), setup.response)
-        if (answer !== undefined && answer.trim().length > 0) return { answer, from: 'reply' }
+        if (answer !== undefined && answer.trim().length > 0) {
+          lastThoughts(String(reply.response ?? ''), setup, answer, elapsed, options)
+          return { answer, from: 'reply', ...(setup.modelOverride !== undefined && !modelSet ? { otherModel: true as const } : {}) }
+        }
         // Accepted, with the answer coming some other way (a job the page then follows): the screen will show it.
         unreadable = true
         lastText = ''
       }
       const waitingForReply = Number(read['pending'] ?? 0) > 0
-      if (waitingForReply) soFar = answerSoFar(String(read['partial'] ?? ''), setup)
+      if (waitingForReply) ({ answer: soFar, thoughts } = soFarIn(String(read['partial'] ?? ''), setup))
       else if (elapsed > 5000 || unreadable) {
         const page = await runScript(chrome, pageTextScript(origin), pageId)
         const now = String(page['text'] ?? '')
@@ -460,7 +511,7 @@ export async function askThroughWindow(
         if (now !== lastText || working) {
           lastText = now
           stableSince = Date.now()
-        } else if (Date.now() - stableSince >= quietMs) return { answer: added, from: 'screen' }
+        } else if (Date.now() - stableSince >= quietMs) return { answer: added, from: 'screen', ...(setup.modelOverride !== undefined && !modelSet ? { otherModel: true as const } : {}) }
       }
       missed = 0
     } catch (error) {
@@ -468,7 +519,7 @@ export async function askThroughWindow(
       missed += 1
       if (missed >= MISSED_LOOKS) throw error
     }
-    options.onProgress?.({ phase: soFar === undefined ? 'thinking' : 'answering', ...(soFar !== undefined ? { text: soFar } : {}), elapsedMs: elapsed })
+    options.onProgress?.({ phase: soFar === undefined ? 'thinking' : 'answering', ...(soFar !== undefined ? { text: soFar } : {}), ...(thoughts !== undefined ? { thoughts } : {}), elapsedMs: elapsed })
     if (elapsed >= waitMs || options.signal?.aborted === true) throw new WebChatStillAnswering(elapsed, soFar)
   }
 }
@@ -484,13 +535,18 @@ class Refused extends Error {}
 export async function readWebChatAnswer(
   chrome: ChromeAccess,
   setup: WebChatSetup,
-  asked: { question?: string; jobId?: string },
+  asked: { question?: string; jobId?: string; pageId?: number },
   options: WebChatAskOptions = {},
 ): Promise<{ answer: string; from: 'reply' | 'screen'; unfinished?: boolean }> {
   const sleep = options.sleep ?? pause
   const waitMs = options.waitMs ?? 60_000
   const origin = new URL(setup.pageUrl).origin
-  const pageId = await selectWebChatPage(chrome, setup.pageUrl)
+  // The tab it was asked in, while that is open: with several chats asking, another tab holds another's answer.
+  const open = asked.pageId === undefined ? [] : pagesIn((await chrome.call('list_pages', {})).text)
+  if (asked.pageId !== undefined && !open.some((page) => page.id === asked.pageId && sameOrigin(page.url, origin))) {
+    throw new Error("The web chat tab this was asked in has been closed, so its answer cannot be read from there. Look in the web chat's history, or ask again.")
+  }
+  const pageId = asked.pageId ?? (await selectWebChatPage(chrome, setup.pageUrl))
   if (asked.jobId !== undefined) {
     try {
       const answer = await followJob(chrome, setup, pageId, asked.jobId, waitMs, options)

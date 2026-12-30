@@ -1071,7 +1071,8 @@ export type UiToHostMessage =
   /** The user approves the backend address the capture found: only that one is used afterwards. */
   | { type: 'confirmWebChatCapture'; index: number }
   | { type: 'cancelWebChatCapture' }
-  | { type: 'setWebChatModel'; model?: string }
+  /** `models`: other models it has, for any chat to pick; absent leaves the list as it is. */
+  | { type: 'setWebChatModel'; model?: string; models?: string[] }
   /** Minutes to wait for an answer; absent for the default. */
   | { type: 'setWebChatWait'; minutes?: number }
   /** A site the chat page uploads files to: allowed, or not (no longer). */
@@ -1901,7 +1902,8 @@ export type HostToUiMessage =
       separate?: boolean
     }
   /** Cumulative reasoning for the current step, same self-correcting rule as `textChunk`. */
-  | { type: 'reasoningChunk'; text: string }
+  /** `replacesText`: the reply being written was thinking, and leaves the transcript for this. */
+  | { type: 'reasoningChunk'; text: string; replacesText?: boolean }
   | { type: 'toolCall'; toolCall: ToolCallSummary; expertInformed?: boolean; informedBy?: string }
   /**
    * A chart drawn during the turn, so it appears as it happens rather than only after a reload.
@@ -2449,7 +2451,7 @@ export type HostToUiMessage =
       /** False on a shared server: there is no personal folder to keep it in. */
       available: boolean
       /** `method`: the HTTP method; `via`: replay (Light Code sends the request) or window (typed into the chat window). */
-      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
+      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; models: string[]; capturedModels: string[]; namesModel: boolean; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
       /** It drives this chat. */
       driving?: boolean
       /** Every connected Chrome DevTools MCP server with what stops it being used for the web chat, and the one chosen. */
@@ -2463,7 +2465,7 @@ export type HostToUiMessage =
    * The web chat's answer as it is being written, for the call running in this chat: all of it each time.
    * `queued`: another chat's question is being answered first.
    */
-  | { type: 'webChatProgress'; question: string; phase: 'queued' | 'attaching' | 'thinking' | 'answering'; text?: string; elapsedMs: number }
+  | { type: 'webChatProgress'; question: string; phase: 'queued' | 'attaching' | 'thinking' | 'answering'; text?: string; thoughts?: string; elapsedMs: number }
   | {
       type: 'webChatTest'
       /** Absent while running; one entry per way, in order: direct, then chat window. */

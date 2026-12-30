@@ -6,7 +6,7 @@ import { recoverTextToolCalls } from '../providers/textToolCalls.js'
 import type { ChatMessage, StreamChunk, ToolCall, ToolDefinition } from '../providers/types.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
-import type { WebChatSetup } from './setup.js'
+import { webChatModels, type WebChatSetup } from './setup.js'
 import type { WebChatAnswered } from './tool.js'
 
 /**
@@ -31,8 +31,8 @@ const MAX_WINDOW = 200_000
 /** A web chat whose model is not named, or not known: small enough for any model offered in one. */
 const UNKNOWN_WINDOW = 100_000
 
-export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars'> | undefined): number {
-  const model = setup?.modelOverride ?? setup?.model
+export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars'> | undefined, chosen?: string): number {
+  const model = chosen ?? setup?.modelOverride ?? setup?.model
   const known = model === undefined ? undefined : resolveModelCapabilities(model, undefined)
   const window = known?.contextWindowKnown === true ? Math.min(MAX_WINDOW, known.contextWindow) : UNKNOWN_WINDOW
   return setup?.maxChars === undefined ? window : Math.min(window, Math.floor(setup.maxChars / 4))
@@ -52,7 +52,7 @@ export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly 
     else if (message.role === 'assistant') {
       for (const call of message.toolCalls ?? []) names.set(call.id, call.name)
       const calls = (message.toolCalls ?? []).map(writeToolCall)
-      said.push(`${head('ASSISTANT')}\n${[message.content, ...calls].filter((part) => part.length > 0).join('\n\n')}`)
+      said.push(`${head('ASSISTANT')}\n${[message.content.length > 0 ? message.content : (message.reasoning ?? '').slice(-MAX_OWN_THINKING), ...calls].filter((part) => part.length > 0).join('\n\n')}`)
     } else if (message.role === 'tool') said.push(`${head(`RESULT OF ${names.get(message.toolCallId) ?? 'THE TOOL'}`)}\n${message.content}`)
   }
   const parts = [
@@ -71,12 +71,15 @@ export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly 
   parts.push(
     `${head('YOUR TURN')}\nWrite only the assistant's next message, with no heading.${
       tools.length > 0
-        ? ' If something has to be read, run or changed, do it now with one tool call, written exactly as described under HOW TO USE A TOOL, at the end of the message - saying what you will do does nothing. Stop straight after the call; the program sends you its result.'
+        ? ' If something has to be read, run or changed, do it now with one tool call, written exactly as described under HOW TO USE A TOOL, at the end of the message - saying what you will do does nothing. Before a call write one short sentence at most; it is shown as your thinking, not as a reply. Stop straight after the call; the program sends you its result.'
         : ''
     }`,
   )
   return parts.join('\n\n')
 }
+
+/** How much of what it thought before an earlier call the model is shown again: each step is a new conversation. */
+const MAX_OWN_THINKING = 1000
 
 const HOW_TO_CALL = `You have no built-in tools here (no search, no code execution, no canvas). You act only by writing a tool call, which the program runs on the user's computer. Write it like this, as plain text, not in a code block:
 
@@ -114,6 +117,45 @@ function writeToolCall(call: ToolCall): string {
   return [`<tool_call name="${call.name}">`, ...params, '</tool_call>'].join('\n')
 }
 
+/**
+ * A reply in the one form read below. Which models a web chat offers is not ours to choose, and each has a way of its own
+ * to write a call when it forgets the one asked for: `<invoke>` (Claude, DeepSeek), a JSON block (GPT, Gemini), the asked
+ * form with `<parameter>`, or with its brackets escaped by the page.
+ */
+export function inAskedForm(reply: string, tools: readonly ToolDefinition[]): string {
+  let text = reply
+  if (!/<tool_call[\s>]/.test(text) && /&lt;tool_call\s/.test(text)) {
+    const at = text.indexOf('&lt;tool_call')
+    text = text.slice(0, at) + text.slice(at).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  }
+  const invoke = /<(?:antml:)?invoke\s+name\s*=/.exec(text)
+  if (!/<tool_call[\s>]/.test(text) && invoke !== null) {
+    const wrapper = /<(?:antml:)?(?:function_calls|tool_calls)>\s*$/.exec(text.slice(0, invoke.index))
+    const at = wrapper?.index ?? invoke.index
+    text = text.slice(0, at) + text.slice(invoke.index).replace(/<(?:antml:)?invoke(?=\s+name\s*=)/, '<tool_call').replace(/<\/(?:antml:)?invoke>/, '</tool_call>')
+  }
+  const call = /<tool_call[\s>]/.exec(text)
+  if (call !== null) {
+    const body = text.slice(call.index)
+    if (/<(?:antml:)?parameter\s+name\s*=/.test(body) && !/<param\s+name\s*=/.test(body)) {
+      text = text.slice(0, call.index) + body.replace(/<(?:antml:)?parameter(?=\s+name\s*=)/g, '<param').replace(/<\/(?:antml:)?parameter>/g, '</param>')
+    }
+    return text
+  }
+  // A JSON block that ends the reply and names a tool on offer; any other JSON is part of what it says.
+  const block = /```(?:json|tool_call|tool_code)?[ \t]*\r?\n(\{[\s\S]*\})\s*```\s*$/.exec(text)
+  if (block === null) return text
+  try {
+    const value = JSON.parse(block[1] ?? '') as Record<string, unknown>
+    const name = value['name'] ?? value['tool'] ?? value['tool_name']
+    const args = value['arguments'] ?? value['parameters'] ?? value['args'] ?? value['input']
+    if (typeof name !== 'string' || !tools.some((tool) => tool.name === name) || args === null || typeof args !== 'object') return text
+    return text.slice(0, block.index) + writeToolCall({ id: '', name, arguments: JSON.stringify(args) })
+  } catch {
+    return text
+  }
+}
+
 /** Where the tool call starts in a reply, with a code fence the model put around it; -1 when there is none. */
 function callStart(reply: string): number {
   return /(?:```[\w-]*[ \t]*\r?\n\s*)?<tool_call[\s>]/.exec(reply)?.index ?? -1
@@ -129,6 +171,44 @@ export function visibleReply(reply: string, mark: string): string {
   const cuts = [callStart(reply), inventedPart(reply, mark)].filter((at) => at >= 0)
   return (cuts.length > 0 ? reply.slice(0, Math.min(...cuts)) : reply).trimEnd()
 }
+
+/** Thinking a model writes into its reply in its own tags, apart from the rest. `</think>` alone closes one never opened. */
+export function splitThinking(reply: string): { thoughts: string; rest: string } {
+  const thoughts: string[] = []
+  let rest = reply
+  for (;;) {
+    const open = /^\s*<(think|thinking|thought|thoughts|reasoning)>/i.exec(rest)
+    if (open === null) break
+    const inside = rest.slice(open[0].length)
+    const close = new RegExp(`</${open[1] ?? ''}>`, 'i').exec(inside)
+    const end = close?.index ?? (callStart(inside) >= 0 ? callStart(inside) : inside.length)
+    thoughts.push(inside.slice(0, end).trim())
+    rest = inside.slice(end + (close?.[0].length ?? 0))
+  }
+  const stray = /<\/(?:think|thinking)>/i.exec(rest)
+  if (thoughts.length === 0 && stray !== null && (callStart(rest) < 0 || stray.index < callStart(rest)) && !/<think/i.test(rest.slice(0, stray.index))) {
+    thoughts.push(rest.slice(0, stray.index).trim())
+    rest = rest.slice(stray.index + stray[0].length)
+  }
+  return { thoughts: thoughts.filter((part) => part.length > 0).join('\n\n'), rest: thoughts.length > 0 ? rest.trimStart() : rest }
+}
+
+/**
+ * Whether the words before a tool call are the reply rather than thinking: only an answer longer than what the call that
+ * ends the turn says itself (the model wrote it out, then finished with "Done").
+ */
+function saidToUser(text: string, call: { name: string; arguments: string }): boolean {
+  if (call.name !== 'attempt_completion' && call.name !== 'ask_followup_question') return false
+  try {
+    const said = Object.values(JSON.parse(call.arguments) as Record<string, unknown>).filter((value) => typeof value === 'string')
+    return text.length > Math.max(0, ...said.map((value) => value.length))
+  } catch {
+    return true
+  }
+}
+
+/** While tools are offered, a reply this short is held back: it is nearly always the sentence before a call. */
+const HELD_BACK = 600
 
 /** What may be shown of a reply still being written: nothing that could yet turn out to be the start of a call. */
 function visibleSoFar(reply: string, mark: string): string {
@@ -212,7 +292,7 @@ export interface WebChatDriverDeps {
   problem(): Promise<string | undefined>
   /** The pictures and files that go with this step (`files.ts`), and those left out. */
   files?(messages: readonly ChatMessage[]): Promise<{ files: WebChatFile[]; left: string[] }>
-  ask(question: string, options: { signal?: AbortSignal; fresh: true; files?: WebChatFile[]; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
+  ask(question: string, options: { signal?: AbortSignal; fresh: true; model?: string; files?: WebChatFile[]; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
   log?(line: string): void
 }
 
@@ -228,7 +308,12 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       const setup = await deps.setup()
       if (setup === undefined) throw new Error(NOT_SET_UP)
       const model = setup.modelOverride ?? setup.model
-      return [{ id: WEB_CHAT_MODEL, name: model === undefined ? 'Web chat' : `Web chat (${model})`, vendor: 'web-chat', maxInputTokens: webChatWindow(setup) }]
+      const models = webChatModels(setup)
+      return [
+        { id: WEB_CHAT_MODEL, name: model === undefined ? 'Web chat' : `Web chat (${model})`, vendor: 'web-chat', maxInputTokens: webChatWindow(setup) },
+        // Each by its own name, so a chat can keep to one whatever Settings says; alone, it would be the same twice.
+        ...(models.length > 1 ? models.map((id) => ({ id, name: id, vendor: 'web-chat', maxInputTokens: webChatWindow(setup, id) })) : []),
+      ]
     },
     async *chat(request: HostModelRequest, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
       if ((await deps.setup()) === undefined) throw new Error(NOT_SET_UP)
@@ -238,6 +323,8 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       const tools = request.tools ?? []
       let wake: () => void = () => undefined
       let soFar: string | undefined
+      /** What the web chat reported on its way to the answer, whole each time. */
+      let thinking = ''
       let ended: { answer: WebChatAnswered } | { error: unknown } | undefined
       const given = (await deps.files?.(request.messages)) ?? { files: [], left: [] }
       const left = [...given.left]
@@ -250,10 +337,12 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       const send = (attached: WebChatFile[], out: string[]): Promise<WebChatAnswered> =>
         deps.ask(webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out), {
           fresh: true,
+          ...(request.model !== WEB_CHAT_MODEL ? { model: request.model } : {}),
           ...(attached.length > 0 ? { files: attached } : {}),
           ...(signal !== undefined ? { signal } : {}),
           onProgress: (progress) => {
             soFar = progress.phase === 'answering' ? progress.text : undefined
+            if (progress.phase !== 'queued' && progress.thoughts !== undefined) thinking = progress.thoughts
             wake()
           },
         })
@@ -273,6 +362,14 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         .finally(() => wake())
 
       let shown = ''
+      let thought = ''
+      /** New thinking, when it only grew; a rewritten one (thoughts that changed) is told at the end instead. */
+      const moreThought = (whole: string): StreamChunk | undefined => {
+        if (whole.length <= thought.length || !whole.startsWith(thought)) return undefined
+        const chunk: StreamChunk = { type: 'reasoning', text: whole.slice(thought.length) }
+        thought = whole
+        return chunk
+      }
       const more = (text: string): StreamChunk => {
         const chunk: StreamChunk = { type: 'text', text: text.slice(shown.length) }
         shown = text
@@ -290,8 +387,11 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
           if (ended !== undefined) resolve()
         })
         if (couldNotAttach !== undefined && !said) yield notAttached(couldNotAttach)
-        const text = soFar === undefined ? '' : visibleSoFar(soFar, mark)
-        if (text.length > shown.length && text.startsWith(shown)) yield more(text)
+        const split = splitThinking(inAskedForm(soFar ?? '', tools))
+        const grown = moreThought(thinking.length > 0 ? thinking : split.thoughts)
+        if (grown !== undefined) yield grown
+        const text = visibleSoFar(split.rest, mark)
+        if (text.length > shown.length && text.startsWith(shown) && (tools.length === 0 || text.length > HELD_BACK)) yield more(text)
         // Said even with nothing new: a model that thinks for minutes is not a reply that went silent.
         else yield { type: 'waiting' }
       }
@@ -301,16 +401,28 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         }
         throw ended.error
       }
-      const { text: reply, note } = ended.answer
+      const { text: whole, note } = ended.answer
+      const { thoughts: tagged, rest: reply } = splitThinking(inAskedForm(whole, tools))
       if (couldNotAttach !== undefined && !said) yield notAttached(couldNotAttach)
       if (note !== undefined) deps.log?.(`web chat: ${note}`)
+      const known = [thinking, tagged].filter((part) => part.length > 0).join('\n\n')
+      const rest = moreThought(known)
+      if (rest !== undefined) yield rest
       const text = visibleReply(reply, mark)
-      if (text.startsWith(shown)) {
-        if (text.length > shown.length) yield more(text)
-      } else yield { type: 'text', text: `\n\n${text}` }
+      const invented = inventedPart(reply, mark)
+      const call = tools.length > 0 ? toolCallIn(invented < 0 ? reply : reply.slice(0, invented), tools) : undefined
+      const isThinking = call !== undefined && call !== 'cut' && !saidToUser(text, call)
+      // What was shown as it came turned out not to be the reply, or not how it begins.
+      if (shown.length > 0 && (isThinking || !text.startsWith(shown))) {
+        yield { type: 'textWasReasoning', text: shown }
+        thought += shown
+        if (isThinking && text.startsWith(shown)) {
+          if (text.length > shown.length) yield { type: 'reasoning', text: text.slice(shown.length) }
+        } else if (isThinking) yield { type: 'reasoning', text: `\n\n${text}` }
+        shown = ''
+      } else if (isThinking && text.length > 0) yield { type: 'reasoning', text: `${thought.length > 0 ? '\n\n' : ''}${text}` }
+      if (!isThinking && text.length > shown.length) yield more(text)
       if (tools.length > 0) {
-        const invented = inventedPart(reply, mark)
-        const call = toolCallIn(invented < 0 ? reply : reply.slice(0, invented), tools)
         if (call === 'cut') throw new Error("The web chat's answer stopped part way through a tool call, so nothing was run. Send \"continue\" to have it try again; for a long file, ask for it in smaller parts.")
         if (call !== undefined) yield { type: 'toolCall', toolCall: { id: `webchat_${mark}`, ...call } }
       }

@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { WebChatFile } from '../../webchat/attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from '../../webchat/chrome.js'
 import { MAX_TOTAL_BYTES } from '../../webchat/files.js'
+import { isHeldElsewhere } from '../../webchat/tabs.js'
 
 /**
  * One web chat session for every chat on this machine (asked for: "when chrome mcp is used to check with web chat,
@@ -21,7 +22,7 @@ import { MAX_TOTAL_BYTES } from '../../webchat/files.js'
  *
  * What travels is the question, the files attached to it (their contents, never a path to read) and the answer, nothing else - the asking chat has already shown the user the exact text
  * and had it approved (invariant 8); the owner checks its own rules (guard.ts) before every question, as for its own.
- * Questions are answered one at a time, so two chats never type into the web chat at once.
+ * Up to `AT_ONCE` questions are answered at the same time, each in a tab of its own where it needs one (`webchat/tabs.ts`).
  *
  * An answer can take many minutes, so the owner sends a line about once a second - the answer so far, or that the
  * question is waiting its turn - and the asker gives up only when nothing at all has been heard for a while.
@@ -58,6 +59,9 @@ function sameToken(given: unknown, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+/** More than this wait their turn: a web chat turns away somebody asking many things at once. */
+const AT_ONCE = 4
+
 /** A question, and its files as base64. */
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024 + Math.ceil((MAX_TOTAL_BYTES * 4) / 3)
 
@@ -67,11 +71,10 @@ export interface WebChatRelayServer {
 }
 
 /**
- * Serves this host's web chat to the others. `ask` is the host's own (its rules, its Chrome); the answers queue, one at a
- * time. `dispose` closes the pipe and removes the file.
+ * Serves this host's web chat to the others. `ask` is the host's own (its rules, its Chrome). `dispose` closes the pipe and removes the file.
  */
 export function startWebChatRelay(
-  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[]; fresh?: boolean }) => Promise<string | RelayedAnswer>,
+  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[]; fresh?: boolean; model?: string }) => Promise<string | RelayedAnswer>,
   options: {
     dir?: string
     log?: (line: string) => void
@@ -84,7 +87,8 @@ export function startWebChatRelay(
   const pipe = pipeName(randomBytes(12).toString('hex'))
   const file = path.join(dir, `${String(process.pid)}-${pipe.slice(-8)}.json`)
   const log = options.log ?? (() => undefined)
-  let queue: Promise<unknown> = Promise.resolve()
+  let running = 0
+  const waiters: (() => void)[] = []
 
   const server: Server = createServer((socket) => {
     let buffered = ''
@@ -115,7 +119,7 @@ export function startWebChatRelay(
   }
 
   async function answer(line: string, socket: Socket, signal: AbortSignal): Promise<void> {
-    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown; fresh?: unknown }
+    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown; fresh?: unknown; model?: unknown }
     try {
       request = JSON.parse(line) as typeof request
     } catch {
@@ -143,7 +147,7 @@ export function startWebChatRelay(
         socket,
         error instanceof WebChatStillAnswering
           ? { error: error.message, stillAnswering: true, ...(error.partial !== undefined ? { partial: error.partial } : {}) }
-          : { error: error instanceof Error ? error.message : String(error) },
+          : { error: error instanceof Error ? error.message : String(error), ...(isHeldElsewhere(error) ? { notHolder: true } : {}) },
       )
     if (request.op === 'read' && options.read !== undefined) {
       try {
@@ -163,20 +167,25 @@ export function startWebChatRelay(
       reply(socket, { error: 'The files did not arrive whole; nothing was sent.' })
       return
     }
-    // One at a time: two chats typing into one web chat page would mix their questions.
-    const queuedAt = Date.now()
-    const waiting = setInterval(() => progress({ phase: 'queued', elapsedMs: Date.now() - queuedAt }), 5000)
-    const turn = queue.then(async () => {
+    if (running >= AT_ONCE) {
+      const queuedAt = Date.now()
+      const waiting = setInterval(() => progress({ phase: 'queued', elapsedMs: Date.now() - queuedAt }), 5000)
+      // The place is handed on by the one that finishes, so `running` already counts this one.
+      await new Promise<void>((resolve) => waiters.push(resolve))
       clearInterval(waiting)
+    } else running += 1
+    try {
       if (signal.aborted) return
       try {
-        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(request.fresh === true ? { fresh: true } : {}) }))
+        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(request.fresh === true ? { fresh: true } : {}), ...(typeof request.model === 'string' ? { model: request.model } : {}) }))
       } catch (error) {
         failed(error)
       }
-    })
-    queue = turn.catch(() => undefined)
-    await turn
+    } finally {
+      const next = waiters.shift()
+      if (next !== undefined) next()
+      else running -= 1
+    }
   }
 
   server.on('error', (error) => log(`web chat relay: ${error.message}`))
@@ -249,6 +258,7 @@ export interface RelayCallOptions {
   timeoutMs?: number
   /** A new conversation for it (`WebChatAskOptions.fresh`); an older owner ignores it. */
   fresh?: boolean
+  model?: string
   /** How long the owner should wait for the answer. */
   waitMs?: number
   onProgress?: (progress: RelayProgress) => void
@@ -288,7 +298,7 @@ export async function webChatRelayCall(asked: { op: 'ask'; question: string; fil
       let timer = silence()
       socket.setEncoding('utf8')
       socket.once('connect', () =>
-        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.fresh === true ? { fresh: true } : {}), ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
+        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.fresh === true ? { fresh: true } : {}), ...(options.model !== undefined ? { model: options.model } : {}), ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
       )
       socket.on('data', (chunk: string) => {
         buffered += chunk
@@ -314,6 +324,8 @@ export async function webChatRelayCall(asked: { op: 'ask'; question: string; fil
       socket.once('close', () => finish({ gone: true }))
     })
     if ('gone' in answer) continue
+    // It has no more hold on the web chat's Chrome than this one: the chat that does is another.
+    if (answer['notHolder'] === true || isHeldElsewhere(answer['error'])) continue
     if (typeof answer['answer'] === 'string') return { text: answer['answer'], ...(typeof answer['note'] === 'string' ? { note: answer['note'] } : {}) }
     if (files.length > 0 && answer['error'] === 'Unknown request.') {
       throw new Error('The chat that holds the web chat session is running an older version, which cannot attach files; nothing was sent. Reload that window (or restart that chat) and ask again.')

@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.274.0
+
+- **Tidier chats when the web chat drives.** What the model says before each step, its thinking, and the web chat's progress notes ("Searching…") now go into the folded thought process. Replies show only the answer.
+- **Different models in the web chat.** A chat it drives can pick one under the message box. Add them in Settings → Agents → Web chat: press **Capture again** with the other model selected there, or type names under **Other models to choose from**. A chosen model is now also used where the request names it in another place, and for messages sent through the chat window. Tool calls are understood in the ways different models write them.
+- **Several chats can use the web chat at the same time.** Before, a second window was refused because the web chat's Chrome was already open. Now it goes through the chat that has it open, and up to four questions are answered at once, each in its own tab where it needs one. Nothing has to be released. Update every window, as an older one cannot share this way.
+
 ## 0.273.0
 
 - **Your organisation's web chat as the coding assistant.** Settings → Agents → Web chat → **Use it as this chat's model**: the model behind it reads files, makes changes and runs commands with Light Code's tools, with the usual approvals. **Test as a coding assistant** checks first that it can. **Attach anything** to such a chat - pictures, PDFs, Office files - and it goes into the web chat with your message. Everything the chat works with is sent to the web chat at every step, so check that your organisation allows it.

@@ -13,7 +13,7 @@ import { FileMachineApprovals } from '../python/machineApprovals.js'
 import { redact } from '../logging/redact.js'
 import { cleanSuggestion, TYPE_AHEAD_MIN_CHARS, typeAheadMessages } from '../agent/typeAhead.js'
 import { shortenPaths } from './startupPaths.js'
-import { DEFAULT_WAIT_MINUTES, readWebChatSetup, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
+import { DEFAULT_WAIT_MINUTES, keepModels, readWebChatSetup, setupFor, webChatModels, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from '../webchat/guard.js'
 import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
@@ -31,7 +31,8 @@ import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecia
 import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
 import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
 import { MAX_SPEECH_BYTES, silentWav, tidyPrompt, transcribe, type SpeechModel } from '../speech/speech.js'
-import { startWebChatRelay, webChatRelayCall, webChatRelayOffered, type RelayProgress, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
+import { isHeldElsewhere } from '../webchat/tabs.js'
+import { NO_WEB_CHAT_SESSION, startWebChatRelay, webChatRelayCall, webChatRelayOffered, type RelayProgress, type WebChatRelayServer } from '../platform/node/webChatRelay.js'
 import { DEFAULT_CANDIDATES, DEFAULT_MIN_SCORE, rerank, rerankEndpointProblem, reorder, type Reranking, type RerankerModel } from '../rerank/rerank.js'
 import { decide, decisionEndpointProblem, DEFAULT_LOOP_THRESHOLD, DEFAULT_ROUTE_THRESHOLD, loopVerdict, type Decision, type DecisionModel, type DecisionQuestion } from '../decision/decide.js'
 import { describeRoute, routedRole, routeQuestion } from '../decision/route.js'
@@ -6053,10 +6054,49 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return hostProblem(pageUrl)
   }
 
+  /**
+   * The web chat's Chrome was started by another program's server, which only one can do (reported: "it can be used with
+   * only one chat at a time"): until then, questions go through the chat that has it, and this one does not offer itself.
+   */
+  type SharedAskOptions = Omit<WebChatAskOptions, 'onProgress'> & { onProgress?: (progress: RelayProgress) => void }
+  let webChatHeldUntil = 0
+  async function throughHolder<T>(own: () => Promise<T>, holder: (() => Promise<T>) | undefined): Promise<T> {
+    if (holder === undefined) return own()
+    const share = async (): Promise<T | undefined> => {
+      try {
+        return await holder()
+      } catch (error) {
+        if (error instanceof Error && error.message === NO_WEB_CHAT_SESSION) return undefined
+        throw error
+      }
+    }
+    if (Date.now() < webChatHeldUntil) {
+      const shared = await share()
+      if (shared !== undefined) return shared
+    }
+    webChatHeldUntil = 0
+    try {
+      return await own()
+    } catch (error) {
+      if (!isHeldElsewhere(error)) throw error
+      webChatHeldUntil = Date.now() + 300_000
+      syncWebChatRelay()
+      logger.info('web chat: another chat has its Chrome open; asking through that one')
+      const shared = await share()
+      if (shared !== undefined) return shared
+      throw new Error(
+        "Another program has the web chat's Chrome open and is not sharing it: most likely a window still running an older version. Reload or close it. " +
+          'Or set "Which Chrome" to "Your own Chrome" in Settings → Agents → Web chat, which any number of windows can use.',
+        { cause: error },
+      )
+    }
+  }
+
   const webChatTool = {
     destination: async () => {
-      const setup = cachedWebChat ?? (await loadWebChat())
-      if (setup === undefined) return undefined
+      const known = cachedWebChat ?? (await loadWebChat())
+      if (known === undefined) return undefined
+      const setup = setupFor(known)
       const backend = setup.backendUrl ?? new URL(setup.request.path, new URL(setup.pageUrl).origin).href
       const model = setup.modelOverride ?? setup.model
       return { backend, method: setup.method ?? 'replay', ...(model !== undefined ? { model } : {}) }
@@ -6065,20 +6105,27 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const setup = cachedWebChat ?? (await loadWebChat())
       return setup === undefined ? 'The web chat is not set up.' : webChatProblem(setup.pageUrl, webChatServer())
     },
-    ask: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
-      const setup = cachedWebChat ?? (await loadWebChat())
+    ask: (question: string, options: SharedAskOptions = {}): Promise<WebChatAnswered> =>
+      throughHolder(() => webChatTool.askHere(question, options), () => relayedWebChatTool.ask(question, options)),
+    /** In this host's own Chrome session, never passed on: what a question from another chat gets. */
+    askHere: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
+      const known = cachedWebChat ?? (await loadWebChat())
       const server = webChatServer()
-      if (setup === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
+      if (known === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
+      const setup = setupFor(known, options.model)
       const jobId = randomUUID()
-      webChatJobs.push({ question, jobId })
+      const job: (typeof webChatJobs)[number] = { question, jobId }
+      webChatJobs.push(job)
+      const onTab = (pageId: number): void => void (job.pageId = pageId)
       if (webChatJobs.length > 20) webChatJobs.shift()
       const throughWindow = async (why?: string): Promise<WebChatAnswered> => {
-        const read = await askThroughWindow(chromeAccess(server), setup, question, options).catch(async (error: unknown) => {
+        const read = await askThroughWindow(chromeAccess(server), setup, question, { ...options, onTab }).catch(async (error: unknown) => {
           if (error instanceof WebChatUploadRefused) await noteUploadSites(error.origins)
           throw error
         })
         const notes = [
           ...(read.from === 'screen' ? ["Read off the web chat's screen: no reply from its backend was seen."] : []),
+          ...(read.otherModel === true ? [`Answered by the model selected on the web chat's page: ${setup.modelOverride ?? 'the one chosen here'} could not be put in its request.`] : []),
           ...(why === undefined ? [] : [`Sent through the chat window: the direct request did not work - ${why.replace(/\s+/g, ' ')}`]),
         ]
         return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
@@ -6089,7 +6136,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       // it"); the chat window only when that was turned away before reaching the model. Any other failure - a slow
       // answer above all - used to send the question a second time while the first was still being answered.
       try {
-        return { text: await askWebChat(chromeAccess(server), setup, question, { ...options, jobId }) }
+        return { text: await askWebChat(chromeAccess(server), setup, question, { ...options, jobId, onTab }) }
       } catch (error) {
         if (!(error instanceof WebChatNotDelivered)) throw error
         const message = error.message
@@ -6098,12 +6145,15 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       }
     },
     /** The answer to a question already asked, sending nothing: the latest when no question is named. */
-    read: async (question: string | undefined, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
-      const setup = cachedWebChat ?? (await loadWebChat())
+    read: (question: string | undefined, options: SharedAskOptions = {}): Promise<WebChatAnswered> =>
+      throughHolder(() => webChatTool.readHere(question, options), () => relayedWebChatTool.read(question, options)),
+    readHere: async (question: string | undefined, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
+      const known = cachedWebChat ?? (await loadWebChat())
       const server = webChatServer()
-      if (setup === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
-      const jobId = webChatJobs.filter((job) => question === undefined || job.question === question).at(-1)?.jobId
-      const read = await readWebChatAnswer(chromeAccess(server), setup, { ...(question !== undefined ? { question } : {}), ...(jobId !== undefined ? { jobId } : {}) }, options)
+      if (known === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
+      const setup = setupFor(known)
+      const { jobId, pageId } = webChatJobs.filter((job) => question === undefined || job.question === question).at(-1) ?? {}
+      const read = await readWebChatAnswer(chromeAccess(server), setup, { ...(question !== undefined ? { question } : {}), ...(jobId !== undefined ? { jobId } : {}), ...(pageId !== undefined ? { pageId } : {}) }, options)
       const notes = [
         ...(read.from === 'screen' ? ["Read off the web chat's screen, so it may hold more than the answer."] : []),
         ...(read.unfinished === true ? ['The page still looks busy: this may not be all of it - read it again later.'] : []),
@@ -6121,7 +6171,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   /** The requests this host started in the web chat page, by question - its own and those it relayed for other chats. */
-  const webChatJobs: { question: string; jobId: string }[] = []
+  const webChatJobs: { question: string; jobId: string; pageId?: number }[] = []
   /** What this chat asked, and what came back, whole. */
   const webChatAsked: { question: string }[] = []
   const webChatAnswers = new WebChatAnswers()
@@ -6274,20 +6324,20 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    */
   let webChatRelay: WebChatRelayServer | undefined
   function syncWebChatRelay(): void {
-    const serving = webChatFile !== undefined && cachedWebChat !== undefined && webChatServer() !== undefined
+    const serving = webChatFile !== undefined && cachedWebChat !== undefined && webChatServer() !== undefined && Date.now() >= webChatHeldUntil
     if (serving && webChatRelay === undefined) {
       webChatRelay = startWebChatRelay(
         async (question, signal, options) => {
           const problem = await webChatTool.problem()
           if (problem !== undefined && problem.length > 0) throw new Error(problem)
-          return webChatTool.ask(question, { signal, ...options })
+          return webChatTool.askHere(question, { signal, ...options })
         },
         {
           log: (line) => logger.info(line),
           read: async (question, signal, options) => {
             const problem = await webChatTool.problem()
             if (problem !== undefined && problem.length > 0) throw new Error(problem)
-            return webChatTool.read(question, { signal, ...options })
+            return webChatTool.readHere(question, { signal, ...options })
           },
         },
       )
@@ -6305,7 +6355,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     destination: webChatTool.destination,
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
-    ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
+    ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; model?: string; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)),
     read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
@@ -6325,7 +6375,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (webChatTesting) return
     webChatTesting = true
     try {
-      const setup = cachedWebChat ?? (await loadWebChat())
+      const known = cachedWebChat ?? (await loadWebChat())
+      const setup = known === undefined ? undefined : setupFor(known)
       const server = webChatServer()
       const results: WebChatTestResult[] = []
       const fail = (text: string): void => {
@@ -6360,6 +6411,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         const answer = await askWebChat(chromeAccess(server), setup, question, { onReply: (text) => (reply = text) })
         results.push({ way: 'direct', ok: true, text: clip(answer), ms: Date.now() - started, ...shape() })
       } catch (error) {
+        if (isHeldElsewhere(error)) {
+          const answer = await webChatTool.ask(question).then(
+            (read) => ({ ok: true, text: `${clip(read.text)} (through the chat that has the web chat's Chrome open)` }),
+            (failure: unknown) => ({ ok: false, text: failure instanceof Error ? failure.message : String(failure) }),
+          )
+          post({ type: 'webChatTest', results: [{ way: 'direct', ...answer, ms: Date.now() - started }] })
+          return
+        }
         results.push({ way: 'direct', ok: false, text: error instanceof Error ? error.message : String(error), ms: Date.now() - started, ...shape() })
       }
       post({ type: 'webChatTest', results, running: 'window' })
@@ -6392,6 +6451,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               method: setup.request.method,
               ...(setup.model !== undefined ? { model: setup.model } : {}),
               ...(setup.modelOverride !== undefined ? { modelOverride: setup.modelOverride } : {}),
+              models: setup.models ?? [],
+              capturedModels: Object.keys(setup.captured ?? {}),
+              namesModel: setup.model !== undefined && setup.request.encoding === 'json',
               fromPage: setup.request.fromPage,
               capturedAt: setup.capturedAt,
               waitMinutes: setup.waitMinutes ?? DEFAULT_WAIT_MINUTES,
@@ -9776,6 +9838,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             timing.output()
             cumulativeReasoning += chunk
             post({ type: 'reasoningChunk', text: cumulativeReasoning })
+          },
+          onTextWasReasoning: (text) => {
+            cumulativeText = cumulativeText.slice(0, -text.length)
+            cumulativeReasoning += text
+            post({ type: 'reasoningChunk', text: cumulativeReasoning, replacesText: true })
+            if (cumulativeText.trim().length > 0) post({ type: 'textChunk', text: cumulativeText })
           },
           onToolCall: (toolCall) => {
             noteToolStarted(toolCall)
@@ -21071,6 +21139,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return {
       onTextChunk: (chunk) => (text += chunk),
       onReasoningChunk: (chunk) => (reasoning += chunk),
+      onTextWasReasoning: (chunk) => {
+        text = text.slice(0, -chunk.length)
+        reasoning += chunk
+      },
       onToolCall: (call) => {
         step()
         observerHub.event({ kind: 'toolCall', at: Date.now(), agent, tool: call.name, args: call.arguments })
@@ -22153,7 +22225,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       } else {
         const waitMinutes = cachedWebChat?.waitMinutes
         const uploads = cachedWebChat?.pageUrl === chosen.setup.pageUrl ? cachedWebChat?.uploadOrigins : undefined
-        void writeWebChatSetup(webChatFile, { ...chosen.setup, server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}), ...(uploads !== undefined ? { uploadOrigins: uploads } : {}) })
+        void writeWebChatSetup(webChatFile, { ...keepModels(chosen.setup, cachedWebChat), server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}), ...(uploads !== undefined ? { uploadOrigins: uploads } : {}) })
           .then(() => postWebChat(`Saved. Consultations go to ${chosen.backend} only.`))
           .then(() => postAgents())
           .catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
@@ -22176,8 +22248,18 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         const next: WebChatSetup = { ...setup }
         if (model === undefined || model.length === 0) delete next.modelOverride
         else next.modelOverride = model
+        if (message.models !== undefined) {
+          const models = [...new Set(message.models.map((name) => name.trim()).filter((name) => name.length > 0))]
+          if (models.length > 0) next.models = models
+          else delete next.models
+        }
         await writeWebChatSetup(webChatFile, next)
         await postWebChat('Saved.')
+        // The list under the message box, and the size each takes.
+        for (const id of webChatModels(next)) rememberWindows(WEB_CHAT_BASE_URL, { [id]: webChatWindow(next, id) })
+        rememberWindows(WEB_CHAT_BASE_URL, { [WEB_CHAT_MODEL]: webChatWindow(next) })
+        await postProfiles()
+        await postAgents()
       })()
     } else if (message.type === 'setWebChatWait') {
       void (async () => {

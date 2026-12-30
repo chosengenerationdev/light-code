@@ -29,6 +29,8 @@ export interface AgentTurnEvents {
    * context and confuses models that did not produce it in that form.
    */
   onReasoningChunk?(text: string): void
+  /** The last `text` sent through `onTextChunk` was thinking: it leaves the reply for the reasoning. */
+  onTextWasReasoning?(text: string): void
   onToolCall(toolCall: ToolCall): void
   onToolResult(toolCall: ToolCall, result: ToolResult): void
   /** `question` when the turn ended by asking the user something: it is now waiting for them. */
@@ -284,6 +286,11 @@ async function consumeStream(
       } else if (chunk.type === 'reasoning') {
         outcome.reasoning = (outcome.reasoning ?? '') + chunk.text
         events.onReasoningChunk?.(chunk.text)
+      } else if (chunk.type === 'textWasReasoning') {
+        if (chunk.text.length === 0 || !outcome.text.endsWith(chunk.text)) continue
+        outcome.text = outcome.text.slice(0, -chunk.text.length)
+        outcome.reasoning = (outcome.reasoning ?? '') + chunk.text
+        events.onTextWasReasoning?.(chunk.text)
       } else if (chunk.type === 'toolCall') {
         // "One tool call per assistant message" (CLAUDE.md §5) — ignore extras defensively.
         if (outcome.toolCall === undefined) outcome.toolCall = chunk.toolCall

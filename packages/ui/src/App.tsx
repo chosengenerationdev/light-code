@@ -609,7 +609,8 @@ export function App(props: AppProps): ReactElement {
         // Cumulative like textChunk, and updated in place so a long trace does not append
         // a new block per delta. Reasoning precedes the answer for this step, so it lands
         // before any pending assistant text rather than after it.
-        setMessages((prev) => {
+        setMessages((all) => {
+          const prev = message.replacesText === true ? all.filter((m) => !(m.kind === 'text' && m.role === 'assistant' && m.pending === true)) : all
           const index = prev.findIndex((m) => m.kind === 'reasoning' && m.pending === true)
           const updated: DisplayMessage = {
             kind: 'reasoning',
