@@ -119,6 +119,8 @@ export interface OpenCodeInstructionsInput {
   specialists?: readonly { role: string; name: string }[]
   /** Fire Code's "reach anywhere": every drive and share is readable (`fileReachPermissions`). */
   reachAnywhere?: boolean
+  /** The web chat is set up, and does not drive this conversation itself: `ask_web_chat` is here. */
+  webChat?: boolean
 }
 
 export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): string {
@@ -180,6 +182,14 @@ export function openCodeInstructions(input: OpenCodeInstructionsInput = {}): str
     'direct writes. Your existing OpenCode skills are read-only here: change one only if the user asks, by writing a new',
     'skill with write_skill.',
     '',
+    ...(input.webChat === true
+      ? [
+          '**The web chat.** When the user asks you to ask, consult or use the web chat, call `ask_web_chat` through',
+          '`firecode_call_tool` (its argument is `question`). It uses the web chat the user set up, signed in as them. Never open',
+          'the web chat with browser or Chrome tools: that starts another, empty Chrome that is not signed in.',
+          '',
+        ]
+      : []),
     '**Python tools.** To make a reusable tool, use `create_python_tool` (and `update_python_tool`) through',
     '`firecode_call_tool`, after searching for them: the user reviews the code once, and it becomes callable through',
     '`firecode_call_tool`. Search first for an existing tool that does the job. Tool folders refuse direct writes.',

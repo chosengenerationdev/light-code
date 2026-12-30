@@ -1,5 +1,11 @@
 # @chosengeneration/light-code
 
+## 0.277.0
+
+- **Fire Open Code: mutual TLS, OAuth and token providers work.** They are in the Model list like any other; the certificate and token are added by Fire Open Code and never given to OpenCode. Providers behind certificates from Settings → Network, and gateways with a chat address of their own, work too.
+- **Fire Open Code: the web chat can be OpenCode's model** (Settings → Agents → Web chat → Use it as OpenCode's model), as can GitHub Copilot while VS Code is open.
+- **Asking the web chat no longer opens a blank Chrome in Fire Open Code.** It uses the web chat Chrome set up in Fire Code, and OpenCode's model can no longer drive that Chrome itself.
+
 ## 0.276.0
 
 - **Agentic workspace: unassigned issues.** Issues on a placeholder account ("Unassigned", "Not assigned", …) are now picked up even when that account is inactive or your Jira token may not search users. When no unassigned issue is found, the board itself says why - most often they wait in a status that is not watched - with a button to watch that status too. The board also shows whose issues and which statuses it watches.

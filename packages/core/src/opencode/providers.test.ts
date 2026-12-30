@@ -40,13 +40,13 @@ describe("Fire Open Code's providers in OpenCode", () => {
     expect(g.options.headers['Authorization']).toBe(`Bearer {env:${secretVariable('gw:token')}}`)
   })
 
-  it('skips sign-ins OpenCode cannot do, and says why', () => {
+  it('gives a token command to the host, and skips only Copilot where VS Code cannot be reached', () => {
     const { providers, skipped } = toOpenCodeProviders(
       [base({ id: 'c', label: 'Copilot', wireFormat: 'vscode-lm' }), base({ id: 't', label: 'Token', auth: { type: 'tokenCommand', tokenCommand: { command: ['x'] } } })],
       {},
     )
-    expect(providers).toEqual({})
-    expect(skipped.map((s) => s.label)).toEqual(['Copilot', 'Token'])
+    expect(Object.keys(providers)).toEqual(['firecode-t'])
+    expect(skipped.map((s) => s.label)).toEqual(['Copilot'])
   })
 
   it('puts the providers in the layer without writing a secret into it', () => {

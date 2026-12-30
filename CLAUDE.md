@@ -5752,6 +5752,27 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
   the sign-in headers from its sibling over a BroadcastChannel, never through Light Code. Relay: 4 at once (`AT_ONCE`).
 - **Not verified against the office's web chat.**
 
+## 12cg. Every provider under OpenCode, and one web chat Chrome (VS Code 0.293.0, host 0.277.0, Fire Code 0.187.0, Fire Open Code 0.3.63)
+
+Reported from Fire Open Code: "Web chat cannot be used as assistant", "mtls and outh providers are not available", and "Ask
+web chat opens blank chrome , please make it use the setup done in fire code".
+
+- **`opencode/modelGateway.ts`**: a provider OpenCode cannot reach itself (`needsHost`: Apigee mTLS, token command, web chat,
+  Copilot, its own chat address or extra fields, or certificates in Settings → Network) is written into the layer with the
+  host's loopback address, `/api/opencode/models/<profile>/...`. The per-start tools token is its "API key"; the server takes
+  it from whichever header that wire format's client uses. A gateway request is **passed on unchanged** with the
+  `AuthStrategy`'s headers and TLS (one 401 retry) - never re-encode it, or OpenCode's caching and thinking change. Only the
+  profile's own chat address is reachable. The web chat and Copilot (`HostLanguageModels`) are spoken as OpenAI SSE, with
+  keep-alive comments, estimated usage, and refusals as **400** (OpenCode retries a 5xx, which would ask twice).
+- **OpenCode asks its model for a title** in every new conversation; for the web chat `titleAskedFor` answers it here. The two
+  prompts it knows are 1.x's and 2.5.1's own words - a new major version may need another.
+- **The web chat's Chrome server was relayed to OpenCode**, whose model then drove it onto a blank page, past guard.ts rule 6.
+  It is left out of the layer (`webChatServer`) and `relayView`/`callRelayed` refuse a reserved server.
+- `WebChatSetup.chrome` keeps that server as it is started where it was set up; Fire Open Code starts that one whatever its
+  own settings hold (`withWebChatChrome`), and asks through Fire Code's open session first. Never kept from a workspace file.
+- Verified with the real OpenCode 2.5.1 (`LC_OPENCODE_E2E=1`, its own XDG folders) against a server demanding a client
+  certificate, and with a stand-in web chat model running a tool. **Not verified against the office's gateway or web chat.**
+
 ---
 
 ## 13. Python interop and skills (phase 9)

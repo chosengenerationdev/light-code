@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
+import type { McpServerConfig } from '../mcp/types.js'
 import { writeFileAtomically } from '../usage/events.js'
 import { withFreshIds } from './fresh.js'
 
@@ -65,6 +66,11 @@ export interface WebChatSetup {
    * withheld from the assistant; any other Chrome server is left as it was.
    */
   server?: string | undefined
+  /**
+   * That server as it is started where the web chat was set up. A program with settings of its own (Fire Open Code) starts
+   * this one, whatever it has under the name: its own copy could open another Chrome, blank and not signed in.
+   */
+  chrome?: McpServerConfig | undefined
   /**
    * How a question gets there. `replay` (the default): Light Code sends the captured request itself, from inside the page,
    * to the approved backend on the page's own site. `window`: Light Code types the question into the chat window and

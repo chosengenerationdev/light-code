@@ -11,6 +11,10 @@
  * (`secretEnvironment`), the way Fire Code hands secrets to its hosts.
  */
 import { plainBaseUrl } from '../providers/endpoints.js'
+import { isWebChatProfile, NO_HOST_MODELS } from '../providers/hostModels.js'
+import { resolveModelCapabilities } from '../providers/models.js'
+import type { TlsFileSettings } from '../platform/connectionTls.js'
+import { needsHost, OPENCODE_MODELS_PATH } from './modelGateway.js'
 import { protectedFolderRules, readableFolderRules } from './skillFolders.js'
 import { createHash } from 'node:crypto'
 import { SECRET_EXTENSIONS, SECRET_FILE_NAMES, SECRET_FOLDERS, SYSTEM_FOLDERS } from '../fs/reach.js'
@@ -45,6 +49,10 @@ export interface OpenCodeLayerInput {
   model?: string
   /** Models each profile's provider lists, by profile id (`toOpenCodeProviders`). */
   listedModels?: Readonly<Record<string, readonly string[]>>
+  /** What decides which providers go through the host, and what it can serve (`OpenCodeProviderOptions`). */
+  providerOptions?: OpenCodeProviderOptions
+  /** The Chrome server kept for the web chat: Light Code's own, never the model's (`webchat/guard.ts`, rule 6). */
+  webChatServer?: string
   /** Fire Code's "reach anywhere": read every drive and share freely, ask before writing outside (`fileReachPermissions`). */
   reachAnywhere?: boolean
   /** Light Code's MCP allowance in seconds (`tools.timeoutSeconds`), for servers that name none. */
@@ -204,6 +212,15 @@ export function openCodeProviderId(profile: Pick<ProviderProfile, 'id'>): string
   return `firecode-${profile.id.replace(/[^A-Za-z0-9_-]+/g, '-').toLowerCase()}`
 }
 
+export interface OpenCodeProviderOptions {
+  /** Settings → Network: with certificates there, OpenCode cannot connect by itself. */
+  globalTls?: TlsFileSettings
+  /** Copilot through VS Code can be reached from this host. */
+  copilot?: boolean
+  /** What a model takes, for those the host serves (the web chat, Copilot). */
+  window?: (profile: ProviderProfile, model: string) => number | undefined
+}
+
 export interface OpenCodeProviders {
   providers: Record<string, Record<string, unknown>>
   /** Profiles that could not be given to OpenCode, each with why. */
@@ -213,41 +230,46 @@ export interface OpenCodeProviders {
 /**
  * Fire Open Code's provider profiles as OpenCode `provider` entries, so their models show in OpenCode's own model
  * picker beside the user's own providers. Credentials stay references: an API key or header becomes `{env:VAR}` and
- * its value is given only to the OpenCode process. Sign-ins OpenCode cannot do itself (a token command, Apigee with a
- * client certificate, Copilot through VS Code) are skipped and said so.
+ * its value is given only to the OpenCode process. A provider OpenCode cannot reach itself (a client certificate, a
+ * gateway token, a token command, certificates of the organisation's own, the web chat, Copilot) is given with this host's
+ * own address instead, which answers for it (`modelGateway.ts`).
  */
 export function toOpenCodeProviders(
   profiles: readonly ProviderProfile[],
   secrets: Record<string, string>,
   /** Models each profile's provider lists (its `/models`), by profile id, so OpenCode's picker offers all of them. */
   listedModels: Readonly<Record<string, readonly string[]>> = {},
+  given: OpenCodeProviderOptions = {},
 ): OpenCodeProviders {
   const providers: Record<string, Record<string, unknown>> = {}
   const skipped: { label: string; reason: string }[] = []
   for (const profile of profiles) {
-    const npm = PROVIDER_PACKAGES[profile.wireFormat]
-    if (npm === undefined) {
-      skipped.push({ label: profile.label, reason: 'Copilot through VS Code exists only inside VS Code.' })
+    // What the host serves for a model that is no HTTP server is OpenAI's format.
+    const npm = PROVIDER_PACKAGES[profile.wireFormat] ?? '@ai-sdk/openai-compatible'
+    const hostModel = profile.wireFormat === 'vscode-lm'
+    if (hostModel && !isWebChatProfile(profile) && given.copilot !== true) {
+      skipped.push({ label: profile.label, reason: NO_HOST_MODELS })
       continue
     }
     const headers: Record<string, string> = {}
-    for (const [name, value] of Object.entries(profile.headers ?? {})) headers[name] = translateValue(value, secrets)
-    const baseURL = plainBaseUrl(profile)
-    if (baseURL === undefined) {
-      skipped.push({ label: profile.label, reason: 'OpenCode always adds the usual chat path to an address and sends no extra fields, so it cannot use this gateway.' })
-      continue
-    }
-    const options: Record<string, unknown> = { baseURL }
+    const options: Record<string, unknown> = {}
     const auth = profile.auth
-    if (auth.type === 'apiKey') options['apiKey'] = referenceToEnv(auth.apiKeyRef, secrets)
+    const viaHost = needsHost(profile, given.globalTls)
+    if (viaHost) {
+      options['baseURL'] = `{env:${TOOLS_URL_ENV}}${OPENCODE_MODELS_PATH}/${encodeURIComponent(profile.id)}`
+      // The host's own per-start token, where every client puts a key. The real sign-in stays in the host.
+      options['apiKey'] = `{env:${TOOLS_TOKEN_ENV}}`
+      // OpenCode gives a request five minutes; a web chat model that thinks first, behind another question, can need more.
+      if (hostModel) options['timeout'] = false
+    } else {
+      options['baseURL'] = plainBaseUrl(profile)
+      for (const [name, value] of Object.entries(profile.headers ?? {})) headers[name] = translateValue(value, secrets)
+    }
+    if (viaHost) {
+      // Signed in by the host.
+    } else if (auth.type === 'apiKey') options['apiKey'] = referenceToEnv(auth.apiKeyRef, secrets)
     else if (auth.type === 'header') {
       for (const header of auth.headers) headers[header.name] = `${header.prefix ?? ''}${referenceToEnv(header.valueRef, secrets)}`
-    } else if (auth.type !== 'none') {
-      skipped.push({
-        label: profile.label,
-        reason: auth.type === 'apigeeMtls' ? 'OpenCode cannot present a client certificate or fetch a gateway token.' : 'OpenCode cannot run a command to get a token.',
-      })
-      continue
     }
     if (Object.keys(headers).length > 0) options['headers'] = headers
     const ids = new Set([
@@ -259,10 +281,15 @@ export function toOpenCodeProviders(
     const models: Record<string, Record<string, unknown>> = {}
     for (const id of ids) {
       const capabilities = id === profile.model ? profile.modelCapabilities : profile.modelOverrides?.[id]
+      const window = capabilities?.contextWindow ?? (hostModel ? given.window?.(profile, id) : undefined)
+      // The web chat takes pictures whatever model it is on: they go in through its own page.
+      const sees = hostModel ? (isWebChatProfile(profile) ? true : resolveModelCapabilities(id, capabilities).supportsVision) : capabilities?.supportsVision
       models[id] = {
         name: id,
-        ...(capabilities?.contextWindow !== undefined ? { limit: { context: capabilities.contextWindow, output: Math.min(32_000, Math.floor(capabilities.contextWindow / 4)) } } : {}),
-        ...(capabilities?.supportsVision !== undefined ? { attachment: capabilities.supportsVision } : {}),
+        ...(window !== undefined ? { limit: { context: window, output: Math.min(32_000, Math.floor(window / 4)) } } : {}),
+        ...(sees !== undefined ? { attachment: sees } : {}),
+        // Without this OpenCode 1.x takes a model it does not know for one that reads text alone.
+        ...(hostModel && sees === true ? { modalities: { input: ['text', 'image'], output: ['text'] } } : {}),
       }
     }
     providers[openCodeProviderId(profile)] = { npm, name: `${profile.label} (Fire Open Code)`, options, models }
@@ -305,7 +332,11 @@ export function fileReachPermissions(): { external_directory: string; read: Reco
 export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
   const secrets: Record<string, string> = {}
   const mcp: Record<string, Record<string, unknown>> = {
-    ...relayedOpenCodeMcp(input.mcpServers ?? {}),
+    /*
+     * Not the web chat's Chrome server: with its tools, OpenCode's model opened Chrome itself - on a blank page - instead
+     * of asking through ask_web_chat (reported: "Ask web chat opens blank chrome"), and could have taken it anywhere.
+     */
+    ...relayedOpenCodeMcp(Object.fromEntries(Object.entries(input.mcpServers ?? {}).filter(([name]) => name !== input.webChatServer))),
     /*
      * The host's first tool list waits for its start-up - on a machine with a virus scanner that often ran past OpenCode's
      * few seconds, so firecode failed until a retry (reported). Hence the long allowance.
@@ -318,7 +349,7 @@ export function buildOpenCodeLayer(input: OpenCodeLayerInput): OpenCodeLayer {
    * risky commands, per-tool "always allow"), so OpenCode is told to let our few tools through. Only ours: the user's
    * own permission settings are untouched.
    */
-  const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels)
+  const { providers, skipped } = toOpenCodeProviders(input.profiles ?? [], secrets, input.listedModels, input.providerOptions)
   const permission: Record<string, unknown> = Object.fromEntries([...ADVERTISED_TO_OPENCODE].map((tool) => [`${OPENCODE_SERVER_NAME}_${openCodeToolName(tool)}`, 'allow']))
   if (input.reachAnywhere === true) Object.assign(permission, fileReachPermissions())
   /*

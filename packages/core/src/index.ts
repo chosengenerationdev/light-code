@@ -723,6 +723,7 @@ export { wireChatBridge, type ChatBridge } from './host/bridge.js'
 // Fire Open Code (docs/fire-open-code.md): what OpenCode gets of our tools, and the layered opencode.json.
 export * from './opencode/surface.js'
 export * from './opencode/config.js'
+export { modelGatewayTarget, OPENCODE_MODELS_PATH, type ModelGatewayAnswer, type ModelGatewayRequest } from './opencode/modelGateway.js'
 export * from './opencode/skillFolders.js'
 export { openCodeMajor, type OpenCodeApi } from './opencode/v2.js'
 export type { HostServices, HostUi, OpenDialogOptions, PreparedReport, WorkspaceState } from './host/services.js'

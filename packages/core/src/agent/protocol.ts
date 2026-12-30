@@ -2454,6 +2454,8 @@ export type HostToUiMessage =
       setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; models: string[]; capturedModels: string[]; namesModel: boolean; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
       /** It drives this chat. */
       driving?: boolean
+      /** Here the chat is OpenCode's (Fire Open Code), so it becomes the model OpenCode uses. */
+      openCode?: boolean
       /** Every connected Chrome DevTools MCP server with what stops it being used for the web chat, and the one chosen. */
       /** `registry`: where an npx-started server downloads from (npm's own setting), shown to the user. */
       chrome: { servers: { name: string; problems: string[]; fixable?: boolean; mode?: 'own' | 'started' | 'address'; registry?: string }[]; chosen?: string }

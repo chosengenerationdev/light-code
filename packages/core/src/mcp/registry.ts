@@ -482,7 +482,8 @@ export class McpRegistry {
    */
   relayView(server: string): { status: McpServerStatus | 'unknown'; error?: string; tools: { name: string; description?: string; inputSchema?: unknown }[] } {
     const config = this.servers[server]
-    if (config === undefined) return { status: 'unknown', tools: [] }
+    // Kept for Light Code's own use (the web chat): OpenCode is not told of its tools, as the agent never is.
+    if (config === undefined || this.reserved.has(server)) return { status: 'unknown', tools: [] }
     const status = config.disabled === true ? 'disabled' : (this.statuses.get(server) ?? 'idle')
     const hidden = new Set(config.disabledTools ?? [])
     const error = this.errors.get(server)
@@ -510,6 +511,7 @@ export class McpRegistry {
 
   /** A call from OpenCode through the relay: a tool set to Never or refused by a deny rule is refused here too. */
   async callRelayed(server: string, tool: string, args: Record<string, unknown>): Promise<RawToolResult> {
+    if (this.reserved.has(server)) throw new Error(`"${server}" is kept for the web chat. Use ask_web_chat.`)
     if ((this.servers[server]?.disabledTools ?? []).includes(tool)) throw new Error(`"${tool}" is set to Never in Light Code's MCP settings.`)
     const decision = denyCheck(tool, args, this.servers[server]?.deny)
     if (decision.denied) throw new Error(decision.message ?? 'Refused by a deny rule.')

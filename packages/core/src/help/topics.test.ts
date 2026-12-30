@@ -311,6 +311,8 @@ describe('finding the right topic', () => {
       ['can I use light code tools in opencode', 'fire-open-code'],
       ['how do I start a new session in opencode', 'fire-open-code'],
       ['can the agent plan in opencode', 'fire-open-code'],
+      ['can I use a mutual tls provider in opencode', 'fire-open-code'],
+      ['why does ask web chat open a blank chrome in opencode', 'fire-open-code'],
       ['fire open code uses a lot of memory', 'fire-open-code'],
       ['does fire-opencode --cli use the window settings and mcp servers', 'fire-open-code'],
       ['where does the opencode approval show', 'fire-open-code'],

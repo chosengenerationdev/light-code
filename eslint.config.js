@@ -112,6 +112,8 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/webChat.test.ts',
+      // OpenCode's stand-in calling the host, and a gateway that demands a client certificate.
+      'apps/host/src/opencodeModels.test.ts',
       'apps/host/src/learningMemory.test.ts',
       'apps/host/src/observerHelper.test.ts',
       'apps/host/src/auditorDefault.test.ts',
@@ -190,6 +192,8 @@ export default tseslint.config(
       'apps/host/src/reranker.test.ts',
       'apps/host/src/visionModel.test.ts',
       'apps/host/src/webChat.test.ts',
+      // OpenCode's stand-in calling the host, and a gateway that demands a client certificate.
+      'apps/host/src/opencodeModels.test.ts',
       'apps/host/src/learningMemory.test.ts',
       'apps/host/src/observerHelper.test.ts',
       'apps/host/src/auditorDefault.test.ts',

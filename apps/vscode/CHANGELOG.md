@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.293.0
+
+- The web chat set up here is now used the same way by Fire Open Code: the Chrome server it needs is kept with the setup, so Fire Open Code no longer opens a blank Chrome of its own.
+
 ## 0.292.0
 
 - **The web chat's "Assessing requirements", "Validating logic" lines are thinking, not the reply.** Some models write such headings and notes about their own work into the answer itself. They now go into the folded thought process, however the web chat sends them, and no longer appear in `ask_web_chat` answers.

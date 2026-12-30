@@ -500,7 +500,7 @@ export interface SessionOptions {
  */
 export async function createSession(
   options: SessionOptions,
-): Promise<{ dispose: () => void; resync: () => void } & Pick<ChatBridge, 'openCodeTools' | 'openCodeCall' | 'openCodeMcp' | 'openCodeMcpCall' | 'openCodeLayer' | 'openCode'>> {
+): Promise<{ dispose: () => void; resync: () => void } & Pick<ChatBridge, 'openCodeTools' | 'openCodeCall' | 'openCodeMcp' | 'openCodeMcpCall' | 'openCodeModel' | 'openCodeLayer' | 'openCode'>> {
   const userDir = path.join(options.dataDir, 'users', storageKeyFor(options.principal))
   await fs.mkdir(userDir, { recursive: true, mode: 0o700 })
 

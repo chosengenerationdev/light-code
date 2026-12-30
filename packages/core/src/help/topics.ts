@@ -287,7 +287,7 @@ the embedder. A single connection can layer over it. Do not configure a CA in fo
 **A gateway with addresses of its own.** Settings → Providers → **Addresses**: a **Model list address** and a **Chat
 address**, each a whole address or a path starting with / that is added to the base URL ({model} in a chat address is
 the model name). If the models are still not found, name where the list is in the answer (result.items) and the field
-with the model's name (deployment). OpenCode in Fire Open Code, the Auditor and the Anti Hallucinator can use a chat
+with the model's name (deployment). The Auditor and the Anti Hallucinator can use a chat
 address only when it ends in the usual path (/chat/completions, or /messages for Anthropic).
 
 **Set a provider up from your wiki.** Give the assistant the gateway's documentation - paste it, attach it, or name a
@@ -2648,7 +2648,7 @@ made it; without that history a group stays on this computer.
     keywords: [
       'opencode', 'open code', 'fire open code', 'fire-open-code', 'opencode tools', 'opencode mcp', 'lightcode mcp', 'firecode mcp', 'firecode_call_tool', 'firecode_search_docs',
       'opencode config', 'opencode.json', 'opencode providers', 'opencode model', 'opencode terminal', 'opencode tabs',
-      'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
+      'opencode approval', 'use opencode', 'opencode cli', 'opencode model picker', 'mtls in opencode', 'provider in opencode', 'tls provider in opencode', 'opencode provider', 'oauth in opencode', 'mutual tls opencode', 'certificate opencode', 'web chat in opencode', 'web chat opencode', 'blank chrome', 'empty chrome', 'copilot in opencode', 'choose model opencode', 'model in opencode', 'in opencode', 'into opencode',
       'opencode add provider', 'onboard mcp', 'import mcp servers', 'existing mcp servers', 'opencode handoff',
       'opencode plugin', 'opencode addon', 'opencode skills', 'skill in opencode', 'create skill opencode', 'cursor flicker', 'opencode web', 'web ui', 'opencode role', 'opencode specialist', 'opencode chart', 'opencode export chart', 'opencode save chart', 'opencode save diagram', 'opencode role list', 'opencode hash', 'opencode table', 'opencode excel', 'opencode tools missing', 'tools does opencode', 'tools in opencode', 'tools to opencode', 'fire code tools in opencode', 'opencode vision', 'opencode at codebase', 'opencode sound', 'mute opencode', 'reply sound', 'shift enter', 'enter new line', 'several codebases open at once', 'wrong folder', 'accent', 'accent colour', 'theme not in sync', 'colours do not match', 'web page', 'which codebase', 'wrong codebase', 'firecode failed', 'firecode not connecting', 'mcp retry', 'effect.trypromise', 'unknownerror', 'lifecycle.log', 'mcp failing in opencode', 'invalid url', 'httpx', 'opencode dark', 'opencode colours', 'fire code codebases in opencode', 'fire-opencode', 'opencode 2', 'opencode v2',
       'opencode not found', 'error 193', 'choose opencode', 'opencode program', 'opencode version', 'where is opencode',
@@ -2695,8 +2695,21 @@ With \`--cli\` the panel opens in your browser.
 **Choosing the model**: the **Fire Code** panel's Model section lists every provider set up in Settings → Providers
 (the same list Fire Code uses) with each one's models, searchable, and a typed name works too. Choosing one restarts
 OpenCode on it in the same session. Profiles also appear in OpenCode's own picker as "<name> (Fire Open Code)". Keys
-are passed to OpenCode in its environment, never written. A token command or Apigee with a client certificate cannot
-be given to OpenCode and is skipped, with the reason shown.
+are passed to OpenCode in its environment, never written.
+
+**Mutual TLS, OAuth and token providers work too** (0.3.63). OpenCode cannot present a client certificate, get a gateway
+token or run a token command itself, so for those - and for any provider while Settings → Network holds a certificate -
+its requests go through this chat's Light Code, which adds the certificate and the token. Nothing to set: they are in
+the Model list. The certificate and token are never given to OpenCode.
+
+**The web chat as OpenCode's model** (0.3.63): set it up once (Settings → Agents → Web chat), press **Use it as OpenCode's
+model** there, then pick between its models in the Model section. Everything OpenCode works with is then sent to the web
+chat, and each step is a question to it, so it is slower than a model reached directly. **GitHub Copilot** works
+the same way while a VS Code window with the Light Code extension is open.
+
+**If asking the web chat opened a blank Chrome** in Fire Open Code: it now uses the Chrome set up in Fire Code - through
+Fire Code's own session while that is running, else started the same way. Update Fire Code as well and open it once, so
+that what was set up there is kept where Fire Open Code finds it.
 
 **Adding providers**: "Add or change providers" opens Settings → Providers. A provider added, changed or given a key
 there reaches OpenCode by itself: the layer is rebuilt and OpenCode reloads it, or restarts on the same session when a

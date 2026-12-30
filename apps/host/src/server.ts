@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { createOpenCodeRelay, relayedServer, type RelayBackend, type RelayedServer, type RelayedTool } from './opencodeRelay.js'
 import { mcpHttpTarget, serveMcpOverHttp } from './opencodeMcpHttp.js'
 import { timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
 import { watchFile } from 'node:fs'
 import type { ChatBridge, CredentialSummary, FireCodeVault, JupyterHubSpec, MonitorExecutorChannel, CodebaseAgentChannel, MonitoringChannel, AgenticChannel, PreparedReport } from '@light-code/core'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -9,6 +10,7 @@ import path from 'node:path'
 import {
   describeSubmission,
   GUIDE_STEPS,
+  modelGatewayTarget,
   resolveSessionVariables,
   sessionVariablesSchema,
   type Transport,
@@ -268,7 +270,7 @@ export interface RunningServer {
   /** Mints a new handoff token and returns the full launch URL for it. Single-user mode only. */
   newLaunchUrl: (() => string) | undefined
   /** Fire Open Code: the local session's tools and layered config, in process (single-user only). */
-  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] } | undefined>
+  openCode: () => Promise<{ tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; model: ChatBridge['openCodeModel']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] } | undefined>
   close: () => Promise<void>
 }
 
@@ -314,7 +316,7 @@ interface Connection {
    */
   resync: () => void
   /** Fire Open Code's tool calls into this session's bridge, set once the bridge exists. */
-  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] }
+  openCode?: { tools: ChatBridge['openCodeTools']; call: ChatBridge['openCodeCall']; mcp: ChatBridge['openCodeMcp']; mcpCall: ChatBridge['openCodeMcpCall']; model: ChatBridge['openCodeModel']; layer: ChatBridge['openCodeLayer']; link: ChatBridge['openCode'] }
   dispose: () => void
 }
 
@@ -686,7 +688,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       originalDispose()
       session.dispose()
     }
-    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, mcp: session.openCodeMcp, mcpCall: session.openCodeMcpCall, layer: session.openCodeLayer, link: session.openCode }
+    connection.openCode = { tools: session.openCodeTools, call: session.openCodeCall, mcp: session.openCodeMcp, mcpCall: session.openCodeMcpCall, model: session.openCodeModel, layer: session.openCodeLayer, link: session.openCode }
     // The bridge is built here, so this is the only place that can hand its resync out.
     connection.resync = () => {
       session.resync()
@@ -1046,7 +1048,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   }
 
   async function handleOpenCode(url: URL, request: IncomingMessage, response: ServerResponse): Promise<void> {
-    const given = request.headers['x-lightcode-tools-token']
+    // A model request carries the token where OpenCode's client for that wire format puts an API key.
+    const forModel = modelGatewayTarget(url.pathname)
+    const given =
+      forModel === undefined
+        ? request.headers['x-lightcode-tools-token']
+        : (request.headers['x-api-key'] ?? request.headers['x-goog-api-key'] ?? request.headers.authorization?.replace(/^Bearer /, ''))
     const expected = Buffer.from(options.openCodeToken ?? '')
     const presented = Buffer.from(typeof given === 'string' ? given : '')
     if (expected.length === 0 || presented.length !== expected.length || !timingSafeEqual(presented, expected)) {
@@ -1068,6 +1075,27 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const openCode = await localOpenCode()
     if (openCode === undefined) {
       reject(response, { status: 503, reason: 'The session is still starting.' })
+      return
+    }
+    if (forModel !== undefined && request.method === 'POST') {
+      const abort = new AbortController()
+      response.on('close', () => {
+        if (!response.writableEnded) abort.abort()
+      })
+      const body = await readJsonBody(request, 64 * 1024 * 1024)
+      const answer = await openCode.model({ ...forModel, search: url.search, headers: request.headers, body, signal: abort.signal })
+      response.writeHead(answer.status, answer.headers)
+      response.flushHeaders()
+      try {
+        for await (const part of answer.body) {
+          if (response.destroyed) break
+          if (!response.write(part)) await Promise.race([once(response, 'drain'), once(response, 'close')])
+        }
+        response.end()
+      } catch {
+        // Broken off part way: the connection is cut, so OpenCode does not take half an answer for a whole one.
+        response.destroy()
+      }
       return
     }
     if (url.pathname === '/api/opencode/tools' && request.method === 'GET') {

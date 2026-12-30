@@ -278,3 +278,36 @@ it('answers OpenCode over HTTP itself: firecode and each MCP server, with no rel
   // No token, no tools: refused before MCP is spoken at all.
   await expect(httpClient(url, '', 'wrong-token-0123456789abcd')).rejects.toThrow(/Not authenticated/)
 }, 90_000)
+
+it("starts the web chat's Chrome server as it was set up in Fire Code, and keeps it from OpenCode's model", async () => {
+  // Reported: "Ask web chat opens blank chrome , please make it use the setup done in fire code".
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-opencode-chat-'))
+  folders.push(dataDir)
+  const [setUp, own] = [path.join(dataDir, 'set-up'), path.join(dataDir, 'own')]
+  await Promise.all([setUp, own].map((dir) => fs.mkdir(dir)))
+  const [fireCode, here] = [await writeCountingServer(setUp), await writeCountingServer(own)]
+  const flags = ['--no-usage-statistics', '--no-performance-crux']
+  const entry = (script: string): { command: string; args: string[] } => ({ command: process.execPath, args: [script, ...flags] })
+  const personalDir = path.join(dataDir, 'personal')
+  await fs.mkdir(personalDir)
+  const setupFile = path.join(personalDir, 'web-chat.json')
+  const setup = { version: 1, pageUrl: 'https://chat.example.test/', request: { path: '/api', method: 'POST', headers: {}, fromPage: [], body: '%%LIGHT_CODE_QUESTION%%', encoding: 'raw' }, response: { kind: 'text' }, server: 'chat', capturedAt: '2026-01-01' }
+  await fs.writeFile(setupFile, JSON.stringify(setup))
+  const configs = { fireCode: path.join(dataDir, 'fc.json'), openCode: path.join(dataDir, 'oc.json') }
+  await fs.writeFile(configs.fireCode, JSON.stringify({ mcpServers: { chat: entry(fireCode.script) } }))
+  await fs.writeFile(configs.openCode, JSON.stringify({ mcpServers: { chat: entry(here.script) } }))
+  const options = { workspaceRoot: dataDir, clientAssets: {}, ripgrepPath: () => undefined, logSink: () => undefined, personalDir, eagerSession: true }
+
+  // Fire Code, where it was set up, keeps how its server is started with the setup.
+  running = await startServer({ ...options, dataDir: path.join(dataDir, 'a'), configFile: configs.fireCode })
+  await expect.poll(async () => (JSON.parse(await fs.readFile(setupFile, 'utf8')) as { chrome?: unknown }).chrome, { timeout: 20_000 }).toEqual(entry(fireCode.script))
+  await expect.poll(async () => fs.readFile(fireCode.starts, 'utf8').catch(() => ''), { timeout: 20_000 }).toContain('start')
+  await running.close()
+  await fs.rm(fireCode.starts)
+
+  running = await startServer({ ...options, dataDir: path.join(dataDir, 'b'), configFile: configs.openCode, openCodeToken: TOKEN })
+  await expect.poll(async () => fs.readFile(fireCode.starts, 'utf8').catch(() => ''), { timeout: 20_000 }).toContain('start')
+  await expect(fs.readFile(here.starts, 'utf8')).rejects.toThrow()
+  const layer = await (await running.openCode())?.layer({ relayCommand: ['node'], instructionsPath: 'i.md' })
+  expect(Object.keys(layer?.config.mcp as object)).toEqual(['firecode'])
+}, 90_000)

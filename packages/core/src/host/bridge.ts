@@ -529,6 +529,7 @@ import { CODE_MODE } from '../modes/builtin.js'
 import { openCodeModelSees } from '../opencode/vision.js'
 import { OPENCODE_DISCOVERY_TOOLS, openCodeInstructions, shapeForOpenCode } from '../opencode/surface.js'
 import { buildOpenCodeLayer, OPENCODE_SERVER_NAME, openCodeProviderId } from '../opencode/config.js'
+import { answerModelRequest, type ModelGatewayAnswer, type ModelGatewayRequest } from '../opencode/modelGateway.js'
 import { openCodeSkillFolders } from '../opencode/skillFolders.js'
 import type { ChatMessage } from '../providers/types.js'
 import { OpenCodeLink, type OpenCodeSessionState, type OpenCodeStep } from '../opencode/link.js'
@@ -771,6 +772,8 @@ export interface ChatBridge {
   openCodeMcp: (server: string) => Promise<{ status: string; error?: string; tools: { name: string; description?: string; inputSchema?: unknown }[] }>
   /** Calls a tool of that server on Light Code's own connection. */
   openCodeMcpCall: (server: string, tool: string, args: Record<string, unknown>) => Promise<ToolResult>
+  /** A provider OpenCode cannot reach itself, answered by this host (`opencode/modelGateway.ts`). */
+  openCodeModel: (request: ModelGatewayRequest) => Promise<ModelGatewayAnswer>
   /** The layered opencode.json and the environment (secret values) to start OpenCode with. */
   openCodeLayer: (input: { relayCommand: string[]; instructionsPath: string }) => Promise<{ config: Record<string, unknown>; environment: Record<string, string>; missingSecrets: string[]; missingText: string; skippedProviders: { label: string; reason: string }[] }>
   /**
@@ -5541,6 +5544,33 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Every change to the server set goes through here, so an add-on runs only at the version enabled,
    * only from the user's own settings, and from wherever it is installed on this machine.
    */
+  /**
+   * The web chat's Chrome server, the same wherever it is used (reported from Fire Open Code: "Ask web chat opens blank
+   * chrome, please make it use the setup done in fire code"). Fire Open Code has settings of its own, whose Chrome server
+   * may be another one or none, so there the one kept with the web chat is started. Elsewhere it is kept, once.
+   */
+  async function withWebChatChrome(servers: McpServersConfig, fromWorkspace: ReadonlySet<string> | readonly string[]): Promise<McpServersConfig> {
+    if (webChatFile === undefined) return servers
+    const setup = await loadWebChat()
+    if (setup?.server === undefined) return servers
+    const here = servers[setup.server]
+    if (services.openCode === true) {
+      if (setup.chrome === undefined || here?.disabled === true || chromeServerProblems(setup.chrome).length > 0) return servers
+      return { ...servers, [setup.server]: setup.chrome }
+    }
+    // Never one a repository brought: it names a program, and would then be started in every other codebase.
+    if (setup.chrome === undefined && here !== undefined && ![...fromWorkspace].includes(setup.server)) await keepWebChatChrome(setup.server, here)
+    return servers
+  }
+
+  async function keepWebChatChrome(server: string, config: McpServerConfig): Promise<void> {
+    const setup = await loadWebChat()
+    if (webChatFile === undefined || setup === undefined || setup.server !== server || chromeServerProblems(config).length > 0) return
+    if (JSON.stringify(setup.chrome) === JSON.stringify(config)) return
+    await writeWebChatSetup(webChatFile, { ...setup, chrome: config }).catch((error: unknown) => logger.warn(`web chat: could not keep its Chrome server - ${error instanceof Error ? error.message : String(error)}`))
+    await loadWebChat()
+  }
+
   async function configureMcp(servers: McpServersConfig): Promise<void> {
     const { config, workspaceMcpServers } = await configManager.load()
     // What each add-on's own tab holds, written where the add-on reads it, and its secrets as
@@ -5564,7 +5594,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     await mcp.configure(
       runnableServers(
-        servers,
+        await withWebChatChrome(servers, workspaceMcpServers),
         installedAddons,
         { execPath: process.execPath, electron: process.versions['electron'] !== undefined },
         workspaceMcpServers,
@@ -6070,7 +6100,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         throw error
       }
     }
-    if (Date.now() < webChatHeldUntil) {
+    // Fire Open Code: Fire Code's own session first, when it has one - already open, and signed in.
+    const sharedFirst = services.openCode === true && webChatRelayOffered(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {})
+    if (sharedFirst || Date.now() < webChatHeldUntil) {
       const shared = await share()
       if (shared !== undefined) return shared
     }
@@ -6209,7 +6241,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   function drivenByWebChat(config: LightCodeConfig): boolean {
-    return (config.profiles ?? []).length > 0 && isWebChatProfile(activeProfileHere(config))
+    const profile = chatProfile(config)
+    return profile !== undefined && isWebChatProfile(profile)
   }
 
   /**
@@ -6241,6 +6274,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       await postAgents()
     }
     const id = ((await configManager.load()).config.profiles ?? []).find((profile) => isWebChatProfile(profile))?.id ?? WEB_CHAT_PROFILE_ID
+    if (services.openCode === true) {
+      await setOpenCodeModel(id, WEB_CHAT_MODEL)
+      await loadSettings()
+      await postWebChat('OpenCode now uses the web chat as its model. It switches when the current reply ends; choose another model in the panel beside it to stop.')
+      return
+    }
     await handleSetChatModel({ profileId: id })
     await postWebChat('The web chat now drives this chat. Go back to the chat and ask for something; choose another provider under the message box to stop.')
   }
@@ -6471,6 +6510,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ...(setup?.server !== undefined ? { chosen: setup.server } : {}),
       },
       ...(drivenByWebChat((await configManager.load()).config) ? { driving: true } : {}),
+      ...(services.openCode === true ? { openCode: true } : {}),
       ...(setup !== undefined ? { hostProblem: (await hostProblem(setup.pageUrl).catch((error: unknown) => String(error))) ?? '' } : {}),
       ...(message !== undefined ? { message } : {}),
     })
@@ -13438,6 +13478,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       autoHandoff: autoHandoffHere(),
       profiles,
       listedModels: openCodeListedModels(config),
+      providerOptions: {
+        ...(config.tls !== undefined ? { globalTls: config.tls } : {}),
+        copilot: hostModelSources.copilot !== undefined,
+        window: (profile, model) => reportedWindows.get(`${profile.baseUrl}|${model}`),
+      },
+      ...(cachedWebChat?.server !== undefined ? { webChatServer: cachedWebChat.server } : {}),
       reachAnywhere: services.fileReach === 'anywhere',
       ...(config.tools?.timeoutSeconds !== undefined ? { mcpTimeoutSeconds: config.tools.timeoutSeconds } : {}),
       ...(chosen !== undefined && chosenProfile !== undefined ? { model: `${openCodeProviderId(chosenProfile)}/${chosen.model}` } : {}),
@@ -13466,6 +13512,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       canAskCodebases: services.codebaseAgents !== undefined,
       specialists: cachedTeam.filter((agent) => agent.available).map((agent) => ({ role: agent.role, name: agent.name })),
       reachAnywhere: services.fileReach === 'anywhere',
+      webChat: cachedWebChat !== undefined && !webChatDrives,
     })
     return { config: layer.config, environment, missingSecrets, missingText: describeMissingSecrets(config, missingSecrets), skippedProviders: layer.skippedProviders, instructions }
   }
@@ -13514,7 +13561,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   function openCodeListedModels(config: LightCodeConfig): Record<string, string[]> {
     const out: Record<string, string[]> = {}
     for (const profile of config.profiles ?? []) {
-      if (profile.wireFormat === 'vscode-lm') continue
+      if (profile.wireFormat === 'vscode-lm' && hostModelsFor(profile, hostModelSources) === undefined) continue
       const key = `${profile.id}|${profile.baseUrl}`
       const cached = openCodeModelLists.get(key)
       if (cached !== undefined) out[profile.id] = cached.ids
@@ -13523,6 +13570,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         void (async () => {
           try {
             const listed = await listModelsFor(config, profile, AbortSignal.timeout(15_000))
+            if (profile.wireFormat === 'vscode-lm') rememberWindows(profile.baseUrl, listed.windows)
             openCodeModelLists.set(key, { at: Date.now(), ids: listed.ids, ...(listed.warning !== undefined ? { warning: listed.warning } : {}) })
           } catch (error) {
             openCodeModelLists.set(key, { at: Date.now(), ids: cached?.ids ?? [], warning: error instanceof Error ? error.message : String(error) })
@@ -13813,18 +13861,16 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const listed = openCodeListedModels(config)
     const session = openCodeLink.session
     const providers = (config.profiles ?? [])
-      .filter((p) => p.wireFormat !== 'vscode-lm')
+      .filter((p) => p.wireFormat !== 'vscode-lm' || hostModelsFor(p, hostModelSources) !== undefined)
       .map((p) => {
         const warning = openCodeModelLists.get(`${p.id}|${p.baseUrl}`)?.warning
         const models = [...new Set([p.model, ...Object.keys(p.modelOverrides ?? {}), ...(listed[p.id] ?? [])])]
-        const usable = p.auth.type === 'apiKey' || p.auth.type === 'header' || p.auth.type === 'none'
         return {
           profileId: p.id,
           label: p.label,
           providerId: openCodeProviderId(p),
           models,
           ...(warning !== undefined ? { warning } : {}),
-          ...(usable ? {} : { unusable: p.auth.type === 'apigeeMtls' ? 'OpenCode cannot present a client certificate or fetch a gateway token.' : 'OpenCode cannot run a command to get a token.' }),
         }
       })
     const window = session?.model === undefined ? undefined : await openCodeWindowFor(session.model.providerID, session.model.modelID).catch(() => undefined)
@@ -14237,6 +14283,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     } catch (error) {
       return { content: error instanceof Error ? error.message : String(error), isError: true }
     }
+  }
+
+  /** A model request from OpenCode for a provider only this host can reach. Each keeps its own sign-in between requests. */
+  async function openCodeModel(request: ModelGatewayRequest): Promise<ModelGatewayAnswer> {
+    return answerModelRequest(
+      {
+        http: httpClient,
+        find: async (id) => {
+          const { config } = await configManager.load()
+          const profile = (config.profiles ?? []).find((p) => p.id === id)
+          return profile === undefined ? undefined : { profile, auth: observerStrategy(config, profile) }
+        },
+        hostModels: (profile) => hostModelsFor(profile, hostModelSources),
+        log: (line) => logger.warn(line),
+      },
+      request,
+    )
   }
 
   async function openCodeCall(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
@@ -21839,6 +21902,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
       await configManager.save('user', { mcpServers: result.data })
       setMcpServersState(result.data)
+      await keepWebChatChrome(name, config)
       await configureMcp(result.data)
       postMcp()
       post({ type: 'mcpServerSaved', name })
@@ -22225,7 +22289,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       } else {
         const waitMinutes = cachedWebChat?.waitMinutes
         const uploads = cachedWebChat?.pageUrl === chosen.setup.pageUrl ? cachedWebChat?.uploadOrigins : undefined
-        void writeWebChatSetup(webChatFile, { ...keepModels(chosen.setup, cachedWebChat), server: chosenServer, ...(waitMinutes !== undefined ? { waitMinutes } : {}), ...(uploads !== undefined ? { uploadOrigins: uploads } : {}) })
+        void writeWebChatSetup(webChatFile, { ...keepModels(chosen.setup, cachedWebChat), server: chosenServer, ...(chosenServer !== undefined && mcp.serverConfig(chosenServer) !== undefined ? { chrome: mcp.serverConfig(chosenServer) } : {}), ...(waitMinutes !== undefined ? { waitMinutes } : {}), ...(uploads !== undefined ? { uploadOrigins: uploads } : {}) })
           .then(() => postWebChat(`Saved. Consultations go to ${chosen.backend} only.`))
           .then(() => postAgents())
           .catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
@@ -22237,7 +22301,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       void (async () => {
         const setup = await loadWebChat()
         if (setup === undefined || webChatFile === undefined) return
-        await writeWebChatSetup(webChatFile, { ...setup, server: message.server })
+        await writeWebChatSetup(webChatFile, { ...setup, server: message.server, chrome: mcp.serverConfig(message.server) })
         await postWebChat(`The web chat now uses "${message.server}". Any other Chrome server is left as it was.`)
       })()
     } else if (message.type === 'setWebChatModel') {
@@ -24470,6 +24534,7 @@ ${contents}
     openCodeCall,
     openCodeMcp,
     openCodeMcpCall,
+    openCodeModel,
     openCodeLayer,
     ...(openCodeLink !== undefined
       ? {

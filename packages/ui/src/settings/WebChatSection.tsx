@@ -291,9 +291,9 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
                 type="button"
                 style={primaryButtonStyle(state.driving === true)}
                 onClick={() => post({ type: 'useWebChatAsModel' })}
-                {...disabledWhen([state.driving === true, 'It already drives this chat. Choose another provider under the message box to stop.'], { enabledTitle: 'Chooses it for this chat only. Your other chats keep their model.' })}
+                {...disabledWhen([state.driving === true, state.openCode === true ? 'OpenCode already uses it. Choose another model in the panel beside OpenCode to stop.' : 'It already drives this chat. Choose another provider under the message box to stop.'], { enabledTitle: state.openCode === true ? 'Chooses it as the model OpenCode uses.' : 'Chooses it for this chat only. Your other chats keep their model.' })}
               >
-                {state.driving === true ? 'Drives this chat' : "Use it as this chat's model"}
+                {state.openCode === true ? (state.driving === true ? 'OpenCode uses it' : "Use it as OpenCode's model") : state.driving === true ? 'Drives this chat' : "Use it as this chat's model"}
               </button>
             </div>
             {(setup.uploadAsked.length > 0 || setup.uploadOrigins.length > 0) && (
