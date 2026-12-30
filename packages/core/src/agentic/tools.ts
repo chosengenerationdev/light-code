@@ -9,6 +9,7 @@ import {
   buildJql,
   classifyWork,
   composeWorkOrder,
+  heldByOthersJql,
   isNobody,
   isSafeBranchName,
   overlapsWith,
@@ -61,6 +62,8 @@ export interface PullRequestState {
 
 /** What Fire Code gets from the master chat's host for one look at the queue. */
 export interface AgenticPollResult {
+  /** Unassigned issues are wanted and there are none: why, for the board. */
+  unassigned?: UnassignedReason
   jql: string
   issues: AgenticItem[]
   prs: PullRequestState[]
@@ -237,23 +240,59 @@ const tally = (values: readonly string[]): string => {
   return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([value, n]) => `${value} (${String(n)})`).join(', ')
 }
 
+type FoundIssue = Awaited<ReturnType<JiraClient['searchWithField']>>[number]
+
+/** Issues assigned to an account that stands for nobody, whatever Jira thinks of it. */
+async function heldByNobody(jira: JiraClient, config: Pick<AgenticConfig, 'jiraProject' | 'statuses' | 'extraJql'>, field: string | undefined): Promise<FoundIssue[]> {
+  return (await jira.searchWithField(heldByOthersJql(config), QUEUE_LIMIT, field)).filter((issue) => isNobody(issue.assignee))
+}
+
+async function unassignedIn(jira: JiraClient, config: Pick<AgenticConfig, 'jiraProject' | 'statuses' | 'extraJql'>, nobody: readonly string[]): Promise<FoundIssue[]> {
+  const found = await jira.searchWithField(buildJql({ ...config, who: 'unassigned' }, nobody), 50, undefined)
+  return found.length > 0 ? found : heldByNobody(jira, config, undefined)
+}
+
+/** Why no unassigned issue is in the queue, and the statuses such issues are in instead. */
+export interface UnassignedReason {
+  text: string
+  statuses: string[]
+}
+
 /**
- * How many unassigned issues the queue finds and, when none, what is keeping them out - reported as "mine or
- * unassigned doesn't pick unassigned", where the query alone does not show whether it is the status, the extra filter
- * or an assignee that only looks like nobody.
+ * What is keeping unassigned issues out when the queue finds none - reported as "mine or unassigned doesn't pick
+ * unassigned", where the query alone does not show whether it is the status, the extra filter or an assignee that only
+ * looks like nobody. A workflow that changes the status when an issue is assigned makes it look like the assignee.
  */
-async function unassignedNote(jira: JiraClient, config: AgenticConfig, nobody: readonly string[]): Promise<string> {
-  const queued = await jira.searchWithField(buildJql({ ...config, who: 'unassigned' }, nobody), 50, undefined)
-  if (queued.length > 0) return ` Unassigned: ${String(queued.length)}${queued.length === 50 ? ' or more' : ''}.`
-  const elsewhere = await jira.searchWithField(buildJql({ jiraProject: config.jiraProject, who: 'unassigned', statuses: [] }, nobody), 50, undefined)
+async function unassignedReason(jira: JiraClient, config: AgenticConfig, nobody: readonly string[]): Promise<UnassignedReason> {
+  const elsewhere = await unassignedIn(jira, { jiraProject: config.jiraProject, statuses: [] }, nobody)
   const watched = new Set(config.statuses.map((s) => s.trim().toLowerCase()))
-  if (elsewhere.some((issue) => watched.has(issue.status.toLowerCase()))) return ' No unassigned issue passes the extra JQL, though some are in the watched statuses.'
+  if (elsewhere.some((issue) => watched.has(issue.status.toLowerCase()))) return { text: 'No unassigned issue passes the extra JQL, though some are in the watched statuses.', statuses: [] }
   const held = await jira.searchWithField(buildJql({ jiraProject: config.jiraProject, who: 'anyone', statuses: config.statuses }), 50, undefined)
-  return (
-    ' No unassigned issue is in the watched statuses.' +
-    (elsewhere.length > 0 ? ` Unassigned issues are in: ${tally(elsewhere.map((i) => i.status))}.` : ` ${config.jiraProject} has no unassigned issue in any status.`) +
-    (held.length > 0 ? ` Issues in the watched statuses are assigned to: ${tally(held.map((i) => i.assignee ?? 'nobody'))}.` : '')
-  )
+  return {
+    text:
+      'No unassigned issue is in the watched statuses.' +
+      (elsewhere.length > 0 ? ` Unassigned issues are in: ${tally(elsewhere.map((i) => i.status))}.` : ` ${config.jiraProject} has no unassigned issue in any status.`) +
+      (held.length > 0 ? ` Issues in the watched statuses are assigned to: ${tally(held.map((i) => i.assignee ?? 'nobody'))}.` : ''),
+    statuses: [...new Set(elsewhere.map((i) => i.status))].slice(0, 6),
+  }
+}
+
+async function unassignedNote(jira: JiraClient, config: AgenticConfig, nobody: readonly string[]): Promise<string> {
+  const queued = await unassignedIn(jira, config, nobody)
+  if (queued.length > 0) return ` Unassigned: ${String(queued.length)}${queued.length === 50 ? ' or more' : ''}.`
+  return ` ${(await unassignedReason(jira, config, nobody)).text}`
+}
+
+/** The reason, for the board: three searches, so looked up at most every five minutes for one query. */
+const unassignedReasons = new Map<string, { at: number; reason: UnassignedReason | undefined }>()
+
+async function boardReason(jira: JiraClient, config: AgenticConfig, nobody: readonly string[], jql: string): Promise<UnassignedReason | undefined> {
+  const key = `${jira.site()}|${jql}`
+  const known = unassignedReasons.get(key)
+  if (known !== undefined && Date.now() - known.at < 300_000) return known.reason
+  const reason = await unassignedReason(jira, config, nobody).catch(() => known?.reason)
+  unassignedReasons.set(key, { at: Date.now(), reason })
+  return reason
 }
 
 /** The issues waiting for the agent now. */
@@ -265,8 +304,16 @@ export async function agenticPoll(
 ): Promise<AgenticPollResult> {
   const jira = await clients.jira()
   const field = await workFieldId(jira, config.workTypeField)
-  const jql = buildJql(config, await nobodyIn(jira, config))
+  const nobody = await nobodyIn(jira, config)
+  const jql = buildJql(config, nobody)
   const found = await jira.searchWithField(jql, QUEUE_LIMIT, field)
+  let unassigned: UnassignedReason | undefined
+  if (config.who === 'unassigned' || config.who === 'meOrUnassigned') {
+    const keys = new Set(found.map((issue) => issue.key))
+    // Never at the cost of the queue itself: this is a second look, and its failure is not the queue's.
+    found.push(...(await heldByNobody(jira, config, field).catch(() => [])).filter((issue) => !keys.has(issue.key)))
+    if (!found.some((issue) => isNobody(issue.assignee))) unassigned = await boardReason(jira, config, nobody, jql)
+  }
   const issues = found.map((issue): AgenticItem => {
     const workValue = 'fieldValue' in issue ? issue.fieldValue : undefined
     return {
@@ -298,7 +345,7 @@ export async function agenticPoll(
       prError = messageOf(error)
     }
   }
-  return { jql, issues, prs, ...(prError !== undefined ? { prError } : {}) }
+  return { jql, issues, prs, ...(unassigned !== undefined ? { unassigned } : {}), ...(prError !== undefined ? { prError } : {}) }
 }
 
 /** One line of the readiness check the settings window shows; Turn On waits until every required one passes. */
@@ -807,6 +854,15 @@ export function createAgenticTools(options: {
           const jira = await options.clients.jira()
           await jira.updateIssue(p.item.key, { assignee: { name: p.assignTo.name } }, undefined)
           notes.push(`Assigned ${p.item.key} to ${p.assignTo.displayName}.`)
+          // Some workflows change the status with the assignee, and then the move found before no longer applies.
+          const target = p.config.statusInProgress?.trim() ?? ''
+          const status = target.length > 0 ? await jira.getIssue(p.item.key).then((issue) => issue.status, () => p.item.status) : p.item.status
+          if (status.toLowerCase() !== p.item.status.toLowerCase()) {
+            p.item.status = status
+            const move = status.toLowerCase() === target.toLowerCase() ? undefined : findTransition(await jira.transitions(p.item.key).catch(() => []), target)
+            if (move !== undefined) p.move = { id: move.id, to: move.to }
+            else delete p.move
+          }
         } catch (error) {
           notes.push(`Could not assign ${p.item.key} to you: ${messageOf(error)}`)
         }

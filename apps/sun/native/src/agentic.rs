@@ -411,6 +411,9 @@ pub struct Board {
     pub last_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jql: Option<String>,
+    /// Unassigned issues are wanted and none are in the queue: `{ text, statuses }` from the host.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unassigned: Option<Value>,
     /// Chats of issues changing the same files, agreeing how.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub talks: Vec<Talk>,
@@ -1423,7 +1426,7 @@ impl App {
             // The master chat's agent stopped (a crash waits for Restart): Jira is not being read, and the board says so.
             let master_down = self.runtime.get(&id).map(|rt| rt.phase == Phase::Failed).unwrap_or(false);
             let master = self.agentic.master.get(&id).cloned();
-            map.insert(id, json!({ "config": board.config, "items": board.items, "lastPoll": board.last_poll, "lastError": board.last_error, "jql": board.jql, "nextPoll": next_poll, "assessing": assessing, "masterDown": master_down, "talks": board.talks, "master": master, "helpers": board.helpers }));
+            map.insert(id, json!({ "config": board.config, "items": board.items, "lastPoll": board.last_poll, "lastError": board.last_error, "jql": board.jql, "unassigned": board.unassigned, "nextPoll": next_poll, "assessing": assessing, "masterDown": master_down, "talks": board.talks, "master": master, "helpers": board.helpers }));
         }
         Value::Object(map)
     }
@@ -1817,6 +1820,7 @@ impl App {
                         Ok(data) => {
                             board.last_error = data.get("prError").and_then(Value::as_str).map(|e| format!("Jira was read, but Bitbucket's pull requests were not: {e}"));
                             board.jql = data.get("jql").and_then(Value::as_str).map(str::to_string);
+                            board.unassigned = data.get("unassigned").filter(|v| v.is_object()).cloned();
                             let issues = data.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
                             added = board.merge(&issues, now);
                             let prs = data.get("prs").and_then(Value::as_array).cloned().unwrap_or_default();

@@ -17,7 +17,9 @@ import {
   classifyWork,
   composeAssessMessage,
   composeWorkOrder,
+  heldByOthersJql,
   isAgenticMessage,
+  isNobody,
   isSafeBranchName,
   type AgenticConfig,
 } from './workspace.js'
@@ -324,6 +326,44 @@ describe('reading the queue', () => {
     ])
     await agenticPoll(clients, { ...config, workTypeField: 'Request type' })
     expect(fieldsAsked).toBe(1)
+  })
+})
+
+// Reported twice: "Unassigned jiras are still not picked, agentic workspace picks when it is assigned to me".
+describe('unassigned issues', () => {
+  type Row = { key: string; status: string; assignee?: string }
+  const poll = (site: string, rows: Row[], extra: Partial<AgenticConfig> = {}): ReturnType<typeof agenticPoll> => {
+    const jira = {
+      site: () => site,
+      // The token may not search users, so the account cannot be looked up by name.
+      unassignedAccounts: () => Promise.reject(new Error('403')),
+      searchWithField: async (jql: string) =>
+        rows.filter((row) => {
+          if (jql.includes('status in') && row.status !== 'Ready for Work') return false
+          if (jql.includes('assignee is not EMPTY')) return row.assignee !== undefined && row.assignee !== 'Me'
+          if (jql.includes('currentUser()') && row.assignee === 'Me') return true
+          return jql.includes('assignee is EMPTY') ? row.assignee === undefined : !jql.includes('assignee')
+        }).map((row) => ({ summary: 's', type: 'Task', url: 'u', ...row })),
+    } as unknown as JiraClient
+    return agenticPoll({ jira: async () => jira, bitbucket: async () => ({}) as BitbucketClient }, { ...config, ...extra })
+  }
+  it('are queued when the account standing for nobody cannot be looked up, and nobody else\'s are', async () => {
+    const rows = [{ key: 'PAY-1', status: 'Ready for Work', assignee: 'Unassigned User' }, { key: 'PAY-2', status: 'Ready for Work', assignee: 'Dana' }, { key: 'PAY-3', status: 'Ready for Work' }, { key: 'PAY-4', status: 'Ready for Work', assignee: 'Me' }]
+    const polled = await poll('https://a/', rows)
+    expect(polled.issues.map((i) => i.key).sort()).toEqual(['PAY-1', 'PAY-3', 'PAY-4'])
+    expect(polled.unassigned).toBeUndefined()
+    expect((await poll('https://a/', rows, { who: 'me' })).issues.map((i) => i.key)).not.toContain('PAY-1')
+  })
+  it('waiting in a status that is not watched are named, with that status', async () => {
+    const polled = await poll('https://b/', [{ key: 'PAY-1', status: 'Open' }, { key: 'PAY-2', status: 'Ready for Work', assignee: 'Me' }])
+    expect(polled.issues.map((i) => i.key)).toEqual(['PAY-2'])
+    expect(polled.unassigned).toMatchObject({ statuses: ['Open'] })
+    expect(polled.unassigned?.text).toContain('Unassigned issues are in: Open (1).')
+  })
+  it('knows nobody by name, and keeps the extra filter when looking', () => {
+    for (const name of ['Unassigned', '- Unassigned -', 'Not Assigned', 'Unassigned Issues', undefined]) expect(isNobody(name)).toBe(true)
+    for (const name of ['Dana', 'Nobody Smith', 'Unassigned Work Team Lead']) expect(isNobody(name)).toBe(false)
+    expect(heldByOthersJql({ ...config, extraJql: 'labels = a OR labels = b ORDER BY created' })).toContain('AND (assignee is not EMPTY AND assignee != currentUser() AND (labels = a OR labels = b)) ORDER BY priority')
   })
 })
 

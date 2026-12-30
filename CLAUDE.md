@@ -4791,6 +4791,11 @@ older boards counts as left) - reviving it at once would assess it on every poll
 account called exactly "Unassigned" is nobody, in the JQL, the start form and the claim. `unassignedNote` puts the reason
 beside "The query" in the readiness check. **Which of these the reporter hit is not known** - that line is what to ask for.
 
+**Reported again, "picks when it is assigned to me"** (Fire Code 0.186.0, host 0.276.0, Fire Open Code 0.3.62). `heldByOthersJql` +
+`isNobody` now find a placeholder account by reading the queue's other assignees (an inactive account, or a token without user
+search, defeated the lookup by name). `agenticPoll` answers `unassigned: { text, statuses }` when none is queued (five minutes
+between looks); the board shows it with "Watch X too". Still the likeliest cause: a workflow that changes status on assignment.
+
 **A report of completed work** (Fire Code 0.180.0, host 0.270.0, Fire Open Code 0.3.56; asked for: a date range, last week by default;
 Jira ID, description summarised by the agent, requestor, when completed; "copiable and exportable to excel").
 `Board::completed` (5000, `note_completed` at **every** place a phase becomes done - merge, `report`, Mark done - so a new one

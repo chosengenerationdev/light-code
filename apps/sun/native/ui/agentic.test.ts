@@ -340,6 +340,18 @@ describe('when the master chat has stopped', () => {
   })
 })
 
+describe('when no unassigned issue is found', () => {
+  it('says where they are, and opens the settings with that status added', () => {
+    receive({ type: 'agentic', boards: { p1: { config, items: [], lastPoll: 1, nextPoll: 2, unassigned: { text: 'No unassigned issue is in the watched statuses. Unassigned issues are in: Open (2).', statuses: ['Open'] } } } })
+    ;(document.querySelector('.agentic-pill') as HTMLButtonElement).click()
+    const board = document.querySelector('.ag-board')!
+    expect(board.querySelector('.ag-status')!.textContent).toContain('mine or unassigned, in Ready for Work')
+    expect(board.querySelector('.ag-unassigned')!.textContent).toContain('Open (2)')
+    button('Watch "Open" too', board).click()
+    expect([...document.querySelectorAll('.ag-chip')].map((chip) => chip.textContent)).toEqual(expect.arrayContaining(['Ready for Work', 'Open']))
+  })
+})
+
 describe('turning it on', () => {
   function openSettings(): HTMLElement {
     const row = document.querySelector('.item[data-id="p1"]') as HTMLElement

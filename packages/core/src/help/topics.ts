@@ -4491,8 +4491,10 @@ files it changed. The final steps skill says what happens after that.
 
 **The settings**: the Jira project; whose issues (assigned to you, unassigned, either, anyone); the statuses that
 mean "ready for the agent" - custom ones too, offered from the project; optional extra JQL; how often to check; how
-many issues at once. An account called exactly "Unassigned" counts as unassigned, for Jira sites that allow no empty
-assignee. **If unassigned issues are not picked up**, open the settings: under "ready to turn on", **The query** says how
+many issues at once. An account named "Unassigned", "Not assigned" or the like counts as unassigned, for Jira sites that allow
+no empty assignee. **If unassigned issues are not picked up**, the board says why at its top. Usually they wait in a status
+that is not watched (many workflows change the status when an issue is assigned, so only assigned ones seem to work):
+press **Watch "that status" too** and save. The settings say the same: under "ready to turn on", **The query** says how
 many it finds and, when none, which statuses they are in, whether the extra JQL excludes them, or who the issues in the
 watched statuses are assigned to. **Kinds of work**: New, Enhancement, Bug fix and Support, read from a field you choose (the
 issue type by default), each with the values that mean it and **a strategy to follow** - "New strategy…" opens the

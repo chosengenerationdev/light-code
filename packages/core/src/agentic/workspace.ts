@@ -129,10 +129,21 @@ export function buildJql(
 
 /**
  * Some Jira sites do not allow an empty assignee and use an account called "Unassigned" instead. It reads as unassigned
- * to a person and is not EMPTY to Jira, so it is recognised by exactly that name.
+ * to a person and is not EMPTY to Jira, so it is recognised by its name: that word, or another way to say it, and
+ * nothing else in the name.
  */
 export function isNobody(assignee: string | undefined): boolean {
-  return assignee === undefined || /^\s*unassigned\s*$/i.test(assignee)
+  return assignee === undefined || /^[^\p{L}\p{N}]*(?:un-?assigned|not assigned|no assignee|nobody|no one)(?: (?:user|account|issues?|tickets?))?[^\p{L}\p{N}]*$/iu.test(assignee)
+}
+
+/**
+ * The issues somebody else is named on, among the same statuses and filter: those named "Unassigned" are picked out by
+ * `isNobody`. Looking the account up by name instead misses an inactive one, and every one when the token may not
+ * search users.
+ */
+export function heldByOthersJql(config: Pick<AgenticConfig, 'jiraProject' | 'statuses' | 'extraJql'>): string {
+  const extra = config.extraJql?.trim().replace(/\s+order\s+by\s+.*$/i, '') ?? ''
+  return buildJql({ ...config, who: 'anyone', extraJql: `assignee is not EMPTY AND assignee != currentUser()${extra.length > 0 ? ` AND (${extra})` : ''}` })
 }
 
 /** Which kind of work an issue is, from the configured field (or its type). Unknown leaves it to the agent. */

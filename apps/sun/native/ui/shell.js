@@ -6201,9 +6201,31 @@ function renderAgenticBoard() {
           'div',
           { class: 'ag-status' },
           el('span', { class: 'ag-pulse live' }),
-          el('span', { text: `Watching ${cfg.jiraProject} every ${agEvery(cfg.pollSeconds)}` }),
+          el('span', {
+            title: board.jql ?? '',
+            text: `Watching ${cfg.jiraProject} every ${agEvery(cfg.pollSeconds)}: ${(AG_WHO.find(([v]) => v === cfg.who)?.[1] ?? cfg.who).toLowerCase()}, in ${(cfg.statuses ?? []).join(', ') || 'any status'}`,
+          }),
           el('span', { class: 'muted ag-when', 'data-last': String(board.lastPoll ?? 0), 'data-next': String(board.nextPoll ?? 0), text: '' }),
         )
+  // Said here, where the issue is missed, rather than only under the settings' checks (reported twice: assigned issues
+  // were picked up and unassigned ones were not - the status they wait in was not a watched one).
+  const missing = on && !board.lastError ? board.unassigned : undefined
+  const unassignedLine = !missing?.text
+    ? null
+    : el(
+        'div',
+        { class: 'ag-master behind ag-unassigned' },
+        el('span', { class: 'ag-master-dot' }),
+        el('span', { text: missing.text }),
+        ...(missing.statuses ?? []).map((status) =>
+          el('button', {
+            class: 'ag-act',
+            text: `Watch "${status}" too`,
+            title: 'Opens the settings with this status added; check it and save it there',
+            onclick: () => openAgenticSettings(p, { ...cfg, statuses: [...(cfg.statuses ?? []), status] }),
+          }),
+        ),
+      )
   // The codebase folder against the remote, kept current by Fire Code (asked for: "make sure master is up to date").
   const m = board.master
   const masterLine =
@@ -6228,6 +6250,7 @@ function renderAgenticBoard() {
       el('button', { class: 'icon-btn', title: 'Close (Esc)', 'aria-label': 'Close', html: svg(ICONS.close), onclick: closeAgenticBoard }),
     ),
     status,
+    unassignedLine,
     masterLine,
     el(
       'div',

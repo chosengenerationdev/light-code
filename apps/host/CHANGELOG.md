@@ -1,5 +1,9 @@
 # @chosengeneration/light-code
 
+## 0.276.0
+
+- **Agentic workspace: unassigned issues.** Issues on a placeholder account ("Unassigned", "Not assigned", …) are now picked up even when that account is inactive or your Jira token may not search users. When no unassigned issue is found, the board itself says why - most often they wait in a status that is not watched - with a button to watch that status too. The board also shows whose issues and which statuses it watches.
+
 ## 0.275.0
 
 - **The web chat's "Assessing requirements", "Validating logic" lines are thinking, not the reply.** Some models write such headings and notes about their own work into the answer itself. They now go into the folded thought process, however the web chat sends them, and no longer appear in `ask_web_chat` answers.
