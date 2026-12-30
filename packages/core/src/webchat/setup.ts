@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 
 import { writeFileAtomically } from '../usage/events.js'
+import { withFreshIds } from './fresh.js'
 
 /**
  * Consulting a model through an internal web chat - asked for: the office offers Gemini only in a web chat, "consult
@@ -28,6 +29,12 @@ export interface WebChatResponseSpec {
   path?: (string | number)[]
   /** SSE only: each event adds to the answer (`delta`), or repeats it so far (`cumulative`). */
   mode?: 'delta' | 'cumulative'
+}
+
+/** A conversation id in the captured body, replaced at every question so none lands in the last one's conversation (`fresh.ts`). */
+export interface FreshId {
+  path: (string | number)[]
+  as: 'uuid' | 'null'
 }
 
 export interface WebChatSetup {
@@ -70,6 +77,10 @@ export interface WebChatSetup {
   model?: string
   modelOverride?: string
   capturedAt: string
+  /** The longest message the coding test saw arrive whole, when a long one did not. */
+  maxChars?: number | undefined
+  /** Found to work by the coding test; absent: sent as captured. */
+  freshIds?: FreshId[] | undefined
   /** Minutes to wait for an answer before saying it is still coming; `DEFAULT_WAIT_MINUTES` when absent. */
   waitMinutes?: number | undefined
   /** Sites the user allowed the page to upload files to, beside its own and the approved backend's (`attach.ts`). */
@@ -166,7 +177,8 @@ export function modelIn(body: string): string | undefined {
 export function fillBody(setup: WebChatSetup, question: string): string {
   const written =
     setup.request.encoding === 'json' ? JSON.stringify(question).slice(1, -1) : setup.request.encoding === 'form' ? encodeURIComponent(question) : question
-  let body = setup.request.body.split(QUESTION_PLACEHOLDER).join(written)
+  const template = setup.request.encoding === 'json' ? withFreshIds(setup.request.body, setup.freshIds) : setup.request.body
+  let body = template.split(QUESTION_PLACEHOLDER).join(written)
   const override = setup.modelOverride?.trim()
   if (override !== undefined && override.length > 0 && setup.request.encoding === 'json') {
     try {

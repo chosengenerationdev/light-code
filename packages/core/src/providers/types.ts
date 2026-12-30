@@ -352,6 +352,8 @@ export type StreamChunk =
    * and the estimate is calibrated against (`context/budget.ts`). `inputTokens` includes cached tokens.
    */
   | { type: 'usage'; inputTokens: number; outputTokens?: number; cachedTokens?: number }
+  /** Nothing yet, and still working: keeps a long silence from being taken for a dead stream (`webchat/driver.ts`). */
+  | { type: 'waiting' }
   | { type: 'done' }
   | { type: 'error'; error: string }
 

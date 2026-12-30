@@ -304,3 +304,23 @@ export function pageTextScript(origin: string): string {
   return { ok: true, text: String(document.body ? document.body.innerText : '').slice(0, 400000), busy }
 }`
 }
+
+/** Opens the chat page again. It answers first and leaves a moment later, or the answer would be lost with the page. */
+export function reopenScript(pageUrl: string): string {
+  return `async () => {
+  const url = ${JSON.stringify(pageUrl)}
+  if (location.origin !== new URL(url).origin) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
+  window.__lcLeaving = true
+  setTimeout(() => { if (location.href === url) location.reload(); else location.href = url }, 50)
+  return { ok: true }
+}`
+}
+
+/** Whether the page opened by `reopenScript` is there with somewhere to type. */
+export function pageReadyScript(origin: string): string {
+  return `async () => {
+  if (location.origin !== ${JSON.stringify(origin)} || window.__lcLeaving === true || document.readyState !== 'complete') return { ready: false }
+  const box = [...document.querySelectorAll('textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"]')].some((el) => el.offsetParent !== null)
+  return { ready: box }
+}`
+}

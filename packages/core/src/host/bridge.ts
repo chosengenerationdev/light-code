@@ -23,6 +23,9 @@ import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequ
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
 import { WebChatAnswers } from '../webchat/answers.js'
+import { testCoding } from '../webchat/codingTest.js'
+import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatWindow } from '../webchat/driver.js'
+import type { FreshId } from '../webchat/setup.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
 import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
 import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
@@ -460,7 +463,11 @@ import {
   findMode,
   AUTO_MODE,
   listModels,
+  hostModelsFor,
+  isWebChatProfile,
   listHostModels,
+  WEB_CHAT_BASE_URL,
+  type HostModelSources,
   testHostModels,
   type ListModelsResult,
   mcpServersSchema,
@@ -3692,10 +3699,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return {
       providers: (config.profiles ?? []).map((profile) => ({
         label: profile.label,
-        wire: wire(profile.wireFormat),
-        baseUrl: profile.wireFormat === 'vscode-lm' ? 'VS Code' : profile.baseUrl,
+        wire: isWebChatProfile(profile) ? 'Web chat' : wire(profile.wireFormat),
+        baseUrl: isWebChatProfile(profile) ? 'the web chat, in Chrome' : profile.wireFormat === 'vscode-lm' ? 'VS Code' : profile.baseUrl,
         model: profile.model,
-        signIn: profile.wireFormat === 'vscode-lm' ? 'Copilot in VS Code' : signIn(profile.auth as { type?: string } | undefined),
+        signIn: isWebChatProfile(profile) ? 'the web chat, in Chrome' : profile.wireFormat === 'vscode-lm' ? 'Copilot in VS Code' : signIn(profile.auth as { type?: string } | undefined),
       })),
       mcpServers: Object.keys(config.mcpServers ?? {}).filter((name) => (config.mcpServers?.[name] as { addon?: unknown } | undefined)?.addon === undefined),
       search: Object.entries(config.vectorStores ?? {}).map(([id, store]) => ({ label: store.label || id, kind: store.kind })),
@@ -3993,6 +4000,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     cachedReranker = rerankerFrom(config)
     // The web chat's saved capture: read here so the Chrome server is withheld from the agent from the first message.
     await loadWebChat()
+    webChatDrives = drivenByWebChat(config)
     cachedDecisionLabel = decisionModelFrom(config)?.label
     cachedStallSeconds = config.connection?.stallSeconds ?? DEFAULT_STALL_SECONDS
     cachedRetries = config.connection?.retries ?? DEFAULT_RETRIES
@@ -4700,11 +4708,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // Offered only while the web chat's Chrome DevTools MCP server is connected, never on a shared server - or, when it is
     // not connected here, while another chat on this machine shares its web chat session (platform/node/webChatRelay.ts).
     syncWebChatRelay()
-    if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(askWebChatDeps(webChatTool, surface)))
+    // Not while the web chat itself drives this chat: it would be asking itself.
+    if (webChatDrives) {
+      // Nothing to consult.
+    } else if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(askWebChatDeps(webChatTool, surface)))
     else if (webChatFile !== undefined && cachedWebChat !== undefined && webChatRelayOffered({ ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) })) {
       combined.register(createAskWebChatTool(askWebChatDeps(relayedWebChatTool, surface)))
     }
-    if (combined.get('ask_web_chat') !== undefined) {
+    if (combined.get('ask_web_chat') !== undefined && !webChatDrives) {
       const way = chrome !== undefined ? webChatTool : relayedWebChatTool
       combined.register(createReadWebChatTool({ ...askWebChatDeps(way, surface), lastQuestion: () => webChatAsked.at(-1)?.question, read: (options) => way.read(webChatAsked.at(-1)?.question, { ...options, onProgress: showWebChat('') }) }))
       combined.register(createSaveWebChatAnswerTool(webChatAnswers))
@@ -5949,6 +5960,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return { ...config, profiles }
   }
   let cachedWebChat: WebChatSetup | undefined
+  let webChatDrives = false
   /** The capture under way: the phrase looked for, and what was found, until approved or cancelled. */
   let webChatCapture: { pageUrl: string; server: string; pageId: number | undefined; phrase: string; startedAt: number; candidates: CaptureCandidate[]; timer?: ReturnType<typeof setInterval> } | undefined
   const webChatHostChecks = new Map<string, { at: number; problem: string | undefined }>()
@@ -6131,6 +6143,94 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   }
 
+  /** The web chat as the model that drives a chat (`webchat/driver.ts`), here or through the chat that holds its session. */
+  const hostModelSources: HostModelSources = {
+    copilot: services.languageModels,
+    webChat: createWebChatModels({
+      setup: loadWebChat,
+      problem: async () => (webChatServer() !== undefined ? webChatTool.problem() : relayedWebChatTool.problem()),
+      ask: (question, options) => (webChatServer() !== undefined ? webChatTool.ask(question, options) : relayedWebChatTool.ask(question, options)),
+      log: (line) => logger.info(line),
+    }),
+  }
+
+  function drivenByWebChat(config: LightCodeConfig): boolean {
+    return (config.profiles ?? []).length > 0 && isWebChatProfile(activeProfileHere(config))
+  }
+
+  /**
+   * "Use it as this chat's model": the web chat becomes a provider like any other, chosen for this chat alone. Pressing
+   * it is the approval `ask_web_chat` asks for each time - the panel says that everything the chat works with is sent.
+   */
+  async function useWebChatAsModel(): Promise<void> {
+    const setup = await loadWebChat()
+    if (setup === undefined) {
+      await postWebChat('Set the web chat up first (steps 1 and 2).')
+      return
+    }
+    const { config } = await configManager.load()
+    const profiles = config.profiles ?? []
+    if (!profiles.some((profile) => isWebChatProfile(profile))) {
+      const model = setup.modelOverride ?? setup.model
+      const profile: ProviderProfile = {
+        id: WEB_CHAT_PROFILE_ID,
+        label: model === undefined ? 'Web chat' : `Web chat (${model})`,
+        wireFormat: 'vscode-lm',
+        baseUrl: WEB_CHAT_BASE_URL,
+        model: WEB_CHAT_MODEL,
+        auth: { type: 'none' },
+        // Everything goes as text; a picture is for the vision model, if one is set.
+        modelCapabilities: { supportsVision: false },
+      }
+      await configManager.save('user', { profiles: [...profiles, profile], ...(config.activeProfileId === undefined ? { activeProfileId: profile.id } : {}) })
+      await postProfiles()
+      await postAgents()
+    }
+    const id = ((await configManager.load()).config.profiles ?? []).find((profile) => isWebChatProfile(profile))?.id ?? WEB_CHAT_PROFILE_ID
+    await handleSetChatModel({ profileId: id })
+    await postWebChat('The web chat now drives this chat. Go back to the chat and ask for something; choose another provider under the message box to stop.')
+  }
+
+  /** "Test as a coding assistant": what it needs, asked of the web chat itself. */
+  async function testWebChatCoding(): Promise<void> {
+    if (webChatTesting || hostModelSources.webChat === undefined) return
+    webChatTesting = true
+    try {
+      const way = webChatServer() !== undefined ? webChatTool : relayedWebChatTool
+      const problem = await webChatTool.problem()
+      if (problem !== undefined && problem.length > 0 && webChatServer() !== undefined) {
+        post({ type: 'webChatTest', results: [{ way: 'tools', ok: false, text: problem, ms: 0 }] })
+        return
+      }
+      await testCoding({
+        models: hostModelSources.webChat,
+        ask: async (question) => (await way.ask(question, { fresh: true })).text,
+        setup: loadWebChat,
+        saveFreshIds: async (ids: FreshId[] | undefined) => {
+          const setup = await loadWebChat()
+          if (setup === undefined || webChatFile === undefined) return
+          const { freshIds: _before, ...rest } = setup
+          void _before
+          await writeWebChatSetup(webChatFile, { ...rest, ...(ids !== undefined ? { freshIds: ids } : {}) })
+          await loadWebChat()
+        },
+        saveMaxChars: async (chars) => {
+          const setup = await loadWebChat()
+          if (setup === undefined || webChatFile === undefined) return
+          const { maxChars: _before, ...rest } = setup
+          void _before
+          const next: WebChatSetup = { ...rest, ...(chars !== undefined ? { maxChars: chars } : {}) }
+          await writeWebChatSetup(webChatFile, next)
+          await loadWebChat()
+          rememberWindows(WEB_CHAT_BASE_URL, { [WEB_CHAT_MODEL]: webChatWindow(next) })
+        },
+        onResult: (results, running) => post({ type: 'webChatTest', results, ...(running !== undefined ? { running } : {}) }),
+      })
+    } finally {
+      webChatTesting = false
+    }
+  }
+
   /** The web chat as a specialist (Settings → Agents), once it is set up. */
   function webChatSeat(): { label: string } | undefined {
     if (cachedWebChat === undefined) return undefined
@@ -6201,7 +6301,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     destination: webChatTool.destination,
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
-    ask: (question: string, { files, ...options }: RelayedAskOptions & { files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
+    ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)),
     read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
@@ -6304,6 +6404,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         })),
         ...(setup?.server !== undefined ? { chosen: setup.server } : {}),
       },
+      ...(drivenByWebChat((await configManager.load()).config) ? { driving: true } : {}),
       ...(setup !== undefined ? { hostProblem: (await hostProblem(setup.pageUrl).catch((error: unknown) => String(error))) ?? '' } : {}),
       ...(message !== undefined ? { message } : {}),
     })
@@ -6531,7 +6632,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const profile = withSeatModel(found, config.visionModel?.model)
     return {
       label: seatLabel(found, config.visionModel?.model),
-      provider: () => createChatProvider(profile, httpClient, observerStrategy(config, found), logger, services.languageModels),
+      provider: () => createChatProvider(profile, httpClient, observerStrategy(config, found), logger, hostModelSources),
     }
   }
 
@@ -6620,7 +6721,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const guardSees = seated !== undefined && resolveModelCapabilities(seated.model, seated.modelCapabilities).supportsVision
     const checker: VisionModel | undefined =
       guardSees && guardProfile !== undefined && seated !== undefined
-        ? { label: seatLabel(guardProfile, guard.model), provider: () => createChatProvider(seated, httpClient, observerStrategy(config, guardProfile), logger, services.languageModels) }
+        ? { label: seatLabel(guardProfile, guard.model), provider: () => createChatProvider(seated, httpClient, observerStrategy(config, guardProfile), logger, hostModelSources) }
         : visionModelFrom(config)
     if (checker === undefined) return
     const check = await checkImageAnswer(checker, record.image, record.question, record.answer.text)
@@ -6736,7 +6837,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     try {
       const chat = activeProfileHere(config)
-      const provider = createChatProvider(chat, httpClient, authStrategyFor(config, chat), logger, services.languageModels)
+      const provider = createChatProvider(chat, httpClient, authStrategyFor(config, chat), logger, hostModelSources)
       const tidied = await tidyPrompt(provider, heard.text)
       if (tidied.error !== undefined) logger.info(`speech: could not tidy the transcript - ${tidied.error}`)
       post({ type: 'transcription', id, text: tidied.text, ...(tidied.tidied ? { tidied: true } : {}) })
@@ -6900,7 +7001,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           listModels(httpClient, profile, auth, AbortSignal.timeout(20_000)),
         ])
         rememberWindows(profile.baseUrl, listed.windows)
-        return { ok: connection.ok, steps: connection.steps, models: listed.ids, chat: profile.model === '' ? { ok: false, detail: 'No model is chosen yet, so no chat was tried. Choose one from the list.' } : await tryChat(createChatProvider(profile, httpClient, auth, logger, services.languageModels)) }
+        return { ok: connection.ok, steps: connection.steps, models: listed.ids, chat: profile.model === '' ? { ok: false, detail: 'No model is chosen yet, so no chat was tried. Choose one from the list.' } : await tryChat(createChatProvider(profile, httpClient, auth, logger, hostModelSources)) }
       },
     })
   }
@@ -7156,7 +7257,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       return { problem: settings?.profileId === undefined ? 'Recording only: no provider is set up yet, so there is no model to review with.' : `${name}'s provider profile no longer exists. Choose another.` }
     }
     const profile = role === 'auditor' ? found : withSeatModel(found, settings?.model)
-    if (profile.wireFormat === 'vscode-lm') return { problem: `${name} runs in its own process and cannot use GitHub Copilot through VS Code. Choose a profile that talks OpenAI, Anthropic or Gemini.` }
+    if (profile.wireFormat === 'vscode-lm') return { problem: `${name} runs in its own process and cannot use GitHub Copilot through VS Code, nor the web chat. Choose a profile that talks OpenAI, Anthropic or Gemini.` }
     const observerBase = plainBaseUrl(profile)
     if (observerBase === undefined) return { problem: `${name} runs in its own process, which cannot use this provider: its chat address or extra request fields are its gateway's own. Choose another provider for it.` }
     const exe = await helperWith('watch')
@@ -8455,7 +8556,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           async (messages) => {
             const profile = chatProfile(settings)
             if (profile === undefined) throw new Error('no model is chosen (Settings → Providers)')
-            const provider = createChatProvider(profile, httpClient, observerStrategy(settings, profile), logger, services.languageModels)
+            const provider = createChatProvider(profile, httpClient, observerStrategy(settings, profile), logger, hostModelSources)
             const redacted = messages.map((m) => (m.role === 'user' ? { ...m, content: redact(m.content, cachedSecretValues) } : m))
             const signal = AbortSignal.any([deadline, AbortSignal.timeout(120_000)])
             let text = ''
@@ -8608,7 +8709,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         await reportedWindowFor(config, profile),
         profile.modelCapabilities,
       )
-      const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+      const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
       // About half the window for the conversation, at roughly three and a half characters a token.
       let maxChars = Math.max(20_000, Math.floor(capabilities.contextWindow * 0.5 * 3.5))
       let note = ''
@@ -8897,7 +8998,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         httpClient,
         authStrategyFor(config, profile),
         logger,
-        services.languageModels,
+        hostModelSources,
       )
       /*
        * Everything below that waits on a process or the network is started now and awaited where it
@@ -10530,7 +10631,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     const config = await loadSettings()
     const profile = activeProfileHere(config)
-    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
     const result = await compactHistory(repairUnansweredToolCalls(conversation.toModelMessages()), provider, { keepRecent: 4 })
     const summary = result.compacted ? result.messages.find(isSummaryMessage) : undefined
     if (summary === undefined) {
@@ -10639,6 +10740,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const chosen = config.composerCompletionProfileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === config.composerCompletionProfileId)
       const profile = withSeatModel(chosen ?? activeProfileHere(config), config.composerCompletionModel)
       asking = profile.model
+      // Never the web chat: a message there for every pause in typing.
+      if (isWebChatProfile(profile)) return answer('')
       /*
        * Thinking off (reported: "type suggestions doesn't seem to work", with Qwen3 and then Gemini). Both think before they answer
        * unless told not to, and spent the whole time limit thinking, so no suggestion ever arrived. For this one short
@@ -10651,7 +10754,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const quick = { ...profile, ...(style !== undefined || profile.thinking !== undefined || profile.wireFormat === 'gemini' ? { thinking: { level: 'off' as const, ...(style !== undefined ? { style } : {}) } } : {}) }
       const messages = typeAheadMessages(redact(typed, cachedSecretValues), conversation.toArray())
       const ask = async (asked: typeof profile): Promise<string | undefined> => {
-        const provider = createChatProvider(asked, httpClient, authStrategyFor(config, asked), logger, services.languageModels)
+        const provider = createChatProvider(asked, httpClient, authStrategyFor(config, asked), logger, hostModelSources)
         for await (const chunk of provider.streamChat(messages, { signal: controller.signal })) {
           if (chunk.type === 'text') reply += chunk.text
           if (chunk.type === 'error') return chunk.error
@@ -10729,7 +10832,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
     const config = await loadSettings()
     const profile = activeProfileHere(config)
-    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
     let text = ''
     for await (const chunk of provider.streamChat([
       {
@@ -11404,7 +11507,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       httpClient,
       authStrategyFor(config, profile),
       logger,
-      services.languageModels,
+      hostModelSources,
     )
     let text = ''
     for await (const chunk of provider.streamChat([
@@ -11470,7 +11573,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         httpClient,
         authStrategyFor(config, profile),
         logger,
-        services.languageModels,
+        hostModelSources,
       )
 
       const results: ProbeResult[] = []
@@ -14268,7 +14371,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     const config = await loadSettings()
     const profile = activeProfileHere(config)
-    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
     let text = ''
     for await (const chunk of provider.streamChat(explainMessages(JSON.parse(redact(JSON.stringify(context), cachedSecretValues)) as Record<string, unknown>))) {
       if (chunk.type === 'text') text += chunk.text
@@ -14507,7 +14610,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const chosen = request.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === request.profileId)
     if (request.profileId !== undefined && chosen === undefined) throw new Error(`The provider chosen for this feed's monitoring agent is not in the settings monitoring runs with. Choose another in the feed's settings.`)
     const profile = withSeatModel(chosen ?? activeProfileHere(config), request.model)
-    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
     const alerts = JSON.parse(redact(JSON.stringify(request.alerts.slice(0, 40)), cachedSecretValues)) as AgentAlert[]
     // Every feed, as Fire Code handed them over: what the alert tools look into, and this feed among them.
     const handed = feedInfos(request.feeds)
@@ -14655,7 +14758,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   async function repairAlertHtml(html: string, problem: string | undefined): Promise<string> {
     const config = await loadSettings()
     const profile = activeProfileHere(config)
-    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, services.languageModels)
+    const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
     let text = ''
     for await (const chunk of provider.streamChat(repairHtmlMessages(redact(html, cachedSecretValues), problem))) {
       if (chunk.type === 'text') text += chunk.text
@@ -20144,7 +20247,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
   /** The model catalogue for a profile: what VS Code offers for a Copilot profile, the gateway's otherwise. */
   async function listModelsFor(config: LightCodeConfig, profile: ProviderProfile, signal?: AbortSignal): Promise<ListModelsResult> {
-    if (profile.wireFormat === 'vscode-lm') return listHostModels(services.languageModels, signal)
+    if (profile.wireFormat === 'vscode-lm') return listHostModels(hostModelsFor(profile, hostModelSources), signal)
     return listModels(httpClient, profile, authStrategyFor(config, profile), signal)
   }
 
@@ -20240,7 +20343,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const { config } = await configManager.load()
       const result =
         built.profile.wireFormat === 'vscode-lm'
-          ? await testHostModels(services.languageModels, built.profile.model)
+          ? await testHostModels(hostModelsFor(built.profile, hostModelSources), built.profile.model, undefined, isWebChatProfile(built.profile))
           : await testConnection(built.profile, buildAuthContext(config, built.profile), httpClient)
       post({ type: 'testConnectionResult', ok: result.ok, steps: result.steps })
     } catch (error) {
@@ -21108,7 +21211,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       httpClient,
       authStrategyFor(config, profile),
       logger,
-      services.languageModels,
+      hostModelSources,
     )
 
     /*
@@ -21302,7 +21405,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         httpClient,
         authStrategyFor(config, profile),
         logger,
-        services.languageModels,
+        hostModelSources,
       )
       let text = ''
       for await (const chunk of provider.streamChat(
@@ -22079,7 +22182,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         await postWebChat('Saved.')
       })()
     } else if (message.type === 'testWebChat') {
-      reportFailure('testWebChat', testWebChat(message.file === true))
+      reportFailure('testWebChat', message.coding === true ? testWebChatCoding() : testWebChat(message.file === true))
+    } else if (message.type === 'useWebChatAsModel') {
+      reportFailure('useWebChatAsModel', useWebChatAsModel())
     } else if (message.type === 'setWebChatUpload') {
       void (async () => {
         const setup = await loadWebChat()

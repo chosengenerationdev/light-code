@@ -71,7 +71,7 @@ export interface WebChatRelayServer {
  * time. `dispose` closes the pipe and removes the file.
  */
 export function startWebChatRelay(
-  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[] }) => Promise<string | RelayedAnswer>,
+  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[]; fresh?: boolean }) => Promise<string | RelayedAnswer>,
   options: {
     dir?: string
     log?: (line: string) => void
@@ -115,7 +115,7 @@ export function startWebChatRelay(
   }
 
   async function answer(line: string, socket: Socket, signal: AbortSignal): Promise<void> {
-    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown }
+    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown; fresh?: unknown }
     try {
       request = JSON.parse(line) as typeof request
     } catch {
@@ -170,7 +170,7 @@ export function startWebChatRelay(
       clearInterval(waiting)
       if (signal.aborted) return
       try {
-        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}) }))
+        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(request.fresh === true ? { fresh: true } : {}) }))
       } catch (error) {
         failed(error)
       }
@@ -247,6 +247,8 @@ export interface RelayCallOptions {
   signal?: AbortSignal
   /** Silence this long ends the wait; every line from the owner starts it again. */
   timeoutMs?: number
+  /** A new conversation for it (`WebChatAskOptions.fresh`); an older owner ignores it. */
+  fresh?: boolean
   /** How long the owner should wait for the answer. */
   waitMs?: number
   onProgress?: (progress: RelayProgress) => void
@@ -286,7 +288,7 @@ export async function webChatRelayCall(asked: { op: 'ask'; question: string; fil
       let timer = silence()
       socket.setEncoding('utf8')
       socket.once('connect', () =>
-        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
+        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.fresh === true ? { fresh: true } : {}), ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
       )
       socket.on('data', (chunk: string) => {
         buffered += chunk

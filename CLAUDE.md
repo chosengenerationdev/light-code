@@ -5707,6 +5707,25 @@ gateway lists models at a URL of its own; and "can I supply the wiki to agent so
   `temperature` and `topP`. `apps/host/src/providerSave.test.ts`.
 - **Not verified against the office gateway.**
 
+## 12cf. The web chat driving a chat (VS Code 0.290.0, host 0.273.0, Fire Code 0.183.0, Fire Open Code 0.3.59)
+
+Asked for: "i want to be able to use it as coding assistant, instead of just consultant". `webchat/driver.ts`.
+
+- **A `HostLanguageModels` on a `vscode-lm` profile with base URL `vscode://web-chat`** (`isWebChatProfile`), not a wire format of its own:
+  an older window refuses the whole shared config over an unknown one. `HostModelSources` (`copilot`, `webChat`) is what
+  `createChatProvider` takes now; pass the bridge's `hostModelSources`, never `services.languageModels`.
+- **Every step is one message holding everything**, since a web chat has no roles, tools or reliable memory. Parts are headed with a
+  random word made per message, so a file cannot pose as the user. Calls are `<tool_call name><param name>` with **raw text values,
+  typed by the tool's schema** (a JSON file's content stays text). A call cut off part way runs nothing.
+- **The press of "Use it as this chat's model" replaces the per-question approval** of `ask_web_chat` (which is absent while it drives);
+  the panel says all is sent. guard.ts's rules still run before every step. It sets this chat's model only.
+- `StreamChunk` gained `waiting`, so minutes of thinking are not a stalled stream.
+- **Test as a coding assistant** (`codingTest.ts`) learns two things kept in web-chat.json: `freshIds` (conversation ids in the captured body
+  renewed at every question, `fresh.ts`) and `maxChars` (caps the window). Through the chat window, `fresh` reopens the page first.
+- **Not verified against the office's web chat.**
+
+---
+
 ## 13. Python interop and skills (phase 9)
 
 Two distinct mechanisms. **Do not share an implementation** — a skill is text injected into
@@ -6364,7 +6383,7 @@ contained. The pane is the host's ordinary browser UI in an iframe, kept mounted
   own host and each ran the same job. **Their Schedules tab says so** (`SchedulerStatus.elsewhere`, 0.161.0):
   it used to say "not running - nothing will fire", and its Restart started a timer there, overriding the
   flag - reported as "the scheduler was stopped and started after a restart". Restart is a no-op there now. **Verified live**: woken before due, ran on time, slept again.
-- **Automatic restart** (`restart.rs`, `Settings.auto_restart`, off; Fire Code 0.178.0, Fire Open Code 0.3.54, asked for):
+- **Automatic restart** (`restart.rs`, `Settings.auto_restart`, **on by default since 0.183.0**, saved as `restartStoppedAgents` because every older state file holds `autoRestart: false` unasked; Fire Code 0.178.0, Fire Open Code 0.3.54, asked for):
   only an unexpected `HostEvent::Exited` plans one (3 s, 15 s, 60 s; three in ten minutes, then it waits; a Restart by
   hand clears the count), run by `restart_tick`. A crashed chat now starts with `--eager-session` however it is
   restarted, so a hidden chat resumes its turn. Fire Open Code: OpenCode 1.x ending with an error and 2.x's server

@@ -1083,7 +1083,10 @@ export type UiToHostMessage =
   | { type: 'setWebChatChrome'; server: string; mode: 'own' | 'started' }
   /** Asks the web chat one fixed question both ways - direct to the approved address, and through the chat window. */
   /** `file`: attach a small file through the chat window, instead of asking both ways. */
-  | { type: 'testWebChat'; file?: boolean }
+  /** `coding`: whether it can drive a chat (`webchat/codingTest.ts`). */
+  | { type: 'testWebChat'; file?: boolean; coding?: boolean }
+  /** Makes the web chat the model of this chat, adding it to the providers the first time. The press is the user's approval. */
+  | { type: 'useWebChatAsModel' }
   /** The page asks what the chat is still getting ready, when it loads. */
   | { type: 'requestStartupProgress' }
   | { type: 'requestSubAgentRuns' }
@@ -1787,7 +1790,7 @@ export type UiToHostMessage =
 
 /** One way of asking the web chat, as the Test button tried it. */
 export interface WebChatTestResult {
-  way: 'direct' | 'window' | 'file'
+  way: 'direct' | 'window' | 'file' | 'memory' | 'tools' | 'long'
   ok: boolean
   /** The answer (start of it), or why it failed. */
   text: string
@@ -2447,6 +2450,8 @@ export type HostToUiMessage =
       available: boolean
       /** `method`: the HTTP method; `via`: replay (Light Code sends the request) or window (typed into the chat window). */
       setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
+      /** It drives this chat. */
+      driving?: boolean
       /** Every connected Chrome DevTools MCP server with what stops it being used for the web chat, and the one chosen. */
       /** `registry`: where an npx-started server downloads from (npm's own setting), shown to the user. */
       chrome: { servers: { name: string; problems: string[]; fixable?: boolean; mode?: 'own' | 'started' | 'address'; registry?: string }[]; chosen?: string }
@@ -2463,7 +2468,7 @@ export type HostToUiMessage =
       type: 'webChatTest'
       /** Absent while running; one entry per way, in order: direct, then chat window. */
       results?: WebChatTestResult[]
-      running?: 'direct' | 'window' | 'file'
+      running?: WebChatTestResult['way']
     }
   | {
       type: 'webChatCapture'

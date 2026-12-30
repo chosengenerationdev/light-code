@@ -232,6 +232,9 @@ pub struct Settings {
     /// same reason; was `warmChat` (on) before Fire Code 0.142.0.
     pub keep_chat_ready: bool,
     /// Start an agent again by itself when it stops unexpectedly (restart.rs): at most three times in ten minutes.
+    /// On unless switched off since Fire Code 0.183.0 (asked for). Under a new name, because every settings file saved
+    /// before then holds `autoRestart: false` whether or not anyone chose it.
+    #[serde(rename = "restartStoppedAgents")]
     pub auto_restart: bool,
     /// Windows notifications when a background agent finishes or needs you.
     pub notifications: bool,
@@ -275,7 +278,7 @@ impl Default for Settings {
             last_project: None,
             start_at_launch: false,
             keep_chat_ready: false,
-            auto_restart: false,
+            auto_restart: true,
             notifications: true,
             theme: "system".into(),
             // Fire Open Code starts in OpenCode's own blue, so the window, the panel and OpenCode's web page match.
@@ -618,6 +621,17 @@ mod tests {
             last_chat: 0,
             fire_code: None,
         }
+    }
+
+    // Asked for: restarting stopped agents is on by default - also where an earlier version saved it as off, unasked.
+    #[test]
+    fn restarting_agents_is_on_unless_switched_off() {
+        assert!(Settings::default().auto_restart);
+        let earlier: Settings = serde_json::from_str(r#"{"autoRestart":false,"sleepMinutes":10}"#).unwrap();
+        assert!(earlier.auto_restart && earlier.sleep_minutes == 10);
+        let chosen: Settings = serde_json::from_str(r#"{"restartStoppedAgents":false}"#).unwrap();
+        assert!(!chosen.auto_restart);
+        assert!(serde_json::to_string(&chosen).unwrap().contains(r#""restartStoppedAgents":false"#));
     }
 
     // The monitoring setup shared by Fire Code and Fire Open Code names codebases as Fire Code does; a codebase taken

@@ -3810,8 +3810,8 @@ by itself** with the task it was in the middle of - you do not need to type "con
 process stopped, so it checks whether its last step (a command, a file write) already took effect before
 repeating it. Approvals still apply.
 
-**To have it restarted for you**, turn on **Restart agents automatically** in the window's own Settings (the gear beside
-your codebases) in Fire Code or Fire Open Code. It is off at first. An agent that stops unexpectedly is started again after 3 seconds, on screen or not; if it
+**It is restarted for you**, in Fire Code and Fire Open Code: **Restart agents automatically** is on unless you switch it off
+in the window's own Settings (the gear beside your codebases). An agent that stops unexpectedly is started again after 3 seconds, on screen or not; if it
 stops again, after 15 seconds and then a minute. After three restarts in ten minutes Fire Code stops trying and waits for you. A
 chat you stopped, closed or put to sleep is never restarted. In Fire Open Code this also covers OpenCode ending with
 an error; the conversation is reopened, but a reply that was cut off has to be asked for again.
@@ -4031,6 +4031,44 @@ To stop Claude being used, untick **Use the Claude command line** there: no \`as
 **Using it:** ask in plain words ("ask the web chat / Gemini what it thinks of this design"), or let the assistant decide
 when a second opinion is worth an approval. Gemini sees only the question and the files sent with it - the assistant puts the code and context in it.
 If the chat tab is signed out, it says so; if the chat changed how it replies, it says to capture again.
+
+**To have it do the work itself**, not just answer questions, see the web chat as a coding assistant.
+`,
+  },
+  {
+    id: 'web-chat-assistant',
+    title: "Your organisation's web chat as the coding assistant",
+    keywords: [
+      'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
+      'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
+    ],
+    body: `
+**The model behind your organisation's web chat can be the assistant itself**: it reads files, makes changes and runs
+commands with Light Code's own tools, with the same approvals, diffs and Rollback as any other model.
+
+1. Set the web chat up in Settings → Agents → **Web chat** (steps 1 and 2 there; see the web chat topic).
+2. Press **Test as a coding assistant**. It asks a few made-up questions and says whether the web chat **starts clean
+   each time**, **uses tools**, and **takes long messages**. Where every question lands in one conversation it finds a way to
+   start a new one each time, if the web chat allows it; where long messages are cut, it finds the length that works and
+   Light Code keeps to it.
+3. Press **Use it as this chat's model**. It becomes a provider, chosen for this chat only. Choose another provider under
+   the message box to stop; from then on it is in that list, for any chat.
+
+**What is sent, and that it is not asked each time.** A web chat remembers nothing reliably and has no tools, so every step
+sends everything again as one message: the instructions, the tools, your messages, the files read and what the commands
+printed. Choosing it is your approval of that; \`ask_web_chat\` still asks each time when another model consults it. It goes
+through your Chrome, signed in as you, to the approved backend address only, and may appear in your web chat history. Check
+that your organisation allows its web chat to be used this way - automated use may be limited or not permitted.
+
+**What to expect.** Slower than a model reached directly: a whole new message for every step. Pictures are not sent; set a
+vision model for those. Keep chats short: tick **Hand off automatically** or **Compact automatically** under the message box. The
+model is the one the web chat was captured with, or the one typed in the Web chat panel. Suggestions while typing never use
+it. The Auditor and Anti Hallucinator, and Fire Open Code's OpenCode, cannot use it as their model.
+
+**If it goes wrong:** "stopped part way through a tool call" means the answer was cut; nothing was run - send "continue", and
+ask for long files in smaller parts. If it describes a step and does nothing, tell it to use the tool. If it is still thinking when
+the wait ends, raise **Wait for an answer up to**. Only one app at a time can hold a Chrome that the server starts; other chats
+use it through the one that does.
 `,
   },
   {

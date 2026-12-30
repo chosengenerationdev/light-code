@@ -1,7 +1,7 @@
 import type { RawToolResult } from '../mcp/client.js'
 import { readAnswer } from './answer.js'
 import { ATTACH_WAYS, attachEndScript, attachGiveScript, attachPartScript, attachStartScript, attachStatusScript, PART_BYTES, type WebChatFile } from './attach.js'
-import { askScript, pageTextScript, readJobScript, readRepliesScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
+import { askScript, pageReadyScript, pageTextScript, readJobScript, readRepliesScript, reopenScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
 import { waitMsOf, type WebChatSetup } from './setup.js'
 
 /**
@@ -161,6 +161,8 @@ export interface WebChatAskOptions {
   onProgress?: (progress: WebChatProgress) => void
   /** The id the page keeps the direct request under, so the answer can be read later (`readWebChatAnswer`). */
   jobId?: string
+  /** A new conversation for this question where it goes through the chat window: the page is opened afresh first. */
+  fresh?: boolean
   /** Put into the chat window with the question (`attach.ts`); only that way can carry them. */
   files?: readonly WebChatFile[]
 }
@@ -364,6 +366,21 @@ export async function attachFiles(
   }
 }
 
+/** Opens the chat page again, where it starts a new conversation, and waits until a message can be typed. */
+async function openAfresh(chrome: ChromeAccess, pageUrl: string, pageId: number | undefined, sleep: (ms: number) => Promise<void>): Promise<void> {
+  await runScript(chrome, reopenScript(pageUrl), pageId)
+  for (let looks = 0; looks < 40; looks += 1) {
+    await sleep(750)
+    // Between two pages there is nothing to ask; the next look finds the new one.
+    const read = await runScript(chrome, pageReadyScript(new URL(pageUrl).origin), pageId).catch(() => ({}) as Record<string, unknown>)
+    if (read['ready'] === true) {
+      await sleep(750)
+      return
+    }
+  }
+  throw new Error('The web chat page did not finish opening, so nothing was sent. Check that you are signed in to it in Chrome.')
+}
+
 /** Text that is a page saying it is working, not an answer: "Thinking…", "Analysing your request". */
 function looksLikeWaiting(text: string): boolean {
   return text.length < 200 && /^\W*(thinking|reasoning|generating|working|analy[sz]ing|searching|loading|processing|please wait|just a (moment|sec))/i.test(text)
@@ -388,6 +405,7 @@ export async function askThroughWindow(
   const origin = new URL(setup.pageUrl).origin
   const backend = setup.backendUrl ?? new URL(setup.request.path, origin).href
   const pageId = await selectWebChatPage(chrome, setup.pageUrl)
+  if (options.fresh === true) await openAfresh(chrome, setup.pageUrl, pageId, sleep)
   const first = await runScript(chrome, pageTextScript(origin), pageId)
   const before = String(first['text'] ?? '')
   // A page that always shows a Stop button (or something busy) says nothing by it.

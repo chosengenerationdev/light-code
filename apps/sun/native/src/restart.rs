@@ -1,4 +1,4 @@
-//! Restarting an agent that stopped unexpectedly, when Settings asks for it (`autoRestart`).
+//! Restarting an agent that stopped unexpectedly, when Settings asks for it (`restartStoppedAgents`, on by default).
 //!
 //! Asked for: "a setting for automatic restart of agents in fire code or fire open code". Only an unexpected stop
 //! counts: a chat you put to sleep, closed or stopped, and one that could not be started at all (its folder is gone,

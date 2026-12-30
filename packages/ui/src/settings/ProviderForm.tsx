@@ -1,4 +1,5 @@
 import { HeaderAuthFields, type AuthHeaderInput } from './HeaderAuthFields.js'
+import { WEB_CHAT_BASE_URL } from '@light-code/core/browser'
 import type { TokenCommandInput } from '@light-code/core/browser'
 import type { BrowseRequest } from './PathField.js'
 import { TokenCommandFields } from './TokenCommandFields.js'
@@ -297,7 +298,12 @@ export function ProviderForm(props: ProviderFormProps): ReactElement {
         )}
       </div>
 
-      {copilot ? (
+      {copilot && baseUrl === WEB_CHAT_BASE_URL ? (
+        <p style={{ color: colors.muted, fontSize: fs(11), lineHeight: 1.5, margin: '0 0 12px' }}>
+          Your organisation's web chat, reached through your Chrome and signed in as you. Its address, its model and how long to wait are in
+          Settings → Agents → Web chat, with a test. Everything a chat works with is sent to it at every step.
+        </p>
+      ) : copilot ? (
         <p style={{ color: colors.muted, fontSize: fs(11), lineHeight: 1.5, margin: '0 0 12px' }}>
           GitHub Copilot as it is signed in to in VS Code. VS Code makes every request with
           Copilot's own sign-in, so there is no key or address to enter, and requests count against

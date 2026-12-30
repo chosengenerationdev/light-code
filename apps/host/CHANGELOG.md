@@ -1,5 +1,9 @@
 # @chosengeneration/light-code
 
+## 0.273.0
+
+- **Your organisation's web chat as the coding assistant.** Settings → Agents → Web chat → **Use it as this chat's model**: the model behind it reads files, makes changes and runs commands with Light Code's tools, with the usual approvals. **Test as a coding assistant** checks first that it can. Everything the chat works with is sent to the web chat at every step, so check that your organisation allows it.
+
 ## 0.272.0
 
 - **Mutual TLS providers use the certificate in Settings → Network.** A provider signing in with mutual TLS and a token ignored it and looked only at its own certificate boxes, and its token request ignored the CA and "skip verification" there. Leave the boxes on the provider empty to use the Network certificate; Test Connection says which one it loaded.

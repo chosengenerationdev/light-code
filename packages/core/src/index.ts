@@ -180,6 +180,9 @@ export { createChatProvider } from './providers/factory.js'
 export {
   HOST_MODELS_BASE_URL,
   HostModelProvider,
+  hostModelsFor,
+  isWebChatProfile,
+  type HostModelSources,
   listHostModels,
   NO_HOST_MODELS,
   testHostModels,
@@ -198,7 +201,7 @@ export {
   toGeminiTools,
   normalizeObjectSchema,
 } from './providers/schema.js'
-export { providerPresets, type ProviderPreset } from './providers/presets.js'
+export { providerPresets, WEB_CHAT_BASE_URL, type ProviderPreset } from './providers/presets.js'
 
 export {
   estimateTokens,

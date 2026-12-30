@@ -170,6 +170,8 @@ describe('finding the right topic', () => {
       ['what are the sub-agents doing right now', 'sub-agents'],
       ['can it autocomplete what I type in the chat box', 'typing-suggestions'],
       ['how do I consult gemini through our web chat', 'web-chat'],
+      ['can I use the web chat as a coding assistant', 'web-chat-assistant'],
+      ['make the web chat drive the chat instead of being a consultant', 'web-chat-assistant'],
       ['can the web chat go outside the organisation', 'web-chat'],
       ['the web chat has already responded but the assistant says it did not', 'web-chat'],
       ['can the web chat be the expert', 'web-chat'],

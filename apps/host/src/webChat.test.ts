@@ -37,8 +37,13 @@ const ORIGIN = 'https://ai-chat.example.internal'
 const CHROME = String.raw`
 const vm = require('node:vm')
 const parts = ['Here it is.\n\n', '${'```'}markdown guide.md\n', '# Guide\n', '${'```'}\n']
-const fetch = async () => new Response(new ReadableStream({ async start(c) {
-  for (const part of parts) { await new Promise((r) => setTimeout(r, 1100)); c.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ delta: part }) + '\n\n')) }
+// Driving the chat: a file is written, then its result is answered.
+const step = (q) => q.includes('[[RESULT OF write_to_file')
+  ? ['All ', 'done.']
+  : ['I will write it.\n\n', '<tool_call name="write_to_file">\n<param name="path">data.json</param>\n<param name="con', 'tent">\n{"a": 1}\n</param>\n</tool_call>']
+const fetch = async (_url, init) => new Response(new ReadableStream({ async start(c) {
+  const { q } = JSON.parse(init.body)
+  for (const part of q.startsWith('This message is complete in itself') ? step(q) : parts) { await new Promise((r) => setTimeout(r, 1100)); c.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ delta: part }) + '\n\n')) }
   c.close()
 } }), { headers: { 'content-type': 'text/event-stream' } })
 class X { open() {} send() {} setRequestHeader() {} }
@@ -168,6 +173,32 @@ describe('the web chat', () => {
     expect(bodies[0]?.tools?.map((tool) => tool.function.name)).toEqual(expect.arrayContaining(['ask_web_chat', 'read_web_chat', 'save_web_chat_answer']))
     // Chrome's own tools are never the assistant's.
     expect(JSON.stringify(bodies[0]?.tools)).not.toContain('evaluate_script')
+  }, 60_000)
+
+  // Asked for: "use it as coding assistant, instead of just consultant".
+  it('drives a chat itself: a tool call, approved as usual, and its result', async () => {
+    const { post, until, inbox, bodies, workspace } = await start([], {})
+    await until((m) => m.type === 'mcp' && JSON.stringify(m).includes('"status":"ready"'))
+    await post({ type: 'useWebChatAsModel' })
+    expect(await until((m) => m.type === 'webChat' && m['driving'] === true)).toBeDefined()
+    const profiles = inbox.filter((m) => m.type === 'profiles').at(-1)
+    // For this chat alone: the shared choice stays.
+    expect(profiles).toMatchObject({ activeProfileId: 'main', chatModel: { profileId: 'web-chat', model: 'web-chat' } })
+
+    await post({ type: 'sendMessage', text: 'Write data.json.' })
+    const approval = await until((m) => m.type === 'approvalRequest')
+    // The file as it will be; and no approval of the sending itself.
+    expect(approval).toMatchObject({ toolName: 'write_to_file', preview: { kind: 'diff', path: 'data.json', after: '{"a": 1}' } })
+    await post({ type: 'approvalResponse', id: approval['id'], decision: 'approve' })
+    await until((m) => m.type === 'done')
+    expect(await fs.readFile(path.join(workspace, 'data.json'), 'utf8')).toBe('{"a": 1}')
+    const shown = inbox.filter((m) => m.type === 'textChunk').map((m) => String(m['text']))
+    expect(shown).toContain('I will write it.')
+    expect(shown.at(-1)).toBe('All done.')
+    expect(shown.join('')).not.toContain('tool_call')
+    expect(inbox.filter((m) => m.type === 'error')).toEqual([])
+    // The provider chosen for the other chats was asked nothing.
+    expect(bodies).toEqual([])
   }, 60_000)
 
   it("answers from the expert's seat with the exact text approved, while Claude is switched off", async () => {

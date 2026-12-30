@@ -116,6 +116,29 @@ describe('Settings → Agents → Web chat', () => {
   })
 })
 
+describe('as a coding assistant', () => {
+  it('tests it, says what is sent, and makes it the model of this chat', () => {
+    const { container, sent, deliver } = mount()
+    const state = {
+      type: 'webChat',
+      available: true,
+      chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
+    }
+    deliver(state)
+    expect(container.textContent).toContain('sent to the web chat at every step without asking first')
+    act(() => button(container, 'Test as a coding assistant').click())
+    expect(sent.at(-1)).toEqual({ type: 'testWebChat', coding: true })
+    deliver({ type: 'webChatTest', results: [{ way: 'memory', ok: true, text: 'Clean.', ms: 1000 }], running: 'tools' })
+    const shown = container.querySelector('[data-testid="webchat-test"]')?.textContent
+    expect(shown).toBe('Starts clean each time: works (1.0 s) - Clean.Uses tools: asking…Takes long messages: waiting')
+    act(() => button(container, "Use it as this chat's model").click())
+    expect(sent.at(-1)).toEqual({ type: 'useWebChatAsModel' })
+    deliver({ ...state, driving: true })
+    expect(button(container, 'Drives this chat').disabled).toBe(true)
+  })
+})
+
 describe('fixing the chosen server', () => {
   // Asked for: "its tiring for me to go back and forth, can you fix these for good please".
   it('offers to fix a server the web chat cannot use yet', () => {

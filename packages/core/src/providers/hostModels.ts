@@ -1,4 +1,5 @@
 import type { ListModelsResult } from './models.js'
+import { WEB_CHAT_BASE_URL } from './presets.js'
 import type { TestConnectionResult } from './testConnection.js'
 import type { ChatMessage, ChatProvider, ChatStreamOptions, StreamChunk, ToolDefinition } from './types.js'
 
@@ -47,6 +48,21 @@ export interface HostLanguageModels {
  * profile schema requires a URL, and this one says plainly where the model is.
  */
 export const HOST_MODELS_BASE_URL = 'vscode://language-models'
+
+export function isWebChatProfile(profile: { wireFormat: string; baseUrl: string }): boolean {
+  return profile.wireFormat === 'vscode-lm' && profile.baseUrl === WEB_CHAT_BASE_URL
+}
+
+/** The models this host itself can supply. */
+export interface HostModelSources {
+  /** GitHub Copilot through VS Code. */
+  copilot?: HostLanguageModels | undefined
+  webChat?: HostLanguageModels | undefined
+}
+
+export function hostModelsFor(profile: { wireFormat: string; baseUrl: string }, sources: HostModelSources | undefined): HostLanguageModels | undefined {
+  return isWebChatProfile(profile) ? sources?.webChat : sources?.copilot
+}
 
 /** Said wherever a Copilot profile is used with no way to reach VS Code. */
 export const NO_HOST_MODELS =
@@ -104,16 +120,16 @@ export async function listHostModels(models: HostLanguageModels | undefined, sig
 }
 
 /** Test Connection for a Copilot profile: there are no certificates or token here, only "is the model there". */
-export async function testHostModels(models: HostLanguageModels | undefined, model: string, signal?: AbortSignal): Promise<TestConnectionResult> {
+export async function testHostModels(models: HostLanguageModels | undefined, model: string, signal?: AbortSignal, webChat = false): Promise<TestConnectionResult> {
   const steps: TestConnectionResult['steps'] = [
-    { step: 'certificates', status: 'skipped', detail: 'GitHub Copilot is reached through VS Code; there are no certificates to load.' },
+    { step: 'certificates', status: 'skipped', detail: webChat ? 'The web chat is reached through your Chrome; there are no certificates to load.' : 'GitHub Copilot is reached through VS Code; there are no certificates to load.' },
   ]
   if (models === undefined) {
     steps.push({ step: 'token', status: 'failed', detail: NO_HOST_MODELS })
     steps.push({ step: 'models', status: 'skipped', detail: 'Not attempted.' })
     return { ok: false, steps }
   }
-  steps.push({ step: 'token', status: 'ok', detail: `Signed in through ${models.label}; Light Code never sees the token.` })
+  steps.push({ step: 'token', status: 'ok', detail: webChat ? 'Signed in as you in Chrome. To try it, use "Test as a coding assistant" in Settings → Agents → Web chat.' : `Signed in through ${models.label}; Light Code never sees the token.` })
   const result = await listHostModels(models, signal)
   if (result.ids.length === 0) {
     steps.push({ step: 'models', status: 'failed', detail: result.warning ?? 'No models.' })

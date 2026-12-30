@@ -1,6 +1,12 @@
 import type { WireFormat } from './types.js'
 
 /**
+ * The base URL of the profile that drives a chat with the organisation's web chat (`webchat/driver.ts`): the same kind of
+ * profile as Copilot's - the host supplies the model and nothing is fetched from this address.
+ */
+export const WEB_CHAT_BASE_URL = 'vscode://web-chat'
+
+/**
  * Presets prefill base URL and wire format. Every field remains user-editable — see
  * CLAUDE.md §9.
  *

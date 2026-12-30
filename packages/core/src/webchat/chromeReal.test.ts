@@ -225,6 +225,14 @@ describe.skipIf(!run)('a web chat whose backend is on another site, through its 
     const fromScreen = await askThroughWindow(chrome, elsewhere, 'And 3 + 3?', { waitMs: 60_000, quietMs: 1500 })
     expect(fromScreen.from).toBe('screen')
     expect(fromScreen.answer).toContain('gemini-pro says: And 3 + 3?')
+
+    // Driving a chat (driver.ts): each step in a conversation of its own, and as long as real work makes it.
+    const step = `Step one.\n${'A line of a file, <b>as it is</b> & "quoted".\n'.repeat(2700)}The end.`
+    expect(await askThroughWindow(chrome, setup, step, { waitMs: 60_000, fresh: true })).toEqual({ answer: `gemini-pro says: ${step}`, from: 'reply' })
+    expect(await askThroughWindow(chrome, setup, 'Step two.', { waitMs: 60_000, fresh: true })).toEqual({ answer: 'gemini-pro says: Step two.', from: 'reply' })
+    const page = await runScript(chrome, "async () => ({ text: document.getElementById('out').textContent })", await selectWebChatPage(chrome, windowPageUrl))
+    expect(page['text']).toBe('You: Step two.Bot: gemini-pro says: Step two.')
+    expect(await askWebChat(chrome, setup, step)).toBe(`gemini-pro says: ${step}`)
   }, 180_000)
 })
 

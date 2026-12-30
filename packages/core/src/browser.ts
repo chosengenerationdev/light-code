@@ -56,7 +56,7 @@ export {
   type McpServerForm,
   type McpServerKind,
 } from './mcp/forms.js'
-export { providerPresets, type ProviderPreset } from './providers/presets.js'
+export { providerPresets, WEB_CHAT_BASE_URL, type ProviderPreset } from './providers/presets.js'
 /* Pure formatting over a measured figure, so it is safe in the browser bundle. */
 export { describePricing, type ExpertPricing } from './expert/pricing.js'
 export type { ExpertSavings, SavingsWindow } from './expert/savings.js'

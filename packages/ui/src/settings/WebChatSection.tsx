@@ -11,6 +11,24 @@ type WebChatMessage = Extract<HostToUiMessage, { type: 'webChat' }>
 type CaptureMessage = Extract<HostToUiMessage, { type: 'webChatCapture' }>
 type TestMessage = Extract<HostToUiMessage, { type: 'webChatTest' }>
 
+type TestWay = NonNullable<TestMessage['running']>
+
+const WAY_LABELS: Record<TestWay, string> = {
+  direct: 'Direct to the approved address',
+  window: 'Through the chat window',
+  file: 'With a file',
+  memory: 'Starts clean each time',
+  tools: 'Uses tools',
+  long: 'Takes long messages',
+}
+
+/** The checks of the test on screen, in the order they run. */
+function waysOf(test: TestMessage): readonly TestWay[] {
+  const way = test.running ?? test.results?.[0]?.way
+  if (way === 'file') return ['file']
+  return way === 'memory' || way === 'tools' || way === 'long' ? ['memory', 'tools', 'long'] : ['direct', 'window']
+}
+
 /** The Chrome DevTools MCP server entry the rules allow: an installed copy, reporting off, this PC's Chrome only. */
 const SERVER_ENTRY = `"chrome-webchat": {
   "command": "chrome-devtools-mcp",
@@ -227,6 +245,38 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
                 Test a file
               </button>
             </div>
+            <strong>Use it as a coding assistant</strong>
+            <span style={{ color: colors.muted }}>
+              The web chat's model can drive this chat itself: read files, make changes and run commands with Light Code's tools, each approved as
+              usual. <strong>Everything this chat works with is then sent to the web chat at every step without asking first</strong> - your
+              messages, the files it reads, the output of commands - and shows in your web chat history. Check that your organisation allows
+              its web chat to be used this way. It is slower than a model reached directly.
+            </span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                style={secondaryButtonStyle()}
+                onClick={() => {
+                  setTest({ type: 'webChatTest', running: 'memory' })
+                  post({ type: 'testWebChat', coding: true })
+                }}
+                {...disabledWhen(
+                  [!chromeReady, 'Choose a Chrome DevTools MCP server that can be used (step 1).'],
+                  [test?.running !== undefined, 'A test is running.'],
+                  { enabledTitle: 'Asks it a few made-up questions: does it use a tool, does each question start clean, does a long message arrive whole.' },
+                )}
+              >
+                Test as a coding assistant
+              </button>
+              <button
+                type="button"
+                style={primaryButtonStyle(state.driving === true)}
+                onClick={() => post({ type: 'useWebChatAsModel' })}
+                {...disabledWhen([state.driving === true, 'It already drives this chat. Choose another provider under the message box to stop.'], { enabledTitle: 'Chooses it for this chat only. Your other chats keep their model.' })}
+              >
+                {state.driving === true ? 'Drives this chat' : "Use it as this chat's model"}
+              </button>
+            </div>
             {(setup.uploadAsked.length > 0 || setup.uploadOrigins.length > 0) && (
               <div data-testid="webchat-uploads" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <strong>Files</strong>
@@ -258,9 +308,9 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             )}
             {test !== undefined && (
               <div data-testid="webchat-test" style={{ display: 'flex', flexDirection: 'column', gap: 4, border: `1px solid ${colors.border}`, borderRadius: 4, padding: 6 }}>
-                {(test.running === 'file' || test.results?.[0]?.way === 'file' ? (['file'] as const) : (['direct', 'window'] as const)).map((way) => {
+                {waysOf(test).map((way) => {
                   const result = test.results?.find((entry) => entry.way === way)
-                  const label = way === 'direct' ? 'Direct to the approved address' : way === 'file' ? 'With a file' : 'Through the chat window'
+                  const label = WAY_LABELS[way]
                   return (
                     <div key={way}>
                       <strong>{label}: </strong>

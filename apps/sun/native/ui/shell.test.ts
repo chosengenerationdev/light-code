@@ -530,9 +530,10 @@ describe('restarting agents automatically', () => {
     return [...document.querySelectorAll('.row')].find((r) => r.querySelector('b')?.textContent === 'Restart agents automatically')!
   }
 
-  it('is off until it is switched on in Settings', () => {
+  // On by default (asked for): switching it is what turns it off.
+  it('is on until it is switched off in Settings', () => {
     const toggle = row().querySelector<HTMLElement>('button, input')!
     toggle.click()
-    expect(sent.filter((m) => m.cmd === 'settings')).toEqual([{ cmd: 'settings', patch: { autoRestart: true } }])
+    expect(sent.filter((m) => m.cmd === 'settings')).toEqual([{ cmd: 'settings', patch: { restartStoppedAgents: false } }])
   })
 })
