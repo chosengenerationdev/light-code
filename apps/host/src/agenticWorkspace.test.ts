@@ -56,6 +56,8 @@ async function standInAtlassian(): Promise<{ jira: string; bitbucket: string; ca
         if (url.pathname === '/rest/api/2/project/PAY') return json(response, { key: 'PAY', name: 'Payments', issueTypes: [{ id: '1', name: 'Bug' }] })
         if (url.pathname === '/rest/api/2/field') return json(response, [])
         if (url.pathname === '/rest/api/2/search') {
+          if (url.searchParams.get('jql') === 'labels = q4') return json(response, { total: 1, issues: [{ key: 'OPS-3', fields: { summary: 'Rotate keys', status: { name: 'Closed' }, resolutiondate: '2026-12-28T07:30:00.000+0000' } }] })
+          if (url.searchParams.get('jql') === 'nonsense') return json(response, { errorMessages: ["Field 'nonsense' does not exist."] }, 400)
           expect(url.searchParams.get('jql')).toContain('status in ("Ready for Work")')
           return json(response, { issues: [{ key: 'PAY-9', fields: { summary: 'Refund rounding', status: { name: 'Ready for Work' }, issuetype: { name: 'Bug' }, priority: { name: 'High' } } }] })
         }
@@ -219,7 +221,12 @@ describe('the agentic workspace on a running host', () => {
     }
     // The board's report: who asked, and the description in the agent's words.
     request('r1', 'doneReport', { items: [{ key: 'PAY-9', summary: 'Refund rounding' }] })
-    expect((await answerTo('r1')).data).toEqual({ rows: [{ key: 'PAY-9', description: 'Refunds came out a cent short.', summarised: true, requestor: 'Dana Requestor' }] })
+    expect((await answerTo('r1')).data).toEqual({ rows: [{ key: 'PAY-9', description: 'Refunds came out a cent short.', summarised: true, requestor: 'Dana Requestor', status: 'Ready for Work' }] })
+    // More issues for it, by the user's own JQL, and Jira's own words when it refuses one.
+    request('r2', 'reportSearch', { jql: 'labels = q4', limit: 300 })
+    expect((await answerTo('r2')).data).toEqual({ total: 1, issues: [{ key: 'OPS-3', summary: 'Rotate keys', url: `${atlassian.jira}/browse/OPS-3`, status: 'Closed', completedAt: Date.UTC(2026, 11, 28, 7, 30) }] })
+    request('r3', 'reportSearch', { jql: 'nonsense', limit: 300 })
+    expect(String((await answerTo('r3'))['error'])).toContain("Field 'nonsense' does not exist")
     // 2. The queue.
     request('w2', 'poll', { config })
     const polled = (await answerTo('w2')).data as { issues: { key: string; kind: string }[] }

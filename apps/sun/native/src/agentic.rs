@@ -441,6 +441,29 @@ const KEEP_COMPLETED: usize = 5000;
 /// The most issues one report covers, newest first: each is read from Jira and summarised by the model.
 pub const REPORT_MAX: usize = 300;
 
+/// The board's rows with what the report's JQL found, each issue once, and how many did not fit. An issue on both keeps
+/// the board's time, which is when the agent finished it. With the board's rows: newest first, those not resolved last.
+/// The JQL alone: in the order Jira gave, which is the JQL's own ORDER BY.
+pub fn add_found(board: Vec<Value>, data: &Value) -> (Vec<Value>, usize) {
+    let found = data.get("issues").and_then(Value::as_array).cloned().unwrap_or_default();
+    let total = data.get("total").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let unread = total.saturating_sub(found.len());
+    let sort = !board.is_empty();
+    let mut rows = board;
+    for issue in found {
+        match rows.iter_mut().find(|r| r["key"] == issue["key"]) {
+            Some(row) => row["status"] = issue["status"].clone(),
+            None => rows.push(issue),
+        }
+    }
+    if sort {
+        rows.sort_by_key(|r| std::cmp::Reverse(r["completedAt"].as_u64().unwrap_or(0)));
+    }
+    let left_out = rows.len().saturating_sub(REPORT_MAX) + unread;
+    rows.truncate(REPORT_MAX);
+    (rows, left_out)
+}
+
 /// At most this many extra master chats per codebase.
 pub const MAX_HELPERS: usize = 3;
 
@@ -1099,6 +1122,8 @@ enum Pending {
     Shared { project: String },
     /// The board's report: descriptions and requestors for the issues listed. `run` is the window's own number for it.
     Report { project: String, run: u64 },
+    /// The report's JQL, run by the master host; `rows` is what the board gave, `left_out` how many of those did not fit.
+    ReportSearch { project: String, run: u64, rows: Vec<Value>, left_out: usize },
     /// A message from another issue's chat, or Fire Code's notice, handed to a chat.
     Deliver { project: String, to: String },
     /// The readiness check for Turn On, of these settings (as saved, cleaned).
@@ -1507,7 +1532,7 @@ impl App {
         if key == project {
             let long_ago = Instant::now().checked_sub(Duration::from_secs(1000));
             for (pending, at) in self.agentic.pending.values_mut() {
-                if let (Pending::Report { project: of, .. }, Some(then)) = (&*pending, long_ago) {
+                if let (Pending::Report { project: of, .. } | Pending::ReportSearch { project: of, .. }, Some(then)) = (&*pending, long_ago) {
                     if *of == project {
                         *at = then;
                     }
@@ -1541,7 +1566,7 @@ impl App {
                         self.board(&project).last_error = Some("Jira did not answer in time.".into());
                         changed = true;
                     }
-                    Pending::Report { project, run } => send(webview, json!({ "type": "agenticReport", "id": project, "run": run, "error": "The master chat's agent stopped or did not answer in time. Run the report again." })),
+                    Pending::Report { project, run } | Pending::ReportSearch { project, run, .. } => send(webview, json!({ "type": "agenticReport", "id": project, "run": run, "error": "The master chat's agent stopped or did not answer in time. Run the report again." })),
                     _ => {}
                 }
             }
@@ -1778,6 +1803,20 @@ impl App {
         }
     }
 
+    /// The report's rows to its window, then - from the master chat's host - each one's description and requestor.
+    fn send_report(&mut self, project: &str, run: u64, rows: Vec<Value>, left_out: usize, search_error: Option<String>, webview: &WebView) {
+        let items: Vec<Value> = rows.iter().map(|r| json!({ "key": r["key"], "summary": r["summary"] })).collect();
+        send(webview, json!({ "type": "agenticReport", "id": project, "run": run, "rows": rows, "leftOut": left_out, "searchError": search_error }));
+        if items.is_empty() {
+            return;
+        }
+        let master_up = self.runtime.get(project).map(|rt| rt.process.is_some()).unwrap_or(false);
+        if !master_up {
+            self.start(project, webview);
+        }
+        self.agentic_request(project, "doneReport", json!({ "items": items }), Pending::Report { project: project.to_string(), run });
+    }
+
     fn agentic_answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some((pending, _)) = self.agentic.pending.remove(id) else { return };
         match pending {
@@ -1795,6 +1834,17 @@ impl App {
                     Err(error) => json!({ "type": "agenticReport", "id": project, "run": run, "error": error }),
                 };
                 send(webview, message);
+            }
+            // The JQL's issues join the board's. A refused JQL is said, and the board's own rows still get descriptions.
+            Pending::ReportSearch { project, run, rows, left_out } => {
+                let (rows, left_out, error) = match result {
+                    Ok(data) => {
+                        let (rows, more) = add_found(rows, &data);
+                        (rows, left_out + more, None)
+                    }
+                    Err(error) => (rows, left_out, Some(error)),
+                };
+                self.send_report(&project, run, rows, left_out, error, webview);
             }
             Pending::Skills { project, query } => {
                 let message = match result {
@@ -2298,19 +2348,20 @@ impl App {
             "report" => {
                 let millis = |k: &str| args.get(k).and_then(Value::as_u64).unwrap_or(0);
                 let (from, until, run) = (millis("from"), millis("until"), millis("run"));
-                let mut rows = self.board(&pid).completed_between(from, until);
+                // `board` is absent from a window that knows no JQL: the board's issues, as before.
+                let from_board = args.get("board").and_then(Value::as_bool).unwrap_or(true);
+                let jql: String = args.get("jql").and_then(Value::as_str).unwrap_or("").trim().chars().take(4000).collect();
+                let mut rows = if from_board { self.board(&pid).completed_between(from, until) } else { Vec::new() };
                 let left_out = rows.len().saturating_sub(REPORT_MAX);
                 rows.truncate(REPORT_MAX);
-                let items: Vec<Value> = rows.iter().map(|r| json!({ "key": r["key"], "summary": r["summary"] })).collect();
-                send(webview, json!({ "type": "agenticReport", "id": pid, "run": run, "rows": rows, "leftOut": left_out }));
-                if items.is_empty() {
-                    return;
+                if jql.is_empty() {
+                    return self.send_report(&pid, run, rows, left_out, None, webview);
                 }
                 let master_up = self.runtime.get(&pid).map(|rt| rt.process.is_some()).unwrap_or(false);
                 if !master_up {
                     self.start(&pid, webview);
                 }
-                self.agentic_request(&pid, "doneReport", json!({ "items": items }), Pending::Report { project: pid.clone(), run });
+                self.agentic_request(&pid, "reportSearch", json!({ "jql": jql, "limit": REPORT_MAX }), Pending::ReportSearch { project: pid.clone(), run, rows, left_out });
             }
             "lookup" => {
                 let checks = check(&self.state.config_file(&project.id), &project.path, project.hub.is_some());
@@ -2826,6 +2877,21 @@ mod tests {
         // A new file in common is said; one the pair already talks about is not.
         let inflight = vec![json!({ "key": "P-1", "files": ["src/b.ts", "src/c.ts"] }), json!({ "key": "P-2", "files": ["src/b.ts", "src/c.ts"] })];
         assert_eq!(board.unsettled(&inflight, 3)[0].2, vec!["src/c.ts".to_string()]);
+    }
+
+    #[test]
+    fn the_reports_jql_adds_issues_once_and_says_how_many_did_not_fit() {
+        let found = |n: usize, total: usize| json!({ "total": total, "issues": (0..n).map(|i| json!({ "key": format!("Q-{i}"), "status": "Open" })).collect::<Vec<_>>() });
+        let board = vec![json!({ "key": "Q-1", "completedAt": 50 })];
+        let (rows, left) = add_found(board.clone(), &json!({ "total": 5, "issues": [{ "key": "X-1", "completedAt": 90, "status": "Closed" }, { "key": "X-2", "status": "Open" }, { "key": "Q-1", "completedAt": 70, "status": "Done" }] }));
+        assert_eq!(rows.iter().map(|r| r["key"].as_str().unwrap()).collect::<Vec<_>>(), vec!["X-1", "Q-1", "X-2"]);
+        assert_eq!((rows[1]["completedAt"].as_u64(), rows[1]["status"].as_str(), left), (Some(50), Some("Done"), 2));
+        // Alone, Jira's order stays.
+        let (rows, left) = add_found(Vec::new(), &found(3, 3));
+        assert_eq!((rows[0]["key"].as_str(), rows.len(), left), (Some("Q-0"), 3, 0));
+        let full: Vec<Value> = (0..REPORT_MAX).map(|i| json!({ "key": format!("B-{i}"), "completedAt": 1000 - i })).collect();
+        let (rows, left) = add_found(full, &found(2, 10));
+        assert_eq!((rows.len(), left), (REPORT_MAX, 10));
     }
 
     #[test]

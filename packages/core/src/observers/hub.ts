@@ -88,6 +88,11 @@ export class ObserverHub {
   /** Bumped on every configure, so a start that finishes after a newer configure is discarded. */
   private epoch = 0
   private pendingNotes: GuardVerdict[] = []
+  /**
+   * What happened while an observer was still starting: given to it first. Without this a first reply quicker than the
+   * start was recorded and never reviewed.
+   */
+  private early: Partial<Record<ObserverRole, ObservedEvent[]>> = {}
   private notes: ObserverPanelState['notes'] = []
   private alerts: ObserverPanelState['alerts'] = []
   private lastNotifyAt = 0
@@ -136,7 +141,14 @@ export class ObserverHub {
     this.deps.changed()
   }
 
+  private give(role: ObserverRole, event: ObservedEvent, quiet = false): void {
+    const agent = role === 'auditor' ? this.auditor : this.guard
+    if (agent !== undefined) agent.send(event, quiet)
+    else if ((this.early[role]?.length ?? 400) < 400) this.early[role]?.push(event)
+  }
+
   private stopAgent(role: ObserverRole): void {
+    delete this.early[role]
     if (role === 'auditor') {
       this.auditor?.stop()
       this.auditor = undefined
@@ -158,6 +170,7 @@ export class ObserverHub {
       return
     }
     if (running !== undefined && was) return
+    this.early[role] ??= []
     const started = await this.deps.startAgent(role, {
       onResult: (reply, raw) => this.onReply(role, reply, raw),
       onStatus: (status) => {
@@ -170,6 +183,8 @@ export class ObserverHub {
       if (!('problem' in started)) started.stop()
       return
     }
+    const early = this.early[role] ?? []
+    delete this.early[role]
     if ('problem' in started) {
       if (role === 'auditor') this.auditorProblem = started.problem
       else this.guardProblem = started.problem
@@ -184,6 +199,7 @@ export class ObserverHub {
       // The memory goes first to this process and every process it is replaced by.
       if (this.memoryText !== undefined) started.pin({ kind: 'memory', at: Date.now(), text: this.memoryText })
     }
+    for (const event of early) started.send(event)
     started.start()
   }
 
@@ -196,7 +212,7 @@ export class ObserverHub {
     if (auditor.enabled) {
       if (event.kind !== 'reasoning' || auditor.recordReasoning) {
         this.record({ type: 'event', event })
-        this.auditor?.send(event)
+        this.give('auditor', event)
       }
       for (const signal of dangerSignals(event, this.deps.riskyRules())) {
         this.alert(signal.level, signal.message, 'rules', signal.notify)
@@ -239,7 +255,7 @@ export class ObserverHub {
     if (event.kind === 'turnStart') this.lastUserText = event.text
     const firstPass = this.deps.firstPass
     if (firstPass === undefined) {
-      this.guard?.send(event)
+      this.give('guard', event)
       return
     }
     this.guardChain = this.guardChain.then(async () => {
@@ -249,7 +265,7 @@ export class ObserverHub {
       }
       this.guardStep.push(event)
       if (!STEP_ENDS.has(event.kind)) {
-        this.guard?.send(event)
+        this.give('guard', event)
         return
       }
       const step = this.guardStep
@@ -257,7 +273,7 @@ export class ObserverHub {
       const sure = await firstPass(step, this.guardGoal).catch(() => undefined)
       if (sure === true) this.firstPassCounts.passed += 1
       else this.firstPassCounts.reviewed += 1
-      this.guard?.send(event, sure === true)
+      this.give('guard', event, sure === true)
     })
   }
 

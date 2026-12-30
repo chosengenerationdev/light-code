@@ -1,5 +1,9 @@
 # light-code-vscode
 
+## 0.294.0
+
+- **Fixed: the Auditor and Anti Hallucinator could miss a chat's first reply** when it came before they had finished starting. It is reviewed now.
+
 ## 0.293.0
 
 - The web chat set up here is now used the same way by Fire Open Code: the Chrome server it needs is kept with the setup, so Fire Open Code no longer opens a blank Chrome of its own.

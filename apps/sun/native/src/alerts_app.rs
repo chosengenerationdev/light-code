@@ -41,6 +41,13 @@ pub struct FeedState {
     actions_read: HashMap<String, Instant>,
     /// Feeds whose monitoring agent is deciding now (one request per feed at a time).
     agent_busy: std::collections::HashSet<String>,
+    /// When each feed's agent last failed to answer: the next try waits `AGENT_RETRY`.
+    agent_wait: HashMap<String, Instant>,
+    /// Feeds whose unanswered alerts from before this start were put back.
+    agent_resumed: std::collections::HashSet<String>,
+    /// When each feed was last looked over for the agent (epoch seconds), and successes to send it once more.
+    agent_looked: HashMap<String, i64>,
+    agent_again: HashMap<String, Vec<String>>,
     /// This person's user id, as the team's index records it (from the answer to the first action written), so their
     /// own actions read back are not applied a second time.
     me: Option<String>,
@@ -50,6 +57,9 @@ pub struct FeedState {
 const ACTIONS_EVERY: Duration = Duration::from_secs(60);
 /// Alerts sent to a monitoring agent at once.
 const AGENT_BATCH: usize = 20;
+/// How often one alert is sent when no decision comes back, and the pause between.
+const AGENT_TRIES: u32 = 3;
+const AGENT_RETRY: Duration = Duration::from_secs(120);
 
 /// What a window's operation is called in the team's record.
 fn action_word(op: &str) -> Option<&'static str> {
@@ -109,6 +119,10 @@ impl FeedState {
             team_feeds_read: None,
             actions_read: HashMap::new(),
             agent_busy: Default::default(),
+            agent_wait: HashMap::new(),
+            agent_resumed: Default::default(),
+            agent_looked: HashMap::new(),
+            agent_again: HashMap::new(),
             me: None,
             store,
             data: HashMap::new(),
@@ -189,6 +203,22 @@ fn iso(ms: i64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", rem / 3600, rem % 3600 / 60, rem % 60)
+}
+
+/// `agent_facts`' times for the agent: `{{ms}}` as UTC.
+fn times_in_utc(fact: &str) -> String {
+    let mut out = String::new();
+    let mut rest = fact;
+    while let Some(at) = rest.find("{{") {
+        let Some(end) = rest[at..].find("}}") else { break };
+        out.push_str(&rest[..at]);
+        match rest[at + 2..at + end].parse::<i64>() {
+            Ok(ms) => out.push_str(&iso(ms)),
+            Err(_) => out.push_str(&rest[at..at + end + 2]),
+        }
+        rest = &rest[at + end + 2..];
+    }
+    out + rest
 }
 
 impl App {
@@ -386,6 +416,7 @@ impl App {
                 self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
             }
             Pending::FeedAgent { feed, keys, earlier, .. } => self.agent_decided(&feed, &keys, &earlier, result, webview),
+            Pending::FeedReview { feed, keys, earlier, why, .. } => self.agent_reviewed(&feed, &keys, &earlier, why, result, webview),
             Pending::FeedSearch { feed, .. } => {
                 let message = match result {
                     Ok(mut data) => {
@@ -541,71 +572,211 @@ impl App {
     }
 
     /// Sends the feed's monitoring agent the alerts it has not seen - arrived since it was switched on, at a level it may
-    /// decide for, nobody having done anything with them yet - a batch at a time.
+    /// decide for, nobody having done anything with them yet - a batch at a time. Also a success it has already seen, when
+    /// the failure it ends was indexed only afterwards.
     fn run_agent(&mut self, feed: &Feed) {
         if !feed.agent.enabled || self.monitoring.feeds.agent_busy.contains(&feed.name) || self.fire_code_does_the_telling() {
             return;
         }
+        if self.monitoring.feeds.agent_wait.get(&feed.name).map(|t| t.elapsed() < AGENT_RETRY).unwrap_or(false) {
+            return;
+        }
         let now = monitor::now_secs();
+        let resumed = !self.monitoring.feeds.agent_resumed.insert(feed.name.clone());
+        let looked = self.monitoring.feeds.agent_looked.insert(feed.name.clone(), now);
+        let mut again = self.monitoring.feeds.agent_again.remove(&feed.name).unwrap_or_default();
         let data = self.monitoring.feeds.data(&feed.name);
         let since = *data.agent_since.get_or_insert(now);
+        if !resumed {
+            // Fire Code closed before the answer: those are sent again.
+            for a in data.alerts.iter_mut().filter(|a| a.triaged && a.agent_note.is_none() && a.agent_sent_at.is_some() && a.first_seen >= now - 86_400 && a.agent_tries < AGENT_TRIES) {
+                a.triaged = false;
+            }
+        }
+        // Problems that came since the last look, after the success that ends them had been decided.
+        let fresh: Vec<&Alert> = data.alerts.iter().filter(|p| looked.map(|l| p.first_seen >= l).unwrap_or(false) && p.first_seen >= since && p.level.needs_attention() && !p.dismissed && !p.hidden && !alerts::person_acted(p)).collect();
+        if feed.agent.resolve_problems && !fresh.is_empty() {
+            for p in fresh.iter().take(50) {
+                for r in alerts::later_related(&data.alerts, p) {
+                    let late = !r.level.needs_attention() && r.triaged && r.agent_sent_at.map(|s| s <= p.first_seen).unwrap_or(false) && alerts::agent_allows(&feed.agent, r.level).is_some();
+                    if late && !again.contains(&r.key) && alerts::open_earlier(&data.alerts, r).iter().any(|e| e.key == p.key) {
+                        again.push(r.key.clone());
+                    }
+                }
+            }
+        }
         let mut keys: Vec<String> = Vec::new();
         for a in data.alerts.iter_mut() {
             if keys.len() >= AGENT_BATCH {
                 break;
             }
-            if a.triaged || a.first_seen < since || a.hidden || a.dismissed || a.acked_at.is_some() || !a.actions.is_empty() || alerts::agent_allows(&feed.agent, a.level).is_none() {
+            let wanted = again.contains(&a.key);
+            if !wanted && (a.triaged || a.first_seen < since || a.hidden || a.dismissed || a.acked_at.is_some() || !a.actions.is_empty() || alerts::agent_allows(&feed.agent, a.level).is_none()) {
                 continue;
             }
             a.triaged = true;
+            a.agent_tries += 1;
+            a.agent_sent_at = Some(now);
             keys.push(a.key.clone());
+        }
+        again.retain(|k| !keys.contains(k));
+        if !again.is_empty() {
+            self.monitoring.feeds.agent_again.insert(feed.name.clone(), again);
         }
         if keys.is_empty() {
             return;
         }
-        // The whole message, not the kept excerpt, for each alert sent.
-        let root = self.monitoring.feeds.store.root.clone();
-        let mut earlier_pairs: Vec<(String, String)> = Vec::new();
-        let batch: Vec<Value> = {
-            let data = self.monitoring.feeds.data_ref(&feed.name);
-            keys.iter()
-                .filter_map(|k| data.alerts.iter().find(|a| &a.key == k))
-                .map(|a| {
-                    // Problems still open from the same source: a recovery message may say they are over.
-                    let earlier: Vec<Value> = if feed.agent.resolve_problems {
-                        alerts::open_earlier(&data.alerts, a)
-                            .into_iter()
-                            .map(|e| {
-                                earlier_pairs.push((a.key.clone(), e.key.clone()));
-                                json!({ "key": e.key, "title": e.title, "severity": e.severity, "source": e.source, "at": iso(e.at), "text": alerts::full_text(&root, &feed.name, e).chars().take(800).collect::<String>() })
-                            })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    let allowed = alerts::agent_allows(&feed.agent, a.level).unwrap_or_default();
-                    json!({
-                        "key": a.key, "doc": a.doc, "sameKey": a.same_key, "title": a.title, "severity": a.severity, "level": a.level.meaning(), "source": a.source, "at": iso(a.at), "atMs": a.at,
-                        "text": alerts::full_text(&root, &feed.name, a).chars().take(1500).collect::<String>(),
-                        "allowed": allowed, "earlier": earlier,
-                    })
-                })
-                .collect()
-        };
+        let (batch, earlier) = self.agent_batch(feed, &keys, false);
         self.monitoring.feeds.save(&feed.name);
-        // Every feed, so the agent's alert tools can look across them (an alert elsewhere at the same time), and the team's
-        // index for what people did before with the same alert.
-        let team = self.team_ready().ok().map(|(store, index)| json!({ "storeId": store, "index": index }));
-        let request = json!({ "kind": "alertAgent", "feed": feed.shown_title(), "feedName": feed.name, "feeds": self.feed_infos(), "team": team, "prompt": feed.agent.prompt_to_send(), "skill": feed.agent.skill.trim(), "tools": feed.agent.tools, "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch, "storeId": feed.store_id, "spec": feed.spec() });
-        match self.exec_request(request, Pending::FeedAgent { feed: feed.name.clone(), keys, earlier: earlier_pairs, started: Instant::now() }) {
+        let request = self.agent_request(feed, batch);
+        match self.exec_request(request, Pending::FeedAgent { feed: feed.name.clone(), keys: keys.clone(), earlier, started: Instant::now() }) {
             Ok(_) => {
                 self.monitoring.feeds.agent_busy.insert(feed.name.clone());
             }
             Err(error) => {
                 self.monitoring.feeds.data(&feed.name).agent_error = Some(error);
+                self.agent_again_later(&feed.name, &keys);
                 self.monitoring.feeds.save(&feed.name);
             }
         }
+    }
+
+    /// Alerts the agent gave no decision for - its request failed, or it left them out - are sent again after a pause, at
+    /// most `AGENT_TRIES` times in all. They used to be marked as sent and never looked at again.
+    fn agent_again_later(&mut self, name: &str, keys: &[String]) {
+        let mut any = false;
+        for a in self.monitoring.feeds.data(name).alerts.iter_mut().filter(|a| keys.contains(&a.key)) {
+            if a.agent_tries < AGENT_TRIES {
+                a.triaged = false;
+                any = true;
+            }
+        }
+        if any {
+            self.monitoring.feeds.agent_wait.insert(name.to_string(), Instant::now());
+        }
+    }
+
+    /// Alerts as the agent is sent them, and the earlier problems each may end. `review`: a check the user asked for, with
+    /// what came after each and what Fire Code recorded.
+    fn agent_batch(&self, feed: &Feed, keys: &[String], review: bool) -> (Vec<Value>, Vec<(String, String)>) {
+        // The whole message, not the kept excerpt, for each alert sent.
+        let root = self.monitoring.feeds.store.root.clone();
+        let data = self.monitoring.feeds.data_ref(&feed.name);
+        let brief = |e: &Alert| json!({ "key": e.key, "title": e.title, "severity": e.severity, "source": e.source, "at": iso(e.at), "text": alerts::full_text(&root, &feed.name, e).chars().take(800).collect::<String>() });
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let batch = keys
+            .iter()
+            .filter_map(|k| data.alerts.iter().find(|a| &a.key == k))
+            .map(|a| {
+                // Problems still open about the same thing: a recovery message may say they are over.
+                let earlier: Vec<Value> = if feed.agent.resolve_problems {
+                    alerts::open_earlier(&data.alerts, a)
+                        .into_iter()
+                        .map(|e| {
+                            pairs.push((a.key.clone(), e.key.clone()));
+                            brief(e)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let allowed = if review { alerts::review_allows(&feed.agent, a.level) } else { alerts::agent_allows(&feed.agent, a.level).unwrap_or_default() };
+                let mut sent = json!({
+                    "key": a.key, "doc": a.doc, "sameKey": a.same_key, "title": a.title, "severity": a.severity, "level": a.level.meaning(), "source": a.source, "at": iso(a.at), "atMs": a.at,
+                    "text": alerts::full_text(&root, &feed.name, a).chars().take(1500).collect::<String>(),
+                    "allowed": allowed, "earlier": earlier,
+                });
+                if review {
+                    sent["later"] = json!(alerts::later_related(&data.alerts, a).into_iter().map(|e| brief(e)).collect::<Vec<_>>());
+                    sent["facts"] = json!(alerts::agent_facts(feed, &data, a).iter().map(|f| times_in_utc(f)).collect::<Vec<_>>());
+                }
+                sent
+            })
+            .collect();
+        (batch, pairs)
+    }
+
+    fn agent_request(&self, feed: &Feed, batch: Vec<Value>) -> Value {
+        // Every feed, so the agent's alert tools can look across them (an alert elsewhere at the same time), and the team's
+        // index for what people did before with the same alert.
+        let team = self.team_ready().ok().map(|(store, index)| json!({ "storeId": store, "index": index }));
+        json!({ "kind": "alertAgent", "feed": feed.shown_title(), "feedName": feed.name, "feeds": self.feed_infos(), "team": team, "prompt": feed.agent.prompt_to_send(), "skill": feed.agent.skill.trim(), "tools": feed.agent.tools, "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch, "storeId": feed.store_id, "spec": feed.spec() })
+    }
+
+    /// "Check again" and "Ask why" on an alert (asked for: "question it on why it didn't take certain action", "a button to
+    /// ask agent to redo the full check again"). The recorded facts go to the window at once; the agent's answer follows.
+    /// A check may act, on the alerts it was asked about only; a question changes nothing.
+    fn agent_review(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        let feed = self.monitoring.feeds.feed(name).cloned().ok_or("No such alert feed.")?;
+        let why = args.get("mode").and_then(Value::as_str) == Some("why");
+        let mut keys = keys_of(args);
+        let _ = self.monitoring.feeds.data(name);
+        keys.retain(|k| self.monitoring.feeds.data_ref(name).alerts.iter().any(|a| &a.key == k));
+        keys.truncate(if why { 1 } else { AGENT_BATCH });
+        if keys.is_empty() {
+            return Err("That alert is no longer kept.".into());
+        }
+        if self.monitoring.pending.values().any(|p| matches!(p, Pending::FeedReview { feed, keys: k, .. } if feed == name && k.iter().any(|x| keys.contains(x)))) {
+            return Err("The agent is already looking at it.".into());
+        }
+        let facts = {
+            let data = self.monitoring.feeds.data_ref(name);
+            data.alerts.iter().find(|a| a.key == keys[0]).map(|a| alerts::agent_facts(&feed, &data, a)).unwrap_or_default()
+        };
+        let window = format!("{FEED_PREFIX}{name}");
+        self.monitoring.grid_out.push((window, json!({ "type": "agentReview", "keys": keys, "mode": if why { "why" } else { "check" }, "pending": true, "facts": facts })));
+        let (batch, earlier) = self.agent_batch(&feed, &keys, true);
+        let mut request = self.agent_request(&feed, batch);
+        let question: String = args.get("question").and_then(Value::as_str).unwrap_or("").chars().take(2000).collect();
+        request["review"] = json!({ "mode": if why { "why" } else { "check" }, "question": question, "thread": args.get("thread").cloned().unwrap_or(Value::Null) });
+        self.exec_request(request, Pending::FeedReview { feed: name.to_string(), keys, earlier, why, started: Instant::now() })?;
+        Ok(json!({ "pending": true }))
+    }
+
+    fn agent_reviewed(&mut self, name: &str, keys: &[String], earlier: &[(String, String)], why: bool, result: Result<Value, String>, webview: &WebView) {
+        let window = format!("{FEED_PREFIX}{name}");
+        let Some(feed) = self.monitoring.feeds.feed(name).cloned() else { return };
+        let mode = if why { "why" } else { "check" };
+        let (text, decisions) = match result {
+            Ok(Value::Array(list)) => (None, list),
+            Ok(other) => (other.get("answer").and_then(Value::as_str).map(String::from), Vec::new()),
+            Err(error) => {
+                self.monitoring.grid_out.push((window, json!({ "type": "agentReview", "keys": keys, "mode": mode, "ok": false, "error": error })));
+                return;
+            }
+        };
+        if !why {
+            let now = monitor::now_secs();
+            let (changed, actions) = alerts::apply_review(&feed, self.monitoring.feeds.data(name), keys, earlier, &decisions, now);
+            for a in self.monitoring.feeds.data(name).alerts.iter_mut().filter(|a| changed.contains(&a.key)) {
+                a.triaged = true;
+                a.agent_sent_at = Some(now);
+            }
+            let count = actions.len();
+            self.agent_applied(name, &changed, actions, now, webview);
+            let ok = !decisions.is_empty();
+            self.monitoring.grid_out.push((window, json!({ "type": "agentReview", "keys": keys, "mode": mode, "ok": ok, "changed": count, "error": if ok { Value::Null } else { json!("The agent answered without a decision. Try again.") } })));
+            return;
+        }
+        self.monitoring.grid_out.push((window, json!({ "type": "agentReview", "keys": keys, "mode": mode, "ok": text.is_some(), "text": text, "error": if text.is_some() { Value::Null } else { json!("The agent gave no answer. Try again.") } })));
+    }
+
+    /// After an agent's decisions were applied: recorded for the team as the agent's, saved, and shown.
+    fn agent_applied(&mut self, name: &str, changed: &[String], actions: Vec<(String, String, String, Option<i64>)>, now: i64, webview: &WebView) {
+        let actions: Vec<Value> = actions
+            .iter()
+            .map(|(key, action, comment, until)| {
+                let data = self.monitoring.feeds.data_ref(name);
+                let a = data.alerts.iter().find(|a| &a.key == key).cloned().unwrap_or_default();
+                action_record(name, &a, action, now, Some(comment), *until, true)
+            })
+            .collect();
+        self.monitoring.feeds.data(name).agent_error = None;
+        self.monitoring.feeds.save(name);
+        self.record_actions(name, actions);
+        self.push_monitors(webview);
+        let message = self.feed_patch(name, changed, &[]);
+        self.monitoring.grid_out.push((format!("{FEED_PREFIX}{name}"), message));
     }
 
     /// The monitoring agent's decisions applied - only to alerts it was sent, only at levels it may decide for, only
@@ -620,6 +791,7 @@ impl App {
             Ok(_) => Vec::new(),
             Err(error) => {
                 self.monitoring.feeds.data(name).agent_error = Some(error);
+                self.agent_again_later(name, keys);
                 self.monitoring.feeds.save(name);
                 let message = self.feed_patch(name, &[], &[]);
                 self.monitoring.grid_out.push((window, message));
@@ -627,17 +799,9 @@ impl App {
             }
         };
         let (changed, actions) = alerts::apply_decisions(&feed, self.monitoring.feeds.data(name), keys, earlier, &decisions, now);
-        let actions: Vec<Value> = actions.iter().map(|(key, action, comment, until)| {
-            let data = self.monitoring.feeds.data_ref(name);
-            let a = data.alerts.iter().find(|a| &a.key == key).cloned().unwrap_or_default();
-            action_record(name, &a, action, now, Some(comment), *until, true)
-        }).collect();
-        self.monitoring.feeds.data(name).agent_error = None;
-        self.monitoring.feeds.save(name);
-        self.record_actions(name, actions);
-        self.push_monitors(webview);
-        let message = self.feed_patch(name, &changed, &[]);
-        self.monitoring.grid_out.push((window, message));
+        let left_out: Vec<String> = keys.iter().filter(|k| !changed.contains(k)).cloned().collect();
+        self.agent_again_later(name, &left_out);
+        self.agent_applied(name, &changed, actions, now, webview);
         // More waiting: the next batch.
         self.run_agent(&feed);
     }
@@ -1092,6 +1256,10 @@ impl App {
                 self.exec_request(json!({ "kind": "explain", "context": context }), Pending::FeedExplain { feed: name, key: key.clone(), started: Instant::now() })?;
                 Ok(json!({ "pending": true }))
             }
+            "agentReview" => {
+                let name = feed_name()?;
+                self.agent_review(&name, args)
+            }
             "repair" => {
                 let name = feed_name()?;
                 let key = args.get("key").and_then(Value::as_str).ok_or("Choose an alert.")?.to_string();
@@ -1472,6 +1640,10 @@ pub fn feed_command(app: &mut App, feed: &str, body: &str, webview: &WebView) ->
         "explain" => match app.feed_op("explain", &args, webview) {
             Ok(_) => None,
             Err(error) => Some(json!({ "type": "explanation", "key": args["key"], "ok": false, "error": error })),
+        },
+        "agentReview" => match app.feed_op("agentReview", &args, webview) {
+            Ok(_) => None,
+            Err(error) => Some(json!({ "type": "agentReview", "keys": keys_of(&args), "mode": args["mode"], "ok": false, "error": error })),
         },
         "search" => match app.feed_op("search", &args, webview) {
             Ok(_) => None,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { alertAgentMessages, alertAgentToolNote, parseAlertDecisions, scheduledJobTools, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert } from './alertAgent.js'
+import { alertAgentMessages, alertAgentToolNote, alertReviewFrom, parseAlertDecisions, scheduledJobTools, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert } from './alertAgent.js'
 
 const alert = (key: string, extra: Partial<AgentAlert> = {}): AgentAlert => ({ key, title: `${key} title`, severity: 'info', level: 'Information', source: 'db1', at: 'now', text: `${key} text`, ...extra })
 
@@ -73,5 +73,20 @@ describe("a feed's monitoring agent", () => {
     expect(snooze.question).toContain('30 minutes')
     const said = JSON.stringify(snooze.inputs)
     for (const fact of ['9 of the last 14 days', '2026-12-17T02:05:00.000Z', 'The batch runs at 2am.', 'warning']) expect(said).toContain(fact)
+  })
+})
+
+describe('the user asking the agent about an alert', () => {
+  const a: AgentAlert = { key: 'k1', title: 'LOAD_EOD failed', severity: 'critical', level: 'Failure', source: 's', at: 'x', text: 't', facts: ['No tools are ticked.'], later: [{ key: 'k2', title: 'LOAD_EOD ok', severity: 'ok', source: 's', at: 'y' }] }
+  it('checks again as decisions, and answers a question in words with what was said before', () => {
+    const check = alertAgentMessages('Rules.', 'Ops', [a], undefined, undefined, alertReviewFrom({ mode: 'check' }))
+    expect(check[0]!.content).toContain('check the alerts below again')
+    expect(check[0]!.content).toContain('Reply with JSON only')
+    expect(check[1]!.content).toContain('LOAD_EOD ok')
+    const why = alertAgentMessages('Rules.', 'Ops', [a], undefined, undefined, alertReviewFrom({ mode: 'why', question: 'Why open?', thread: [{ who: 'you', text: 'Hi' }, { who: 'agent', text: 'Yes' }, { who: 'x', text: 'no' }] }))
+    expect(why[0]!.content).not.toContain('Reply with JSON only')
+    expect(why[1]!.content).toContain('No tools are ticked.')
+    expect(String(why[1]!.content).endsWith('They asked: Hi\n\nYou answered: Yes\n\nTheir question: Why open?')).toBe(true)
+    expect(alertReviewFrom({ mode: 'delete' })).toBeUndefined()
   })
 })

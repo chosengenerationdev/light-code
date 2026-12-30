@@ -2379,7 +2379,7 @@ always asks you).
       'content is blocked', 'contact the site owner', 'cannot read the alert', 'alert blank', 'alert table', 'html table', 'cell highlight', 'highlighted cell', 'cell colour', 'row colour', 'bgcolor', 'fix display', 'fix the alert', 'repair alert', 'alert does not display', 'displayed wrongly', 'group folder', 'groups as folders', 'open a group', 'double click group', 'group status',
       'alert history', 'history of alerts', 'history of its alerts', 'past alerts', 'happened before', 'occurred before', 'occurred in the past', 'same alert before', 'similar alerts', 'alike alerts', 'share alert feed',
       'who dismissed', 'who acknowledged', 'who snoozed', 'dismissed by', 'reason for dismissing', 'dismiss reason', 'dismiss with a reason', 'comment on alert', 'who looked at the alert', 'looked at by someone', 'alert actions', 'search old alerts', 'search the alert index', 'alert search filters', 'filter by who', 'filter by comment',
-      'agentic monitoring', 'monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
+      'agentic monitoring', 'monitoring agent', 'check again', 'check an alert again', 'recheck alert', 'ask the agent why', 'why was the alert not cleared', 'alert not auto cleared', 'question the monitoring agent', 'agent dismisses', 'auto dismiss', 'dismiss information alerts', 'dismiss success messages', 'agent comment', 'agent system prompt', 'agent instructions', 'default codebase', 'codebase for the agent', 'codebase for alerts', 'share feeds', 'add feed from team', 'feeds from the team', 'timestamp', 'when the alert came', 'alert time', 'information tab', '10000 alerts', 'many alerts', 'thousands of alerts',
       'issue resolved', 'issue is gone', 'recovered alert', 'back to normal', 'dismiss resolved alerts', 'resolved alert', 'usual at this time', 'normal at this time', 'snooze usual alerts', 'happens every day', 'decision model alerts', 'decision model monitoring', 'onboard alert index', 'flood of past alerts', 'all past alerts', 'new user alerts', 'first read', 'skill for the monitoring agent', 'generic skill', 'agent skill', 'basic alerts skill', 'skill for agentic monitoring', 'dismissed for everyone', 'dismiss for all users', 'dismissed by one user', 'shared dismissal', 'apply to everyone', 'export monitoring', 'import monitoring', 'export my monitoring', 'import the monitoring', 'monitoring file', 'monitoring settings export', 'same monitoring for the team', 'edit alert feed', 'change alert feed', 'edit the feed', 'tools for the monitoring agent', 'agent tools', 'monitoring agent tools', 'tool access', 'scheduled job tools', 'same tools as schedule', 'let the agent use tools', 'same alert', 'group inside a group', 'subgroup', 'nested groups', 'folder inside a folder', 'groups of groups', 'executor stopped', 'monitoring executor stopped', 'feeds in fire open code', 'fire open code monitoring', 'sync monitoring', 'colleagues cannot see shared feed', 'shared feed not visible', 'select all alerts', 'select none', 'resize list', 'list width', 'divider', 'start it back', 'start the executor', 'alert time', 'time zone', 'local time', 'utc', 'same problem', 'alike alerts', 'similar alerts', 'how does it know it is the same alert', 'same alert field', 'alert key', 'fingerprint', 'meanings cache', 'by meaning', 'alerts worded differently', 'alert embeddings', 'investigate alert', 'investigate_alert', 'alert history tool', 'alert stats', 'alert trend', 'alert incidents', 'alert context', 'other alerts at the same time', 'alert_action', 'act on alerts from chat', 'decision model for every decision', 'decision model checks dismissals', 'group the same alert', 'collapse alert sections', 'fold alert sections', 'before section takes height', 'alert message too short', 'only this section', 'set up alert monitoring', 'setup monitoring', 'set up monitoring', 'what do i need for monitoring', 'monitoring prerequisites', 'is a decision model needed', 'without a decision model', 'why local qdrant', 'is local qdrant needed', 'without local qdrant', 'what works without', 'monitoring requirements', 'what is needed for alert monitoring', 'local qdrant for alert monitoring', 'qdrant for alert monitoring', 'qdrant for monitoring', 'local qdrant for monitoring',
     ],
     body: `
@@ -2580,8 +2580,8 @@ call_tool, read_tool_result) are always there. Each person's own - a shared feed
 
 **Problems that are over, and problems that are usual** - two more things the agent may do, each a tick under **Also** (both
 on by default, and both can also be steered in its instructions):
-- **Dismiss a problem a later alert says is over**: with each new alert it is shown the same source's open problems from the
-  last 24 hours. When the new alert says the issue is gone (recovered, back to normal, resolved), it dismisses the earlier
+- **Dismiss a problem a later alert says is over**: with each new alert it is shown the open problems of the
+  last 24 hours about the same thing (the same source, or a job or host named in both titles; the closest ten). When the new alert says the issue is gone (recovered, back to normal, resolved), it dismisses the earlier
   problem and names it; the comment says which alert cleared it.
 - **Snooze problems that are usual at this time**: Fire Code asks the index when the same alert (same title and source)
   came over the last two weeks; when it came around this hour on most days, the agent may snooze it for a while instead of
@@ -2593,6 +2593,18 @@ on by default, and both can also be steered in its instructions):
   is acted on. Otherwise the alert is **kept for a person**, and the comment says the decision model did not confirm it.
   "Keep" changes nothing, so it is not asked. The decision model also judges which alike alerts are the same problem.
   Without a decision model, the agent's own decision stands.
+
+**Why did it not act? Check again.** An alert's **Monitoring agent** section has both. Type a question ("The job ran fine
+later - why is this still open?") and press **Ask**: it answers and changes nothing; you can ask on. Above the answer is
+**What Fire Code recorded** - facts, not the model's words: when it was sent, what was decided, whether a later success arrived
+in this feed and what happened to that one, and which setting held the agent back. **Check again** has the agent look afresh
+at the alert, everything about the same thing that came after it, and - with its ticked tools - the job itself; it may then
+dismiss, acknowledge or snooze it, also a problem at a level it does not otherwise decide for (while "Dismiss a problem a
+later alert says is over" is on; a decision model still confirms). Right-click several alerts, or a group, to check up to 20 at once.
+The usual reasons a problem stays open: the job sends no success alert to the feed (the agent looks only when an alert
+arrives - use Check again, and tick a tool that can read the job's status); the success is at a level not ticked; somebody
+had already acknowledged the problem; or the decision model did not confirm it. If a request fails, or the agent gives no decision, those
+alerts are sent again after two minutes, up to three times.
 
 **What the agent knows before it decides**: each alert comes with a short history - how often the same alert came before,
 first and last, what people and agents did with it (and any agent decision somebody reversed), and alike alerts the
@@ -4482,7 +4494,7 @@ and a year when it is another year; the full date and time on hover. Chats saved
       'master chat', 'master tab', 'master chat is busy', 'master 2', 'another master chat', 'next chat', 'first chat is busy', 'assess', 'assessment', 'feasible', 'project skill', 'final steps skill',
       'final steps', 'deployment skill', 'start work', 'start working on a jira', 'permission to work', 'share agentic setup', 'shared agentic settings', 'agentic setup name', 'team agentic setup', 'extra instructions for the skill',
       'branch per jira', 'bitbucket branch', 'tests first', 'kind of work', 'work type', 'new enhancement bug support',
-      'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'report of completed jiras', 'completed work report', 'done items report', 'report of done jiras', 'export the report to excel', 'jira report', 'needs info', 'max jira at a time',
+      'strategy per kind', 'strategy for bug fixes', 'agentic board', 'jira board', 'report of completed jiras', 'completed work report', 'done items report', 'report of done jiras', 'export the report to excel', 'jira report', 'report by jql', 'jql report', 'jql in the report', 'pull more jira', 'more jiras in the report', 'custom jql', 'needs info', 'max jira at a time',
       'assigned to me', 'unassigned', 'mine or unassigned', 'unassigned jira issues', 'custom status', 'turn on disabled', 'cannot turn on', 'ready to turn on',
       'readiness', 'check the setup', 'more than 5', 'more agents', 'how many at once', 'same file', 'conflict between agents',
       'agents talk', 'agents discuss', 'shared files', 'two jiras same file', 'stuck talk', 'claim files', 'merge conflict',
@@ -4540,10 +4552,18 @@ new computer); the board does not.
 included) and press **Run report**. The table has the Jira ID (opens the issue), a short description the agent writes from
 the issue, the requestor (Jira's reporter) and when it was completed. **Copy table** puts it on the clipboard for Excel,
 Word, a wiki or a mail; **Export to Excel…** saves an .xlsx workbook with links and real dates. "Completed" is when the
-workspace marked the issue done: its pull request was merged, its chat reported it done, or you pressed Mark done. Issues
-finished in Jira without the workspace are not in it. Completed issues are kept for the report after their card is removed
+workspace marked the issue done: its pull request was merged, its chat reported it done, or you pressed Mark done. Completed issues are kept for the report after their card is removed
 (for work finished before this was added, only those whose card was still on the board). One report covers up to 300
 issues. The issues' text goes to the chat's model; if it or Jira does not answer, the table still shows the Jira titles.
+
+**More issues in the report, by JQL**: the workspace's own list has only what the agent completed. Tick **More issues from
+Jira, by JQL** in the report window and write any JQL - other projects, other people's work, a label, an epic. The buttons
+under it write one for the chosen dates to start from: *Resolved in these dates*, *Done, by status* (for a Jira that sets no
+resolution), *Anything updated*. The JQL runs exactly as written; changing the dates afterwards does not change it. Both ticked:
+one list, each issue once, newest first. Only the JQL ticked: the whole report is the JQL, in its own ORDER BY. **Completed**
+is then Jira's resolution date ("Not resolved" when it has none), and a **Status** column is added. The last JQL is remembered
+for the codebase. It only reads Jira: nothing is added to the board's queue. To make the *agent work on* more issues, use
+**More JQL** in the board's Settings instead.
 
 **Turn On waits for a full check.** Every change in the settings window asks the master chat's host to check the
 whole setup against the real systems: the Jira sign-in, the project, every status and status move, the field that

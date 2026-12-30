@@ -68,7 +68,11 @@ export type MonitorRequest =
    * active one) and `model`; `storeId`/`spec` name the feed's index, read for how usual an alert is at this time. `data` is
    * `AlertDecision[]`.
    */
-  | { kind: 'alertAgent'; id: string; feed: string; prompt: string; skill?: string; tools?: string[]; profileId?: string; model?: string; alerts: Record<string, unknown>[]; storeId?: string; spec?: Record<string, unknown> }
+  | { kind: 'alertAgent'; id: string; feed: string; prompt: string; skill?: string; tools?: string[]; profileId?: string; model?: string; alerts: Record<string, unknown>[]; storeId?: string; spec?: Record<string, unknown>
+      /** This feed's own name, every feed, and the team's history: what the agent's alert tools look into. */
+      feedName?: string; feeds?: Record<string, unknown>[]; team?: { storeId?: string; index?: string }
+      /** The user asked about these alerts (`AlertReview`); `why` is answered `{ answer }` instead of decisions. */
+      review?: Record<string, unknown> }
   /** An alert's HTML repaired for display by the model (`explain.ts` `REPAIR_HTML_SYSTEM`); `data` is the HTML. */
   | { kind: 'repairHtml'; id: string; html: string; problem?: string }
   /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */

@@ -114,6 +114,8 @@ enum Pending {
     ActionWrite { feed: String, started: Instant },
     /// The feed's monitoring agent deciding about these alerts.
     FeedAgent { feed: String, keys: Vec<String>, earlier: Vec<(String, String)>, started: Instant },
+    /// The agent asked by the user about alerts: checking them again, or (`why`) answering a question.
+    FeedReview { feed: String, keys: Vec<String>, earlier: Vec<(String, String)>, why: bool, started: Instant },
     /// The alert window's search.
     FeedSearch { feed: String, started: Instant },
     /// The team's shared feeds read, or one shared or taken back.
@@ -134,7 +136,9 @@ impl Pending {
             Pending::Claim { started, .. } | Pending::Write { started } | Pending::Latest { started } => (started, 60),
             Pending::Prune { started } => (started, 300),
             Pending::SkillChange { started, .. } | Pending::Sync { started, .. } => (started, 180),
-            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } | Pending::FeedAgent { started, .. } => (started, 180),
+            Pending::FeedPoll { started, .. } | Pending::FeedExplain { started, .. } | Pending::FeedRepair { started, .. } => (started, 180),
+            // The agent may work for five minutes with its tools, and a decision model may then be asked about each.
+            Pending::FeedAgent { started, .. } | Pending::FeedReview { started, .. } => (started, 420),
             Pending::FeedPast { started, .. } | Pending::TeamFeeds { started } | Pending::TeamFeedWrite { started } | Pending::FeedActions { started, .. } | Pending::ActionWrite { started, .. } => (started, 60),
             Pending::FeedSearch { started, .. } => (started, 120),
             Pending::FeedTest { started } | Pending::AgentTools { started } | Pending::SkillCheck { started, .. } | Pending::Groups { started } | Pending::GroupWrite { started } => (started, 60),
@@ -1206,7 +1210,7 @@ impl App {
     pub fn answered(&mut self, id: &str, result: Result<Value, String>, webview: &WebView) {
         let Some(pending) = self.monitoring.pending.remove(id) else { return };
         match pending {
-            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::AgentTools { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::FeedPast { .. } | Pending::FeedActions { .. } | Pending::ActionWrite { .. } | Pending::FeedAgent { .. } | Pending::FeedSearch { .. } | Pending::TeamFeeds { .. } | Pending::TeamFeedWrite { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
+            p @ (Pending::FeedPoll { .. } | Pending::FeedTest { .. } | Pending::AgentTools { .. } | Pending::FeedExplain { .. } | Pending::FeedRepair { .. } | Pending::FeedPast { .. } | Pending::FeedActions { .. } | Pending::ActionWrite { .. } | Pending::FeedAgent { .. } | Pending::FeedReview { .. } | Pending::FeedSearch { .. } | Pending::TeamFeeds { .. } | Pending::TeamFeedWrite { .. } | Pending::SkillCheck { .. } | Pending::Groups { .. } | Pending::GroupWrite { .. }) => {
                 self.feed_answered(p, result, webview)
             }
             Pending::Check { name, started, at, .. } => self.finish_check(&name, at, started, result, webview),

@@ -154,7 +154,7 @@ import { CONSULT_MAX_STEPS, runConsultation, runConsultTool, toolsForConsultatio
 import { toAnthropicTools, toGeminiTools, toOpenAITools } from '../providers/schema.js'
 import { isGeminiModel } from '../providers/geminiCompat.js'
 import { answerFromConversation, composeTaskMessage, createAskCodebaseAgentTool } from '../agents/codebaseAgents.js'
-import { buildDoneReport } from '../agentic/doneReport.js'
+import { buildDoneReport, searchForReport } from '../agentic/doneReport.js'
 import { agenticGuidance, agenticPoll, agenticSetup, createAgenticTools, inflightFrom, tokenFieldId, verifyAgenticSetup, type AgenticContext, type SkillRefLike, type WorkTokenReport } from '../agentic/tools.js'
 import type { SetupSummary } from '../overview/featurePage.js'
 import { compactUsageJson, describeUsage, totalTokens, workIndexName, WorkUsageIndex, WorkUsageStore, type Counted } from '../agentic/workUsage.js'
@@ -216,7 +216,7 @@ import { alertPast, summarisePrecedents, type AlertAccess, type AlertFeedInfo } 
 import { alertSignature } from '../monitoring/alertIdentity.js'
 import { knownMeanings, rememberMeanings, type MeaningAlert, type MeaningsStore } from '../monitoring/alertMeanings.js'
 import { createAlertActionTool, createAlertReadTools } from '../monitoring/alertTools.js'
-import { alertAgentMessages, alertAgentToolNote, leaveAlertQuestion, sameProblemQuestion, scheduledJobTools, parseAlertDecisions, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert, type AlertDecision, type AlertHistoryBrief } from '../monitoring/alertAgent.js'
+import { alertAgentMessages, alertAgentToolNote, alertReviewFrom, leaveAlertQuestion, sameProblemQuestion, scheduledJobTools, parseAlertDecisions, resolvedQuestion, usualAtThisTime, usualQuestion, type AgentAlert, type AlertDecision, type AlertHistoryBrief } from '../monitoring/alertAgent.js'
 import { explainMessages, htmlFromReply, repairHtmlMessages } from '../monitoring/explain.js'
 import { createMonitorCheckToolTool, createMonitorControlTool, createMonitorHistoryTool, createMonitorCreateTool, createMonitorShowTool, createMonitorStatusTool } from '../monitoring/tools.js'
 import { toolsForAccess } from '../atlassian/readOnly.js'
@@ -8650,6 +8650,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         const setups = await shared.list()
         return { available: true, store: store.label, setups: setups.map((setup) => ({ ...setup, config: forThisCodebase(setup.config, codebase) })) }
       }
+      // The board's report, more issues by the user's JQL: read only, before any description is written.
+      case 'reportSearch': {
+        const limit = typeof args['limit'] === 'number' ? Math.min(Math.max(1, Math.floor(args['limit'])), 1000) : 300
+        return await searchForReport(await agenticClients.jira(), typeof args['jql'] === 'string' ? args['jql'] : '', limit)
+      }
       // The board's report: what each finished issue asked for, in the agent's words, and who asked.
       case 'doneReport': {
         const items = (Array.isArray(args['items']) ? (args['items'] as unknown[]) : [])
@@ -14744,7 +14749,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     spec?: Record<string, unknown>
     feeds?: Record<string, unknown>[]
     team?: { storeId?: string; index?: string }
+    review?: Record<string, unknown>
   }): Promise<unknown> {
+    const review = alertReviewFrom(request.review === undefined ? undefined : JSON.parse(redact(JSON.stringify(request.review), cachedSecretValues)))
     const config = await loadSettings()
     const chosen = request.profileId === undefined ? undefined : (config.profiles ?? []).find((p) => p.id === request.profileId)
     if (request.profileId !== undefined && chosen === undefined) throw new Error(`The provider chosen for this feed's monitoring agent is not in the settings monitoring runs with. Choose another in the feed's settings.`)
@@ -14793,7 +14800,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     for (const tool of alertTools) if (registry.get(tool.name) === undefined) registry.register(tool)
     const gate = new ScheduledApprovalGate({ allowedTools: [...grant.allowedTools, ...alertTools.map((t) => t.name)] })
     const usable = registry.list().map((t) => t.name).filter((n) => n !== 'attempt_completion')
-    const [system, user] = alertAgentMessages(request.prompt, request.feed, alerts, skill, alertAgentToolNote(usable))
+    const [system, user] = alertAgentMessages(request.prompt, request.feed, alerts, skill, alertAgentToolNote(usable, review?.mode === 'why'), review)
     const conversation = new Conversation(String(system?.content ?? ''))
     const context: ToolExecutionContext = {
       fs: new NodeFileSystem(),
@@ -14815,7 +14822,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       kind: 'turnStart',
       at: Date.now(),
       agent: who,
-      text: `${String(alerts.length)} alert(s) to decide: ${alerts.map((a) => `${a.key} "${a.title}" (${a.level})`).join('; ')}`,
+      text: `${review === undefined ? '' : review.mode === 'why' ? `Asked by the user: ${review.question ?? 'why?'} - ` : 'Checked again at the user\'s request - '}${String(alerts.length)} alert(s) ${review?.mode === 'why' ? 'asked about' : 'to decide'}: ${alerts.map((a) => `${a.key} "${a.title}" (${a.level})`).join('; ')}`,
       mode: 'monitoring',
       model: profile.model,
     })
@@ -14829,6 +14836,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       { approvalGate: gate, maxIterations: 15, signal: AbortSignal.timeout(5 * 60_000), timeoutForTool: toolTimeout },
     )
     const answer = answerFromConversation(conversation.toArray())
+    if (review?.mode === 'why') {
+      if (!answer.ok) throw new Error(failure ?? 'The agent gave no answer.')
+      observerHub.event({ kind: 'assistant', at: Date.now(), agent: who, text: answer.text })
+      return { answer: answer.text }
+    }
     if (failure !== undefined && !answer.text.includes('[')) throw new Error(failure)
     const decisions = parseAlertDecisions(answer.text, alerts)
     const recordDecisions = (final: readonly AlertDecision[]): readonly AlertDecision[] => {

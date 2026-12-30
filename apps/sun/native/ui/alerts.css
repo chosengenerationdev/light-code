@@ -791,3 +791,16 @@ html.dark .a-find { background: var(--surface, #1e1e1e); }
 
 .a-explain-foot { margin-top: 6px; text-align: right; }
 .a-sec-body > .a-agent { margin-top: 0; }
+
+/* The monitoring agent asked about an alert: check again, or a question (Fire Code 0.188.0). */
+.a-ask { display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
+.a-ask-facts { padding: 8px 10px; border-radius: 8px; background: var(--hover, rgba(127,127,127,.08)); }
+.a-ask-facts ul { margin: 4px 0 0; padding-left: 18px; }
+.a-ask-facts li { margin: 2px 0; overflow-wrap: anywhere; }
+.a-ask-turn { padding: 6px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.a-ask-turn.agent { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.a-ask-turn p { margin: 2px 0; }
+.a-ask-row { display: flex; align-items: center; gap: 8px; }
+.a-ask-input { flex: 1; min-width: 120px; box-sizing: border-box; font: inherit; font-size: 12.5px; resize: vertical; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--surface, transparent); color: inherit; }
+.a-ask-error { margin: 0; color: var(--lv-red, #c0392b); }
+.a-ask-done { margin: 0; }

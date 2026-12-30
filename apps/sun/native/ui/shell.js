@@ -6310,7 +6310,9 @@ const agDaysAgo = (n) => {
   return agDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - n))
 }
 const agWhen = (ms) => new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-const AG_REPORT_COLUMNS = ['Jira ID', 'Description', 'Requestor', 'Completed']
+/** The columns, with the status too when a JQL brought in issues that may not be finished. */
+const agReportColumns = (rows) => ['Jira ID', 'Description', 'Requestor', 'Completed', ...(rows?.some((r) => r.status) ? ['Status'] : [])]
+const agCompleted = (r) => (r.completedAt ? agWhen(r.completedAt) : '')
 const agLink = (url) => (/^https?:\/\//i.test(url ?? '') ? url : undefined)
 const agXml = (text) =>
   // eslint-disable-next-line no-control-regex
@@ -6319,14 +6321,16 @@ const agXml = (text) =>
 /** The table for the clipboard: HTML for Excel, Word and mail, tab-separated text for the rest. */
 function agReportClipboard(rows) {
   const flat = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
-  const text = [AG_REPORT_COLUMNS, ...rows.map((r) => [r.key, flat(r.description), flat(r.requestor), agWhen(r.completedAt)])].map((line) => line.join('\t')).join('\r\n')
+  const columns = agReportColumns(rows)
+  const status = columns.length > 4
+  const text = [columns, ...rows.map((r) => [r.key, flat(r.description), flat(r.requestor), agCompleted(r), ...(status ? [flat(r.status)] : [])])].map((line) => line.join('\t')).join('\r\n')
   // "\@" is Excel's text format: a description starting with "=" stays words instead of becoming a formula.
   const cell = 'border:1px solid #bbb;padding:4px 8px;vertical-align:top;mso-number-format:\'\\@\''
-  const html = `<table style="border-collapse:collapse"><tr>${AG_REPORT_COLUMNS.map((c) => `<th style="${cell};background:#eee;text-align:left">${c}</th>`).join('')}</tr>${rows
+  const html = `<table style="border-collapse:collapse"><tr>${columns.map((c) => `<th style="${cell};background:#eee;text-align:left">${c}</th>`).join('')}</tr>${rows
     .map((r) => {
       const url = agLink(r.url)
       const key = url === undefined ? agXml(r.key) : `<a href="${agXml(url)}">${agXml(r.key)}</a>`
-      return `<tr><td style="${cell}">${key}</td><td style="${cell}">${agXml(flat(r.description))}</td><td style="${cell}">${agXml(flat(r.requestor))}</td><td style="${cell}">${agXml(agWhen(r.completedAt))}</td></tr>`
+      return `<tr><td style="${cell}">${key}</td><td style="${cell}">${agXml(flat(r.description))}</td><td style="${cell}">${agXml(flat(r.requestor))}</td><td style="${cell}">${agXml(agCompleted(r))}</td>${status ? `<td style="${cell}">${agXml(flat(r.status))}</td>` : ''}</tr>`
     })
     .join('')}</table>`
   return { text, html }
@@ -6411,16 +6415,18 @@ function agReportWorkbook(rows) {
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) / 86400000 + 25569
   }
   const links = []
+  const columns = agReportColumns(rows)
+  const status = columns.length > 4
   const body = rows.map((r, i) => {
     const n = i + 2
     const url = agLink(r.url)
     if (url !== undefined) links.push([`A${n}`, url])
-    return `<row r="${n}">${words(`A${n}`, r.key, url === undefined ? 2 : 3)}${words(`B${n}`, r.description, 2)}${words(`C${n}`, r.requestor ?? '', 2)}<c r="D${n}" s="4"><v>${serial(r.completedAt)}</v></c></row>`
+    return `<row r="${n}">${words(`A${n}`, r.key, url === undefined ? 2 : 3)}${words(`B${n}`, r.description, 2)}${words(`C${n}`, r.requestor ?? '', 2)}${r.completedAt ? `<c r="D${n}" s="4"><v>${serial(r.completedAt)}</v></c>` : ''}${status ? words(`E${n}`, r.status ?? '', 2) : ''}</row>`
   })
   const sheet =
     `${head}<worksheet xmlns="${main}" xmlns:r="${rel}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
-    '<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/><col min="3" max="3" width="26" customWidth="1"/><col min="4" max="4" width="19" customWidth="1"/></cols>' +
-    `<sheetData><row r="1">${AG_REPORT_COLUMNS.map((c, i) => words(`${'ABCD'[i]}1`, c, 1)).join('')}</row>${body.join('')}</sheetData><autoFilter ref="A1:D${rows.length + 1}"/>` +
+    '<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="80" customWidth="1"/><col min="3" max="3" width="26" customWidth="1"/><col min="4" max="4" width="19" customWidth="1"/><col min="5" max="5" width="18" customWidth="1"/></cols>' +
+    `<sheetData><row r="1">${columns.map((c, i) => words(`${'ABCDE'[i]}1`, c, 1)).join('')}</row>${body.join('')}</sheetData><autoFilter ref="A1:${status ? 'E' : 'D'}${rows.length + 1}"/>` +
     `${links.length > 0 ? `<hyperlinks>${links.map(([ref], i) => `<hyperlink ref="${ref}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>` : ''}</worksheet>`
   const styles =
     `${head}<styleSheet xmlns="${main}"><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd\\ hh:mm"/></numFmts>` +
@@ -6448,15 +6454,43 @@ function agBase64(bytes) {
 }
 
 let agReportRun = 0
+/** Each codebase's last report JQL and which sources were ticked, so a report run every week is typed once. */
+const agReportKey = (p) => `agentic-report-${p.id}`
+function agReportSaved(p) {
+  try {
+    return JSON.parse(localStorage.getItem(agReportKey(p)) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
 /**
  * Finished issues in a date range, the last week at first: id, what it asked for in the agent's words, who asked and when
- * it was completed. The rows show at once from the board; Jira and the model fill in the rest.
+ * it was completed. The rows show at once from the board; Jira and the model fill in the rest. A JQL of the user's own
+ * adds issues the workspace never worked on (asked for), or is the whole report when the board's are unticked.
  */
 function openAgenticReport(p) {
   showModal('agenticReport', (scrim, modal) => {
     const state = { run: 0, rows: undefined, working: false, error: undefined, problem: undefined, leftOut: 0, saving: false }
     const from = el('input', { type: 'date', 'aria-label': 'From', value: agDaysAgo(7) })
     const to = el('input', { type: 'date', 'aria-label': 'To', value: agDaysAgo(0) })
+    const saved = agReportSaved(p)
+    const useBoard = el('input', { type: 'checkbox', checked: saved.board !== false })
+    const useJql = el('input', { type: 'checkbox', checked: saved.useJql === true })
+    const jql = el('textarea', { class: 'ag-report-jql', rows: '2', spellcheck: 'false', 'aria-label': 'JQL', placeholder: 'project = ABC AND resolved >= -7d ORDER BY resolved DESC' })
+    jql.value = saved.jql ?? ''
+    const jiraProject = `"${String(boardOf(p.id)?.config?.jiraProject ?? 'ABC').replace(/["\\]/g, '')}"`
+    // Jira reads a bare date as its midnight, so the day after the last one is "before".
+    const dated = (field, extra) => {
+      const [y, m, d] = to.value.split('-').map(Number)
+      return `project = ${jiraProject}${extra} AND ${field} >= "${from.value}" AND ${field} < "${agDay(new Date(y, m - 1, d + 1))}" ORDER BY ${field} DESC`
+    }
+    const starters = [
+      ['Resolved in these dates', () => dated('resolved', '')],
+      ['Done, by status', () => dated('updated', ' AND statusCategory = Done')],
+      ['Anything updated', () => dated('updated', '')],
+    ].map(([text, make]) => [make, el('button', { class: 'ag-act', text, onclick: () => ((jql.value = make()), update()) })])
+    const jqlBox = el('div', { class: 'ag-report-jql-box' }, jql, el('div', { class: 'ag-report-range' }, el('span', { class: 'sub', text: 'Start from:' }), ...starters.map(([, b]) => b), el('span', { class: 'sub', text: 'Run as written: the dates above change it only when you press one of these.' })))
     const result = el('div', { class: 'ag-report', 'aria-live': 'polite' })
     const runButton = el('button', { class: 'primary', text: 'Run report', onclick: () => run() })
     const copyButton = el('button', { class: 'secondary', text: 'Copy table', title: 'Paste it into Excel, Word, a wiki or a mail' })
@@ -6465,30 +6499,35 @@ function openAgenticReport(p) {
     excelButton.onclick = () => {
       state.saving = true
       update()
-      const name = `${p.name} completed ${state.from} to ${state.to}.xlsx`
+      const name = state.board ? `${p.name} completed ${state.from} to ${state.to}.xlsx` : `${p.name} Jira report ${agDaysAgo(0)}.xlsx`
       send('saveFile', { id: p.id, requestId: `agentic-report-${state.run}`, name, data: agBase64(agReportWorkbook(state.rows)) })
     }
-    const problem = () => {
+    const datesProblem = () => {
       const [a, b] = [agMidnight(from.value), agMidnight(to.value)]
       return Number.isNaN(a) || Number.isNaN(b) ? 'Choose both dates' : a > b ? 'The first date is after the last one' : undefined
     }
     const update = () => {
-      why(runButton, problem() ?? (state.working ? 'The report is being made' : undefined))
-      const nothing = state.rows === undefined ? 'Run the report first' : state.rows.length === 0 ? 'Nothing was completed in these dates' : state.working ? 'The descriptions are still being written' : undefined
+      jqlBox.hidden = !useJql.checked
+      for (const [, b] of starters) why(b, datesProblem())
+      const problem = !useBoard.checked && !useJql.checked ? 'Tick where the issues come from' : ((useBoard.checked ? datesProblem() : undefined) ?? (useJql.checked && jql.value.trim() === '' ? 'Write a JQL, or press one to start from' : undefined))
+      why(runButton, problem ?? (state.working ? 'The report is being made' : undefined))
+      const nothing = state.rows === undefined ? 'Run the report first' : state.rows.length === 0 ? 'The report is empty' : state.working ? 'The descriptions are still being written' : undefined
       why(copyButton, nothing)
       why(excelButton, nothing ?? (state.saving ? 'Choose where to save it' : undefined))
+      const columns = agReportColumns(state.rows)
       result.replaceChildren(
+        state.searchError ? el('div', { class: 'ag-status failing' }, el('b', { text: 'The JQL could not be run. ' }), el('span', { text: state.searchError })) : null,
         state.error ? el('div', { class: 'ag-status failing' }, el('b', { text: 'Descriptions and requestors could not be read. ' }), el('span', { text: state.error })) : null,
         state.problem ? el('p', { class: 'sub', text: `${state.problem}.` }) : null,
-        state.leftOut > 0 ? el('p', { class: 'sub', text: `Showing the ${state.rows.length} newest; ${state.leftOut} earlier in these dates are left out. Choose fewer days to see them.` }) : null,
+        state.leftOut > 0 ? el('p', { class: 'sub', text: state.jql ? `Showing ${state.rows.length}; ${state.leftOut} more are left out. Narrow the JQL or the dates to see them.` : `Showing the ${state.rows.length} newest; ${state.leftOut} earlier in these dates are left out. Choose fewer days to see them.` }) : null,
         state.rows === undefined
-          ? el('p', { class: 'sub', text: 'Issues the agentic workspace completed in these dates, both days included.' })
+          ? el('p', { class: 'sub', text: state.working ? 'Asking Jira…' : state.error ? '' : 'The dates cover the issues the agentic workspace completed, both days included.' })
           : state.rows.length === 0
-            ? el('p', { class: 'sub', text: 'No issue was completed in these dates.' })
+            ? el('p', { class: 'sub', text: state.searchError || state.error ? '' : state.jql ? 'No issue was found.' : 'No issue was completed in these dates.' })
             : el(
                 'table',
                 { class: 'ag-report-table' },
-                el('thead', {}, el('tr', {}, ...AG_REPORT_COLUMNS.map((c) => el('th', { text: c })))),
+                el('thead', {}, el('tr', {}, ...columns.map((c) => el('th', { text: c })))),
                 el(
                   'tbody',
                   {},
@@ -6499,7 +6538,8 @@ function openAgenticReport(p) {
                       el('td', {}, agLink(r.url) ? el('button', { class: 'ag-key', text: r.key, title: `Open ${r.key} in Jira`, onclick: () => send('openExternal', { url: r.url }) }) : el('span', { text: r.key })),
                       el('td', {}, r.description, state.working ? el('span', { class: 'ag-spin', title: 'The agent is summarising it' }) : null, r.reopened ? el('span', { class: 'muted', text: ' (open again since)' }) : null, r.problem ? el('div', { class: 'form-error-soft', text: r.problem }) : null),
                       el('td', { text: r.requestor ?? (state.working ? '…' : 'Not known') }),
-                      el('td', { class: 'when', text: agWhen(r.completedAt) }),
+                      el('td', { class: 'when', text: agCompleted(r) || 'Not resolved' }),
+                      columns.length > 4 ? el('td', { class: 'when', text: r.status ?? '' }) : null,
                     ),
                   ),
                 ),
@@ -6507,9 +6547,10 @@ function openAgenticReport(p) {
       )
     }
     const run = () => {
-      Object.assign(state, { run: ++agReportRun, rows: undefined, working: true, error: undefined, problem: undefined, leftOut: 0, from: from.value, to: to.value })
+      Object.assign(state, { run: ++agReportRun, rows: undefined, working: true, error: undefined, problem: undefined, searchError: undefined, leftOut: 0, from: from.value, to: to.value, board: useBoard.checked, jql: useJql.checked ? jql.value.trim() : '' })
+      localStorage.setItem(agReportKey(p), JSON.stringify({ board: useBoard.checked, useJql: useJql.checked, jql: jql.value }))
       update()
-      agenticOp(p.id, 'report', { from: agMidnight(from.value), until: agMidnight(to.value, 1), run: state.run })
+      agenticOp(p.id, 'report', { from: agMidnight(from.value) || 0, until: agMidnight(to.value, 1) || 0, run: state.run, ...(state.jql ? { jql: state.jql, board: state.board } : {}) })
     }
     modal.projectId = p.id
     modal.onReport = (m) => {
@@ -6517,12 +6558,14 @@ function openAgenticReport(p) {
       if (m.rows) {
         state.rows = m.rows.map((r) => ({ ...r, description: r.summary }))
         state.leftOut = m.leftOut ?? 0
+        state.searchError = m.searchError ?? undefined
         state.working = m.rows.length > 0
       } else {
         state.working = false
         state.error = m.error
         state.problem = m.data?.problem
-        const found = new Map((m.data?.rows ?? []).map((r) => [r.key, r]))
+        // The status is a column only for a report with a JQL; the board's own are finished.
+        const found = new Map((m.data?.rows ?? []).map(({ status, ...r }) => [r.key, state.jql && status ? { ...r, status } : r]))
         state.rows = (state.rows ?? []).map((r) => ({ ...r, ...found.get(r.key) }))
       }
       update()
@@ -6534,14 +6577,14 @@ function openAgenticReport(p) {
       if (m.error) notice(m.error, 'error')
       else if (m.path) notice(`Saved ${m.path}`)
     }
-    for (const box of [from, to]) box.addEventListener('input', update)
+    for (const box of [from, to, jql, useBoard, useJql]) box.addEventListener('input', update)
     const range = (label, days) => el('button', { class: 'ag-act', text: label, onclick: () => ((from.value = agDaysAgo(days)), (to.value = agDaysAgo(0)), update()) })
     scrim.append(
       el(
         'div',
         { class: 'modal', style: 'width: min(960px, calc(100vw - 48px))' },
-        el('header', {}, el('h2', { text: `Completed work — ${p.name}` })),
-        el('div', { class: 'body' }, el('div', { class: 'ag-report-range' }, el('label', {}, 'From ', from), el('label', {}, 'to ', to), range('Last week', 7), range('Last 2 weeks', 14), range('Last 30 days', 30), runButton), result),
+        el('header', {}, el('h2', { text: `Report — ${p.name}` })),
+        el('div', { class: 'body' }, el('div', { class: 'ag-report-range' }, el('label', {}, 'From ', from), el('label', {}, 'to ', to), range('Last week', 7), range('Last 2 weeks', 14), range('Last 30 days', 30), runButton), el('div', { class: 'ag-report-from' }, el('label', {}, useBoard, ' Issues completed by the agentic workspace in these dates'), el('label', {}, useJql, ' More issues from Jira, by JQL')), jqlBox, result),
         el('footer', {}, copyButton, excelButton, el('span', { class: 'spacer' }), el('button', { class: 'secondary', text: 'Close', onclick: closeModal })),
       ),
     )

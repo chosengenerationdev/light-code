@@ -4804,6 +4804,9 @@ The rows go to the window at once from Rust; the master host's `doneReport` op (
 and a description, eight issues per model call, no tools, issue text as data, cached per exact text; a failure keeps the
 Jira titles. 300 issues a report. `shell.js` writes the .xlsx itself (`agZip`, stored zip; inline strings, never formulas;
 `saveFile` through Rust's dialog); clipboard cells carry `mso-number-format:'\@'` for the same reason. Opened in real Excel.
+**More issues by JQL** (Fire Code 0.188.0, host 0.278.0, Fire Open Code 0.3.64; asked for): master-host op `reportSearch` (`searchForReport`) runs
+first, `add_found` merges by key (the board's time wins; board rows present = newest first, JQL alone = Jira's order), then
+`doneReport` describes the rows as before. The JQL runs as typed; only the starter buttons use the dates. Read only, never queued.
 
 ## 12bo. Thinking levels per model (VS Code 0.247.0, host 0.224.0, Fire Code 0.122.0)
 
@@ -5482,6 +5485,14 @@ right-click → create a skill **with the agent**.
   (`leaveAlertQuestion`), snooze and recovery confirmed at `loopThreshold`, else kept with the reason; "keep" is not asked.
   The help topic opens with a numbered "what you need" list (required vs optional, why, what works without).
 
+- **Asking the monitoring agent about an alert** (Fire Code 0.188.0, host 0.278.0, Fire Open Code 0.3.64; asked for after a job's
+  success did not clear its failure). Op `agentReview` (`Pending::FeedReview`) sends `review {mode, question, thread}`: `check` is
+  applied by `apply_review` (`review_allows`: a problem may be dismissed while `resolve_problems` is on), `why` answers
+  `{ answer }` and changes nothing. `alerts::agent_facts` is the recorded reason, shown before the model answers. **Causes fixed**:
+  `open_earlier` ranks by `About::score` (source, mapped key, a job or host named in both titles; was the five newest of one
+  source); `person_acted` ignores agents' own actions; `agent_again` re-sends a success whose failure was indexed later;
+  `agent_again_later` retries (3 tries, 2 min) what was marked `triaged` with no decision; the wait is 420 s (was 180 with a
+  5-minute agent); and `controlChannel.ts` dropped `feedName`, `feeds` and `team`, so the agent never had its alert tools.
 - **Alert times are local, the zone named by Windows' region** (Fire Code 0.163-0.165; reported: HKT showed as CST).
   The index keeps UTC (a zone-less time is read as UTC). `monitoring/localTime.ts` and `ui/alerts.js` share one rule
   and one `ZONE_NAMES` table (a test holds them equal): Rust `system::home_region()` (`GetUserDefaultGeoName`) reaches

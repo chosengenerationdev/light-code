@@ -69,7 +69,7 @@ const STATES = [
 const NO_SOURCE = '(no source)'
 /** What an action is called on screen. */
 const ACTION_WORDS = { acknowledge: 'Acknowledged', unacknowledge: 'Took back the acknowledgement', snooze: 'Snoozed', unsnooze: 'Ended the snooze', dismiss: 'Dismissed', restore: 'Restored' }
-const AGENT_WORDS = { dismiss: 'dismissed it', acknowledge: 'acknowledged it', keep: 'kept it for a person' }
+const AGENT_WORDS = { dismiss: 'dismissed it', acknowledge: 'acknowledged it', snooze: 'snoozed it', keep: 'kept it for a person' }
 /** A name as "Name (id)" - shortened to the name for a card. */
 const shortName = (by) => (by ?? '').replace(/\s*\([^)]*\)\s*$/, '') || by || 'someone'
 // Who acted, as recorded: an agent's action reads "Ann Lee's agent (alee)". Older records named only the owner.
@@ -102,6 +102,8 @@ const state = {
   repair: undefined,
   /** Alerts repaired by the agent that the user switched back to as recorded. */
   recorded: new Set(),
+  /** What the monitoring agent was asked about alerts, by key: { facts, pending: 'check' | 'why', thread, error, done, draft }. */
+  asked: new Map(),
   codebase: localStorage.getItem('alerts-codebase') ?? undefined,
   folded: new Set(JSON.parse(localStorage.getItem(`alerts-folded:${feedName}`) ?? '[]')),
 }
@@ -777,6 +779,16 @@ function markdown(text) {
 
 let shownFrame = ''
 function renderDetail() {
+  // A new alert draws this again: a question being typed keeps its place.
+  const typing = document.activeElement?.classList.contains('a-ask-input') ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : undefined
+  drawDetail()
+  const ask = typing && $('#a-detail .a-ask-input')
+  if (ask) {
+    ask.focus()
+    ask.setSelectionRange(...typing)
+  }
+}
+function drawDetail() {
   const box = $('#a-detail')
   const a = alerts().find((x) => x.key === state.selected)
   if (!a) {
@@ -878,6 +890,7 @@ function renderDetail() {
       'div',
       { class: 'a-secs' },
       explanation,
+      agentSection(a),
       fields.length
         ? detailSection('fields', 'Fields', `${fields.length} field${fields.length === 1 ? '' : 's'} · ${fields.slice(0, 3).map(([k, v]) => `${k}: ${v}`).join(' · ')}`, [el('table', { class: 'a-fields' }, ...fields.map(([k, v]) => el('tr', {}, el('th', { text: k }), el('td', { text: v }))))], { icon: 'list' })
         : null,
@@ -895,9 +908,9 @@ function renderDetail() {
 }
 
 /** Which parts of an alert are open, kept for every alert of every feed (the choice is about the window, not one alert). */
-const SECTION_IDS = ['explain', 'fields', 'actions', 'before', 'message']
+const SECTION_IDS = ['explain', 'agent', 'fields', 'actions', 'before', 'message']
 // Folded at first: the fields (their first few are in the folded line) and what came before - they took the message's height.
-const SECTION_DEFAULT = { explain: true, fields: false, actions: true, before: false, message: true }
+const SECTION_DEFAULT = { explain: true, agent: true, fields: false, actions: true, before: false, message: true }
 function sectionOpen(id, fallback) {
   const saved = localStorage.getItem(`alerts-section-${id}`)
   return saved === null ? (fallback ?? SECTION_DEFAULT[id] ?? true) : saved === '1'
@@ -1005,6 +1018,67 @@ function agentLine(a) {
   const n = a.agentNote
   if (!n) return null
   return el('div', { class: `a-agent a-agent-${n.action}` }, svg('bot'), el('span', {}, el('b', { text: `Your agent ${AGENT_WORDS[n.action] ?? n.action}` }), ` · ${stamp(n.at * 1000)} - `, el('i', { text: n.comment })))
+}
+
+/** `{{ms}}` in a recorded fact, as local time. */
+const localFact = (text) => String(text).replace(/\{\{(-?\d+)\}\}/g, (_, ms) => fullStamp(Number(ms)))
+
+/** The agent asked to look at these alerts again from the start, and act if it finds them over. */
+function checkAgain(keys) {
+  for (const key of keys) state.asked.set(key, { ...state.asked.get(key), pending: 'check', error: undefined, done: undefined })
+  setSectionOpen('agent', true)
+  renderDetail()
+  send('agentReview', { keys, mode: 'check' })
+}
+function askWhy(a, question) {
+  const before = state.asked.get(a.key) ?? {}
+  const thread = before.thread ?? []
+  state.asked.set(a.key, { ...before, pending: 'why', error: undefined, done: undefined, draft: '', thread: [...thread, { who: 'you', text: question }] })
+  setSectionOpen('agent', true)
+  renderDetail()
+  send('agentReview', { keys: [a.key], mode: 'why', question, thread })
+}
+
+/**
+ * The monitoring agent on this alert (asked for: "a way to question it on why it didn't take certain action ... I need a
+ * button to ask agent to redo the full check again"): Check again decides afresh and may act; a question is only
+ * answered. What Fire Code recorded is shown by itself, so the reason is there even when the model gives none.
+ */
+function agentSection(a) {
+  const asked = state.asked.get(a.key)
+  if (!state.data.feed?.agent?.enabled && !a.agentNote && !asked) return null
+  const busy = asked?.pending
+  const box = el('textarea', { class: 'a-ask-input', rows: '1', 'aria-label': 'Question for the monitoring agent', placeholder: 'Ask it why, e.g. "The job ran fine later - why is this still open?"' })
+  box.value = asked?.draft ?? ''
+  box.disabled = Boolean(busy)
+  const ask = () => box.value.trim() && !busy && askWhy(a, box.value.trim())
+  box.addEventListener('input', () => state.asked.set(a.key, { ...state.asked.get(a.key), draft: box.value }))
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      ask()
+    }
+  })
+  const wait = busy ? 'The agent is looking at it' : undefined
+  const summary = busy === 'check' ? 'Checking again…' : busy ? 'Answering…' : asked?.done ?? (a.agentNote ? `${AGENT_WORDS[a.agentNote.action] ?? a.agentNote.action} · ${stamp(a.agentNote.at * 1000)}` : 'No decision yet')
+  return detailSection('agent', 'Monitoring agent', summary, [
+    el(
+      'div',
+      { class: 'a-ask' },
+      asked?.facts?.length ? el('div', { class: 'a-ask-facts' }, el('b', { text: 'What Fire Code recorded' }), el('ul', {}, ...asked.facts.map((f) => el('li', { text: localFact(f) })))) : null,
+      ...(asked?.thread ?? []).map((t) => el('div', { class: `a-ask-turn ${t.who}` }, el('b', { text: t.who === 'you' ? 'You' : 'Agent' }), el('div', { class: 'a-md' }, ...(t.who === 'you' ? [el('p', { text: t.text })] : markdown(t.text))))),
+      busy ? el('div', { class: 'a-dots' }, el('i'), el('i'), el('i')) : null,
+      asked?.error ? el('p', { class: 'a-ask-error', text: asked.error }) : null,
+      asked?.done && !busy ? el('p', { class: 'a-ask-done', text: asked.done }) : null,
+      el(
+        'div',
+        { class: 'a-ask-row' },
+        el('button', { class: 'a-btn primary', disabled: Boolean(busy), title: wait ?? 'The agent looks at this alert, what came after it and what its tools show, and may dismiss, snooze or acknowledge it', onclick: () => checkAgain([a.key]) }, svg('refresh'), 'Check again'),
+        box,
+        el('button', { class: 'a-btn', disabled: Boolean(busy), title: wait ?? 'It answers and changes nothing', onclick: ask }, 'Ask'),
+      ),
+    ),
+  ], { icon: 'bot' })
 }
 
 /**
@@ -1458,6 +1532,7 @@ function alertMenu(a, x, y) {
       many ? null : { text: state.picked.has(a.key) ? 'Unselect' : 'Select (for actions on several)', run: () => togglePick(a.key) },
       '-',
       many ? null : { text: a.skillName ? `Explain with the skill ${a.skillName}` : 'Explain', run: () => (select(a.key), explain(a)) },
+      state.data.feed?.agent?.enabled ? { text: many ? `Have the monitoring agent check ${Math.min(keys.length, 20)} again` : 'Have the monitoring agent check it again', run: () => checkAgain(keys.slice(0, 20)) } : null,
       many ? null : { text: 'Ask the agent about it…', run: () => send('chat', { key: a.key, codebase: state.codebase }) },
       // Where no skill explains it (or the one named is not written yet), the agent writes one - asked for.
       many || (a.skillName && a.skillKnown !== false)
@@ -1482,6 +1557,7 @@ function groupMenu(g, x, y) {
     [
       { label: g.label },
       open.length ? { text: `Acknowledge ${open.length} open`, run: () => send('ack', { keys: open }) } : null,
+      open.length && state.data.feed?.agent?.enabled ? { text: `Have the monitoring agent check ${Math.min(open.length, 20)} open again`, run: () => checkAgain(open.slice(0, 20)) } : null,
       open.length ? { text: `Snooze ${open.length} open for 1 hour`, run: () => send('snooze', { keys: open, minutes: 60 }) } : null,
       { text: `Dismiss all ${all.length}`, run: () => send('dismiss', { keys: all }) },
       state.status === 'hidden' ? { text: `Make all ${all.length} visible`, run: () => send('unhide', { keys: all }) } : { text: `Hide all ${all.length}`, run: () => hideAlerts(all) },
@@ -1646,6 +1722,27 @@ window.__sun = {
         state.explanation = message.pending ? { key: message.key, pending: true } : message
         if (state.selected === message.key) renderDetail()
         break
+      case 'agentReview': {
+        for (const key of message.keys ?? []) {
+          const next = { ...state.asked.get(key) }
+          if (message.pending) {
+            // The facts are about one alert: a check of several shows none.
+            if (message.keys.length === 1) next.facts = message.facts
+          } else {
+            next.pending = undefined
+            next.error = message.ok ? undefined : message.error
+            if (message.ok && message.mode === 'why') next.thread = [...(next.thread ?? []), { who: 'agent', text: message.text }]
+            if (message.ok && message.mode === 'check') {
+              const n = state.data?.alerts?.find((x) => x.key === key)?.agentNote
+              next.done = n ? `Checked again: ${AGENT_WORDS[n.action] ?? n.action}. ${n.comment}` : 'Checked again: no change.'
+            }
+          }
+          state.asked.set(key, next)
+        }
+        if (!message.pending && message.keys?.length > 1) notice(message.ok ? `The agent checked ${message.keys.length} alerts again and acted on ${message.changed ?? 0}.` : message.error)
+        if (message.keys?.includes(state.selected)) renderDetail()
+        break
+      }
       case 'repaired':
         state.repair = message.ok ? undefined : { key: message.key, error: message.error }
         if (message.ok) state.recorded.delete(message.key)

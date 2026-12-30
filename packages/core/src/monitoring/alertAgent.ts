@@ -67,6 +67,10 @@ export interface AgentAlert {
   allowed?: AlertDecisionKind[]
   /** Problems still open from the same source before it - a recovery message may say they are fixed. */
   earlier?: EarlierAlert[]
+  /** A check the user asked for: alerts about the same thing that came after it. */
+  later?: EarlierAlert[]
+  /** A check the user asked for: what Fire Code recorded about how the agent treated it (`alerts.rs` `agent_facts`). */
+  facts?: string[]
   /** Filled by the executor from the feed's index when a snooze is allowed. */
   usual?: UsualTime
   /** The alert's document id in the feed's index - what the alert tools take as `doc`. */
@@ -91,6 +95,47 @@ export interface AlertHistoryBrief {
   sameProblem?: { title: string; source: string; count: number; probability: number }[] | undefined
 }
 
+/**
+ * The user asked the agent about alerts it has already seen, or never got (asked for: "question it on why it didn't take
+ * certain action", "a button to ask agent to redo the full check again"): `check` decides again, `why` answers a question
+ * and changes nothing.
+ */
+export interface AlertReview {
+  mode: 'check' | 'why'
+  question?: string
+  /** Earlier questions and answers about the same alert, oldest first. */
+  thread?: { who: 'you' | 'agent'; text: string }[]
+}
+
+/** The review part of a request, as Fire Code sent it; undefined for the agent's ordinary work. */
+export function alertReviewFrom(value: unknown): AlertReview | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const { mode, question, thread } = value as Record<string, unknown>
+  if (mode !== 'check' && mode !== 'why') return undefined
+  const turns = (Array.isArray(thread) ? (thread as unknown[]) : [])
+    .filter((t): t is { who: 'you' | 'agent'; text: string } => t !== null && typeof t === 'object' && ['you', 'agent'].includes(String((t as { who?: unknown }).who)) && typeof (t as { text?: unknown }).text === 'string')
+    .slice(-8)
+    .map((t) => ({ who: t.who, text: t.text.slice(0, 3000) }))
+  return { mode, ...(typeof question === 'string' && question.trim().length > 0 ? { question: question.trim() } : {}), ...(turns.length > 0 ? { thread: turns } : {}) }
+}
+
+const REVIEW_FIELDS = '"later" are alerts about the same thing that came after it. "facts" is what Fire Code recorded: when it was sent to you, what you decided, and what this feed\'s settings let you do. "earlier" are problems before it that are still open.'
+
+const CHECK_AGAIN = [
+  'A person asked you to check the alerts below again from the start. Whatever was decided before does not bind you.',
+  REVIEW_FIELDS,
+  'For a problem, find out whether it is over: read the later alerts, and use your tools to look at the job or system itself when you have one that can.',
+  'Dismiss a problem only when a later alert or a tool shows that this same thing works again, and name that evidence, with its time, in the comment. A job that ran successfully after it failed is over. If nothing shows it, "keep" and say what you looked at and what is missing.',
+].join('\n')
+
+const ANSWER_WHY = [
+  'A person asks you about the alert below: why you did or did not do something with it. Answer them. Nothing is changed by this answer.',
+  REVIEW_FIELDS,
+  'You keep no memory between runs, so take what happened from "facts" and from your recorded comments; never invent a reason. Say plainly which of them was the cause. If the cause is a setting, name it. If the facts do not show the cause, say so.',
+  'You may use your tools to see how things are now. If the problem looks over, say so and tell them to press "Check again", which lets you act on it.',
+  'Answer in plain words, in at most 150 words, without JSON. Times are UTC: say so when you give one.',
+].join('\n')
+
 export const DECISION_KINDS: readonly AlertDecisionKind[] = ['dismiss', 'acknowledge', 'snooze', 'keep']
 
 const REPLY_FORMAT = [
@@ -104,12 +149,12 @@ const REPLY_FORMAT = [
 ].join('\n')
 
 /** What it is told when it has tools: check before deciding, and hand the decisions in through attempt_completion. */
-export function alertAgentToolNote(toolNames: readonly string[]): string {
+export function alertAgentToolNote(toolNames: readonly string[], answering = false): string {
   return [
     `You may use these tools to look things up before deciding: ${toolNames.join(', ')}.`,
     'The alert tools (investigate_alert, alert_history, alert_stats, alert_context, alert_incidents, alert_search) take the feed\'s name and an alert\'s "doc". Use them when an alert is not plain from what it says and its "history" - for a problem you are unsure of, a storm of alerts, or something that may share a cause with other feeds - not for every alert.',
     'Nobody is watching and nobody can answer a question - do not ask one. Use a tool only when it helps decide.',
-    'When you have decided, call attempt_completion with the JSON list of decisions (described below) as its result.',
+    answering ? 'When you know the answer, call attempt_completion with it as the result.' : 'When you have decided, call attempt_completion with the JSON list of decisions (described below) as its result.',
   ].join('\n')
 }
 
@@ -127,16 +172,18 @@ function withoutAtMs(alert: AgentAlert): Omit<AgentAlert, 'atMs'> {
   return copy as Omit<AgentAlert, 'atMs'>
 }
 
-export function alertAgentMessages(prompt: string, feed: string, alerts: AgentAlert[], skill?: { name: string; text: string }, toolNote?: string): ChatMessage[] {
+export function alertAgentMessages(prompt: string, feed: string, alerts: AgentAlert[], skill?: { name: string; text: string }, toolNote?: string, review?: AlertReview): ChatMessage[] {
   // The feed's skill follows the instructions and comes before the reply format, so it can say what to do without being
   // able to change how to answer.
   const guide = skill === undefined ? '' : `\n\nFollow the skill "${skill.name}" below where it applies.\n\n<skill name="${skill.name}">\n${skill.text.trim()}\n</skill>`
-  const system = `${prompt.trim()}${guide}${toolNote !== undefined ? `\n\n${toolNote}` : ''}\n\n${REPLY_FORMAT}`
-  const user = `Alerts that just arrived in the feed "${feed}":\n\n${JSON.stringify(
-    alerts.map((full) => ({ ...withoutAtMs(full), text: full.text.slice(0, 1500), ...(full.earlier !== undefined ? { earlier: full.earlier.slice(0, 5) } : {}) })),
+  const system = `${prompt.trim()}${guide}${toolNote !== undefined ? `\n\n${toolNote}` : ''}\n\n${review === undefined ? REPLY_FORMAT : review.mode === 'why' ? ANSWER_WHY : `${CHECK_AGAIN}\n\n${REPLY_FORMAT}`}`
+  const said = (review?.thread ?? []).map((t) => `${t.who === 'you' ? 'They asked' : 'You answered'}: ${t.text}`).join('\n\n')
+  const asked = review?.mode === 'why' ? `\n\n${said.length > 0 ? `${said}\n\n` : ''}Their question: ${review.question ?? 'Why did you not act on this alert?'}` : ''
+  const user = `${review === undefined ? 'Alerts that just arrived' : 'From the alerts'} in the feed "${feed}":\n\n${JSON.stringify(
+    alerts.map((full) => ({ ...withoutAtMs(full), text: full.text.slice(0, 1500), ...(full.earlier !== undefined ? { earlier: full.earlier.slice(0, 10) } : {}) })),
     null,
     1,
-  )}`
+  )}${asked}`
   return [
     { role: 'system', content: system },
     { role: 'user', content: user },
@@ -248,6 +295,7 @@ export function leaveAlertQuestion(alert: AgentAlert, proposal: AlertDecision, p
         alert: { title: alert.title, severity: alert.severity, level: alert.level, source: alert.source, at: alert.at, text: alert.text.slice(0, 1500) },
         history: alert.history ?? 'none known',
         usual: alert.usual ?? 'not asked',
+        ...(alert.later !== undefined && alert.later.length > 0 ? { laterAlertsAboutTheSameThing: alert.later.slice(0, 5).map((l) => ({ ...l, text: (l.text ?? '').slice(0, 600) })) } : {}),
         proposedBy: 'the monitoring agent',
         proposal: { action: proposal.action, reason: proposal.comment },
       },

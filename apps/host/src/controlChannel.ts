@@ -189,6 +189,11 @@ export class StdioControl {
                     alerts: Array.isArray(message['alerts']) ? (message['alerts'] as Record<string, unknown>[]) : [],
                     ...(typeof message['storeId'] === 'string' && message['storeId'].length > 0 ? { storeId: message['storeId'] } : {}),
                     ...(message['spec'] !== null && typeof message['spec'] === 'object' ? { spec: message['spec'] as Record<string, unknown> } : {}),
+                    // These three were left out here, so the agent never had its alert tools or what people did before.
+                    ...(typeof message['feedName'] === 'string' ? { feedName: message['feedName'] } : {}),
+                    ...(Array.isArray(message['feeds']) ? { feeds: message['feeds'] as Record<string, unknown>[] } : {}),
+                    ...(message['team'] !== null && typeof message['team'] === 'object' ? { team: message['team'] as { storeId?: string; index?: string } } : {}),
+                    ...(message['review'] !== null && typeof message['review'] === 'object' ? { review: message['review'] as Record<string, unknown> } : {}),
                   }
               : kind === 'repairHtml'
                 ? { kind, id, html: String(message['html'] ?? ''), ...(typeof message['problem'] === 'string' ? { problem: message['problem'] } : {}) }

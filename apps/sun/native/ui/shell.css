@@ -2794,6 +2794,9 @@ input[type='password']:focus {
 
 .ag-report-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-bottom: 14px; }
 .ag-report-range .primary { margin-left: auto; }
+.ag-report-from { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+.ag-report-jql-box[hidden] { display: none; }
+.modal .ag-report-jql { width: 100%; box-sizing: border-box; resize: vertical; margin-bottom: 8px; font-family: Consolas, monospace; font-size: 13px; }
 .ag-report .sub { margin: 0 0 10px; }
 .ag-report .ag-status { margin: 0 0 10px; }
 .ag-report-table { width: 100%; border-collapse: collapse; font-size: 13px; user-select: text; }

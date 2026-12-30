@@ -43,7 +43,7 @@ export interface AgenticContext {
  * Everything Fire Code asks a chat's host, in one list the host's control line checks against - a second list there
  * drifted once, and the settings window's skill search was refused as "not something this host answers".
  */
-export const AGENTIC_REQUEST_OPS = ['context', 'setup', 'verify', 'poll', 'assess', 'work', 'resolve', 'message', 'skills', 'openStrategy', 'shared', 'doneReport'] as const
+export const AGENTIC_REQUEST_OPS = ['context', 'setup', 'verify', 'poll', 'assess', 'work', 'resolve', 'message', 'skills', 'openStrategy', 'shared', 'doneReport', 'reportSearch'] as const
 export type AgenticRequestOp = (typeof AGENTIC_REQUEST_OPS)[number]
 export function isAgenticRequestOp(op: unknown): op is AgenticRequestOp {
   return typeof op === 'string' && (AGENTIC_REQUEST_OPS as readonly string[]).includes(op)

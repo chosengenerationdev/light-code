@@ -646,8 +646,11 @@ pub struct Alert {
     pub actions: Vec<ActionNote>,
     /// What this computer's monitoring agent decided, and why.
     pub agent_note: Option<AgentNote>,
-    /// Sent to the monitoring agent already (decided or not): never sent twice.
+    /// Sent to the monitoring agent: not sent again by itself, unless that request failed or gave no decision for it.
     pub triaged: bool,
+    /// How many times it was sent, and when last (epoch seconds).
+    pub agent_tries: u32,
+    pub agent_sent_at: Option<i64>,
 }
 
 impl Default for Level {
@@ -900,16 +903,162 @@ pub fn agent_allows(agent: &FeedAgent, level: Level) -> Option<Vec<&'static str>
     }
 }
 
-/// Problems still open from the same source before this alert, within a day, newest first (up to 5): what a recovery
-/// message may say is over (asked for: "an alert which was failing and new alert says that issue is no longer there").
+/// What the agent may do with an alert the user asked it to check again: the press is the user's word, so a problem that
+/// proves to be over may be dismissed wherever the feed lets the agent end problems, whatever its level.
+pub fn review_allows(agent: &FeedAgent, level: Level) -> Vec<&'static str> {
+    if !level.needs_attention() {
+        vec!["dismiss", "keep"]
+    } else if agent.resolve_problems || agent.levels.contains(&level) {
+        vec!["dismiss", "acknowledge", "snooze", "keep"]
+    } else {
+        agent_allows(agent, level).unwrap_or_else(|| vec!["keep"])
+    }
+}
+
+/// Names in a text that point at one thing - a job, a host, a file: words with an underscore, or letters with digits.
+/// Dates and times are not names.
+fn names_in(text: &str) -> std::collections::HashSet<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .map(|w| w.trim_matches(|c| matches!(c, '-' | '.' | '_')).to_lowercase())
+        .filter(|w| w.len() >= 6 && w.chars().filter(|c| c.is_alphabetic()).count() >= 3 && (w.contains('_') || w.chars().any(|c| c.is_ascii_digit())))
+        .collect()
+}
+
+/// How likely two alerts are about the same thing; 0 when nothing says so. One source, one mapped key, or a job or host
+/// named in both titles (reported: a job's success did not clear its failure - the two need not share a source, and
+/// where every job has one source, its newest five problems need not include this job's).
+struct About {
+    source: String,
+    key: Option<String>,
+    title: std::collections::HashSet<String>,
+    all: std::collections::HashSet<String>,
+}
+impl About {
+    fn of(a: &Alert) -> About {
+        let title = names_in(&a.title);
+        let mut all = names_in(&a.text);
+        all.extend(title.iter().cloned());
+        About { source: a.source.trim().to_lowercase(), key: a.same_key.as_deref().map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty()), title, all }
+    }
+    fn score(&self, other: &Alert) -> usize {
+        let other = About::of(other);
+        let same_key = self.key.is_some() && self.key == other.key;
+        let same_source = self.source == other.source;
+        let titles = self.title.intersection(&other.title).count();
+        if !same_key && !same_source && titles == 0 {
+            return 0;
+        }
+        let named = self.title.intersection(&other.all).count() + other.title.intersection(&self.all).count();
+        1 + if same_key { 100 } else { 0 } + titles.min(3) * 20 + named.min(6) * 5 + if same_source { 3 } else { 0 }
+    }
+}
+
+/// Most related first, then as given.
+fn most_related<'a>(about: &About, found: Vec<&'a Alert>, keep: usize) -> Vec<&'a Alert> {
+    let mut scored: Vec<(usize, &Alert)> = found.into_iter().map(|e| (about.score(e), e)).filter(|(s, _)| *s > 0).collect();
+    scored.sort_by(|x, y| y.0.cmp(&x.0));
+    scored.truncate(keep);
+    scored.into_iter().map(|(_, e)| e).collect()
+}
+
+/// Somebody - not a monitoring agent - did something with it: an agent leaves it alone. An agent's own snooze does not
+/// count, or a problem it had put off as usual could never be cleared by the success that followed.
+pub fn person_acted(a: &Alert) -> bool {
+    a.actions.iter().any(|n| !n.agent) || (a.acked_at.is_some() && a.agent_note.as_ref().map(|n| n.action != "acknowledge").unwrap_or(true))
+}
+
+/// Alerts about the same thing that came at the same time or after it, within a week: what may show the problem is over.
+/// Successes and information first.
+pub fn later_related<'a>(alerts: &'a [Alert], alert: &Alert) -> Vec<&'a Alert> {
+    let mut found: Vec<&Alert> = alerts.iter().filter(|e| e.key != alert.key && e.at >= alert.at && e.at - alert.at <= 7 * 86_400_000).collect();
+    found.sort_by_key(|e| e.at);
+    let mut found = most_related(&About::of(alert), found, 30);
+    found.sort_by_key(|e| e.level.needs_attention());
+    found.truncate(10);
+    found
+}
+
+/// Why the agent did or did not act on an alert, from what Fire Code recorded and the feed's settings - not from a model
+/// (asked for: "question it on why it didn't take certain action"). `{{ms}}` stands for a time, shown in local time by
+/// the window and in UTC to the agent.
+pub fn agent_facts(feed: &Feed, data: &FeedData, a: &Alert) -> Vec<String> {
+    let agent = &feed.agent;
+    let mut facts = Vec::new();
+    let t = |secs: i64| format!("{{{{{}}}}}", secs * 1000);
+    if !agent.enabled {
+        facts.push("The monitoring agent is switched off for this feed, so nothing is sent to it by itself.".to_string());
+    }
+    match &a.agent_note {
+        Some(n) => facts.push(format!("The agent's decision here was \"{}\" at {}: {}", n.action, t(n.at), n.comment)),
+        None if a.agent_sent_at.is_some() || a.triaged => {
+            facts.push(format!("It was sent to the agent{}, but no decision came back.", a.agent_sent_at.map(|s| format!(" at {}", t(s))).unwrap_or_default()))
+        }
+        None if data.agent_since.map(|s| a.first_seen < s).unwrap_or(false) => facts.push("It arrived before the monitoring agent was switched on, so it was never sent to it.".to_string()),
+        None if agent_allows(agent, a.level).is_none() => {
+            facts.push(format!("The feed does not let the agent decide about \"{}\" alerts by themselves, so it was not sent on its own.", a.level.meaning()))
+        }
+        None => {}
+    }
+    if a.level.needs_attention() && !agent.levels.contains(&a.level) {
+        facts.push(format!(
+            "At this level the agent may {} by itself. It can be cleared only when a later alert says the problem is over.",
+            if agent.snooze_usual { "only snooze it or keep it" } else { "do nothing" }
+        ));
+    }
+    if a.level.needs_attention() && !agent.resolve_problems {
+        facts.push("\"Dismiss a problem a later alert says is over\" is switched off for this feed.".to_string());
+    }
+    if person_acted(a) {
+        facts.push("Somebody acknowledged it or did something else with it, and the agent leaves such alerts alone.".to_string());
+    }
+    if a.level.needs_attention() {
+        let later = later_related(&data.alerts, a);
+        let over: Vec<&&Alert> = later.iter().filter(|e| !e.level.needs_attention()).collect();
+        if over.is_empty() {
+            facts.push(format!(
+                "No later success or information alert about the same thing has arrived in this feed{}. The agent looks when an alert arrives: a job that recovers without sending one is not noticed until it is checked again.",
+                if later.is_empty() { "" } else { ", only further problems" }
+            ));
+        }
+        for e in over.iter().take(3) {
+            let mut said = format!("A later alert came at {{{{{}}}}}: \"{}\" ({}, source {}).", e.at, e.title, e.severity, if e.source.is_empty() { "none" } else { &e.source });
+            if !e.source.trim().eq_ignore_ascii_case(a.source.trim()) {
+                said.push_str(" Its source is a different one.");
+            }
+            if e.at - a.at > 86_400_000 {
+                said.push_str(" It came more than a day later; by itself the agent looks back one day.");
+            }
+            match &e.agent_note {
+                Some(n) => said.push_str(&format!(" The agent decided \"{}\" for it: {}", n.action, n.comment)),
+                None if e.agent_sent_at.is_some() || e.triaged => said.push_str(" It was sent to the agent, but no decision came back."),
+                None if agent_allows(agent, e.level).is_none() => said.push_str(&format!(" The feed does not let the agent look at \"{}\" alerts, so it never saw this one.", e.level.meaning())),
+                None if data.agent_since.map(|s| e.first_seen < s).unwrap_or(false) => said.push_str(" It arrived before the agent was switched on."),
+                None => said.push_str(" It has not been sent to the agent."),
+            }
+            facts.push(said);
+        }
+    }
+    if let Some(error) = &data.agent_error {
+        facts.push(format!("The agent's last run on this feed failed: {error}"));
+    }
+    facts.push(if agent.tools.is_empty() {
+        "No tools are ticked for it in the feed's settings, so it can judge only from the alerts, not look at the job or system itself.".to_string()
+    } else {
+        format!("Tools it may look things up with: {}.", agent.tools.join(", "))
+    });
+    facts
+}
+
+/// Problems still open about the same thing before this alert, within a day, the most related first (up to 10): what a
+/// recovery message may say is over (asked for: "an alert which was failing and new alert says that issue is no longer
+/// there").
 pub fn open_earlier<'a>(alerts: &'a [Alert], alert: &Alert) -> Vec<&'a Alert> {
     let mut found: Vec<&Alert> = alerts
         .iter()
-        .filter(|e| e.key != alert.key && e.at < alert.at && alert.at - e.at <= 86_400_000 && e.level.needs_attention() && !e.dismissed && !e.hidden && e.source.trim().eq_ignore_ascii_case(alert.source.trim()))
+        .filter(|e| e.key != alert.key && e.at <= alert.at && alert.at - e.at <= 86_400_000 && e.level.needs_attention() && !e.dismissed && !e.hidden)
         .collect();
     found.sort_by(|x, y| y.at.cmp(&x.at));
-    found.truncate(5);
-    found
+    most_related(&About::of(alert), found, 10)
 }
 
 /// The monitoring agent's decisions applied to a feed's alerts: only to alerts it was sent, only an action that alert
@@ -917,6 +1066,15 @@ pub fn open_earlier<'a>(alerts: &'a [Alert], alert: &Alert) -> Vec<&'a Alert> {
 /// dismisses an earlier problem only when that problem was sent with the alert (`earlier`: alert key, earlier key) and the
 /// feed lets the agent resolve problems. Returns the alerts changed and the actions to record: key, action, comment, until.
 pub fn apply_decisions(feed: &Feed, data: &mut FeedData, sent: &[String], earlier: &[(String, String)], decisions: &[Value], now: i64) -> (Vec<String>, Vec<(String, String, String, Option<i64>)>) {
+    apply(feed, data, sent, earlier, decisions, now, false)
+}
+
+/// The same for a check the user asked for: `review_allows` instead, and also on an alert somebody already handled.
+pub fn apply_review(feed: &Feed, data: &mut FeedData, sent: &[String], earlier: &[(String, String)], decisions: &[Value], now: i64) -> (Vec<String>, Vec<(String, String, String, Option<i64>)>) {
+    apply(feed, data, sent, earlier, decisions, now, true)
+}
+
+fn apply(feed: &Feed, data: &mut FeedData, sent: &[String], earlier: &[(String, String)], decisions: &[Value], now: i64, review: bool) -> (Vec<String>, Vec<(String, String, String, Option<i64>)>) {
     let sent: std::collections::HashSet<&str> = sent.iter().map(String::as_str).collect();
     let mut changed = Vec::new();
     let mut actions = Vec::new();
@@ -927,16 +1085,16 @@ pub fn apply_decisions(feed: &Feed, data: &mut FeedData, sent: &[String], earlie
         }
         let comment = d.get("comment").and_then(Value::as_str).unwrap_or("").chars().take(500).collect::<String>();
         let Some(a) = data.alerts.iter_mut().find(|a| a.key == key) else { continue };
-        let Some(allowed) = agent_allows(&feed.agent, a.level) else { continue };
+        let Some(allowed) = (if review { Some(review_allows(&feed.agent, a.level)) } else { agent_allows(&feed.agent, a.level) }) else { continue };
         let action = if allowed.contains(&action) { action } else { "keep" };
-        let untouched = !a.dismissed && !a.hidden && a.acked_at.is_none() && a.actions.is_empty();
+        let untouched = !a.dismissed && !a.hidden && (review || (a.acked_at.is_none() && a.actions.is_empty()));
         a.agent_note = Some(AgentNote { action: action.to_string(), comment: comment.clone(), at: now });
         match action {
             "dismiss" if untouched => {
                 a.dismissed = true;
                 actions.push((a.key.clone(), "dismiss".to_string(), comment.clone(), None));
             }
-            "acknowledge" if untouched && a.level.needs_attention() => {
+            "acknowledge" if untouched && a.level.needs_attention() && a.acked_at.is_none() => {
                 a.acked_at = Some(now);
                 actions.push((a.key.clone(), "acknowledge".to_string(), comment.clone(), None));
             }
@@ -958,7 +1116,7 @@ pub fn apply_decisions(feed: &Feed, data: &mut FeedData, sent: &[String], earlie
                     continue;
                 }
                 let Some(e) = data.alerts.iter_mut().find(|x| x.key == old) else { continue };
-                if e.dismissed || e.hidden || e.acked_at.is_some() || !e.actions.is_empty() {
+                if e.dismissed || e.hidden || person_acted(e) {
                     continue;
                 }
                 let why = format!("Fixed, says the later alert \"{later_title}\": {comment}");
@@ -1785,6 +1943,64 @@ mod tests {
         let mut again = FeedData { alerts: vec![mk("ok", Level::Green, 3_600_000, "db1"), mk("full", Level::Red, 1_000_000, "db1")], ..Default::default() };
         apply_decisions(&g, &mut again, &["ok".to_string()], &pairs, &decisions[..1], 1000);
         assert!(!again.alerts[1].dismissed);
+    }
+
+    #[test]
+    fn a_success_finds_its_own_jobs_failure_among_many_and_across_sources() {
+        let mk = |key: &str, title: &str, level: Level, at: i64, source: &str| Alert { key: key.into(), title: title.into(), level, at, source: source.into(), ..Default::default() };
+        let mut alerts = vec![mk("ok", "Job LOAD_TRADES_EOD succeeded", Level::Green, 9_000_000, "scheduler")];
+        // The job's failure is the oldest of many from one source; its twin came from another source.
+        alerts.push(mk("mine", "Job LOAD_TRADES_EOD failed", Level::Red, 1_000_000, "scheduler"));
+        alerts.push(mk("elsewhere", "LOAD_TRADES_EOD: exit code 1", Level::Red, 1_100_000, "batch-host"));
+        alerts.push(mk("unrelated", "Disk full", Level::Red, 1_200_000, "db1"));
+        for i in 0..30 {
+            alerts.push(mk(&format!("n{i}"), &format!("Job OTHER_{i:03} failed 2026-12-30T10:00:00"), Level::Red, 2_000_000 + i, "scheduler"));
+        }
+        let found: Vec<&str> = open_earlier(&alerts, &alerts[0]).iter().map(|a| a.key.as_str()).collect();
+        assert_eq!((found[0], found[1], found.len()), ("mine", "elsewhere", 10));
+        assert!(!found.contains(&"unrelated"));
+        assert_eq!(later_related(&alerts, &alerts[1])[0].key, "ok");
+    }
+
+    #[test]
+    fn the_agents_own_snooze_does_not_keep_a_success_from_clearing_a_failure() {
+        let mut f = feed();
+        f.agent = FeedAgent { enabled: true, ..FeedAgent::default() };
+        let mk = |key: &str, level: Level| Alert { key: key.into(), level, ..Default::default() };
+        let pairs = vec![("ok".to_string(), "bad".to_string())];
+        let decision = [json!({ "key": "ok", "action": "dismiss", "comment": "Ran fine.", "resolves": ["bad"] })];
+        for (agent, cleared) in [(true, true), (false, false)] {
+            let mut bad = mk("bad", Level::Red);
+            bad.actions.push(ActionNote { action: "snooze".into(), agent, ..Default::default() });
+            let mut data = FeedData { alerts: vec![mk("ok", Level::Green), bad], ..Default::default() };
+            apply_decisions(&f, &mut data, &["ok".to_string()], &pairs, &decision, 10);
+            assert_eq!(data.alerts[1].dismissed, cleared);
+        }
+    }
+
+    #[test]
+    fn a_check_the_user_asked_for_may_end_a_problem_and_the_facts_say_why_it_was_left() {
+        let mut f = feed();
+        f.agent = FeedAgent { enabled: true, ..FeedAgent::default() };
+        let mk = |key: &str, level: Level, at: i64| Alert { key: key.into(), title: format!("LOAD_TRADES {key}"), level, at, first_seen: 100, ..Default::default() };
+        let mut data = FeedData { alerts: vec![mk("bad", Level::Red, 1000)], agent_since: Some(50), ..Default::default() };
+        assert!(agent_facts(&f, &data, &data.alerts[0]).iter().any(|x| x.starts_with("No later success")));
+        let mut ok = mk("ok", Level::Green, 2000);
+        ok.agent_note = Some(AgentNote { action: "keep".into(), comment: "Not sure.".into(), at: 3 });
+        data.alerts.push(ok);
+        let facts = agent_facts(&f, &data, &data.alerts[0]).join("\n");
+        assert!(facts.contains("{{2000}}") && facts.contains("decided \"keep\" for it: Not sure.") && !facts.contains("No later success"), "{facts}");
+        let decision = [json!({ "key": "bad", "action": "dismiss", "comment": "The job ran fine since." })];
+        let sent = ["bad".to_string()];
+        let (_, by_itself) = apply_decisions(&f, &mut data.clone(), &sent, &[], &decision, 10);
+        assert!(by_itself.is_empty());
+        data.alerts[0].acked_at = Some(5);
+        let (changed, actions) = apply_review(&f, &mut data, &sent, &[], &decision, 10);
+        assert_eq!((changed.len(), actions.len(), data.alerts[0].dismissed), (1, 1, true));
+        // Not where the feed says the agent may not end problems.
+        f.agent.resolve_problems = false;
+        data.alerts[0].dismissed = false;
+        assert!(apply_review(&f, &mut data, &sent, &[], &decision, 10).1.is_empty());
     }
 
     #[test]

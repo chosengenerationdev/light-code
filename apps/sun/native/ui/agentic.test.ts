@@ -150,6 +150,47 @@ describe('the report of completed work', () => {
     expect(button('Copy table', modal).disabled).toBe(false)
   })
 
+  it("adds issues by the user's JQL, or is that JQL alone, and remembers it", () => {
+    localStorage.clear()
+    let modal = open()
+    const [board, more] = [...modal.querySelectorAll('input[type="checkbox"]')] as HTMLInputElement[]
+    const box = modal.querySelector('textarea') as HTMLTextAreaElement
+    const tick = (input: HTMLInputElement, on: boolean): void => {
+      input.checked = on
+      input.dispatchEvent(new Event('input'))
+    }
+    tick(more!, true)
+    expect(button('Run report', modal).title).toBe('Write a JQL, or press one to start from')
+    button('Resolved in these dates', modal).click()
+    expect(box.value).toMatch(/^project = "PAY" AND resolved >= "\d{4}-\d\d-\d\d" AND resolved < "\d{4}-\d\d-\d\d" ORDER BY resolved DESC$/)
+    box.value = 'labels = q4'
+    box.dispatchEvent(new Event('input'))
+    tick(board!, false)
+    const id = run(modal)
+    expect(agenticSent('report').at(-1)?.args).toMatchObject({ jql: 'labels = q4', board: false, run: id })
+    receive({ type: 'agenticReport', id: 'p1', run: id, rows: [{ key: 'OPS-3', summary: 'Rotate keys', status: 'Open', url: '' }], leftOut: 4 })
+    receive({ type: 'agenticReport', id: 'p1', run: id, data: { rows: [{ key: 'OPS-3', description: 'Rotate the keys.', requestor: 'Dana', status: 'Closed' }] } })
+    expect([...modal.querySelectorAll('th')].map((h) => h.textContent)).toEqual(['Jira ID', 'Description', 'Requestor', 'Completed', 'Status'])
+    expect([...modal.querySelectorAll('tbody td')].map((c) => c.textContent)).toEqual(['OPS-3', 'Rotate the keys.', 'Dana', 'Not resolved', 'Closed'])
+    expect(modal.textContent).toContain('4 more are left out')
+    button('Export to Excel…', modal).click()
+    const save = sent.findLast((m) => m.cmd === 'saveFile') as unknown as { name: string; data: string }
+    const workbook = Buffer.from(save.data, 'base64').toString('utf8')
+    expect(save.name).toMatch(/^Payments Jira report /)
+    expect(workbook).toContain('ref="A1:E2"')
+    expect(workbook).not.toContain('NaN')
+    if (process.env['LC_XLSX_JQL']) fs.writeFileSync(process.env['LC_XLSX_JQL'], Buffer.from(save.data, 'base64'))
+    // A refused JQL is said in Jira's words.
+    const refused = run(modal)
+    receive({ type: 'agenticReport', id: 'p1', run: refused, rows: [], leftOut: 0, searchError: "Field 'q' does not exist" })
+    expect(modal.textContent).toContain("The JQL could not be run. Field 'q' does not exist")
+    button('Close', modal).click()
+    button('Report…').click()
+    modal = document.querySelector('.modal') as HTMLElement
+    expect((modal.querySelector('textarea') as HTMLTextAreaElement).value).toBe('labels = q4')
+    localStorage.clear()
+  })
+
   it('refuses dates the wrong way round, and says when nothing was completed or Jira failed', () => {
     const modal = open()
     const [from] = [...modal.querySelectorAll('input[type="date"]')] as HTMLInputElement[]

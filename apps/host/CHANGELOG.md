@@ -1,5 +1,13 @@
 # @chosengeneration/light-code
 
+## 0.278.0
+
+- **Agentic board report: more issues, by JQL.** In **Report…**, tick **More issues from Jira, by JQL** and write any JQL, or press a button to start from one for the chosen dates. It adds to the issues the agent completed, or is the whole report when those are unticked. A Status column is added, issues Jira has not resolved are listed as such, and copy and Excel export include them. The last JQL is remembered.
+- **Alert feeds: ask the monitoring agent why, or have it check again.** An alert's new **Monitoring agent** section takes a question ("The job ran fine later - why is this still open?") and shows what Fire Code recorded beside the answer. **Check again** has the agent look at the alert, everything that came after it and what its tools show, and act on it. Also for several alerts at once, from the right-click menu.
+- **Fixed: failures not cleared when the job ran fine later.** The agent now gets the failure of the same job even when many jobs share one source, or when the two alerts come from different sources; a failure the agent itself had snoozed can be cleared; a failure indexed after its success is matched; and alerts whose request failed or timed out are sent again instead of being skipped for good.
+- **Fixed: the monitoring agent now really has its alert tools** and sees what people did before with the same alert. Both were lost on the way to it.
+- **Fixed: the Auditor and Anti Hallucinator could miss a chat's first reply** when it came before they had finished starting. It is reviewed now.
+
 ## 0.277.0
 
 - **Fire Open Code: mutual TLS, OAuth and token providers work.** They are in the Model list like any other; the certificate and token are added by Fire Open Code and never given to OpenCode. Providers behind certificates from Settings → Network, and gateways with a chat address of their own, work too.

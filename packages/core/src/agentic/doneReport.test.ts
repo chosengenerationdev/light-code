@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import type { JiraClient } from '../atlassian/jira.js'
 import type { ChatMessage } from '../providers/types.js'
-import { buildDoneReport, parseDescriptions } from './doneReport.js'
+import { JiraClient as RealJira } from '../atlassian/jira.js'
+import type { HttpClient } from '../platform/http.js'
+import { buildDoneReport, parseDescriptions, searchForReport } from './doneReport.js'
 
 const jira = (site: string, over: Partial<Record<'currentUser' | 'brief', unknown>> = {}): JiraClient =>
   ({
@@ -49,6 +51,30 @@ describe('the report of finished issues', () => {
     const refused = jira('three', { currentUser: async () => Promise.reject(new Error('401')), brief: async () => (reads++, {}) })
     await expect(buildDoneReport(refused, answer, items(5))).rejects.toThrow('401')
     expect(reads).toBe(0)
+  })
+
+  it('finds more issues by JQL as typed, page by page, with when Jira says each was resolved', async () => {
+    const asked: URLSearchParams[] = []
+    const http = {
+      request: async (address: string) => {
+        const query = new URL(address).searchParams
+        asked.push(query)
+        const start = Number(query.get('startAt'))
+        const issues = Array.from({ length: Math.min(50, 120 - start) }, (_, i) => ({
+          key: `OPS-${String(start + i + 1)}`,
+          fields: { summary: 'x', status: { name: start + i === 0 ? 'Closed' : 'Open' }, resolutiondate: start + i === 0 ? '2026-12-28T15:30:00.000+0800' : null },
+        }))
+        const body = JSON.stringify({ total: 120, issues })
+        return { status: 200, headers: {}, body: (async function* () { yield new TextEncoder().encode(body) })(), text: async () => body }
+      },
+    } as unknown as HttpClient
+    const client = new RealJira(http, { baseUrl: 'https://jira.example.com', token: 't' } as never)
+    const found = await searchForReport(client, '  labels = "q4" ORDER BY key ', 70)
+    expect(asked.map((q) => [q.get('jql'), q.get('startAt')])).toEqual([['labels = "q4" ORDER BY key', '0'], ['labels = "q4" ORDER BY key', '50']])
+    expect(found.total).toBe(120)
+    expect(found.issues[0]).toEqual({ key: 'OPS-1', summary: 'x', url: 'https://jira.example.com/browse/OPS-1', status: 'Closed', completedAt: Date.UTC(2026, 11, 28, 7, 30) })
+    expect(found.issues[1]).not.toHaveProperty('completedAt')
+    await expect(searchForReport(client, ' ', 70)).rejects.toThrow('No JQL')
   })
 
   it('takes only the keys it asked about from a reply', () => {

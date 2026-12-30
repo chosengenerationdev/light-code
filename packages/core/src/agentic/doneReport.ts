@@ -21,6 +21,8 @@ export interface DoneReportRow {
   /** False when `description` is only the issue's title: the model did not summarise it. */
   summarised: boolean
   requestor?: string
+  /** The issue's Jira status now. */
+  status?: string
   /** Why Jira could not be read for this issue. */
   problem?: string
 }
@@ -29,6 +31,26 @@ export interface DoneReport {
   rows: DoneReportRow[]
   /** Said once above the table: some descriptions are Jira's titles, and why. */
   problem?: string
+}
+
+/** What the report's own JQL found, for the table before any description is written. */
+export interface ReportSearch {
+  issues: { key: string; summary: string; url: string; status: string; completedAt?: number }[]
+  /** How many the JQL matches, which can be more than were read. */
+  total: number
+}
+
+/**
+ * Issues for the report by the user's own JQL, exactly as typed (asked for: "ways to pull more jira? With a jql").
+ * "Completed" is Jira's resolution date; an issue without one is listed without a time, never with a guessed one.
+ */
+export async function searchForReport(jira: JiraClient, jql: string, limit: number): Promise<ReportSearch> {
+  if (jql.trim().length === 0) throw new Error('No JQL was given.')
+  const { issues, total } = await jira.searchResolved(jql.trim(), limit)
+  return {
+    issues: issues.map((i) => ({ key: i.key, summary: i.summary, url: i.url, status: i.status, ...(i.resolvedAt !== undefined ? { completedAt: i.resolvedAt } : {}) })),
+    total,
+  }
 }
 
 const AT_ONCE = 4
@@ -84,11 +106,11 @@ export async function buildDoneReport(jira: JiraClient, ask: (messages: ChatMess
   // Once, first: a refused sign-in is said once rather than tried for every issue, which can lock an account.
   await jira.currentUser()
 
-  const read = new Map<string, { title: string; text: string; requestor?: string; problem?: string }>()
+  const read = new Map<string, { title: string; text: string; requestor?: string; status?: string; problem?: string }>()
   await inLanes(items, AT_ONCE, async (item) => {
     try {
       const issue = await jira.brief(item.key)
-      read.set(item.key, { title: issue.summary || item.summary, text: issue.description.trim().slice(0, DESCRIPTION_CHARS), ...(issue.reporter !== undefined ? { requestor: issue.reporter } : {}) })
+      read.set(item.key, { title: issue.summary || item.summary, text: issue.description.trim().slice(0, DESCRIPTION_CHARS), ...(issue.reporter !== undefined ? { requestor: issue.reporter } : {}), ...(issue.status !== undefined ? { status: issue.status } : {}) })
     } catch (error) {
       read.set(item.key, { title: item.summary, text: '', problem: error instanceof Error ? error.message : String(error) })
     }
@@ -128,6 +150,7 @@ export async function buildDoneReport(jira: JiraClient, ask: (messages: ChatMess
       description: text ?? (issue?.title || item.summary),
       summarised: text !== undefined,
       ...(issue?.requestor !== undefined ? { requestor: issue.requestor } : {}),
+      ...(issue?.status !== undefined ? { status: issue.status } : {}),
       ...(issue?.problem !== undefined ? { problem: issue.problem } : {}),
     }
   })

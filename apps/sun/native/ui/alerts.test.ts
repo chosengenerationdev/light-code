@@ -289,6 +289,37 @@ describe('an alert feed\'s window', () => {
     expect(document.querySelector('#a-detail .a-actions')?.textContent).toContain('kept on this computer only')
   })
 
+  it('has the monitoring agent check an alert again, answers a question about it, and shows what was recorded', () => {
+    const feed = { name: 'ops', title: 'Ops alerts', index: 'ops-*', everySecs: 60, agent: { enabled: true } }
+    receive(data([alert('a1', 'red', 'db1'), alert('a2', 'red', 'db1')], { feed }))
+    const section = (): HTMLElement => document.querySelector('.a-sec-agent') as HTMLElement
+    const press = (label: string): void => [...section().querySelectorAll('button')].find((b) => b.textContent === label)!.click()
+    const input = section().querySelector('textarea') as HTMLTextAreaElement
+    input.value = 'The job ran fine later. Why is it open?'
+    input.dispatchEvent(new Event('input'))
+    input.focus()
+    // Another alert arriving draws the pane again: the question and the cursor stay.
+    receive(data([alert('a1', 'red', 'db1'), alert('a2', 'red', 'db1')], { feed }))
+    expect((document.activeElement as HTMLTextAreaElement).value).toBe('The job ran fine later. Why is it open?')
+    press('Ask')
+    expect(sent.at(-1)).toMatchObject({ cmd: 'agentReview', keys: ['a1'], mode: 'why', question: 'The job ran fine later. Why is it open?', thread: [] })
+    receive({ type: 'agentReview', keys: ['a1'], mode: 'why', pending: true, facts: [`A later alert came at {{${now}}}: "ran fine".`] })
+    expect(section().textContent).toContain('A later alert came at')
+    expect(section().textContent).not.toContain('{{')
+    receive({ type: 'agentReview', keys: ['a1'], mode: 'why', ok: true, text: 'The success came from **another source**.' })
+    expect(section().querySelector('.a-ask-turn.agent b + div')?.textContent).toBe('The success came from another source.')
+    press('Check again')
+    expect(sent.at(-1)).toMatchObject({ cmd: 'agentReview', keys: ['a1'], mode: 'check' })
+    receive(data([alert('a1', 'red', 'db1', { dismissed: true, agentNote: { action: 'dismiss', comment: 'It ran at 10:05.', at: Math.floor(now / 1000) } })], { feed }))
+    receive({ type: 'agentReview', keys: ['a1'], mode: 'check', ok: true, changed: 1 })
+    expect(section().textContent).toContain('Checked again: dismissed it. It ran at 10:05.')
+    receive({ type: 'agentReview', keys: ['a1'], mode: 'check', ok: false, error: 'The model could not be reached.' })
+    expect(section().textContent).toContain('The model could not be reached.')
+    // Nothing to ask where no agent works.
+    receive(data([alert('a9', 'red', 'db1')]))
+    expect(section()).toBeNull()
+  })
+
   it('searches the feed\'s index with filters on the alert and on what was done with it, and opens what it found', () => {
     document.querySelector<HTMLButtonElement>('#a-actions [aria-label^="Search the alerts"]')?.click()
     const find = document.querySelector('#a-find')!

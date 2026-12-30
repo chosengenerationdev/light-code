@@ -113,6 +113,7 @@ interface RawIssue {
     attachment?: { id?: string; filename?: string; mimeType?: string; size?: number; content?: string }[]
     created?: string
     updated?: string
+    resolutiondate?: string | null
     comment?: { comments?: { author?: { displayName?: string }; created?: string; body?: string }[] }
   }
 }
@@ -191,22 +192,40 @@ export class JiraClient {
    */
   async searchWithField(jql: string, limit: number, field: string | undefined, signal?: AbortSignal): Promise<(JiraIssueSummary & { fieldValue?: string })[]> {
     const wanted = ['summary', 'status', 'issuetype', 'assignee', 'priority', 'updated', ...(field !== undefined && field !== 'issuetype' ? [field] : [])]
-    // Read page by page: a server may give fewer than asked for, and says how many there are in `total`.
-    const found: RawIssue[] = []
-    while (found.length < limit) {
-      const size = Math.min(100, limit - found.length)
-      const query = new URLSearchParams({ jql, startAt: String(found.length), maxResults: String(size), fields: wanted.join(',') })
-      const page = await this.rest.json<{ issues?: RawIssue[]; total?: number }>('searching', `/rest/api/2/search?${query.toString()}`, { method: 'GET' }, signal)
-      const issues = page.issues ?? []
-      found.push(...issues)
-      if (issues.length === 0 || (page.total === undefined ? issues.length < size : found.length >= page.total)) break
-    }
+    const { found } = await this.pages(jql, limit, wanted, signal)
     return found.map((raw) => {
       const summary = this.summary(raw)
       if (field === undefined || field === 'issuetype') return summary
       const value = renderValue((raw.fields as Record<string, unknown> | undefined)?.[field])
       return value === undefined ? summary : { ...summary, fieldValue: value }
     })
+  }
+
+  /** A search for a report: when each issue was resolved, and how many the JQL matches in all. */
+  async searchResolved(jql: string, limit: number, signal?: AbortSignal): Promise<{ issues: (JiraIssueSummary & { resolvedAt?: number })[]; total: number }> {
+    const { found, total } = await this.pages(jql, limit, ['summary', 'status', 'issuetype', 'resolutiondate'], signal)
+    const issues = found.map((raw) => {
+      // Jira writes "+0800"; the colon is what every date parser accepts.
+      const at = Date.parse((raw.fields?.resolutiondate ?? '').replace(/([+-]\d\d)(\d\d)$/, '$1:$2'))
+      return { ...this.summary(raw), ...(Number.isNaN(at) ? {} : { resolvedAt: at }) }
+    })
+    return { issues, total: Math.max(total ?? 0, issues.length) }
+  }
+
+  /** Read page by page: a server may give fewer than asked for, and says how many there are in `total`. */
+  private async pages(jql: string, limit: number, wanted: string[], signal?: AbortSignal): Promise<{ found: RawIssue[]; total: number | undefined }> {
+    const found: RawIssue[] = []
+    let total: number | undefined
+    while (found.length < limit) {
+      const size = Math.min(100, limit - found.length)
+      const query = new URLSearchParams({ jql, startAt: String(found.length), maxResults: String(size), fields: wanted.join(',') })
+      const page = await this.rest.json<{ issues?: RawIssue[]; total?: number }>('searching', `/rest/api/2/search?${query.toString()}`, { method: 'GET' }, signal)
+      const issues = page.issues ?? []
+      total = page.total ?? total
+      found.push(...issues)
+      if (issues.length === 0 || (page.total === undefined ? issues.length < size : found.length >= page.total)) break
+    }
+    return { found, total }
   }
 
   /** Usernames of accounts called exactly "Unassigned", which some sites use because they allow no empty assignee. */
@@ -255,10 +274,10 @@ export class JiraClient {
   }
 
   /** An issue's title, description and reporter only, for a report over many. */
-  async brief(key: string, signal?: AbortSignal): Promise<{ summary: string; description: string; reporter: string | undefined }> {
+  async brief(key: string, signal?: AbortSignal): Promise<{ summary: string; description: string; reporter: string | undefined; status: string | undefined }> {
     if (!isIssueKey(key)) throw new AtlassianError(`"${key}" is not an issue key — those look like ABC-123.`)
-    const raw = await this.rest.json<RawIssue>(`reading ${key}`, `/rest/api/2/issue/${key}?fields=summary,description,reporter`, { method: 'GET' }, signal)
-    return { summary: raw.fields?.summary ?? '', description: raw.fields?.description ?? '', reporter: raw.fields?.reporter?.displayName }
+    const raw = await this.rest.json<RawIssue>(`reading ${key}`, `/rest/api/2/issue/${key}?fields=summary,description,reporter,status`, { method: 'GET' }, signal)
+    return { summary: raw.fields?.summary ?? '', description: raw.fields?.description ?? '', reporter: raw.fields?.reporter?.displayName, status: raw.fields?.status?.name }
   }
 
   async getIssue(key: string, signal?: AbortSignal): Promise<JiraIssue> {
