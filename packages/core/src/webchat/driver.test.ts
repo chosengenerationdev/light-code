@@ -118,6 +118,33 @@ describe('a step', () => {
     await expect(run(createWebChatModels(deps(() => Promise.resolve({ text: '<tool_call name="read_file"><param name="path">a' }))))).rejects.toThrow('nothing was run')
   })
 
+  // Asked for: "It should accept any attachment".
+  it('sends the files along, and goes on without them, saying so once, when the page takes none', async () => {
+    const asked: { files: string[]; question: string }[] = []
+    const file = { name: 'plan.pdf', mediaType: 'application/pdf', bytes: new Uint8Array([1]) }
+    let takes = true
+    const models = createWebChatModels({
+      ...deps((question, options) => {
+        asked.push({ question, files: (options.files ?? []).map((entry) => entry.name) })
+        return !takes && options.files !== undefined ? Promise.reject(new Error('Nothing was sent. No way was found to attach plan.pdf.')) : Promise.resolve({ text: 'Seen.' })
+      }),
+      files: () => Promise.resolve({ files: [file], left: ['old.png (no longer there)'] }),
+    })
+    const said = async (): Promise<string> => (await run(models)).map((chunk) => (chunk.type === 'text' ? chunk.text : '')).join('')
+    expect(await said()).toBe('Seen.')
+    expect(asked[0]?.files).toEqual(['plan.pdf'])
+    expect(asked[0]?.question).toMatch(/FILES ATTACHED TO THIS MESSAGE \w+\]\]\n- plan\.pdf/)
+    expect(asked[0]?.question).toContain('- old.png (no longer there)')
+    takes = false
+    expect(await said()).toBe('**Not attached:** No way was found to attach plan.pdf.\n\nSeen.')
+    expect(asked.at(-1)?.files).toEqual([])
+    expect(asked.at(-1)?.question).toContain('- plan.pdf: No way was found')
+    // Known now: not tried again at the next step, nor said again.
+    asked.length = 0
+    expect(await said()).toBe('Seen.')
+    expect(asked).toHaveLength(1)
+  })
+
   it('keeps to a size the web chat takes', () => {
     expect(webChatWindow({ model: 'gemini-2.5-pro' })).toBe(200_000)
     expect(webChatWindow({})).toBe(100_000)

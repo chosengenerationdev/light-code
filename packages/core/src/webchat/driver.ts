@@ -4,6 +4,7 @@ import { resolveModelCapabilities } from '../providers/models.js'
 import type { HostLanguageModels, HostModelRequest } from '../providers/hostModels.js'
 import { recoverTextToolCalls } from '../providers/textToolCalls.js'
 import type { ChatMessage, StreamChunk, ToolCall, ToolDefinition } from '../providers/types.js'
+import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import type { WebChatSetup } from './setup.js'
 import type { WebChatAnswered } from './tool.js'
@@ -41,7 +42,7 @@ export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride
  * The one message for a step. Each part is marked with a random word made for this message alone, so a file or a
  * command's output that contains something looking like a marker cannot pass itself off as the user.
  */
-export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly ToolDefinition[], mark: string): string {
+export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly ToolDefinition[], mark: string, attached: readonly string[] = [], notAttached: readonly string[] = []): string {
   const head = (part: string): string => `[[${part} ${mark}]]`
   const system = messages.filter((message) => message.role === 'system').map((message) => message.content)
   const names = new Map<string, string>()
@@ -65,6 +66,8 @@ export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly 
     )
   }
   parts.push(`${head('THE CONVERSATION SO FAR')}`, ...said)
+  if (attached.length > 0) parts.push(`${head('FILES ATTACHED TO THIS MESSAGE')}\n${attached.map((name) => `- ${name}`).join('\n')}\nLook at them directly. They are not in the workspace under these names.`)
+  if (notAttached.length > 0) parts.push(`${head('FILES THAT COULD NOT BE ATTACHED')}\n${notAttached.map((name) => `- ${name}`).join('\n')}\nYou cannot see these. Never guess what is in them.`)
   parts.push(
     `${head('YOUR TURN')}\nWrite only the assistant's next message, with no heading.${
       tools.length > 0
@@ -207,13 +210,18 @@ export interface WebChatDriverDeps {
   setup(): Promise<WebChatSetup | undefined>
   /** Every rule in `guard.ts`, checked before each step; the sentence saying what is wrong. */
   problem(): Promise<string | undefined>
-  ask(question: string, options: { signal?: AbortSignal; fresh: true; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
+  /** The pictures and files that go with this step (`files.ts`), and those left out. */
+  files?(messages: readonly ChatMessage[]): Promise<{ files: WebChatFile[]; left: string[] }>
+  ask(question: string, options: { signal?: AbortSignal; fresh: true; files?: WebChatFile[]; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
   log?(line: string): void
 }
 
 const NOT_SET_UP = 'The web chat is not set up: Settings → Agents → Web chat.'
 
 export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels {
+  /** Files the web chat page would not take, and why: said once, and not tried again at every step. */
+  const refused = new Map<string, string>()
+  const keyOf = (file: WebChatFile): string => `${file.name}|${String(file.bytes.length)}`
   return {
     label: 'The web chat',
     async listModels() {
@@ -231,14 +239,32 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       let wake: () => void = () => undefined
       let soFar: string | undefined
       let ended: { answer: WebChatAnswered } | { error: unknown } | undefined
-      deps
-        .ask(webChatPrompt(request.messages, tools, mark), {
+      const given = (await deps.files?.(request.messages)) ?? { files: [], left: [] }
+      const left = [...given.left]
+      const files = given.files.filter((file) => {
+        const why = refused.get(keyOf(file))
+        if (why !== undefined) left.push(`${file.name}: ${why}`)
+        return why === undefined
+      })
+      let couldNotAttach: string | undefined
+      const send = (attached: WebChatFile[], out: string[]): Promise<WebChatAnswered> =>
+        deps.ask(webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out), {
           fresh: true,
+          ...(attached.length > 0 ? { files: attached } : {}),
           ...(signal !== undefined ? { signal } : {}),
           onProgress: (progress) => {
             soFar = progress.phase === 'answering' ? progress.text : undefined
             wake()
           },
+        })
+      send(files, left)
+        .catch((error: unknown) => {
+          // Turned down before anything was typed: the step goes on without them, and says so.
+          const why = error instanceof Error ? error.message : String(error)
+          if (files.length === 0 || signal?.aborted === true || !/nothing was sent/i.test(why)) throw error
+          couldNotAttach = why.replace(/^nothing was sent\.\s*/i, '')
+          for (const file of files) refused.set(keyOf(file), couldNotAttach)
+          return send([], [...left, ...files.map((file) => `${file.name}: ${couldNotAttach ?? ''}`)])
         })
         .then(
           (answer) => (ended = { answer }),
@@ -252,11 +278,18 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         shown = text
         return chunk
       }
+      // Said first, and not left to the model to mention.
+      let said = false
+      const notAttached = (why: string): StreamChunk => {
+        said = true
+        return { type: 'text', text: `**Not attached:** ${why}\n\n` }
+      }
       while (ended === undefined) {
         await new Promise<void>((resolve) => {
           wake = resolve
           if (ended !== undefined) resolve()
         })
+        if (couldNotAttach !== undefined && !said) yield notAttached(couldNotAttach)
         const text = soFar === undefined ? '' : visibleSoFar(soFar, mark)
         if (text.length > shown.length && text.startsWith(shown)) yield more(text)
         // Said even with nothing new: a model that thinks for minutes is not a reply that went silent.
@@ -269,6 +302,7 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         throw ended.error
       }
       const { text: reply, note } = ended.answer
+      if (couldNotAttach !== undefined && !said) yield notAttached(couldNotAttach)
       if (note !== undefined) deps.log?.(`web chat: ${note}`)
       const text = visibleReply(reply, mark)
       if (text.startsWith(shown)) {

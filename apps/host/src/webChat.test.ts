@@ -39,7 +39,7 @@ const vm = require('node:vm')
 const parts = ['Here it is.\n\n', '${'```'}markdown guide.md\n', '# Guide\n', '${'```'}\n']
 // Driving the chat: a file is written, then its result is answered.
 const step = (q) => q.includes('[[RESULT OF write_to_file')
-  ? ['All ', 'done.']
+  ? ['All ', q.includes('### view_files') && !q.includes('### ask_web_chat') ? 'done.' : 'wrong tools']
   : ['I will write it.\n\n', '<tool_call name="write_to_file">\n<param name="path">data.json</param>\n<param name="con', 'tent">\n{"a": 1}\n</param>\n</tool_call>']
 const fetch = async (_url, init) => new Response(new ReadableStream({ async start(c) {
   const { q } = JSON.parse(init.body)

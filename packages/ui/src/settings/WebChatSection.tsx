@@ -249,7 +249,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             <span style={{ color: colors.muted }}>
               The web chat's model can drive this chat itself: read files, make changes and run commands with Light Code's tools, each approved as
               usual. <strong>Everything this chat works with is then sent to the web chat at every step without asking first</strong> - your
-              messages, the files it reads, the output of commands - and shows in your web chat history. Check that your organisation allows
+              messages, what you attach, the files it reads, the output of commands - and shows in your web chat history. Check that your organisation allows
               its web chat to be used this way. It is slower than a model reached directly.
             </span>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

@@ -363,6 +363,16 @@ describe.skipIf(!run)('files into the web chat window', () => {
     expect((await askThroughWindow(chrome, setupFor(), 'And now?', { waitMs: 60_000 })).answer).toBe('Got "And now?" with nothing')
   }, 90_000)
 
+  it('attaches to a conversation of its own, with a message as long as a step is, when it drives a chat', async () => {
+    await onPage('picker')
+    const setup = { ...setupFor(), pageUrl: `${base}/picker` }
+    const step = `Step.\n${'A line of the conversation.\n'.repeat(3000)}End.`
+    for (const files of [[text, big], [text, big], []]) {
+      const read = await askThroughWindow(chrome, setup, step, { waitMs: 60_000, fresh: true, files })
+      expect(read).toEqual({ answer: `Got "${step}" with ${files.length > 0 ? 'trades.csv of 15 and chart.png of 1600001' : 'nothing'}`, from: 'reply' })
+    }
+  }, 90_000)
+
   it('sends nothing when the page takes no files, or turns one down, and says so', async () => {
     await onPage('none')
     await expect(askThroughWindow(chrome, setupFor(), 'Never sent', { waitMs: 60_000, files: [text] })).rejects.toThrow(/Nothing was sent\. No way was found to attach trades\.csv/)

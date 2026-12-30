@@ -18,7 +18,8 @@ import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProble
 import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
 import type { WebChatFile } from '../webchat/attach.js'
-import { webChatImagesNote } from '../webchat/files.js'
+import { drivingImagesNote, filesForStep, webChatImagesNote } from '../webchat/files.js'
+import { createViewFilesTool } from '../webchat/attachTool.js'
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
@@ -4710,7 +4711,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     syncWebChatRelay()
     // Not while the web chat itself drives this chat: it would be asking itself.
     if (webChatDrives) {
-      // Nothing to consult.
+      combined.register(createViewFilesTool((paths) => paths.forEach((file) => webChatViewed.add(file))))
     } else if (chrome !== undefined && webChatFile !== undefined && cachedWebChat !== undefined) combined.register(createAskWebChatTool(askWebChatDeps(webChatTool, surface)))
     else if (webChatFile !== undefined && cachedWebChat !== undefined && webChatRelayOffered({ ...(webChatRelay !== undefined ? { except: webChatRelay.pipe } : {}) })) {
       combined.register(createAskWebChatTool(askWebChatDeps(relayedWebChatTool, surface)))
@@ -5961,6 +5962,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
   let cachedWebChat: WebChatSetup | undefined
   let webChatDrives = false
+  /** Files the web chat asked to see while it drives this chat, until the user's next message. */
+  const webChatViewed = new Set<string>()
   /** The capture under way: the phrase looked for, and what was found, until approved or cancelled. */
   let webChatCapture: { pageUrl: string; server: string; pageId: number | undefined; phrase: string; startedAt: number; candidates: CaptureCandidate[]; timer?: ReturnType<typeof setInterval> } | undefined
   const webChatHostChecks = new Map<string, { at: number; problem: string | undefined }>()
@@ -6151,6 +6154,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       problem: async () => (webChatServer() !== undefined ? webChatTool.problem() : relayedWebChatTool.problem()),
       ask: (question, options) => (webChatServer() !== undefined ? webChatTool.ask(question, options) : relayedWebChatTool.ask(question, options)),
       log: (line) => logger.info(line),
+      files: (messages) => filesForStep(messages, droppedFilesDir, [...webChatViewed]),
     }),
   }
 
@@ -6179,8 +6183,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         baseUrl: WEB_CHAT_BASE_URL,
         model: WEB_CHAT_MODEL,
         auth: { type: 'none' },
-        // Everything goes as text; a picture is for the vision model, if one is set.
-        modelCapabilities: { supportsVision: false },
+        // Pictures, and any other file, go in through the chat window (webchat/files.ts).
+        modelCapabilities: { supportsVision: true },
       }
       await configManager.save('user', { profiles: [...profiles, profile], ...(config.activeProfileId === undefined ? { activeProfileId: profile.id } : {}) })
       await postProfiles()
@@ -8965,6 +8969,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
      */
     schedule?: Schedule,
   ): Promise<void> {
+    webChatViewed.clear()
     if (workspaceRoot === undefined) {
       post({
         type: 'error',
@@ -9554,7 +9559,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           data: image.data,
         }))
         // Seen by this model, but a specialist is never shown a picture: saved, so its path can be put in a question.
-        if (visionForTurn !== undefined && hasSpecialists()) {
+        if (webChatDrives) {
+          const saved = await saveImages(path.join(droppedFilesDir, 'images'), images, 'attached').catch(() => [])
+          if (saved.length > 0) messageText = `${messageText}\n\n${drivingImagesNote(saved)}`
+        } else if (visionForTurn !== undefined && hasSpecialists()) {
           const saved = await saveImages(path.join(droppedFilesDir, 'images'), images, 'attached').catch(() => [])
           if (saved.length > 0) messageText = `${messageText}\n\n${pathsForSpecialistsNote(saved)}`
         } else if (cachedWebChat !== undefined) {

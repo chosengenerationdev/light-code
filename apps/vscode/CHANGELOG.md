@@ -2,7 +2,7 @@
 
 ## 0.290.0
 
-- **Your organisation's web chat as the coding assistant.** Settings → Agents → Web chat → **Use it as this chat's model**: the model behind it reads files, makes changes and runs commands with Light Code's tools, with the usual approvals. **Test as a coding assistant** checks first that it can. Everything the chat works with is sent to the web chat at every step, so check that your organisation allows it.
+- **Your organisation's web chat as the coding assistant.** Settings → Agents → Web chat → **Use it as this chat's model**: the model behind it reads files, makes changes and runs commands with Light Code's tools, with the usual approvals. **Test as a coding assistant** checks first that it can. **Attach anything** to such a chat - pictures, PDFs, Office files - and it goes into the web chat with your message. Everything the chat works with is sent to the web chat at every step, so check that your organisation allows it.
 
 ## 0.289.0
 

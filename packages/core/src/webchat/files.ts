@@ -3,6 +3,8 @@ import path from 'node:path'
 
 import { contentTypeFor } from '../atlassian/uploads.js'
 import { extractDocument } from '../documents/extract.js'
+import { isWithinRoot } from '../fs/confine.js'
+import type { ChatMessage } from '../providers/types.js'
 import { resolveToolPath } from '../tools/paths.js'
 import type { ToolExecutionContext } from '../tools/types.js'
 import type { WebChatFile } from './attach.js'
@@ -40,6 +42,74 @@ function fenced(name: string, text: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`{3,}/g)].map((run) => run[0].length))
   const fence = '`'.repeat(longest + 1)
   return `File: ${name}\n${fence}\n${text.replace(/\s+$/, '')}\n${fence}`
+}
+
+const PICTURE_EXTENSIONS: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/bmp': '.bmp' }
+
+/** Where the work in hand starts: the message the user sent when the assistant was not working. */
+function startOfWork(messages: readonly ChatMessage[]): number {
+  for (let at = messages.length - 1; at > 0; at -= 1) {
+    if (messages[at]?.role !== 'user') continue
+    const before = messages[at - 1]
+    if (before === undefined || before.role === 'system') return at
+    if (before.role === 'assistant' && (before.toolCalls ?? []).length === 0) return at
+    if (before.role === 'tool') {
+      const asked = messages.slice(0, at).filter((message) => message.role === 'assistant').at(-1)
+      const ended = asked?.role === 'assistant' && (asked.toolCalls ?? []).some((call) => call.name === 'attempt_completion' || call.name === 'ask_followup_question')
+      if (ended) return at
+    }
+  }
+  return 0
+}
+
+/**
+ * What goes with a step when the web chat drives the chat (`driver.ts`; asked for: "It should accept any attachment"): the
+ * pictures and dropped files of the work in hand, and those the model asked for. Each step is a conversation of its own, so
+ * they go with every step of it - and no longer, or a picture from the morning would be uploaded all day.
+ *
+ * A dropped file is known by the line the message box writes above its text, and is taken only from `dropsDir`.
+ */
+export async function filesForStep(messages: readonly ChatMessage[], dropsDir: string, asked: readonly string[]): Promise<{ files: WebChatFile[]; left: string[] }> {
+  const found: WebChatFile[] = []
+  const left: string[] = []
+  const paths = new Set<string>()
+  for (const message of messages.slice(startOfWork(messages))) {
+    if (message.role !== 'user') continue
+    for (const image of message.images ?? []) {
+      found.push({ name: `picture${PICTURE_EXTENSIONS[image.mediaType.toLowerCase()] ?? '.png'}`, mediaType: image.mediaType, bytes: new Uint8Array(Buffer.from(image.data, 'base64')) })
+    }
+    for (const [, saved] of message.content.matchAll(/^\(saved at (.+)\)$/gm)) {
+      if (saved !== undefined && isWithinRoot(path.resolve(saved), path.resolve(dropsDir))) paths.add(path.resolve(saved))
+    }
+  }
+  for (const file of asked) paths.add(file)
+  for (const file of paths) {
+    try {
+      const bytes = await fs.readFile(file)
+      if (bytes.length > 0) found.push({ name: path.basename(file), mediaType: mediaTypeOf(file, bytes), bytes: new Uint8Array(bytes) })
+    } catch {
+      left.push(`${path.basename(file)} (no longer there)`)
+    }
+  }
+  // The newest are the ones being talked about.
+  const files: WebChatFile[] = []
+  let total = 0
+  for (const file of found.reverse()) {
+    if (files.length >= MAX_WEB_CHAT_FILES || file.bytes.length > MAX_FILE_BYTES || total + file.bytes.length > MAX_TOTAL_BYTES) {
+      left.push(`${file.name} (${size(file.bytes.length)}: over the limit of ${String(MAX_WEB_CHAT_FILES)} files, ${size(MAX_TOTAL_BYTES)} together)`)
+      continue
+    }
+    total += file.bytes.length
+    files.unshift(file)
+  }
+  // Each by a name of its own, so the model and the page can tell them apart.
+  const names = new Set<string>()
+  for (const file of files) {
+    const { name, ext } = path.parse(file.name)
+    for (let n = 2; names.has(file.name.toLowerCase()); n += 1) file.name = `${name} (${String(n)})${ext}`
+    names.add(file.name.toLowerCase())
+  }
+  return { files, left }
 }
 
 /** Throws a sentence naming the file that cannot go, before anything is sent. */
@@ -87,4 +157,9 @@ export async function prepareQuestion(
 /** For a picture the user attached in Light Code, saved so that `ask_web_chat` can be given it. */
 export function webChatImagesNote(paths: string[]): string {
   return `(The attached image(s) are also saved: ${paths.join(', ')}. ask_web_chat can attach them, if the user wants the web chat to see them.)`
+}
+
+/** The same, while the web chat itself drives the chat. */
+export function drivingImagesNote(paths: string[]): string {
+  return `(The attached image(s) go to you with this message. They are also saved, for later: ${paths.join(', ')}.)`
 }

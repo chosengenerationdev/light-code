@@ -378,7 +378,7 @@ async function openAfresh(chrome: ChromeAccess, pageUrl: string, pageId: number 
       return
     }
   }
-  throw new Error('The web chat page did not finish opening, so nothing was sent. Check that you are signed in to it in Chrome.')
+  throw new Error('The web chat page did not finish opening. Check that you are signed in to it in Chrome.')
 }
 
 /** Text that is a page saying it is working, not an answer: "Thinking…", "Analysing your request". */

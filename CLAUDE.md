@@ -5722,6 +5722,10 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
 - `StreamChunk` gained `waiting`, so minutes of thinking are not a stalled stream.
 - **Test as a coding assistant** (`codingTest.ts`) learns two things kept in web-chat.json: `freshIds` (conversation ids in the captured body
   renewed at every question, `fresh.ts`) and `maxChars` (caps the window). Through the chat window, `fresh` reopens the page first.
+- **Attachments** (`filesForStep`, asked for: "It should accept any attachment"): the pictures and dropped files of the work in hand (from the
+  last message sent while the assistant was idle) go with **every** step, since each is a new conversation, plus what the model
+  asked for with `view_files` (read group, only while driving). Files force the chat window. Refused by the page: the step
+  goes on without them, starting with "Not attached", and they are not tried again. `supportsVision` is true on its profile.
 - **Not verified against the office's web chat.**
 
 ---

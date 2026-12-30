@@ -80,6 +80,8 @@ describe('offloading built-in tools to the documentation index', () => {
     expect(tools.length).toBeGreaterThan(90)
     // Hidden by the dispatcher already, offloadable or not.
     const alreadyHidden = new Set(['create_role', 'update_role', 'delete_role', 'read_role_prompt', 'update_plan', 'plan_progress', 'light_code_export_config', 'recall'])
+    // Only while the web chat drives the chat, in place of the three larger tools that consult it - never beside them.
+    alreadyHidden.add('view_files')
     const advertised = tools.filter((tool) => !isOffloadable(tool.name) && !alreadyHidden.has(tool.name))
     const offloaded = tools.filter((tool) => isOffloadable(tool.name))
     // Every tool on at once - the worst case. Before offloading this was ~38,800. 12,500 since the agentic workspace's

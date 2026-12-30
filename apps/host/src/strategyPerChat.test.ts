@@ -157,6 +157,12 @@ describe('a strategy chosen for a chat', () => {
     await host.post({ type: 'sendMessage', text: 'Rename the invoice module.' })
     await host.until((m) => m.type === 'done')
     expect(prompts.at(-1)).toContain('## Strategy: Review first')
+    // `done` comes before the save; the choice kept for an unsent chat goes once the chat itself is saved.
+    for (let looks = 0; looks < 200; looks += 1) {
+      if (!(await fs.readdir(dataDir, { recursive: true })).some((file) => /pending-chat[\\/][^\\/]+\.json$/.test(file))) break
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300))
     host = await restart()
     expect(await host.activeStrategy()).toMatchObject({ id: 'review-first' })
 

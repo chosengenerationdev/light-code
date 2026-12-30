@@ -4040,7 +4040,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     title: "Your organisation's web chat as the coding assistant",
     keywords: [
       'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
-      'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
+      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
     ],
     body: `
 **The model behind your organisation's web chat can be the assistant itself**: it reads files, makes changes and runs
@@ -4060,10 +4060,17 @@ printed. Choosing it is your approval of that; \`ask_web_chat\` still asks each 
 through your Chrome, signed in as you, to the approved backend address only, and may appear in your web chat history. Check
 that your organisation allows its web chat to be used this way - automated use may be limited or not permitted.
 
-**What to expect.** Slower than a model reached directly: a whole new message for every step. Pictures are not sent; set a
-vision model for those. Keep chats short: tick **Hand off automatically** or **Compact automatically** under the message box. The
+**What to expect.** Slower than a model reached directly: a whole new message for every step. Keep chats short: tick **Hand off automatically** or **Compact automatically** under the message box. The
 model is the one the web chat was captured with, or the one typed in the Web chat panel. Suggestions while typing never use
 it. The Auditor and Anti Hallucinator, and Fire Open Code's OpenCode, cannot use it as their model.
+
+**Attachments.** Paste, drop or attach anything as usual - pictures, PDFs, Word and Excel files, emails, zips. Each goes into the web
+chat with your message, as it is, and stays with it while the assistant works on that message. For a file already on your
+computer just name it: the assistant asks for it with \`view_files\`, which you approve. Up to 10 files and 50 MB at a time; a file dropped
+into the message box may be 20 MB. What a file can be is up to the web chat: if it takes no files of that kind, the reply starts with
+**Not attached** and the reason, and the work goes on without it. If it uploads to a site that is not allowed yet, allow it
+under **Files** in the Web chat panel. Steps with files are slower, since they go through the chat window; press **Test a file** in
+that panel to check it works.
 
 **If it goes wrong:** "stopped part way through a tool call" means the answer was cut; nothing was run - send "continue", and
 ask for long files in smaller parts. If it describes a step and does nothing, tell it to use the tool. If it is still thinking when
