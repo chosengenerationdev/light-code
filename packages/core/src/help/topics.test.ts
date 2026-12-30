@@ -177,6 +177,7 @@ describe('finding the right topic', () => {
       ['can the web chat be the expert', 'web-chat'],
       ['save what the web chat wrote into a file', 'web-chat'],
       ['how do I attach a file to the web chat', 'web-chat'],
+      ['what happens when the web chat does not take attachments', 'web-chat'],
       ['send a document to gemini in the web chat', 'web-chat'],
       ['how do I stop it using ask_claude', 'agents'],
       ['another chat cannot use ask_web_chat, can all chats share one web chat session', 'web-chat'],

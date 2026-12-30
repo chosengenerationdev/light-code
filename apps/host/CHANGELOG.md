@@ -1,5 +1,9 @@
 # @chosengeneration/light-code
 
+## 0.279.0
+
+- **Web chat: files it does not take are now sent in words.** When the web chat's page refuses an attachment, this computer reads it instead: a document goes as its text, a picture as a full description by your vision model (or your chat model, if it sees images). It works for questions to the web chat and while the web chat drives a chat, and the chat says which files went that way. Only a file that cannot be put into words is left out.
+
 ## 0.278.0
 
 - **Agentic board report: more issues, by JQL.** In **Report…**, tick **More issues from Jira, by JQL** and write any JQL, or press a button to start from one for the chosen dates. It adds to the issues the agent completed, or is the whole report when those are unticked. A Status column is added, issues Jira has not resolved are listed as such, and copy and Excel export include them. The last JQL is remembered.

@@ -291,6 +291,28 @@ describe('a step', () => {
     expect(asked).toHaveLength(1)
   })
 
+  // Asked for: "if not able to give files to web chat as attachment ... describe the attachment to web chat agent".
+  it('gives a file the page does not take in words, at every step, and names what cannot be put into words', async () => {
+    const asked: { files: string[]; question: string }[] = []
+    const of = (name: string) => ({ name, mediaType: 'x', bytes: new Uint8Array([name.length]) })
+    const models = createWebChatModels({
+      ...deps((question, options) => {
+        asked.push({ question, files: (options.files ?? []).map((entry) => entry.name) })
+        return options.files !== undefined ? Promise.reject(new Error('Nothing was sent. No attach button. Its text can go in the question instead (filesAs "text"), if it has any.')) : Promise.resolve({ text: 'Seen.' })
+      }),
+      files: () => Promise.resolve({ files: [of('chart.png'), of('data.zip')], left: [] }),
+      words: (file, request) => Promise.resolve(file.name === 'chart.png' ? { name: file.name, text: `Sales fell. (${request})`, how: 'described by Local' } : { name: file.name, problem: 'it holds no text' }),
+    })
+    expect(textOf(await run(models))).toBe('**Not attached:** No attach button. The web chat was given this in words instead: chart.png (described by Local).\n\nSeen.')
+    const question = asked.at(-1)!.question
+    expect(question).toContain('chart.png (described by Local):\nFile: chart.png\n```\nSales fell. (Hi)\n```')
+    expect(question).toContain('- data.zip: No attach button. In words: it holds no text')
+    asked.length = 0
+    expect(textOf(await run(models))).toBe('Seen.')
+    expect(asked).toHaveLength(1)
+    expect(asked[0]!.question).toContain('Sales fell.')
+  })
+
   it('keeps to a size the web chat takes', () => {
     expect(webChatWindow({ model: 'gemini-2.5-pro' })).toBe(200_000)
     expect(webChatWindow({})).toBe(100_000)

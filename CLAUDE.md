@@ -5761,6 +5761,11 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
   and the asker tries the next. `askHere`/`readHere` never pass on - what the relay serves. `webchat/tabs.ts`: a question leases
   its tab in the tab's own sessionStorage (two servers can be on one Chrome): typed ones alone, direct ones shared. A new tab gets
   the sign-in headers from its sibling over a BroadcastChannel, never through Light Code. Relay: 4 at once (`AT_ONCE`).
+- **What the page does not take goes in words** (VS Code 0.295.0, host 0.279.0, Fire Code 0.189.0, Fire Open Code 0.3.65; asked
+  for: "describe the attachment to web chat agent, same for image too ... make use of vision model"). `webchat/describe.ts`
+  `FileReader`: a document's text, a picture described by the vision model, else a chat model that sees images, never the web
+  chat; kept by content, since every step needs it. Used by `ask_web_chat` and the driver, only on "Nothing was sent". The
+  approval says it may happen. A file with neither is named as missing. `look_at_image` is offered while the web chat drives.
 - **Not verified against the office's web chat.**
 
 ## 12cg. Every provider under OpenCode, and one web chat Chrome (VS Code 0.293.0, host 0.277.0, Fire Code 0.187.0, Fire Open Code 0.3.63)

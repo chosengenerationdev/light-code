@@ -5,7 +5,8 @@ import { writeToFileTool } from '../tools/writeToFile.js'
 import { answerHeading, codeBlocks, describeAnswer, type WebChatAnswers } from './answers.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering } from './chrome.js'
-import { MAX_WEB_CHAT_FILES, prepareQuestion, type PreparedQuestion } from './files.js'
+import type { FileInWords, FileWords } from './describe.js'
+import { fenced, MAX_WEB_CHAT_FILES, prepareQuestion, type PreparedQuestion } from './files.js'
 
 /**
  * `ask_web_chat`: consult the model behind the office's web chat (Gemini, at the time it was asked for) through the
@@ -27,7 +28,7 @@ const schema = z.object({
       'The whole question, with the code, error or output it is about pasted in: the model behind the web chat cannot see this workspace or chat. The user approves this exact text before it is sent.',
     ),
   files: z.array(z.string().min(1)).max(MAX_WEB_CHAT_FILES).optional().describe('Paths of files to send with it: documents, images, code.'),
-  filesAs: z.enum(['attach', 'text']).optional().describe('attach (default): uploaded as files. text: their text written into the question - when the web chat takes no files.'),
+  filesAs: z.enum(['attach', 'text']).optional().describe('attach (default): uploaded as files. text: their text written into the question, a picture described in words by the vision model. Leave it out unless asked: a file the web chat does not take is sent that way by itself.'),
 })
 
 export type AskWebChatParams = z.infer<typeof schema>
@@ -44,6 +45,8 @@ export interface AskWebChatDeps {
   /** Every rule in `guard.ts`, checked now; the sentence saying what is wrong, or undefined. */
   problem(): Promise<string | undefined>
   ask(question: string, options: { signal?: AbortSignal; waitMs?: number; files?: WebChatFile[] }): Promise<WebChatAnswered>
+  /** A file the page would not take, put into words here (`describe.ts`). */
+  words?(file: WebChatFile, request: string, signal?: AbortSignal): Promise<FileInWords>
   /** Kept whole for `save_web_chat_answer`. */
   answers?: WebChatAnswers
   /** Less than the setting, where the caller itself gives up sooner (OpenCode). */
@@ -84,7 +87,9 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
         kind: 'text',
         text:
           prepared.files.length > 0
-            ? `Attached in the web chat window in your Chrome, with the question typed in and sent, as you would. The files go where the chat page uploads them - its own site, the approved backend's, or one you allowed, and no other:\n${where}\n\nFiles sent, whole:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nThe exact text typed:\n\n${prepared.question}`
+            ? `Attached in the web chat window in your Chrome, with the question typed in and sent, as you would. The files go where the chat page uploads them - its own site, the approved backend's, or one you allowed, and no other:\n${where}\n\nFiles sent, whole:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nIf the web chat does not take one, it goes in words instead, written after the question: a document's text, or your vision model's description of a picture.\n\nThe exact text typed:\n\n${prepared.question}`
+            : prepared.describe.length > 0
+            ? `Sent to the web chat's approved backend address only:\n${where}\n\nWritten after the question, in words:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nThe exact text sent before them:\n\n${prepared.question}`
             : destination?.method === 'window'
             ? `Typed into the web chat window in your Chrome and sent, as you would; the answer is read from its reply from the approved backend address only:\n${where}\n\nThe exact text typed:\n\n${prepared.question}`
             : `Sent through your Chrome, signed in as you, to the web chat's approved backend address only:\n${where}\n\nThe exact text sent:\n\n${prepared.question}`,
@@ -98,11 +103,41 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
       try {
         const prepared = approved?.key === JSON.stringify(params) ? approved.prepared : await prepareQuestion(params, context)
         approved = undefined
-        const answer = await deps.ask(prepared.question, {
-          ...(prepared.files.length > 0 ? { files: prepared.files } : {}),
+        const ask = (question: string, files: WebChatFile[]): Promise<WebChatAnswered> => deps.ask(question, {
+          ...(files.length > 0 ? { files } : {}),
           ...(context.signal !== undefined ? { signal: context.signal } : {}),
           ...(deps.maxWaitMs !== undefined ? { waitMs: deps.maxWaitMs } : {}),
         })
+        /** The question with these files in words after it; undefined when not one of them could be. */
+        const inWords = async (files: WebChatFile[]): Promise<{ question: string; said: string } | { missing: string }> => {
+          const read = await Promise.all(files.map(async (file): Promise<FileInWords> => (await deps.words?.(file, params.question, context.signal)) ?? { name: file.name, problem: 'it cannot be put into words here' }))
+          const got = read.filter((entry): entry is FileWords => 'text' in entry)
+          const missing = read.flatMap((entry) => ('problem' in entry ? [`${entry.name}: ${entry.problem}`] : []))
+          if (got.length === 0) return { missing: missing.join('; ') }
+          return {
+            question: [prepared.question, ...got.map((entry) => `(${entry.name} could not be attached, so this is ${entry.how}.)\n${fenced(entry.name, entry.text)}`), ...(missing.length > 0 ? [`(Not included, so do not guess what is in them: ${missing.join('; ')})`] : [])].join('\n\n'),
+            said: `${got.map((entry) => `${entry.name} was sent as ${entry.how.startsWith('described') ? `a description (${entry.how})` : entry.how}`).join('; ')}${missing.length > 0 ? `. Not sent: ${missing.join('; ')}` : ''}`,
+          }
+        }
+        let answer: WebChatAnswered
+        if (prepared.describe.length > 0) {
+          const words = await inWords(prepared.describe)
+          if ('missing' in words) return { content: `Nothing was sent. ${words.missing}`, isError: true }
+          answer = await ask(words.question, [])
+          answer = { ...answer, note: [answer.note, `${words.said}.`].filter(Boolean).join(' ') }
+        } else {
+          try {
+            answer = await ask(prepared.question, prepared.files)
+          } catch (error) {
+            // Turned down before anything was typed, so asking once more in words does not ask twice.
+            const why = error instanceof Error ? error.message : String(error)
+            if (prepared.files.length === 0 || context.signal?.aborted === true || !/nothing was sent/i.test(why)) throw error
+            const words = await inWords(prepared.files)
+            if ('missing' in words) throw new Error(`${why} It could not be sent in words either: ${words.missing}`, { cause: error })
+            answer = await ask(words.question, [])
+            answer = { ...answer, note: [answer.note, `The web chat did not take the files (${why.replace(/^nothing was sent\.\s*/i, '').split(' Its text can go in')[0] ?? ''}). ${words.said}.`].filter(Boolean).join(' ') }
+          }
+        }
         deps.answers?.add({ question: params.question, text: answer.text })
         return { content: `${answerHeading(destination.model, answer.text, answer.note)}\n\n${answer.text}` }
       } catch (error) {

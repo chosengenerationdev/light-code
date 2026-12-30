@@ -18,6 +18,7 @@ import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProble
 import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
 import type { WebChatFile } from '../webchat/attach.js'
+import { FileReader } from '../webchat/describe.js'
 import { drivingImagesNote, filesForStep, webChatImagesNote } from '../webchat/files.js'
 import { createViewFilesTool } from '../webchat/attachTool.js'
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
@@ -4727,7 +4728,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
     // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts). Under OpenCode, whenever a
     // vision model is set: what matters there is OpenCode's model, which a pasted picture is checked against.
-    if (cachedVisionTool || (surface === 'opencode' && cachedVisionSet)) combined.register(lookAtImageTool)
+    // And while the web chat drives, for a picture its page would not take.
+    if (cachedVisionTool || ((surface === 'opencode' || webChatDrives) && cachedVisionSet)) combined.register(lookAtImageTool)
     /*
      * Python tools are adapted into the ordinary Tool interface, exactly as MCP tools are.
      * That is the design choice that matters: the loop, the approval gate and mode filtering
@@ -6213,11 +6215,31 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return (progress) => post({ type: 'webChatProgress', question, ...progress })
   }
 
+  /**
+   * Reads files the web chat would not take. Pictures go to the vision model, else to this chat's own model or the one
+   * chosen for every chat, where that sees images - never to the web chat, which has just turned them down.
+   */
+  const webChatReader = new FileReader(async () => {
+    const config = await loadSettings()
+    const vision = (config.profiles ?? []).find((profile) => profile.id === config.visionModel?.profileId)
+    if (vision !== undefined && !isWebChatProfile(vision)) return visionModelFrom(config)
+    const shared = (config.profiles ?? []).find((profile) => profile.id === config.activeProfileId)
+    const seeing = [chatProfile(config), shared].find((profile) => profile !== undefined && !isWebChatProfile(profile) && resolveModelCapabilities(profile.model, profile.modelCapabilities).supportsVision)
+    if (seeing === undefined) return undefined
+    return { label: seatLabel(seeing, undefined), provider: () => createChatProvider(seeing, httpClient, observerStrategy(config, seeing), logger, hostModelSources) }
+  })
+  const webChatWords: NonNullable<AskWebChatDeps['words']> = async (file, request, signal) => {
+    const words = await webChatReader.read(file, request, signal)
+    observerHub.event({ kind: 'behind', at: Date.now(), area: 'web chat', summary: `${file.name} was not taken by the web chat; ${'text' in words ? `sent in words instead (${words.how})` : `not sent: ${words.problem}`}.` })
+    return words
+  }
+
   /** The web chat for this chat's own tool calls: what was asked is remembered, and the answer shown as it comes. */
   function askWebChatDeps(way: typeof webChatTool | typeof relayedWebChatTool, surface?: string): AskWebChatDeps {
     return {
       destination: way.destination,
       problem: way.problem,
+      words: webChatWords,
       answers: webChatAnswers,
       // OpenCode gives up on a tool after two minutes, so the answer is read later there instead.
       ...(surface === 'opencode' ? { maxWaitMs: 90_000 } : {}),
@@ -6237,6 +6259,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ask: (question, options) => (webChatServer() !== undefined ? webChatTool.ask(question, options) : relayedWebChatTool.ask(question, options)),
       log: (line) => logger.info(line),
       files: (messages) => filesForStep(messages, droppedFilesDir, [...webChatViewed]),
+      words: webChatWords,
     }),
   }
 

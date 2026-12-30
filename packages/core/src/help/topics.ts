@@ -3949,7 +3949,7 @@ transcript was written.
       'web chat', 'webchat', 'another chat', 'other chats', 'one session', 'share the session', 'shared session', 'gemini', 'ask_web_chat', 'chrome', 'chrome mcp', 'chrome devtools', 'browser', 'internal chat',
       'consult gemini', 'second opinion', 'capture', 'backend address', 'chat window', 'another site', 'on another site', 'test both ways', 'backup way', 'primary way', 'fix it for me', 'cannot be used yet', 'must include', 'which chrome', 'devtoolsactiveport', 'could not connect to chrome', 'remote debugging', 'already running', 'isolated', 'wrong answer', 'answer extraction', 'inside the network', 'outside the organisation',
       'read_web_chat', 'save_web_chat_answer', 'thinking model', 'takes a long time', 'gave up', 'did not respond', 'already responded', 'wait for the web chat', 'web chat as expert', 'save the answer', 'web chat document',
-      'attach a file to the web chat', 'attach files', 'send a file', 'upload to the web chat', 'send a document to gemini', 'test a file', 'filesas',
+      'attach a file to the web chat', 'web chat does not take files', 'web chat cannot take attachments', 'describe the attachment', 'describe a picture for the web chat', 'attach files', 'send a file', 'upload to the web chat', 'send a document to gemini', 'test a file', 'filesas',
     ],
     body: `
 **\`ask_web_chat\` consults the model behind your organisation's internal web chat** - for when a model (Gemini, say) is
@@ -4031,7 +4031,10 @@ is 90 seconds, because OpenCode itself gives up after two minutes; the answer is
 read - 25 MB each, 50 MB together. The approval lists every file with its size.
 - **As files (the usual way):** each is put into the chat page in your Chrome as you would - its file picker, its attach
   button, a drop or a paste, whichever the page takes - and the question is sent once the upload has finished. If the page
-  takes no files, or turns one down, nothing is sent and the reason is given.
+  takes no files, or turns one down, it is **put into words on this computer** and sent in the question instead: a document's text (Word,
+  Excel, PDF, mail, code, up to 60,000 characters each), or for a picture a full description by your **vision model** (Settings →
+  Agents → Vision model; without one, by your own chat model if it sees images). The answer says so. A zip, a scanned PDF or a
+  picture with no model to describe it cannot be put into words: that file is named as missing, and with nothing left to send, nothing is sent.
 - **As text:** ask for the file's text to be written into the question. Works with a web chat that takes no files, for
   text, code, Word, Excel, PDF and Outlook messages.
 - **Where the files go:** to the chat page's own site or the approved backend's site. If the page uploads them to another
@@ -4103,13 +4106,14 @@ that your organisation allows its web chat to be used this way - automated use m
 
 **What to expect.** Slower than a model reached directly: a whole new message for every step. Keep chats short: tick **Hand off automatically** or **Compact automatically** under the message box. The
 model is the one the web chat was captured with, or the one typed in the Web chat panel. Suggestions while typing never use
-it. The Auditor and Anti Hallucinator, and Fire Open Code's OpenCode, cannot use it as their model.
+it. The Auditor and Anti Hallucinator cannot use it as their model; Fire Open Code's OpenCode can.
 
 **Attachments.** Paste, drop or attach anything as usual - pictures, PDFs, Word and Excel files, emails, zips. Each goes into the web
 chat with your message, as it is, and stays with it while the assistant works on that message. For a file already on your
 computer just name it: the assistant asks for it with \`view_files\`, which you approve. Up to 10 files and 50 MB at a time; a file dropped
 into the message box may be 20 MB. What a file can be is up to the web chat: if it takes no files of that kind, the reply starts with
-**Not attached** and the reason, and the work goes on without it. If it uploads to a site that is not allowed yet, allow it
+**Not attached** and the reason, and the file goes **in words** instead: a document's text, or your vision model's description of a
+picture (it can ask more about the picture with look_at_image). Only a file that cannot be put into words is left out, and the web chat is told so. If it uploads to a site that is not allowed yet, allow it
 under **Files** in the Web chat panel. Steps with files are slower, since they go through the chat window; press **Test a file** in
 that panel to check it works.
 

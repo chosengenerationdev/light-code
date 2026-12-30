@@ -11,7 +11,9 @@ import type { ChatMessage } from '../providers/types.js'
 import type { ToolExecutionContext } from '../tools/types.js'
 import { webChatExchange } from './answers.js'
 import type { WebChatFile } from './attach.js'
+import { FileReader } from './describe.js'
 import { filesForStep, prepareQuestion } from './files.js'
+import type { ChatProvider } from '../providers/types.js'
 import { createAskWebChatTool, type AskWebChatParams } from './tool.js'
 
 /** Asked for: "Provide ways to attach files to web chat too". What is approved, and what then goes. The page: chromeReal.test.ts. */
@@ -54,6 +56,55 @@ describe('files with a web chat question', () => {
     expect(sent[0]?.question).toBe('Summarise it.')
     expect(new TextDecoder().decode(sent[0]?.files?.[0]?.bytes)).toBe('id,amount\n1,20\n')
     expect(sent[0]?.files?.[0]).toMatchObject({ name: 'trades.csv', mediaType: 'text/csv' })
+  })
+
+  it('puts what the page does not take into words: a document as its text, a picture described, once each', async () => {
+    const context = workspace({ 'notes.txt': 'Ship on Friday.', 'chart.png': new Uint8Array([0x89, 0x50, 0]), 'data.bin': new Uint8Array([1, 0, 2]) })
+    const seen: string[] = []
+    const provider = {
+      async *streamChat(messages: ChatMessage[]) {
+        seen.push(String(messages[1]?.content))
+        yield { type: 'text' as const, text: 'A bar chart: Q4 is lowest.' }
+      },
+    } as unknown as ChatProvider
+    const reader = new FileReader(async () => ({ label: 'Local · vl', provider: () => provider }))
+    const sent: { question: string; files: number }[] = []
+    let refuse = 'Nothing was sent. The web chat has no way to attach.'
+    const tool = createAskWebChatTool({
+      destination: async () => ({ backend: 'https://ai.example.internal/api' }),
+      problem: async () => undefined,
+      words: (file, request, signal) => reader.read(file, request, signal),
+      ask: async (question, options) => {
+        sent.push({ question, files: options.files?.length ?? 0 })
+        if (options.files !== undefined) throw new Error(refuse)
+        return { text: 'Yes.' }
+      },
+    })
+    const params: AskWebChatParams = { question: 'Are we late?', files: ['notes.txt', 'chart.png', 'data.bin'] }
+    expect((await tool.preview?.(params, context) as { text: string }).text).toContain('it goes in words instead')
+    const result = await tool.execute(params, context)
+    expect(result.isError).toBeUndefined()
+    expect(result.content).toContain('chart.png was sent as a description (described by Local · vl)')
+    expect(sent.map((entry) => entry.files)).toEqual([3, 0])
+    expect(sent[1]!.question).toContain('Ship on Friday.')
+    expect(sent[1]!.question).toContain('Q4 is lowest.')
+    expect(sent[1]!.question).toContain('data.bin: it holds no text')
+    expect(seen[0]).toContain('Are we late?')
+    await tool.execute(params, context)
+    expect(seen).toHaveLength(1)
+    // Asked for as text from the start: the picture is described after the approval.
+    const asText = await tool.execute({ ...params, files: ['chart.png'], filesAs: 'text' }, context)
+    expect(asText.isError).toBeUndefined()
+    expect(sent.at(-1)!.question).toContain('Q4 is lowest.')
+    // Once the question may have gone, it is never asked again; and nothing to say in words means nothing is sent.
+    refuse = 'The page went away.'
+    sent.length = 0
+    expect((await tool.execute(params, context)).isError).toBe(true)
+    refuse = 'Nothing was sent.'
+    expect((await tool.execute({ question: 'q', files: ['data.bin'] }, context)).content).toContain('could not be sent in words either')
+    expect(sent).toHaveLength(2)
+    const blind = await new FileReader(async () => undefined).read({ name: 'a.png', mediaType: 'image/png', bytes: new Uint8Array([1]) }, '')
+    expect(blind).toMatchObject({ problem: expect.stringContaining('Vision model') as string })
   })
 
   it('writes the text into the question instead, in a fence the file cannot close', async () => {

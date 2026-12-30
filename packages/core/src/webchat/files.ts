@@ -8,6 +8,7 @@ import type { ChatMessage } from '../providers/types.js'
 import { resolveToolPath } from '../tools/paths.js'
 import type { ToolExecutionContext } from '../tools/types.js'
 import type { WebChatFile } from './attach.js'
+import { isPicture } from './describe.js'
 
 /** The files of one `ask_web_chat`, read once: what the approval lists is what is sent. */
 
@@ -22,6 +23,8 @@ export interface PreparedQuestion {
   question: string
   /** Put into the page as files. */
   files: WebChatFile[]
+  /** Pictures to be described in words, once approved (`filesAs: "text"`). */
+  describe: WebChatFile[]
   /** One line per file, for the approval. */
   listed: string[]
 }
@@ -38,7 +41,7 @@ function mediaTypeOf(name: string, bytes: Uint8Array): string {
 }
 
 /** A fence longer than any in the text, so the file cannot close it. */
-function fenced(name: string, text: string): string {
+export function fenced(name: string, text: string): string {
   const longest = Math.max(2, ...[...text.matchAll(/`{3,}/g)].map((run) => run[0].length))
   const fence = '`'.repeat(longest + 1)
   return `File: ${name}\n${fence}\n${text.replace(/\s+$/, '')}\n${fence}`
@@ -118,6 +121,7 @@ export async function prepareQuestion(
   context: ToolExecutionContext,
 ): Promise<PreparedQuestion> {
   const files: WebChatFile[] = []
+  const describe: WebChatFile[] = []
   const listed: string[] = []
   const texts: string[] = []
   let total = 0
@@ -142,6 +146,12 @@ export async function prepareQuestion(
       listed.push(`${shown} (${size(bytes.length)}) from ${requested}`)
       continue
     }
+    const picture = { name, mediaType: mediaTypeOf(name, bytes), bytes: new Uint8Array(bytes) }
+    if (isPicture(picture)) {
+      describe.push(picture)
+      listed.push(`${name} (a picture: described in words by your vision model) from ${requested}`)
+      continue
+    }
     const document = extractDocument(resolved.realPath, bytes)
     if (document.kind === 'text' && bytes.subarray(0, 8192).includes(0)) throw new Error(`${name} has no text to write into the question. Attach it as a file instead (filesAs "attach").`)
     texts.push(fenced(name, document.text))
@@ -151,7 +161,13 @@ export async function prepareQuestion(
   if (question.length > Math.max(MAX_TEXT, params.question.length)) {
     throw new Error(`The question with the files' text is ${question.length.toLocaleString('en-US')} characters; at most ${MAX_TEXT.toLocaleString('en-US')} fit. Attach them as files, or send the parts that matter.`)
   }
-  return { question, files, listed }
+  return { question, files, describe, listed }
+}
+
+/** The work in hand's own request: what a description of a picture has to serve. */
+export function requestOfWork(messages: readonly ChatMessage[]): string {
+  const message = messages[startOfWork(messages)]
+  return message?.role === 'user' ? message.content : ''
 }
 
 /** For a picture the user attached in Light Code, saved so that `ask_web_chat` can be given it. */
@@ -161,5 +177,5 @@ export function webChatImagesNote(paths: string[]): string {
 
 /** The same, while the web chat itself drives the chat. */
 export function drivingImagesNote(paths: string[]): string {
-  return `(The attached image(s) go to you with this message. They are also saved, for later: ${paths.join(', ')}.)`
+  return `(The attached image(s) go to you with this message. They are also saved, for later: ${paths.join(', ')}. If one could not be attached, look_at_image - where you have it - answers questions about it.)`
 }

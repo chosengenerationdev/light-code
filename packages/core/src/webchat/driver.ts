@@ -4,6 +4,8 @@ import { resolveModelCapabilities } from '../providers/models.js'
 import type { HostLanguageModels, HostModelRequest } from '../providers/hostModels.js'
 import { recoverTextToolCalls } from '../providers/textToolCalls.js'
 import type { ChatMessage, StreamChunk, ToolCall, ToolDefinition } from '../providers/types.js'
+import type { FileInWords, FileWords } from './describe.js'
+import { fenced, requestOfWork } from './files.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import { splitNarration } from './narration.js'
@@ -43,7 +45,7 @@ export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride
  * The one message for a step. Each part is marked with a random word made for this message alone, so a file or a
  * command's output that contains something looking like a marker cannot pass itself off as the user.
  */
-export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly ToolDefinition[], mark: string, attached: readonly string[] = [], notAttached: readonly string[] = []): string {
+export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly ToolDefinition[], mark: string, attached: readonly string[] = [], notAttached: readonly string[] = [], inWords: readonly FileWords[] = []): string {
   const head = (part: string): string => `[[${part} ${mark}]]`
   const system = messages.filter((message) => message.role === 'system').map((message) => message.content)
   const names = new Map<string, string>()
@@ -68,6 +70,15 @@ export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly 
   }
   parts.push(`${head('THE CONVERSATION SO FAR')}`, ...said)
   if (attached.length > 0) parts.push(`${head('FILES ATTACHED TO THIS MESSAGE')}\n${attached.map((name) => `- ${name}`).join('\n')}\nLook at them directly. They are not in the workspace under these names.`)
+  if (inWords.length > 0) {
+    const already = messages.map((message) => message.content).join('\n')
+    parts.push(
+      `${head('FILES IN WORDS')}\nThese could not be attached, so the program read them for you. A description of a picture is another model's: rely on it, and say so where a detail decides something.${tools.some((tool) => tool.name === 'look_at_image') ? ' To ask more about a picture, use look_at_image with the path it is saved under.' : ''}\n\n${inWords
+        // A dropped file's text is in the message that brought it.
+        .map((file) => (file.text.length > 200 && already.includes(file.text.slice(0, 200)) ? `${file.name}: its text is in the conversation above.` : `${file.name} (${file.how}):\n${fenced(file.name, file.text)}`))
+        .join('\n\n')}`,
+    )
+  }
   if (notAttached.length > 0) parts.push(`${head('FILES THAT COULD NOT BE ATTACHED')}\n${notAttached.map((name) => `- ${name}`).join('\n')}\nYou cannot see these. Never guess what is in them.`)
   parts.push(
     `${head('YOUR TURN')}\nWrite only the assistant's next message, with no heading. Never write your thinking or progress into it ("Assessing requirements", "Validating logic"): only what the user should read.${
@@ -298,6 +309,8 @@ export interface WebChatDriverDeps {
   problem(): Promise<string | undefined>
   /** The pictures and files that go with this step (`files.ts`), and those left out. */
   files?(messages: readonly ChatMessage[]): Promise<{ files: WebChatFile[]; left: string[] }>
+  /** A file the page would not take, put into words here (`describe.ts`). */
+  words?(file: WebChatFile, request: string, signal?: AbortSignal): Promise<FileInWords>
   ask(question: string, options: { signal?: AbortSignal; fresh: true; model?: string; files?: WebChatFile[]; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
   log?(line: string): void
 }
@@ -333,15 +346,22 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       let thinking = ''
       let ended: { answer: WebChatAnswered } | { error: unknown } | undefined
       const given = (await deps.files?.(request.messages)) ?? { files: [], left: [] }
-      const left = [...given.left]
-      const files = given.files.filter((file) => {
-        const why = refused.get(keyOf(file))
-        if (why !== undefined) left.push(`${file.name}: ${why}`)
-        return why === undefined
-      })
+      const files = given.files.filter((file) => !refused.has(keyOf(file)))
+      /** Files the page will not take: in words where this machine can, else named as missing. */
+      const inWords = async (turnedDown: WebChatFile[]): Promise<{ words: FileWords[]; out: string[] }> => {
+        const read = await Promise.all(
+          turnedDown.map(async (file): Promise<FileInWords> => {
+            const words = await deps.words?.(file, requestOfWork(request.messages), signal)
+            wake()
+            const why = refused.get(keyOf(file)) ?? 'the web chat did not take it'
+            return words === undefined ? { name: file.name, problem: why } : 'problem' in words ? { name: file.name, problem: `${why} In words: ${words.problem}` } : words
+          }),
+        )
+        return { words: read.filter((entry): entry is FileWords => 'text' in entry), out: [...given.left, ...read.flatMap((entry) => ('problem' in entry ? [`${entry.name}: ${entry.problem}`] : []))] }
+      }
       let couldNotAttach: string | undefined
-      const send = (attached: WebChatFile[], out: string[]): Promise<WebChatAnswered> =>
-        deps.ask(webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out), {
+      const send = (attached: WebChatFile[], { words, out }: { words: FileWords[]; out: string[] }): Promise<WebChatAnswered> =>
+        deps.ask(webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out, words), {
           fresh: true,
           ...(request.model !== WEB_CHAT_MODEL ? { model: request.model } : {}),
           ...(attached.length > 0 ? { files: attached } : {}),
@@ -352,14 +372,18 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
             wake()
           },
         })
-      send(files, left)
-        .catch((error: unknown) => {
+      inWords(given.files.filter((file) => refused.has(keyOf(file))))
+        .then((read) => send(files, read))
+        .catch(async (error: unknown) => {
           // Turned down before anything was typed: the step goes on without them, and says so.
           const why = error instanceof Error ? error.message : String(error)
           if (files.length === 0 || signal?.aborted === true || !/nothing was sent/i.test(why)) throw error
-          couldNotAttach = why.replace(/^nothing was sent\.\s*/i, '')
-          for (const file of files) refused.set(keyOf(file), couldNotAttach)
-          return send([], [...left, ...files.map((file) => `${file.name}: ${couldNotAttach ?? ''}`)])
+          const reason = why.replace(/^nothing was sent\.\s*/i, '').replace(/ Its text can go in the question instead.*$/, '')
+          for (const file of files) refused.set(keyOf(file), reason)
+          const read = await inWords(given.files)
+          const told = read.words.filter((entry) => files.some((file) => file.name === entry.name)).map((entry) => `${entry.name} (${entry.how})`)
+          couldNotAttach = told.length > 0 ? `${reason} The web chat was given this in words instead: ${told.join(', ')}.` : reason
+          return send([], read)
         })
         .then(
           (answer) => (ended = { answer }),
