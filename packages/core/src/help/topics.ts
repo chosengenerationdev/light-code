@@ -4065,7 +4065,9 @@ questions are answered at a time and the rest wait their turn. Extra tabs of the
 are used again. If one program holds the web chat's Chrome, the others go through it by themselves, so there is nothing to
 release; a window still on an older version may have to be reloaded.
 
-**What is thinking and what is a reply.** What the model says before a tool call, its thinking, and progress notes such as
+**What is thinking and what is a reply.** Headings a model writes about its own work at the start of a reply ("Assessing
+requirements", "Validating logic"), its thinking,
+what it says before a tool call, and progress notes such as
 "Searching…" go into the folded thought process above the step. Replies hold only its answer.
 
 **What is sent, and that it is not asked each time.** A web chat remembers nothing reliably and has no tools, so every step

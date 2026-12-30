@@ -1,5 +1,9 @@
 # @chosengeneration/fire-code
 
+## 0.185.0 (Fire Open Code 0.3.61)
+
+- **The web chat's "Assessing requirements", "Validating logic" lines are thinking, not the reply.** Some models write such headings and notes about their own work into the answer itself. They now go into the folded thought process, however the web chat sends them, and no longer appear in `ask_web_chat` answers.
+
 ## 0.184.0 (Fire Open Code 0.3.60)
 
 - **Tidier chats when the web chat drives.** What the model says before each step, its thinking, and the web chat's progress notes ("Searching…") now go into the folded thought process. Replies show only the answer.

@@ -5730,6 +5730,10 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
   informational message"). A reply under 600 characters is held back while tools are offered; one already shown is taken back
   with the chunk `textWasReasoning`. `splitReply` (answer.ts) sets events labelled progress/thinking apart when they share the
   answer's field - progress only when what is left is plainly a whole answer, since some chats send the answer that way.
+- **Thinking written into the answer itself** (VS Code 0.292.0, host 0.275.0, Fire Code 0.185.0, Fire Open Code 0.3.61; reported again:
+  "assessing requirements, validating logic, etc part of main response message"). `narration.ts` `splitNarration`: at the start of a
+  reply only, marked headings naming an activity with first-person text under them, or two or more bare status lines (one if it ends
+  in dots). Applied in `splitReply`, `splitThinking` and to text read off the screen. `statusesFirst` does it per event, whatever the label.
 - **Several models** (asked for: "make it adaptable to use different model in webchat"). `setupFor(setup, model)` is the one way to ask
   a given model: its own captured request (`captured`, kept by `keepModels` at a new capture), else the name put wherever the
   request names one (`modelPlaces`). The profile's model id is the web chat's own model name; `web-chat` means the one set in the

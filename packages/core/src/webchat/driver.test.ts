@@ -5,6 +5,7 @@ import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import { testCoding, type CodingCheck } from './codingTest.js'
 import { splitReply, readAnswer } from './answer.js'
 import { createWebChatModels, inAskedForm, splitThinking, toolCallIn, visibleReply, webChatPrompt, webChatWindow, type WebChatDriverDeps } from './driver.js'
+import { splitNarration } from './narration.js'
 import { conversationIds, withFreshIds } from './fresh.js'
 import { fillBody, keepModels, modelIn, setupFor, webChatModels, type FreshId, type WebChatSetup } from './setup.js'
 
@@ -136,6 +137,35 @@ describe('what is thinking and what is a reply', () => {
   })
 })
 
+// Reported: "it shows messages in the chat like assessing requirements, validating logic, etc part of main response message".
+describe('what a model writes about its own work', () => {
+  const summary = "**Assessing Requirements**\n\nI'm looking at what is asked. It seems small.\n\nMore of the same.\n\n\n**Validating Logic**\n\nI've checked my plan."
+  it('is thinking, as headings with a few words or as bare lines', () => {
+    expect(splitNarration(`${summary}\n\nThe fix is **one** line.\n\n**Testing it**\n\nRun npm test.`)).toEqual({ thoughts: summary, rest: 'The fix is **one** line.\n\n**Testing it**\n\nRun npm test.' })
+    expect(splitNarration('Assessing requirements\nValidating logic\n\nIt is blue.')).toEqual({ thoughts: 'Assessing requirements\nValidating logic', rest: 'It is blue.' })
+    expect(splitNarration('Searching the wiki...\nIt is blue.').rest).toBe('It is blue.')
+    expect(splitNarration('**Assessing requirements**\n**Validating logic**\nIt is blue.').rest).toBe('It is blue.')
+  })
+  it('is not the answer that merely begins like it', () => {
+    for (const answer of ['**Getting Started**\n\nInstall it with npm.', 'Using a hash map is faster.\nTesting shows it.', 'Running it gives:\nBuilding\n```\nx\n```', '# Setting up\n\nRun npm install.', '- Adding tests\n- Fixing the bug', 'It is blue.\n\n**Checking it**\n\nI ran the tests.', 'Nothing changed\nString theory']) {
+      expect(splitNarration(answer)).toEqual({ thoughts: '', rest: answer })
+    }
+  })
+  it('reaches the chat as thinking, streamed and whole, with or without a call', async () => {
+    for (const [reply, said] of [[`${summary}\n\nThe fix is one line.`, 'The fix is one line.'], [`${summary}${CALL}`, '']] as const) {
+      const chunks = await run(createWebChatModels(deps(async (_question, { onProgress }) => {
+        for (const part of [30, 90, summary.length]) {
+          onProgress({ phase: 'answering', text: reply.slice(0, part), elapsedMs: 1 })
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        return { text: reply }
+      })))
+      expect(textOf(chunks)).toBe(said)
+      expect(thoughtOf(chunks)).toBe(summary)
+    }
+  })
+})
+
 describe('events that share one field', () => {
   const spec: WebChatSetup['response'] = { kind: 'sse', path: ['content'], mode: 'delta' }
   const sse = (...events: [string, string][]): string => events.map(([type, content]) => `data: ${JSON.stringify({ type, content })}`).join('\n\n')
@@ -143,6 +173,15 @@ describe('events that share one field', () => {
     const reply = sse(['progress', 'Searching the wiki'], ['progress', 'Searching the wiki'], ['thinking', 'Hm, '], ['thinking', 'blue'], ['completion', 'The sky '], ['completion', 'is blue.'])
     expect(splitReply(reply, spec)).toEqual({ answer: 'The sky is blue.', thoughts: 'Hm, blue\nSearching the wiki' })
     expect(readAnswer(reply, spec)).toBe('The sky is blue.')
+  })
+  it('sets statuses apart whatever their label, and however the answer begins', () => {
+    const thoughts = 'Assessing requirements\nValidating logic'
+    const two = (label: string): [string, string][] => [[label, 'Assessing requirements'], [label, 'Validating logic']]
+    expect(splitReply(sse(...two('message'), ['message', 'The sky '], ['message', 'is blue.']), spec)).toEqual({ answer: 'The sky is blue.', thoughts })
+    expect(splitReply(sse(...two('progress'), ['progress', 'The sky '], ['completion', 'is blue.']), spec)).toEqual({ answer: 'The sky is blue.', thoughts })
+    expect(splitReply(sse(...two('progress'), ['completion', '\nblue it is']), spec)).toEqual({ answer: '\nblue it is', thoughts })
+    expect(readAnswer(sse(['message', 'Using a hash map'], ['message', ' keyed by id.']), spec)).toBe('Using a hash map keyed by id.')
+    expect(readAnswer(sse(['message', 'Adding tests']), spec)).toBe('Adding tests')
   })
   it('never loses an answer that comes as progress', () => {
     expect(readAnswer(sse(['progress', 'The sky'], ['progress', ' is '], ['completion', 'blue.']), spec)).toBe('The sky is blue.')

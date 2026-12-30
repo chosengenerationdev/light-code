@@ -1,5 +1,6 @@
 import type { RawToolResult } from '../mcp/client.js'
 import { readAnswer, splitReply } from './answer.js'
+import { splitNarration } from './narration.js'
 import { inTab } from './tabs.js'
 import { ATTACH_WAYS, attachEndScript, attachGiveScript, attachPartScript, attachStartScript, attachStatusScript, PART_BYTES, type WebChatFile } from './attach.js'
 import { askScript, pageReadyScript, pageTextScript, readJobScript, readRepliesScript, reopenScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
@@ -505,13 +506,19 @@ async function typeAndRead(
       else if (elapsed > 5000 || unreadable) {
         const page = await runScript(chrome, pageTextScript(origin), pageId)
         const now = String(page['text'] ?? '')
-        const added = newText(before, now, question)
+        const narration = splitNarration(newText(before, now, question))
+        // Only its thinking on screen yet: the answer is still to come.
+        const added = narration.rest
+        if (narration.thoughts.length > 0) thoughts = narration.thoughts
         const working = (page['busy'] === true && !alwaysBusy) || added.length === 0 || looksLikeWaiting(added)
         if (!working) soFar = added
         if (now !== lastText || working) {
           lastText = now
           stableSince = Date.now()
-        } else if (Date.now() - stableSince >= quietMs) return { answer: added, from: 'screen', ...(setup.modelOverride !== undefined && !modelSet ? { otherModel: true as const } : {}) }
+        } else if (Date.now() - stableSince >= quietMs) {
+          if (thoughts !== undefined) options.onProgress?.({ phase: 'answering', text: added, thoughts, elapsedMs: elapsed })
+          return { answer: added, from: 'screen', ...(setup.modelOverride !== undefined && !modelSet ? { otherModel: true as const } : {}) }
+        }
       }
       missed = 0
     } catch (error) {
@@ -569,7 +576,7 @@ export async function readWebChatAnswer(
     }
     const page = await runScript(chrome, pageTextScript(origin), pageId)
     const shown = String(page['text'] ?? '')
-    const text = afterQuestion(shown, asked.question)
+    const text = splitNarration(afterQuestion(shown, asked.question)).rest
     const working = pending || page['busy'] === true || looksLikeWaiting(text)
     // Settled once it reads the same twice running; when the wait is over, what is there is given and said to be unfinished.
     if (!working && text.length > 0 && shown === lastText) return { answer: text, from: 'screen' }

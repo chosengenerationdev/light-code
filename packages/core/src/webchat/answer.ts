@@ -1,3 +1,4 @@
+import { isStatusNote, splitNarration } from './narration.js'
 import type { WebChatResponseSpec } from './setup.js'
 
 /**
@@ -57,7 +58,7 @@ export function sseEvents(text: string): unknown[] | undefined {
 const THINKING_LABEL = /think|thought|reason|analysis|scratch/i
 /** What a chat reports on the way to its answer: "Searching the wiki", "Reading 3 documents". */
 const PROGRESS_LABEL = /progress|status|step|plan|search|tool|info|notice|intermediate|activity|working/i
-const LABEL_KEYS = ['type', 'event', 'kind', 'phase', 'stage', 'channel', 'category', 'role']
+const LABEL_KEY = /^(?:.*[_-])?(?:type|event|kind|phase|stage|channel|category|role)$|(?:Type|Event|Kind|Phase|Stage|Channel|Category)$/
 
 /** What an event says its text at `path` is, from its own labels: a thought, a progress note, or the answer. */
 function roleOf(event: { name?: string; data: unknown }, path: Path): 'thinking' | 'progress' | 'answer' {
@@ -68,7 +69,7 @@ function roleOf(event: { name?: string; data: unknown }, path: Path): 'thinking'
     for (const [key, value] of Object.entries(holder)) {
       // Gemini's own mark on a part: `{ text, thought: true }`.
       if (value === true && THINKING_LABEL.test(key)) return 'thinking'
-      if (typeof value === 'string' && LABEL_KEYS.includes(key) && value.length <= 40 && nameLike(value)) labels.push(value)
+      if (typeof value === 'string' && LABEL_KEY.test(key) && value.length <= 40 && nameLike(value)) labels.push(value)
     }
   }
   if (labels.some((label) => THINKING_LABEL.test(label))) return 'thinking'
@@ -186,41 +187,65 @@ export function findAnswer(responseText: string, contentType: string | undefined
  * labels the pieces of its answer, so those are set aside only when what is left is plainly a whole answer.
  */
 export function splitReply(responseText: string, spec: WebChatResponseSpec): { answer?: string; thoughts?: string } {
+  const { answer, thoughts } = splitByLabels(responseText, spec)
+  // Then what it wrote about its own work into the answer itself.
+  const narration = splitNarration(answer ?? '')
+  if (narration.thoughts.length === 0) return { ...(answer !== undefined ? { answer } : {}), ...(thoughts !== undefined ? { thoughts } : {}) }
+  return {
+    ...(narration.rest.length > 0 ? { answer: narration.rest } : {}),
+    thoughts: thoughts === undefined || narration.thoughts.startsWith(thoughts.trim()) ? narration.thoughts : `${thoughts}\n\n${narration.thoughts}`,
+  }
+}
+
+/** How many events at the start each hold one status line and nothing else, whatever their label. */
+function statusesFirst(values: string[]): number {
+  let count = 0
+  while (count < values.length && isStatusNote(values[count] ?? '') && !/^[ \t]|[ \t]$/.test(values[count] ?? '')) count += 1
+  const next = values.slice(count).find((value) => value.length > 0)
+  // "Using a hash map" followed by " keyed by ..." is an answer in pieces, not a status.
+  return next === undefined || (count === 1 ? /^[A-Z`*#<\d"'(]/.test(next) : !/^[ \ta-z,.;:)]/.test(next)) ? count : 0
+}
+
+function splitByLabels(responseText: string, spec: WebChatResponseSpec): { answer?: string; thoughts?: string } {
   const whole = (): { answer?: string } => {
     const answer = readWhole(responseText, spec)
     return answer === undefined ? {} : { answer }
   }
   if (spec.kind !== 'sse') return whole()
   const events = namedEvents(responseText) ?? []
-  const by = { thinking: [] as string[], progress: [] as string[], answer: [] as string[] }
-  for (const event of events) {
+  const by = { thinking: [] as string[], status: [] as string[], progress: [] as string[], answer: [] as string[] }
+  const said = events.flatMap((event) => {
     const value = at(event.data, spec.path ?? [])
-    if (typeof value === 'string') by[roleOf(event, spec.path ?? [])].push(value)
-  }
-  if (by.thinking.length === 0 && by.progress.length === 0) return whole()
-  if (labelsEvents([...by.thinking, ...by.progress, ...by.answer], events.length)) return whole()
+    return typeof value === 'string' ? [{ value, role: roleOf(event, spec.path ?? []) as 'thinking' | 'progress' | 'answer' | 'status' }] : []
+  })
+  const untagged = said.filter((entry) => entry.role !== 'thinking' && entry.value.length > 0)
+  const first = spec.mode === 'cumulative' ? 0 : statusesFirst(untagged.map((entry) => entry.value))
+  // All of it statuses: the answer has not begun, or there is none - told by the labels alone.
+  if (first < untagged.length) for (const entry of untagged.slice(0, first)) entry.role = 'status'
+  for (const entry of said) by[entry.role].push(entry.value)
+  if (by.thinking.length === 0 && by.status.length === 0 && by.progress.length === 0) return whole()
+  if (labelsEvents([...by.thinking, ...by.status, ...by.progress, ...by.answer], events.length)) return whole()
   const mode = spec.mode === 'cumulative' ? 'cumulative' : 'delta'
   const given = (thoughts: string, answer: string): { answer?: string; thoughts?: string } => ({
     ...(answer.trim().length > 0 ? { answer } : {}),
     ...(thoughts.trim().length > 0 ? { thoughts } : {}),
   })
-  const thinking = asNotes(by.thinking, mode)
+  const thinking = [asNotes(by.thinking, mode), asNotes(by.status, 'delta')].filter((part) => part.length > 0).join('\n')
   const answer = combine(by.answer, mode)
   const progress = combine(by.progress, mode)
   if (progress.trim().length === 0) return given(thinking, answer)
   const answerIsWhole =
     answer.trim().length > 0 &&
-    !inPieces(by.progress) &&
+    // Nothing but statuses is never the answer, however the rest of it begins.
+    (by.progress.every((value) => value.trim().length === 0 || isStatusNote(value)) ||
+    (!inPieces(by.progress) &&
     !/^[\s,.;:)\]a-z]/.test(answer) &&
     (isProse(answer) || !isProse(progress)) &&
-    !(progress.includes('<tool_call') && !answer.includes('<tool_call'))
+    !(progress.includes('<tool_call') && !answer.includes('<tool_call'))))
   if (answer.trim() === progress.trim()) return given(thinking, answer)
   if (answerIsWhole) return given([thinking, asNotes(by.progress, mode)].filter((part) => part.length > 0).join('\n'), answer)
   // The answer itself, sent as progress: in the order it came, without the thoughts.
-  const inOrder = events.flatMap((event) => {
-    const value = at(event.data, spec.path ?? [])
-    return typeof value === 'string' && roleOf(event, spec.path ?? []) !== 'thinking' ? [value] : []
-  })
+  const inOrder = said.filter((entry) => entry.role === 'answer' || entry.role === 'progress').map((entry) => entry.value)
   return given(thinking, combine(inOrder, mode))
 }
 

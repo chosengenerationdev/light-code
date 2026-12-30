@@ -6,6 +6,7 @@ import { recoverTextToolCalls } from '../providers/textToolCalls.js'
 import type { ChatMessage, StreamChunk, ToolCall, ToolDefinition } from '../providers/types.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
+import { splitNarration } from './narration.js'
 import { webChatModels, type WebChatSetup } from './setup.js'
 import type { WebChatAnswered } from './tool.js'
 
@@ -69,7 +70,7 @@ export function webChatPrompt(messages: readonly ChatMessage[], tools: readonly 
   if (attached.length > 0) parts.push(`${head('FILES ATTACHED TO THIS MESSAGE')}\n${attached.map((name) => `- ${name}`).join('\n')}\nLook at them directly. They are not in the workspace under these names.`)
   if (notAttached.length > 0) parts.push(`${head('FILES THAT COULD NOT BE ATTACHED')}\n${notAttached.map((name) => `- ${name}`).join('\n')}\nYou cannot see these. Never guess what is in them.`)
   parts.push(
-    `${head('YOUR TURN')}\nWrite only the assistant's next message, with no heading.${
+    `${head('YOUR TURN')}\nWrite only the assistant's next message, with no heading. Never write your thinking or progress into it ("Assessing requirements", "Validating logic"): only what the user should read.${
       tools.length > 0
         ? ' If something has to be read, run or changed, do it now with one tool call, written exactly as described under HOW TO USE A TOOL, at the end of the message - saying what you will do does nothing. Before a call write one short sentence at most; it is shown as your thinking, not as a reply. Stop straight after the call; the program sends you its result.'
         : ''
@@ -189,6 +190,11 @@ export function splitThinking(reply: string): { thoughts: string; rest: string }
   if (thoughts.length === 0 && stray !== null && (callStart(rest) < 0 || stray.index < callStart(rest)) && !/<think/i.test(rest.slice(0, stray.index))) {
     thoughts.push(rest.slice(0, stray.index).trim())
     rest = rest.slice(stray.index + stray[0].length)
+  }
+  const narration = splitNarration(rest)
+  if (narration.thoughts.length > 0) {
+    thoughts.push(narration.thoughts)
+    rest = narration.rest
   }
   return { thoughts: thoughts.filter((part) => part.length > 0).join('\n\n'), rest: thoughts.length > 0 ? rest.trimStart() : rest }
 }
