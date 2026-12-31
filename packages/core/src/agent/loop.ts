@@ -147,6 +147,8 @@ export interface RunAgentTurnOptions {
    * Only consulted while `autoCompact` is off.
    */
   onContextFull?: () => void
+  /** Whether handing off now would help; false leaves the chat to its ordinary message. Asked each time. */
+  mayHandOff?: () => boolean
   /**
    * Seconds a model request may go without sending anything at all - text, reasoning, a tool call,
    * even its response headers - before it is treated as stalled, stopped and sent again. 0 turns
@@ -386,7 +388,7 @@ async function prepareModelMessages(
   ) {
     const estimated = scaleBreakdown(computeBreakdown(messages, tools, contextWindow), ratio).total
     // On size alone: unlike compacting, a handoff needs no stretch of older messages to work on.
-    if (shouldCompact(messages, estimated, contextWindow, { ...(options.compaction ?? {}), minimumToCompact: 0 })) meter.contextFull = true
+    if (shouldCompact(messages, estimated, contextWindow, { ...(options.compaction ?? {}), minimumToCompact: 0 }) && (options.mayHandOff?.() ?? true)) meter.contextFull = true
   }
 
   if (
@@ -919,14 +921,16 @@ export async function runAgentTurn(
       events.onContextWindowLearned?.(statedWindow)
     }
 
+    const handsOff = options.onContextFull !== undefined && (options.mayHandOff?.() ?? true)
     if (
       streamError !== undefined &&
-      assistantText.length === 0 &&
+      // A line said before the refusal ("Not attached: ...") does not make it an answer.
+      (assistantText.length === 0 || handsOff) &&
       toolCall === undefined &&
       options.autoCompact === false &&
       isContextOverflow(streamError)
     ) {
-      if (options.onContextFull !== undefined) {
+      if (options.onContextFull !== undefined && handsOff) {
         options.onContextFull()
         events.onDone()
         return

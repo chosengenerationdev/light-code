@@ -5,6 +5,7 @@ import { writeToFileTool } from '../tools/writeToFile.js'
 import { answerHeading, codeBlocks, describeAnswer, type WebChatAnswers } from './answers.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering } from './chrome.js'
+import { earlierExchanges, limitInAnswer, WebChatFull } from './limit.js'
 import type { FileInWords, FileWords } from './describe.js'
 import { fenced, MAX_WEB_CHAT_FILES, prepareQuestion, type PreparedQuestion } from './files.js'
 
@@ -44,7 +45,7 @@ export interface AskWebChatDeps {
   destination(): Promise<{ backend: string; method?: 'replay' | 'window'; model?: string | undefined } | undefined>
   /** Every rule in `guard.ts`, checked now; the sentence saying what is wrong, or undefined. */
   problem(): Promise<string | undefined>
-  ask(question: string, options: { signal?: AbortSignal; waitMs?: number; files?: WebChatFile[] }): Promise<WebChatAnswered>
+  ask(question: string, options: { signal?: AbortSignal; waitMs?: number; files?: WebChatFile[]; handoff?: string }): Promise<WebChatAnswered>
   /** A file the page would not take, put into words here (`describe.ts`). */
   words?(file: WebChatFile, request: string, signal?: AbortSignal): Promise<FileInWords>
   /** Kept whole for `save_web_chat_answer`. */
@@ -83,16 +84,17 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
       }
       if ((params.files ?? []).length > 0) approved = { key: JSON.stringify(params), prepared }
       const where = destination === undefined ? 'the web chat (not set up yet)' : `${destination.backend}${destination.model !== undefined ? ` (model ${destination.model})` : ''}`
+      const carries = earlierExchanges(deps.answers) === undefined ? '' : "\n\nIf the web chat's conversation is full, a new one is started, and what this chat already asked it and was told goes before the question there."
       return {
         kind: 'text',
         text:
-          prepared.files.length > 0
+          (prepared.files.length > 0
             ? `Attached in the web chat window in your Chrome, with the question typed in and sent, as you would. The files go where the chat page uploads them - its own site, the approved backend's, or one you allowed, and no other:\n${where}\n\nFiles sent, whole:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nIf the web chat does not take one, it goes in words instead, written after the question: a document's text, or your vision model's description of a picture.\n\nThe exact text typed:\n\n${prepared.question}`
             : prepared.describe.length > 0
             ? `Sent to the web chat's approved backend address only:\n${where}\n\nWritten after the question, in words:\n${prepared.listed.map((file) => `- ${file}`).join('\n')}\n\nThe exact text sent before them:\n\n${prepared.question}`
             : destination?.method === 'window'
             ? `Typed into the web chat window in your Chrome and sent, as you would; the answer is read from its reply from the approved backend address only:\n${where}\n\nThe exact text typed:\n\n${prepared.question}`
-            : `Sent through your Chrome, signed in as you, to the web chat's approved backend address only:\n${where}\n\nThe exact text sent:\n\n${prepared.question}`,
+            : `Sent through your Chrome, signed in as you, to the web chat's approved backend address only:\n${where}\n\nThe exact text sent:\n\n${prepared.question}`) + carries,
       }
     },
     async execute(params, context: ToolExecutionContext): Promise<ToolResult> {
@@ -103,11 +105,18 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
       try {
         const prepared = approved?.key === JSON.stringify(params) ? approved.prepared : await prepareQuestion(params, context)
         approved = undefined
-        const ask = (question: string, files: WebChatFile[]): Promise<WebChatAnswered> => deps.ask(question, {
-          ...(files.length > 0 ? { files } : {}),
-          ...(context.signal !== undefined ? { signal: context.signal } : {}),
-          ...(deps.maxWaitMs !== undefined ? { waitMs: deps.maxWaitMs } : {}),
-        })
+        const handoff = earlierExchanges(deps.answers)
+        const ask = async (question: string, files: WebChatFile[]): Promise<WebChatAnswered> => {
+          const answer = await deps.ask(question, {
+            ...(handoff !== undefined ? { handoff } : {}),
+            ...(files.length > 0 ? { files } : {}),
+            ...(context.signal !== undefined ? { signal: context.signal } : {}),
+            ...(deps.maxWaitMs !== undefined ? { waitMs: deps.maxWaitMs } : {}),
+          })
+          // Said in place of an answer, by a chat on this computer too old to start a new conversation itself.
+          if (limitInAnswer(answer.text)) throw new WebChatFull(answer.text)
+          return answer
+        }
         /** The question with these files in words after it; undefined when not one of them could be. */
         const inWords = async (files: WebChatFile[]): Promise<{ question: string; said: string } | { missing: string }> => {
           const read = await Promise.all(files.map(async (file): Promise<FileInWords> => (await deps.words?.(file, params.question, context.signal)) ?? { name: file.name, problem: 'it cannot be put into words here' }))
@@ -142,6 +151,9 @@ export function createAskWebChatTool(deps: AskWebChatDeps): Tool<AskWebChatParam
         return { content: `${answerHeading(destination.model, answer.text, answer.note)}\n\n${answer.text}` }
       } catch (error) {
         if (error instanceof WebChatStillAnswering) return stillAnswering(error)
+        if (error instanceof WebChatFull) {
+          return { content: `${error.message}\n\nThe question is too long for the web chat, even in a new conversation. Ask it again with less: only the code, error or part of the file it is about.`, isError: true }
+        }
         return {
           content: `No answer from the web chat: ${error instanceof Error ? error.message : String(error)}\n\nIf the user can see an answer in the web chat tab, read it with read_web_chat rather than asking again.`,
           isError: true,

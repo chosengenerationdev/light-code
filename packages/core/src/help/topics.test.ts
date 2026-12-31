@@ -173,6 +173,7 @@ describe('finding the right topic', () => {
       ['can I use the web chat as a coding assistant', 'web-chat-assistant'],
       ['make the web chat drive the chat instead of being a consultant', 'web-chat-assistant'],
       ['can the web chat go outside the organisation', 'web-chat'],
+      ['what happens when the web chat reaches its context limit', 'web-chat'],
       ['the web chat has already responded but the assistant says it did not', 'web-chat'],
       ['can the web chat be the expert', 'web-chat'],
       ['save what the web chat wrote into a file', 'web-chat'],

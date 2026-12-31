@@ -19,7 +19,8 @@ import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
 import type { WebChatFile } from '../webchat/attach.js'
 import { FileReader } from '../webchat/describe.js'
-import { drivingImagesNote, filesForStep, webChatImagesNote } from '../webchat/files.js'
+import { drivingImagesNote, droppedInWork, filesForStep, picturesInWork, webChatImagesNote } from '../webchat/files.js'
+import { limitInAnswer, limitInError, namesConversation, newSessionWays, WebChatFull, withLearnedLimit, withSavedFreshIds, type AskingWay } from '../webchat/limit.js'
 import { createViewFilesTool } from '../webchat/attachTool.js'
 import { candidatesFrom, capturePhrase, type CaptureCandidate, type CapturedRequest } from '../webchat/capture.js'
 import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inpage.js'
@@ -27,6 +28,8 @@ import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerToo
 import { WebChatAnswers } from '../webchat/answers.js'
 import { testCoding } from '../webchat/codingTest.js'
 import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatWindow } from '../webchat/driver.js'
+import { WebChatStillAnswering } from '../webchat/chrome.js'
+import { estimateTokens } from '../context/budget.js'
 import type { FreshId } from '../webchat/setup.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
 import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
@@ -6144,9 +6147,65 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     /** In this host's own Chrome session, never passed on: what a question from another chat gets. */
     askHere: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
       const known = cachedWebChat ?? (await loadWebChat())
-      const server = webChatServer()
-      if (known === undefined || server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
+      if (known === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
       const setup = setupFor(known, options.model)
+      const full = `${known.capturedAt}|${options.model ?? ''}`
+      // Its direct conversation is full and cannot be renewed: the window from then on, until it is captured again.
+      const was: AskingWay = {
+        window: setup.method === 'window' || (options.files ?? []).length > 0 || webChatFullFor.has(full),
+        fresh: options.fresh === true || options.newSession === true,
+      }
+      /** The first of `ways` that gets there: the answer, or the web chat's words when they say it is too long. */
+      const through = async (ways: AskingWay[], asked: string): Promise<{ answer: WebChatAnswered; way: AskingWay } | { full: string; way: AskingWay }> => {
+        let refused: { full: string; way: AskingWay } | undefined
+        for (const [index, way] of ways.entries()) {
+          try {
+            const answer = await webChatTool.askOnce(asked, way.freshIds === undefined ? setup : { ...setup, freshIds: way.freshIds }, { ...options, fresh: way.fresh }, way)
+            if (!limitInAnswer(answer.text)) return { answer, way }
+            refused = { full: answer.text, way }
+          } catch (error) {
+            if (error instanceof WebChatStillAnswering || options.signal?.aborted === true || !(error instanceof Error)) throw error
+            if (limitInError(error.message)) refused = { full: error.message, way }
+            // An id of our making it does not know: the next way. The last one's failure is the user's to see.
+            else if (!(error instanceof WebChatNotDelivered) || index === ways.length - 1) throw error
+          }
+          // Too long in a conversation of its own: any other would say the same.
+          if (refused?.way === way && (way.freshIds !== undefined || (way.window && way.fresh))) return refused
+        }
+        if (refused === undefined) throw new Error('The web chat could not be asked.')
+        return refused
+      }
+      /** What worked is what is done from now on. */
+      const keep = async (way: AskingWay): Promise<void> => {
+        if (way.freshIds !== undefined) {
+          const latest = await loadWebChat()
+          if (latest === undefined || webChatFile === undefined) return
+          await writeWebChatSetup(webChatFile, withSavedFreshIds(latest, options.model, way.freshIds))
+          await loadWebChat()
+        } else if (way.window && !was.window) webChatFullFor.add(full)
+      }
+
+      const begin = !was.window && was.fresh && !webChatNotRenewed.has(full) ? newSessionWays(setup, was).filter((way) => way.freshIds !== undefined || (options.newSession === true && namesConversation(setup))) : []
+      const first = await through([...begin, was], question)
+      if ('answer' in first) {
+        if (first.way !== was) await keep(first.way)
+        else if (begin.length > 0) webChatNotRenewed.add(full)
+        return first.answer
+      }
+      logger.info(`web chat: its conversation or the question is too long (${first.full.slice(0, 200)})`)
+      const ways = newSessionWays(setup, first.way)
+      if (ways.length === 0) throw new WebChatFull(first.full)
+      const again = await through(ways, options.handoff === undefined ? question : `${options.handoff}\n\n${question}`)
+      if (!('answer' in again)) throw new WebChatFull(again.full)
+      await keep(again.way)
+      const note = `The web chat's conversation was full, so a new one was started${options.handoff === undefined ? '' : ' with what was asked and answered before'}.`
+      observerHub.event({ kind: 'behind', at: Date.now(), area: 'web chat', summary: note })
+      return { ...again.answer, note: [again.answer.note, note].filter(Boolean).join(' ') }
+    },
+    /** One question, one way: directly (the window only when that never reached the model), or through the window. */
+    askOnce: async (question: string, setup: WebChatSetup, options: WebChatAskOptions, way: AskingWay): Promise<WebChatAnswered> => {
+      const server = webChatServer()
+      if (server === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
       const jobId = randomUUID()
       const job: (typeof webChatJobs)[number] = { question, jobId }
       webChatJobs.push(job)
@@ -6165,7 +6224,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         return { text: read.answer, ...(notes.length > 0 ? { note: notes.join(' ') } : {}) }
       }
       // Files go through the page's own picker, so only the chat window can carry them.
-      if (setup.method === 'window' || (options.files ?? []).length > 0) return throughWindow()
+      if (way.window) return throughWindow()
       // Direct to the approved address first (asked for: "even if the api site is different, it should work if I approved
       // it"); the chat window only when that was turned away before reaching the model. Any other failure - a slow
       // answer above all - used to send the question a second time while the first was still being answered.
@@ -6174,6 +6233,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       } catch (error) {
         if (!(error instanceof WebChatNotDelivered)) throw error
         const message = error.message
+        // Turned away for its length: typed into the window it would be just as long.
+        // Nor with a conversation id only being tried.
+        if (limitInError(message) || way.freshIds !== undefined) throw error
         logger.info(`web chat: the direct request did not work (${message}); trying the chat window`)
         return throughWindow(message)
       }
@@ -6206,6 +6268,29 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   /** The requests this host started in the web chat page, by question - its own and those it relayed for other chats. */
   const webChatJobs: { question: string; jobId: string; pageId?: number }[] = []
+  /** Captures whose direct conversation is full with no way found to start another. */
+  const webChatFullFor = new Set<string>()
+  /** OpenCode's session the web chat last answered for; another one starts anew there. */
+  let webChatForSession: string | undefined
+  /** Captures whose conversation ids it does not let anybody renew: not tried again at every step. */
+  const webChatNotRenewed = new Set<string>()
+  /**
+   * This chat has not asked the web chat anything yet, so its first question starts a new conversation there (asked for:
+   * "when a new session is started in fire code or light code, then it should start a new session in web chat too").
+   */
+  let webChatStartsNew = true
+  async function inThisChatsSession(ask: (options: { newSession?: true }) => Promise<WebChatAnswered>): Promise<WebChatAnswered> {
+    try {
+      const answer = await ask(webChatStartsNew ? { newSession: true } : {})
+      webChatStartsNew = false
+      return answer
+    } catch (error) {
+      if (error instanceof WebChatStillAnswering) webChatStartsNew = false
+      throw error
+    }
+  }
+  /** Dropped files and pictures of the work a handoff carries on, for its first step onwards. */
+  let webChatCarried: string[] = []
   /** What this chat asked, and what came back, whole. */
   const webChatAsked: { question: string }[] = []
   const webChatAnswers = new WebChatAnswers()
@@ -6245,7 +6330,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       ...(surface === 'opencode' ? { maxWaitMs: 90_000 } : {}),
       ask: (question, options) => {
         webChatAsked.push({ question })
-        return way.ask(question, { ...options, onProgress: showWebChat(question) })
+        return inThisChatsSession((session) => way.ask(question, { ...options, ...session, onProgress: showWebChat(question) }))
       },
     }
   }
@@ -6256,9 +6341,23 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     webChat: createWebChatModels({
       setup: loadWebChat,
       problem: async () => (webChatServer() !== undefined ? webChatTool.problem() : relayedWebChatTool.problem()),
-      ask: (question, options) => (webChatServer() !== undefined ? webChatTool.ask(question, options) : relayedWebChatTool.ask(question, options)),
+      ask: (question, options) => inThisChatsSession((session) => (webChatServer() !== undefined ? webChatTool : relayedWebChatTool).ask(question, { ...options, ...session })),
       log: (line) => logger.info(line),
       files: (messages) => filesForStep(messages, droppedFilesDir, [...webChatViewed]),
+      tooLong: async (chars, model) => {
+        const setup = await loadWebChat()
+        const learned = setup === undefined ? undefined : withLearnedLimit(setup, model, chars)
+        logger.info(`web chat: a message of ${String(chars)} characters was refused as too long`)
+        if (learned !== undefined && webChatFile !== undefined) {
+          await writeWebChatSetup(webChatFile, learned)
+          await loadWebChat()
+          // This chat hands off sooner from now on; without it, the next one would run into the same wall.
+          rememberWindows(WEB_CHAT_BASE_URL, { [model]: webChatWindow(learned, model === WEB_CHAT_MODEL ? undefined : model) })
+          openCodeWindows.clear()
+        }
+        // OpenCode only sees an error; its conversation is handed over once it has stopped.
+        if (openCodeLink !== undefined && handoffAbort === undefined && autoHandoffHere()) openCodeFull = true
+      },
       words: webChatWords,
     }),
   }
@@ -6333,8 +6432,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         saveMaxChars: async (chars) => {
           const setup = await loadWebChat()
           if (setup === undefined || webChatFile === undefined) return
-          const { maxChars: _before, ...rest } = setup
+          const { maxChars: _before, limits: _learned, ...rest } = setup
           void _before
+          void _learned
           const next: WebChatSetup = { ...rest, ...(chars !== undefined ? { maxChars: chars } : {}) }
           await writeWebChatSetup(webChatFile, next)
           await loadWebChat()
@@ -6417,7 +6517,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     destination: webChatTool.destination,
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
-    ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; model?: string; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
+    ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; newSession?: boolean; handoff?: string; model?: string; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)),
     read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
@@ -8293,6 +8393,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
 
     conversation.restore(task.messages)
+    // What another chat asked the web chat is not this one's, and nor is its conversation there.
+    webChatAnswers.clear()
+    webChatAsked.length = 0
+    webChatStartsNew = true
     readFiles.clear()
     readStamps.clear()
     changedFiles.clear()
@@ -8374,6 +8478,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     subAgentRuns.clear()
     webChatAnswers.clear()
     webChatAsked.length = 0
+    webChatStartsNew = true
     readFiles.clear()
     readStamps.clear()
     changedFiles.clear()
@@ -8430,6 +8535,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * with its opening message. `text` may be a function, composed only once any scheduled run is out of the way.
    */
   function startUserTurn(text: string | (() => string), images?: ImageAttachmentInput[], onSettled?: () => void): void {
+    automaticHandoffs = 0
     // Fire Open Code: the turn is OpenCode's. The message goes into its session; the callback runs when that reply ends.
     if (openCodeLink !== undefined) {
       void deliverToOpenCode(typeof text === 'string' ? text : text(), onSettled)
@@ -8461,7 +8567,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         // The turn stopped at the context limit with automatic handoff on: write the handoff now; its chat carries on.
         if (handoffAtLimit) {
           handoffAtLimit = false
-          void handleHandoff()
+          void handleHandoff({ automatic: true })
         }
       }
     })()
@@ -8806,7 +8912,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
   })
 
-  async function handleHandoff(from: { openCodeSession?: string } = {}): Promise<void> {
+  /** Handoffs the chat made by itself since anybody last asked for anything: work that never ends must stop somewhere. */
+  let automaticHandoffs = 0
+  const MAX_AUTOMATIC_HANDOFFS = 5
+
+  /**
+   * Whether a full chat may hand itself over. Always once it holds an earlier message of the user's. In its first turn,
+   * only when real work filled it: a chat full on its first message (a handoff's own opening, one enormous paste) would
+   * hand off into one just as full, for ever.
+   */
+  function mayHandOff(hadEarlier: boolean, contextWindow: number): boolean {
+    if (!cachedUnlimitedSteps && automaticHandoffs >= MAX_AUTOMATIC_HANDOFFS) return false
+    if (hadEarlier) return true
+    const messages = conversation.toArray()
+    const opening = messages.find((message) => message.role === 'user')?.content ?? ''
+    return messages.filter((message) => message.role === 'assistant').length >= 4 && estimateTokens(opening) < contextWindow * 0.4
+  }
+
+  async function handleHandoff(from: { openCodeSession?: string; automatic?: boolean } = {}): Promise<void> {
     if (handoffAbort !== undefined) return
     // Fire Open Code: the conversation is OpenCode's session, read over its server; the new session gets the handoff.
     const openCodeSession = openCodeLink === undefined ? undefined : (from.openCodeSession ?? openCodeLink.session?.id)
@@ -8865,6 +8988,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               lastPost = Date.now()
               progress('writing', { written: note.length })
             }
+          } else if (chunk.type === 'textWasReasoning') {
+            // What it wrote about its own work first is not the note.
+            if (note.endsWith(chunk.text)) note = note.slice(0, note.length - chunk.text.length)
           } else if (chunk.type === 'error') {
             refused = chunk.error
             break
@@ -8874,8 +9000,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           progress('cancelled')
           return
         }
-        // Too long for this model after all (an unknown window was guessed): once more, with half.
-        if (refused !== undefined && attempt === 0 && isContextOverflow(refused)) {
+        // Too long for this model after all (an unknown window was guessed): again, with half each time.
+        if (refused !== undefined && attempt < 3 && isContextOverflow(refused)) {
           maxChars = Math.floor(maxChars / 2)
           continue
         }
@@ -8894,10 +9020,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           ...(activePlan !== undefined ? [openCodePlanNote(activePlan)] : []),
         ].join('\n\n')
         await openCodeLink.deliver(withPlan, { newSession: `Handoff: ${previousTitle}`.slice(0, 120) })
+        automaticHandoffs = from.automatic === true ? automaticHandoffs + 1 : 0
         progress('done', { continuing: true })
         return
       }
       // The same work continues in the new chat, so its strategy and what passed under it come too.
+      // Files the work came with go on with it: each web chat conversation is given them again.
+      const pictures = webChatDrives ? await saveImages(path.join(droppedFilesDir, 'images'), picturesInWork(messages), 'attached').catch(() => []) : []
+      const files = webChatDrives ? [...new Set([...droppedInWork(messages, droppedFilesDir), ...pictures, ...webChatViewed])] : []
       const carried = { strategy: activeStrategy, progress: strategyProgress, exchanges: strategyExchanges }
       await startNewTask({ keepPicks: chatPicks, keepModel: chatModel })
       activeStrategy = carried.strategy
@@ -8913,7 +9043,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({ type: 'taskRestored', taskId: activeTaskId, entries: toTranscript([{ role: 'user', content: opening }]) })
       await postTasks()
       progress('done', { continuing: true })
+      const inARow = from.automatic === true ? automaticHandoffs + 1 : 0
+      webChatCarried = files
       startUserTurn(opening)
+      automaticHandoffs = inARow
     } catch (error) {
       if (abort.signal.aborted) progress('cancelled')
       else progress('failed', { message: `The handoff could not be written: ${error instanceof Error ? error.message : String(error)}. This chat is unchanged.` })
@@ -8959,6 +9092,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     }
 
     conversation.restore(task.messages)
+    webChatStartsNew = false
     activeTaskCreatedAt = task.createdAt
     truncationStore.startTask(task.resultHandles)
     restoredInterruptedTurn = task.turnRunning === true
@@ -9100,6 +9234,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     schedule?: Schedule,
   ): Promise<void> {
     webChatViewed.clear()
+    for (const file of webChatCarried.splice(0)) webChatViewed.add(file)
     if (workspaceRoot === undefined) {
       post({
         type: 'error',
@@ -9615,13 +9750,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
          */
         autoCompact: autoCompactHere() || schedule !== undefined,
         // A chat at its limit hands off by itself, when that is switched on (never a scheduled run: nobody is there).
-        /*
-         * Only once the chat holds an earlier message of the user's: a chat that is full on its first message (a handoff's
-         * own opening, or one enormous paste) would hand off into a chat just as full, and again, for ever. That case
-         * gets the ordinary message saying what to do.
-         */
-        ...(autoHandoffHere() && !autoCompactHere() && schedule === undefined && conversation.toArray().filter((m) => m.role === 'user' && !isObserverNote(m.content)).length >= 1
+        ...(autoHandoffHere() && !autoCompactHere() && schedule === undefined
           ? {
+              mayHandOff: ((hadEarlier: boolean) => () => mayHandOff(hadEarlier, turnOptions.contextWindow ?? 0))(conversation.toArray().some((m) => m.role === 'user' && !isObserverNote(m.content))),
               onContextFull: () => {
                 handoffAtLimit = true
                 logger.info('the conversation reached the context limit: handing off to a new chat')
@@ -13944,6 +14075,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   function onOpenCodeState(state: OpenCodeSessionState | undefined): void {
     void postOpenCode()
+    if (state !== undefined && state.id !== webChatForSession) {
+      webChatForSession = state.id
+      webChatStartsNew = true
+    }
     if (state !== undefined && state.status === 'idle') void maybeOpenCodeHandoff(state)
   }
 
@@ -13966,6 +14101,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (step.kind === 'user') {
       // Our own notes and messages come back through OpenCode too; they are not the person's words.
       if (isObserverNote(step.text) || isAgenticMessage(step.text) || isOpenCodePlanNote(step.text)) return
+      if (!step.text.startsWith('# Handoff')) automaticHandoffs = 0
       const config = cachedSettingsForObservers
       observerHub.event({
         kind: 'turnStart',
@@ -14009,14 +14145,21 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * session is started with it; OpenCode's own compaction is off in our layer meanwhile. Once per session.
    */
   const openCodeHandedOff = new Set<string>()
+  /** The web chat refused OpenCode's latest request as too long. */
+  let openCodeFull = false
   async function maybeOpenCodeHandoff(state: OpenCodeSessionState): Promise<void> {
-    if (!autoHandoffHere() || state.contextTokens === undefined || state.model === undefined || openCodeHandedOff.has(state.id)) return
-    if (handoffAbort !== undefined) return
-    const window = await openCodeWindowFor(state.model.providerID, state.model.modelID)
-    if (window === undefined || state.contextTokens < window * 0.8) return
+    if (!autoHandoffHere() || openCodeHandedOff.has(state.id)) return
+    if (handoffAbort !== undefined || automaticHandoffs >= MAX_AUTOMATIC_HANDOFFS) return
+    if (openCodeFull) logger.info(`OpenCode session ${state.id} is too long for the web chat: handing off.`)
+    else {
+      if (state.contextTokens === undefined || state.model === undefined) return
+      const window = await openCodeWindowFor(state.model.providerID, state.model.modelID)
+      if (window === undefined || state.contextTokens < window * 0.8) return
+      logger.info(`OpenCode session ${state.id} used ${String(state.contextTokens)} of ${String(window)} tokens: handing off.`)
+    }
+    openCodeFull = false
     openCodeHandedOff.add(state.id)
-    logger.info(`OpenCode session ${state.id} used ${String(state.contextTokens)} of ${String(window)} tokens: handing off.`)
-    await handleHandoff({ openCodeSession: state.id })
+    await handleHandoff({ openCodeSession: state.id, automatic: true })
   }
 
   /**

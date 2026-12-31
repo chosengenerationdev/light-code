@@ -44,6 +44,28 @@ function unwrap(name: string, args: Record<string, unknown>): { name: string; ar
   return { name: args['name'], args: inner !== null && typeof inner === 'object' ? (inner as Record<string, unknown>) : {} }
 }
 
+const HANDOFF_HEADING = '# Handoff'
+const ASKED_HEADING = '## What the user asked for, in their words'
+
+/** The user's messages a handoff quotes, whole again - so they survive any number of handoffs in a row. */
+function quotedMessages(handoff: string): string[] {
+  const at = handoff.lastIndexOf(`\n${ASKED_HEADING}\n`)
+  if (at < 0) return []
+  const messages: string[] = []
+  let current: string[] = []
+  const end = (): void => {
+    if (current.length > 0) messages.push(current.join('\n').trim())
+    current = []
+  }
+  for (const line of handoff.slice(at + ASKED_HEADING.length + 2).split('\n')) {
+    if (line.startsWith('## ')) break
+    if (line.startsWith('>')) current.push(line.replace(/^> ?/, ''))
+    else end()
+  }
+  end()
+  return messages
+}
+
 /** What the conversation shows for certain, in the order it happened, each once. */
 export function handoffFacts(messages: readonly ChatMessage[]): HandoffFacts {
   const facts: HandoffFacts = { userMessages: [], filesRead: [], filesChanged: [], commands: [] }
@@ -54,7 +76,11 @@ export function handoffFacts(messages: readonly ChatMessage[]): HandoffFacts {
     if (message.role === 'user') {
       // The loop's own "continue" nudge is user-role, but nobody typed it.
       // Nor did anybody type a reviewer's note.
-      if (message.content.trim() !== CONTINUE_PROMPT.trim() && message.content.trim().length > 0 && !isObserverNote(message.content) && !isAgenticMessage(message.content) && !isResumePrompt(message.content)) facts.userMessages.push(message.content.trim())
+      if (message.content.trim() !== CONTINUE_PROMPT.trim() && message.content.trim().length > 0 && !isObserverNote(message.content) && !isAgenticMessage(message.content) && !isResumePrompt(message.content)) {
+        // A chat that began as a handoff itself: the user's own words out of it, not the note around them.
+        if (message.content.startsWith(HANDOFF_HEADING)) facts.userMessages.push(...quotedMessages(message.content))
+        else facts.userMessages.push(message.content.trim())
+      }
       continue
     }
     if (message.role !== 'assistant') continue
@@ -120,9 +146,10 @@ const MAX_QUOTED_TOTAL = 24_000
 
 /** The first message of the new chat: the note, then the facts, so the next model reads both. */
 export function composeHandoff(note: string, facts: HandoffFacts, previousTitle: string | undefined): string {
-  const lines: string[] = [`# Handoff${previousTitle !== undefined ? `: ${previousTitle}` : ''}`, '', 'This chat continues an earlier one. Pick up from here.', '', note.trim()]
+  const title = previousTitle?.replace(/^(?:#*\s*handoff:?\s*)+/i, '').trim()
+  const lines: string[] = [`${HANDOFF_HEADING}${title !== undefined && title !== '' ? `: ${title}` : ''}`, '', 'This chat continues an earlier one. Pick up from here.', '', note.trim()]
   if (facts.userMessages.length > 0) {
-    lines.push('', '## What the user asked for, in their words')
+    lines.push('', ASKED_HEADING)
     // Newest kept when they do not all fit: the latest requests are the ones still in force.
     const kept: string[] = []
     let total = 0

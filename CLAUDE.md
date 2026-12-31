@@ -5766,6 +5766,12 @@ Asked for: "i want to be able to use it as coding assistant, instead of just con
   `FileReader`: a document's text, a picture described by the vision model, else a chat model that sees images, never the web
   chat; kept by content, since every step needs it. Used by `ask_web_chat` and the driver, only on "Nothing was sent". The
   approval says it may happen. A file with neither is named as missing. `look_at_image` is offered while the web chat drives.
+- **When the web chat is full** (VS Code 0.296.0, host 0.280.0, Fire Code 0.190.0, Fire Open Code 0.3.67; asked for). `webchat/limit.ts` is the one owner of telling so
+  (`limitInError` loose, `limitInAnswer` strict; an allowance - "try again tomorrow" - is never one). `askHere` renews the ids in the request, then the window
+  afresh, asking the same question again only because it was refused for length. Still full is `WebChatFull`, worded for `isContextOverflow`, so the loop hands off
+  **only with the checkbox ticked** (the user's correction: never on by itself). `webChatStartsNew`: a chat's first question starts a new conversation there.
+  Refused lengths are kept per model (`limits`). `mayHandOff` replaced the "earlier message" rule for every model: a first turn may hand off after 4 steps
+  of work, at most 5 in a row. `handoffFacts` takes the user's words out of an earlier handoff. `webChatLimit.test.ts` runs a filling web chat.
 - **Not verified against the office's web chat.**
 
 ## 12cg. Every provider under OpenCode, and one web chat Chrome (VS Code 0.293.0, host 0.277.0, Fire Code 0.187.0, Fire Open Code 0.3.63)

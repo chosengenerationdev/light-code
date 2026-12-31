@@ -91,6 +91,8 @@ export interface WebChatSetup {
   capturedAt: string
   /** The longest message the coding test saw arrive whole, when a long one did not. */
   maxChars?: number | undefined
+  /** The longest message each model is sent, by the name a chat picks it by: learned when it refused a longer one (`limit.ts`). */
+  limits?: Record<string, number> | undefined
   /** Found to work by the coding test; absent: sent as captured. */
   freshIds?: FreshId[] | undefined
   /** Minutes to wait for an answer before saying it is still coming; `DEFAULT_WAIT_MINUTES` when absent. */

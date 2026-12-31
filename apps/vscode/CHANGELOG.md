@@ -1,5 +1,11 @@
 # light-code-vscode
 
+## 0.296.0
+
+- **Web chat: a full conversation starts a new one.** The web chat has a length limit too. While it drives a chat with **Hand off automatically** ticked, reaching that limit writes a handoff, starts a new chat here and a new conversation there, and carries on by itself, files included. Unticked, it stops and says what to do. The length it refused is remembered, so the next chat hands off in time.
+- **Web chat: a new chat here is a new conversation there.** And when a question to the web chat meets a full conversation, a new one is started and given what this chat had already asked and been told.
+- **Automatic handoff works in a long first task too,** not only once you have sent a second message, for every model. Your own words are carried over whole however many handoffs follow one another. After five in a row with nothing from you it waits.
+
 ## 0.295.0
 
 - **Web chat: files it does not take are now sent in words.** When the web chat's page refuses an attachment, this computer reads it instead: a document goes as its text, a picture as a full description by your vision model (or your chat model, if it sees images). It works for questions to the web chat and while the web chat drives a chat, and the chat says which files went that way. Only a file that cannot be put into words is left out.

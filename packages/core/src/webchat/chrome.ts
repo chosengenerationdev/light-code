@@ -169,6 +169,10 @@ export interface WebChatAskOptions {
   jobId?: string
   /** A new conversation for this question where it goes through the chat window: the page is opened afresh first. */
   fresh?: boolean
+  /** The first question of a chat here: a new conversation there too, where the web chat allows one. */
+  newSession?: boolean
+  /** Put before the question if its conversation was full and a new one is started (`limit.ts`). */
+  handoff?: string
   /** One of the web chat's models (`webChatModels`); the one it is set to when absent. */
   model?: string
   /** Put into the chat window with the question (`attach.ts`); only that way can carry them. */

@@ -9,6 +9,7 @@ import { fenced, requestOfWork } from './files.js'
 import type { WebChatFile } from './attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import { splitNarration } from './narration.js'
+import { limitInAnswer, limitInError, WebChatFull } from './limit.js'
 import { webChatModels, type WebChatSetup } from './setup.js'
 import type { WebChatAnswered } from './tool.js'
 
@@ -34,11 +35,12 @@ const MAX_WINDOW = 200_000
 /** A web chat whose model is not named, or not known: small enough for any model offered in one. */
 const UNKNOWN_WINDOW = 100_000
 
-export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars'> | undefined, chosen?: string): number {
+export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars' | 'limits'> | undefined, chosen?: string): number {
   const model = chosen ?? setup?.modelOverride ?? setup?.model
   const known = model === undefined ? undefined : resolveModelCapabilities(model, undefined)
   const window = known?.contextWindowKnown === true ? Math.min(MAX_WINDOW, known.contextWindow) : UNKNOWN_WINDOW
-  return setup?.maxChars === undefined ? window : Math.min(window, Math.floor(setup.maxChars / 4))
+  const chars = Math.min(setup?.maxChars ?? Infinity, setup?.limits?.[chosen ?? WEB_CHAT_MODEL] ?? Infinity)
+  return Math.min(window, Math.floor(chars / 4))
 }
 
 /**
@@ -312,6 +314,8 @@ export interface WebChatDriverDeps {
   /** A file the page would not take, put into words here (`describe.ts`). */
   words?(file: WebChatFile, request: string, signal?: AbortSignal): Promise<FileInWords>
   ask(question: string, options: { signal?: AbortSignal; fresh: true; model?: string; files?: WebChatFile[]; onProgress: (progress: WebChatProgress | { phase: 'queued'; elapsedMs: number }) => void }): Promise<WebChatAnswered>
+  /** A message of this length was refused as too long, in a conversation of its own. */
+  tooLong?(chars: number, model: string): Promise<void>
   log?(line: string): void
 }
 
@@ -345,7 +349,9 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       /** What the web chat reported on its way to the answer, whole each time. */
       let thinking = ''
       let ended: { answer: WebChatAnswered } | { error: unknown } | undefined
-      const given = (await deps.files?.(request.messages)) ?? { files: [], left: [] }
+      let sentChars = 0
+      // With no tools it is asked to write about a conversation (a handoff note, a summary), not to work on its files.
+      const given = tools.length === 0 ? { files: [], left: [] } : ((await deps.files?.(request.messages)) ?? { files: [], left: [] })
       const files = given.files.filter((file) => !refused.has(keyOf(file)))
       /** Files the page will not take: in words where this machine can, else named as missing. */
       const inWords = async (turnedDown: WebChatFile[]): Promise<{ words: FileWords[]; out: string[] }> => {
@@ -360,8 +366,10 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         return { words: read.filter((entry): entry is FileWords => 'text' in entry), out: [...given.left, ...read.flatMap((entry) => ('problem' in entry ? [`${entry.name}: ${entry.problem}`] : []))] }
       }
       let couldNotAttach: string | undefined
-      const send = (attached: WebChatFile[], { words, out }: { words: FileWords[]; out: string[] }): Promise<WebChatAnswered> =>
-        deps.ask(webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out, words), {
+      const send = (attached: WebChatFile[], { words, out }: { words: FileWords[]; out: string[] }): Promise<WebChatAnswered> => {
+        const message = webChatPrompt(request.messages, tools, mark, attached.map((file) => file.name), out, words)
+        sentChars = message.length
+        return deps.ask(message, {
           fresh: true,
           ...(request.model !== WEB_CHAT_MODEL ? { model: request.model } : {}),
           ...(attached.length > 0 ? { files: attached } : {}),
@@ -372,6 +380,7 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
             wake()
           },
         })
+      }
       inWords(given.files.filter((file) => refused.has(keyOf(file))))
         .then((read) => send(files, read))
         .catch(async (error: unknown) => {
@@ -424,6 +433,19 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
         if (text.length > shown.length && text.startsWith(shown) && (tools.length === 0 || text.length > HELD_BACK)) yield more(text)
         // Said even with nothing new: a model that thinks for minutes is not a reply that went silent.
         else yield { type: 'waiting' }
+      }
+      // The web chat's own limit, said as an error or in place of an answer: a full chat, which hands off to a new one.
+      const tooLong =
+        'error' in ended
+          ? ended.error instanceof WebChatFull || (!(ended.error instanceof WebChatStillAnswering) && ended.error instanceof Error && limitInError(ended.error.message))
+            ? (ended.error as Error).message
+            : undefined
+          : limitInAnswer(ended.answer.text)
+            ? ended.answer.text
+            : undefined
+      if (tooLong !== undefined && signal?.aborted !== true) {
+        await deps.tooLong?.(sentChars, request.model)
+        throw new WebChatFull(tooLong)
       }
       if ('error' in ended) {
         if (ended.error instanceof WebChatStillAnswering) {

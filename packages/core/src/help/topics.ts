@@ -3667,8 +3667,9 @@ the model is shortened, and never in the middle of a tool call. Your own message
 word** inside the summary, every time, so what you asked for is never paraphrased away.
 Or tick **Hand off automatically** (config:autoHandoff) instead: when the chat reaches the limit the reply stops,
 the assistant writes a handoff, and a new chat starts from it and carries on by itself - this chat stays in History,
-nothing in it summarised. The two are one or the other; ticking one unticks the other. It applies once the chat holds an
-earlier message of yours, so a chat full on its very first message is not handed over and over.
+nothing in it summarised. The two are one or the other; ticking one unticks the other. A chat full on its very first message
+is not handed over, since the next would be just as full; one filled by the work done in it is. After five in a row with
+nothing from you it stops and waits, unless the step limit is off.
 Tick **Compact automatically** beside the button (config:autoCompact) to have it done near the limit,
 keeping roughly the last third of the window verbatim - and only for a model whose window Light Code
 knows: from the table, from the model's own server (a self-hosted vLLM or SGLang reports its real
@@ -4047,6 +4048,13 @@ read - 25 MB each, 50 MB together. The approval lists every file with its size.
 **Always visible.** The question and the answer stay open in the chat - during and after - rather than folded in a tool
 line. That includes a specialist answered by the web chat.
 
+**A new chat here is a new conversation there.** The first question from a new chat (**+**, a handoff, or another chat from
+History) starts a new conversation in the web chat, where it allows one. If its conversation becomes full, a new one is
+started by itself and your question asked there, after what this chat already asked and was told; the answer says so, and the
+approval mentions it beforehand. When the web chat is this chat's own model and reaches its limit, **Hand off automatically**
+under the message box decides: ticked, a handoff is written and the work carries on in a new chat here and there; unticked, it
+stops and says what to do.
+
 **Documents and files from the web chat.** Ask for them in plain words ("have the web chat write the report and save it as
 docs/report.md"). \`save_web_chat_answer\` writes the whole answer, or one of its code blocks, to a file **exactly as
 written** - the assistant does not copy it out, so nothing is shortened or changed - and you approve the diff as for any
@@ -4068,6 +4076,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     title: "Your organisation's web chat as the coding assistant",
     keywords: [
       'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
+      'web chat is full', 'web chat reaches its context limit', 'web chat context limit', 'web chat conversation too long', 'web chat limit reached', 'new session in the web chat',
       'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
     ],
     body: `
@@ -4104,9 +4113,16 @@ printed. Choosing it is your approval of that; \`ask_web_chat\` still asks each 
 through your Chrome, signed in as you, to the approved backend address only, and may appear in your web chat history. Check
 that your organisation allows its web chat to be used this way - automated use may be limited or not permitted.
 
-**What to expect.** Slower than a model reached directly: a whole new message for every step. Keep chats short: tick **Hand off automatically** or **Compact automatically** under the message box. The
+**What to expect.** Slower than a model reached directly: a whole new message for every step. The
 model is the one the web chat was captured with, or the one typed in the Web chat panel. Suggestions while typing never use
 it. The Auditor and Anti Hallucinator cannot use it as their model; Fire Open Code's OpenCode can.
+
+**When the web chat is full.** It has a length limit too. Tick **Hand off automatically** (config:autoHandoff) under the message box:
+when the chat reaches the limit, or the web chat refuses it as too long, the assistant writes a handoff, a new chat starts
+here and a new conversation in the web chat, and the work carries on by itself with its files. Unticked, the reply stops and says what to do: press
+**New chat with a handoff** or **Compact now**. A length it refused is remembered for that model, so the next chat hands off
+before being refused; run **Test as a coding assistant** again to measure it afresh. After five handoffs in a row with nothing from you, it
+stops and waits (unless the step limit is off).
 
 **Attachments.** Paste, drop or attach anything as usual - pictures, PDFs, Word and Excel files, emails, zips. Each goes into the web
 chat with your message, as it is, and stays with it while the assistant works on that message. For a file already on your

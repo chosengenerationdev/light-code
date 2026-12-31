@@ -65,6 +65,23 @@ function startOfWork(messages: readonly ChatMessage[]): number {
   return 0
 }
 
+/** The dropped files the work in hand came with, by the line the message box writes above each one's text. */
+export function droppedInWork(messages: readonly ChatMessage[], dropsDir: string): string[] {
+  const paths = new Set<string>()
+  for (const message of messages.slice(startOfWork(messages))) {
+    if (message.role !== 'user') continue
+    for (const [, saved] of message.content.matchAll(/^\(saved at (.+)\)$/gm)) {
+      if (saved !== undefined && isWithinRoot(path.resolve(saved), path.resolve(dropsDir))) paths.add(path.resolve(saved))
+    }
+  }
+  return [...paths]
+}
+
+/** The pictures sent with it. */
+export function picturesInWork(messages: readonly ChatMessage[]): { mediaType: string; data: string }[] {
+  return messages.slice(startOfWork(messages)).flatMap((message) => (message.role === 'user' ? (message.images ?? []) : []))
+}
+
 /**
  * What goes with a step when the web chat drives the chat (`driver.ts`; asked for: "It should accept any attachment"): the
  * pictures and dropped files of the work in hand, and those the model asked for. Each step is a conversation of its own, so
@@ -76,13 +93,11 @@ export async function filesForStep(messages: readonly ChatMessage[], dropsDir: s
   const found: WebChatFile[] = []
   const left: string[] = []
   const paths = new Set<string>()
+  for (const file of droppedInWork(messages, dropsDir)) paths.add(file)
   for (const message of messages.slice(startOfWork(messages))) {
     if (message.role !== 'user') continue
     for (const image of message.images ?? []) {
       found.push({ name: `picture${PICTURE_EXTENSIONS[image.mediaType.toLowerCase()] ?? '.png'}`, mediaType: image.mediaType, bytes: new Uint8Array(Buffer.from(image.data, 'base64')) })
-    }
-    for (const [, saved] of message.content.matchAll(/^\(saved at (.+)\)$/gm)) {
-      if (saved !== undefined && isWithinRoot(path.resolve(saved), path.resolve(dropsDir))) paths.add(path.resolve(saved))
     }
   }
   for (const file of asked) paths.add(file)

@@ -7,6 +7,7 @@ import path from 'node:path'
 import type { WebChatFile } from '../../webchat/attach.js'
 import { WebChatStillAnswering, type WebChatProgress } from '../../webchat/chrome.js'
 import { MAX_TOTAL_BYTES } from '../../webchat/files.js'
+import { WebChatFull } from '../../webchat/limit.js'
 import { isHeldElsewhere } from '../../webchat/tabs.js'
 
 /**
@@ -74,7 +75,7 @@ export interface WebChatRelayServer {
  * Serves this host's web chat to the others. `ask` is the host's own (its rules, its Chrome). `dispose` closes the pipe and removes the file.
  */
 export function startWebChatRelay(
-  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[]; fresh?: boolean; model?: string }) => Promise<string | RelayedAnswer>,
+  ask: (question: string, signal: AbortSignal, options: { onProgress: (progress: WebChatProgress) => void; waitMs?: number; files?: WebChatFile[]; fresh?: boolean; newSession?: boolean; handoff?: string; model?: string }) => Promise<string | RelayedAnswer>,
   options: {
     dir?: string
     log?: (line: string) => void
@@ -119,7 +120,7 @@ export function startWebChatRelay(
   }
 
   async function answer(line: string, socket: Socket, signal: AbortSignal): Promise<void> {
-    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown; fresh?: unknown; model?: unknown }
+    let request: { token?: unknown; op?: unknown; question?: unknown; files?: unknown; progress?: unknown; waitMs?: unknown; fresh?: unknown; newSession?: unknown; handoff?: unknown; model?: unknown }
     try {
       request = JSON.parse(line) as typeof request
     } catch {
@@ -147,7 +148,7 @@ export function startWebChatRelay(
         socket,
         error instanceof WebChatStillAnswering
           ? { error: error.message, stillAnswering: true, ...(error.partial !== undefined ? { partial: error.partial } : {}) }
-          : { error: error instanceof Error ? error.message : String(error), ...(isHeldElsewhere(error) ? { notHolder: true } : {}) },
+          : { error: error instanceof Error ? error.message : String(error), ...(error instanceof WebChatFull ? { full: true } : {}), ...(isHeldElsewhere(error) ? { notHolder: true } : {}) },
       )
     if (request.op === 'read' && options.read !== undefined) {
       try {
@@ -177,7 +178,7 @@ export function startWebChatRelay(
     try {
       if (signal.aborted) return
       try {
-        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(request.fresh === true ? { fresh: true } : {}), ...(typeof request.model === 'string' ? { model: request.model } : {}) }))
+        answered(await ask(question, signal, { onProgress: progress, ...(files.length > 0 ? { files } : {}), ...(waitMs !== undefined ? { waitMs } : {}), ...(request.fresh === true ? { fresh: true } : {}), ...(request.newSession === true ? { newSession: true } : {}), ...(typeof request.handoff === 'string' ? { handoff: request.handoff } : {}), ...(typeof request.model === 'string' ? { model: request.model } : {}) }))
       } catch (error) {
         failed(error)
       }
@@ -258,6 +259,10 @@ export interface RelayCallOptions {
   timeoutMs?: number
   /** A new conversation for it (`WebChatAskOptions.fresh`); an older owner ignores it. */
   fresh?: boolean
+  /** The first question of the asking chat (`WebChatAskOptions.newSession`). */
+  newSession?: boolean
+  /** What to put before the question if a new conversation has to be started (`WebChatAskOptions.handoff`). */
+  handoff?: string
   model?: string
   /** How long the owner should wait for the answer. */
   waitMs?: number
@@ -298,7 +303,7 @@ export async function webChatRelayCall(asked: { op: 'ask'; question: string; fil
       let timer = silence()
       socket.setEncoding('utf8')
       socket.once('connect', () =>
-        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.fresh === true ? { fresh: true } : {}), ...(options.model !== undefined ? { model: options.model } : {}), ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
+        socket.write(`${JSON.stringify({ ...request, token: entry.token, progress: true, ...(options.fresh === true ? { fresh: true } : {}), ...(options.newSession === true ? { newSession: true } : {}), ...(options.handoff !== undefined ? { handoff: options.handoff } : {}), ...(options.model !== undefined ? { model: options.model } : {}), ...(options.waitMs !== undefined ? { waitMs: options.waitMs } : {}) })}\n`),
       )
       socket.on('data', (chunk: string) => {
         buffered += chunk
@@ -335,6 +340,7 @@ export async function webChatRelayCall(asked: { op: 'ask'; question: string; fil
       if (typeof answer['error'] === 'string') still.message = answer['error']
       throw still
     }
+    if (answer['full'] === true && typeof answer['error'] === 'string') throw new WebChatFull(answer['error'])
     throw new Error(typeof answer['error'] === 'string' ? answer['error'] : 'The chat sharing the web chat gave no answer.')
   }
   throw new Error(NO_WEB_CHAT_SESSION)
