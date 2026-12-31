@@ -5813,7 +5813,7 @@ keyed like `model-choices.json`. Switch `learnContextLimits` (absent = on, asked
 - The web chat keeps its own (`withLearnedLimit`), since it counts characters. OpenCode: `learned` in the layer, taught by `session.error`.
   **OpenCode 2's own error event is assumed to carry `error`, not seen.**
 
-## 12ci. A schedule that emails, alerts in its report, and failed AutoSys jobs looked up again (VS Code 0.298.0, host 0.282.0, Fire Code 0.192.0, Fire Open Code 0.3.69, fire-fs 1.11.0)
+## 12ci. A schedule that emails, alerts in its report, and failed AutoSys jobs looked up again (VS Code 0.298.0, host 0.282.0, Fire Code 0.192.0, Fire Open Code 0.3.69, fire-fs 1.11.0, JetBrains 0.4.88)
 
 - **Sending mail, for schedules only** (asked for: "it should be able send email from user's outlook. It can take pre approval"). This reverses
   §12k for one case. `outlook_send_email` (`tools/outlookSend.ts`) is made by `scheduleOnlyTools` in the bridge, never registered for a chat or a
