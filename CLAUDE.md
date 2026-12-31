@@ -5832,7 +5832,7 @@ keyed like `model-choices.json`. Switch `learnContextLimits` (absent = on, asked
 - `postSchedules` reads the settings first: its tool list came from empty defaults on a panel's first request.
 - **Not verified**: a real send from Outlook (none is sent from here), or a live AutoSys.
 
-## 12cj. The web chat's limit, its models, and the assistant fixing its setup (VS Code 0.299.0, host 0.283.0, Fire Code 0.193.0, Fire Open Code 0.3.70)
+## 12cj. The web chat's limit, its models, and the assistant fixing its setup (VS Code 0.299.0, host 0.283.0, Fire Code 0.193.0, Fire Open Code 0.3.70, JetBrains 0.4.89)
 
 Reported: "it is always showing 100 k as limit", "this makes the chat to handoff automatically whenever 100k is reached", and "it is not
 listing available models, and I am not able to change the model, I asked you to provide a way for agent to study and fix it".
