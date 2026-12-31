@@ -202,6 +202,7 @@ const PERSONAL_SETTINGS = new Set([
   // Whether *this user's* chats compact by themselves - their own conversations, nobody else's.
   'setAutoCompact',
   'setAutoHandoff',
+  'setLearnContextLimits',
   'setUnlimitedSteps',
   'setComposerCompletion',
   // How patiently *this user's* requests are retried.

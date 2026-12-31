@@ -200,6 +200,9 @@ export function isContextOverflow(error: string): boolean {
   )
 }
 
+/** Allowances, not lengths: "you have reached your message limit, try again tomorrow" is not a full conversation. */
+export const ALLOWANCE = /\b(per|every|each) (second|minute|hour|day|week|month)\b|\b(daily|hourly|weekly|monthly)\b|\btry again (in|at|after|later|tomorrow)\b|\bresets?\b|rate.?limit|\bquota\b|too many requests|HTTP 429|\bupgrade\b/i
+
 /** Recognises a summary this module produced, so repeated compaction stays idempotent. */
 export function isSummaryMessage(message: ChatMessage): boolean {
   return message.role === 'user' && message.content.startsWith(SUMMARY_PREFIX)

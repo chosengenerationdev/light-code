@@ -160,7 +160,6 @@ export {
   listModels,
   lookupModelCapabilities,
   resolveModelCapabilities,
-  withReportedWindow,
   contextWindowFromError,
   extractContextWindows,
   type ModelCapabilities,

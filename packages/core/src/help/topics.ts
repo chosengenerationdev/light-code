@@ -3628,7 +3628,7 @@ called at all.
     title: 'Context, token cost and long tasks',
     keywords: [
       'context', 'token', 'window', 'truncate', 'compact', 'cost', 'cache', 'steps', 'iterations',
-      'limit', 'continue', 'context length exceeded', 'too long', 'token limit', 'compact now',
+      'limit', 'continue', 'context length exceeded', 'remember the context limit', 'learned limit', 'limit not known', 'wrong limit', 'forget the limit', 'too long', 'token limit', 'compact now',
       'lost what i typed', 'draft', 'missing context', 'forgot', 'forgets', 'auto compact', 'compact automatically', 'auto handoff', 'hand off automatically', 'handoff at limit', 'no step limit', 'unlimited steps', 'disable step limit', 'step limit',
       'retry', 'retries', 'stuck thinking', 'thinking forever', 'hangs', 'connection dropped', 'timeout', '502', '429', 'drag and drop', 'drop a file', 'dropped', 'attach a file',
       'file is too large', 'drag an email', 'add files to context', 'add file to chat', 'copilot',
@@ -3643,6 +3643,19 @@ send it), and that count corrects the estimate for the same model from then on -
 the point where compaction starts, follow what the model really holds. Code, JSON, paths and logs
 take more tokens per character than prose, which is why an estimate alone read 175k while the
 gateway already counted over 262k. A refusal for length that states the prompt's size corrects it too.
+
+**The limit in the token bar is learned, for every provider and model.** When a model refuses a chat as too long, its
+real limit is remembered - the number it names, or a little under the length it refused - and used from then on in every
+chat, codebase and window on this computer: for the token bar, automatic compaction and handoff, specialists, and
+OpenCode in Fire Open Code. How the model counts tokens is remembered too, so a new chat's first estimate is close. Open
+the token bar to see where the limit comes from: learned, reported by the server, set by you, or the usual size for the
+model. "Limit not known yet" means nobody has said and the model has not refused anything. **Forget it** there drops
+what was learned, for a server that takes more now. It is also dropped by itself when the server reports another size,
+when you change the size in the provider's settings, or when the model takes more than was learned. **It wins over a size
+you set**, once the model shows that size to be wrong. All of this is the tick box **Learn each model's limit and
+remember it** in the opened token bar (config:learnContextLimits), on by default; untick it to go only by the size you
+set, the server's own or the usual one. It is kept in model-limits.json in your own Light Code
+folder, holds sizes and no text, and is not part of an export. The web chat keeps its own limit with its setup.
 
 **Results dominate**, not the prompt. So an oversized tool result is capped, the full output is
 written to disk, and a handle is returned that the model can re-read with an offset. Nothing is
@@ -3674,7 +3687,7 @@ Tick **Compact automatically** beside the button (config:autoCompact) to have it
 keeping roughly the last third of the window verbatim - and only for a model whose window Light Code
 knows: from the table, from the model's own server (a self-hosted vLLM or SGLang reports its real
 limit on /models, and every server states it when it refuses a request as too long - Light Code
-remembers that number), or from the window you set under the profile's capabilities, which wins.
+remembers that number for later chats), or from the window you set under the profile's capabilities.
 For a model none of these covers it waits for the model to refuse instead of guessing. **When the model refuses the conversation as too long**: with
 automatic compaction on it is compacted and sent again; with it off the message says to press Compact
 now. Scheduled runs always compact by themselves - nobody is there to press the button.

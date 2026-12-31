@@ -6,6 +6,11 @@ export interface TokenBarProps {
   usage: ContextUsage | undefined
   /** Compact now - summarise older messages. Absent hides the button. */
   onCompact?: (() => void) | undefined
+  /** Forget the limit learned for this model. Absent hides the button. */
+  onForgetLimit?: (() => void) | undefined
+  /** Whether models' real limits are learned and used. Absent hides the switch. */
+  learnLimits?: boolean | undefined
+  onSetLearnLimits?: ((value: boolean) => void) | undefined
   /** A reply is running; compacting waits for it. */
   busy?: boolean | undefined
   /** Whether history is compacted by itself near the limit. Absent hides the switch. */
@@ -29,6 +34,25 @@ function formatTokens(count: number): string {
   return String(count)
 }
 
+/** What the limit is and how it is known. */
+function describeWindow(usage: ContextUsage): string {
+  const size = formatTokens(usage.contextWindow)
+  switch (usage.windowFrom) {
+    case 'learned':
+      return `Limit ${size}: learned from this model, and remembered for every chat.`
+    case 'reported':
+      return `Limit ${size}: reported by the model's server.`
+    case 'set':
+      return `Limit ${size}: set by you in Settings → Providers.`
+    case 'atLeast':
+      return `Limit not known yet: this model has taken ${formatTokens(Math.max(usage.contextWindow, usage.total))}. It is learned when the model refuses a longer chat.`
+    case 'guess':
+      return 'Limit not known yet: it is learned when the model refuses a chat as too long. You can also set it in Settings → Providers.'
+    default:
+      return `Limit ${size}: the usual size for this model.`
+  }
+}
+
 /**
  * The per-request token breakdown §12 asks for. Its job is proportion, not precision:
  * seeing that tool results are most of the window is what tells you where to look.
@@ -41,7 +65,9 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
   const { usage } = props
   if (usage === undefined || usage.total === 0) return null
 
-  const window = usage.contextWindow > 0 ? usage.contextWindow : undefined
+  // A guess is not a limit: "90k / 32k" reads as something broken when only the 32k is.
+  const unknown = usage.windowFrom === 'guess' || usage.windowFrom === 'atLeast'
+  const window = usage.contextWindow > 0 && !unknown ? usage.contextWindow : undefined
   const fractionUsed = window !== undefined ? usage.total / window : undefined
   const nearLimit = fractionUsed !== undefined && fractionUsed > 0.75
 
@@ -70,6 +96,7 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
           {formatTokens(usage.total)}
           {window !== undefined ? ` / ${formatTokens(window)}` : ''} tokens
           {usage.estimated ? ' (est.)' : ''}
+          {unknown ? ' · limit not known yet' : ''}
         </span>
         {usage.cacheHitRate !== undefined && (
           <span style={{ marginLeft: 'auto' }}>cache {Math.round(usage.cacheHitRate * 100)}%</span>
@@ -154,6 +181,30 @@ export function TokenBar(props: TokenBarProps): ReactElement | null {
             </div>
           ))}
 
+          {usage.windowFrom !== undefined && (
+            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>{describeWindow(usage)}</span>
+              {usage.windowFrom === 'learned' && props.onForgetLimit !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => props.onForgetLimit?.()}
+                  title="Use it if the server now takes more: the limit is found out again."
+                  style={{ background: 'transparent', color: colors.muted, border: `1px solid ${colors.border}`, borderRadius: 4, padding: '1px 8px', fontFamily, fontSize: fs(11), cursor: 'pointer' }}
+                >
+                  Forget it
+                </button>
+              )}
+            </div>
+          )}
+          {props.onSetLearnLimits !== undefined && (
+            <label
+              title="On: what a model really takes is learned when it refuses a chat as too long, and used in every later chat, even over a size you set in Settings → Providers. Off: only the size you set, the server's own, or the usual one."
+              style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, cursor: 'pointer' }}
+            >
+              <input type="checkbox" checked={props.learnLimits !== false} onChange={(event) => props.onSetLearnLimits?.(event.target.checked)} style={{ margin: 0 }} />
+              Learn each model's limit and remember it
+            </label>
+          )}
           {usage.supersededCount > 0 && (
             <div style={{ marginTop: 4 }}>
               {usage.supersededCount} superseded file read{usage.supersededCount === 1 ? '' : 's'} dropped

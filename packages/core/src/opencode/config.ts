@@ -219,6 +219,8 @@ export interface OpenCodeProviderOptions {
   copilot?: boolean
   /** What a model takes, for those the host serves (the web chat, Copilot). */
   window?: (profile: ProviderProfile, model: string) => number | undefined
+  /** What a model turned out to take (`providers/modelLimits.ts`), so OpenCode shortens in time instead of being refused. */
+  learned?: (profile: ProviderProfile, model: string) => number | undefined
 }
 
 export interface OpenCodeProviders {
@@ -281,7 +283,7 @@ export function toOpenCodeProviders(
     const models: Record<string, Record<string, unknown>> = {}
     for (const id of ids) {
       const capabilities = id === profile.model ? profile.modelCapabilities : profile.modelOverrides?.[id]
-      const window = capabilities?.contextWindow ?? (hostModel ? given.window?.(profile, id) : undefined)
+      const window = given.learned?.(profile, id) ?? capabilities?.contextWindow ?? (hostModel ? given.window?.(profile, id) : undefined)
       // The web chat takes pictures whatever model it is on: they go in through its own page.
       const sees = hostModel ? (isWebChatProfile(profile) ? true : resolveModelCapabilities(id, capabilities).supportsVision) : capabilities?.supportsVision
       models[id] = {

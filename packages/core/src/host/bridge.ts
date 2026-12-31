@@ -29,7 +29,7 @@ import { WebChatAnswers } from '../webchat/answers.js'
 import { testCoding } from '../webchat/codingTest.js'
 import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatWindow } from '../webchat/driver.js'
 import { WebChatStillAnswering } from '../webchat/chrome.js'
-import { estimateTokens } from '../context/budget.js'
+import { calibrationFor, estimateTokens, seedCalibration } from '../context/budget.js'
 import type { FreshId } from '../webchat/setup.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
 import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
@@ -44,7 +44,7 @@ import { DEFAULT_FIRST_PASS_THRESHOLD, describeStep, FIRST_PASS_QUESTION } from 
 import { DEFAULT_HANDOVER_THRESHOLD, describeSuggestions, handoverQuestion, isSkillToolPicks, newWorkQuestion, picked, roleSuggestion, skillQuestion, toolQuestion, triageQuestion, withRecentChat, type SkillToolPicks } from '../decision/more.js'
 import type { ObservedEvent } from '../observers/events.js'
 import type { DecisionModelSettings, DecisionTestResult, RerankerSettings } from '../agent/protocol.js'
-import { compactHistory, isContextOverflow, isSummaryMessage } from '../context/compact.js'
+import { ALLOWANCE, compactHistory, isContextOverflow, isSummaryMessage } from '../context/compact.js'
 import { repairUnansweredToolCalls } from '../agent/repairHistory.js'
 import { RESUME_PROMPT, resumeDecision } from '../agent/resume.js'
 import {
@@ -186,6 +186,8 @@ import {
 import { EXPERT_GUIDANCE, SEAT_FITS } from '../agents/seats.js'
 import { ASK_CLAUDE_TOOL } from '../tools/askExpert.js'
 import type { Tool, ToolGroup } from '../tools/types.js'
+import { contextWindowFromError } from '../providers/models.js'
+import { learnedWindow, learnFromRequest, ModelLimitStore, modelLimitsFile, sizedCapabilities, type RequestSize, type SizedCapabilities, type WindowFacts } from '../providers/modelLimits.js'
 import { applyModelChoice, ModelChoiceStore, modelChoicesFile, type ModelChoice } from '../providers/modelChoices.js'
 import { LocalQdrant, localQdrantHome } from '../platform/node/localQdrant.js'
 import { folderUsage } from '../platform/node/folderUsage.js'
@@ -487,7 +489,6 @@ import {
   resolveActiveProfile,
   resolveMentions,
   resolveModelCapabilities,
-  withReportedWindow,
   runAgentTurn,
   DEFAULT_RETRIES,
   DEFAULT_STALL_SECONDS,
@@ -934,7 +935,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             const counted = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedTokens: usage.cachedTokens, estimated: false }
             recordTokens(usage.model, counted)
             recordWork('OpenCode', usage.model, counted)
+            void noteOpenCodeModel(usage.providerID, usage.model, (profile) => noteRequestSize(profile, { tokens: usage.inputTokens, counted: true, refused: false }))
           },
+          onModelError: (failed) => void noteOpenCodeModel(failed.providerID, failed.modelID, (profile) => learnFromError(profile, failed.error)),
           log: (text) => logger.warn(text),
           // OpenCode 2: the screen cannot switch sessions over HTTP; start it again on the one just opened.
           onSessionOpened: (sessionId) => {
@@ -3059,6 +3062,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   let cachedMaxIterations = 25
   let cachedAutoCompact = false
   let cachedAutoHandoff = false
+  /** On unless switched off (`learnContextLimits`). */
+  let cachedLearnLimits = true
   let cachedUnlimitedSteps = false
   let cachedComposerCompletion = false
   /** Settings → Agents → Decision model, and the label of its profile when one is set up and usable. */
@@ -4003,6 +4008,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     cachedMaxIterations = config.maxIterations ?? 25
     cachedAutoCompact = config.autoCompact === true
     cachedAutoHandoff = config.autoHandoff === true
+    cachedLearnLimits = config.learnContextLimits !== false
     cachedUnlimitedSteps = config.unlimitedSteps === true
     cachedComposerCompletion = config.composerCompletion === true
     cachedDecision = config.decisionModel
@@ -4228,6 +4234,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       maxIterations: cachedMaxIterations,
       autoCompact: autoCompactHere(),
       autoHandoff: autoHandoffHere(),
+      learnContextLimits: cachedLearnLimits,
       unlimitedSteps: cachedUnlimitedSteps,
       composerCompletion: cachedComposerCompletion,
       ...(cachedDecisionLabel !== undefined ? { decisionLabel: cachedDecisionLabel } : {}),
@@ -5972,6 +5979,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   const webChatFile = services.personalDir !== undefined ? webChatSetupFile(services.personalDir) : undefined
   /** The Images box and Thinking level per provider and model, shared by every Light Code of this user (providers/modelChoices.ts). */
   const modelChoices = new ModelChoiceStore(modelChoicesFile(services.personalDir ?? storageDir))
+  /** How much each model really takes, learned from its provider, shared the same way (providers/modelLimits.ts). */
+  const modelLimits = new ModelLimitStore(modelLimitsFile(services.personalDir ?? storageDir), (line) => logger.warn(line))
 
   /**
    * Puts the remembered choice for the active profile's current model back into the profile, saving only when it
@@ -6346,7 +6355,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       files: (messages) => filesForStep(messages, droppedFilesDir, [...webChatViewed]),
       tooLong: async (chars, model) => {
         const setup = await loadWebChat()
-        const learned = setup === undefined ? undefined : withLearnedLimit(setup, model, chars)
+        const learned = setup === undefined || !cachedLearnLimits ? undefined : withLearnedLimit(setup, model, chars)
         logger.info(`web chat: a message of ${String(chars)} characters was refused as too long`)
         if (learned !== undefined && webChatFile !== undefined) {
           await writeWebChatSetup(webChatFile, learned)
@@ -6354,6 +6363,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           // This chat hands off sooner from now on; without it, the next one would run into the same wall.
           rememberWindows(WEB_CHAT_BASE_URL, { [model]: webChatWindow(learned, model === WEB_CHAT_MODEL ? undefined : model) })
           openCodeWindows.clear()
+          void postCapabilities()
         }
         // OpenCode only sees an error; its conversation is handed over once it has stopped.
         if (openCodeLink !== undefined && handoffAbort === undefined && autoHandoffHere()) openCodeFull = true
@@ -7504,7 +7514,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       return { problem: `${name} could not load the profile's certificates: ${error instanceof Error ? error.message : String(error)}` }
     }
     if (tls.warning !== undefined) logger.warn(`${name}: ${tls.warning}`)
-    const capabilities = withReportedWindow(resolveModelCapabilities(profile.model, profile.modelCapabilities), await reportedWindowFor(config, profile), profile.modelCapabilities)
+    const capabilities = await windowOf(config, profile)
     const context = { workspace: workspaceRoot ?? '(no folder)', project: projectName(config, workspaceRoot) ?? 'unnamed', user: cachedAttribution.author ?? os.userInfo().username }
     return new ObserverAgent({
       exe,
@@ -8065,7 +8075,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const strategy = observerStrategy(config, profile)
     const tls = await observerTls(strategy)
     if (tls.warning !== undefined) logger.warn(`${agent.label}: ${tls.warning}`)
-    const capabilities = withReportedWindow(resolveModelCapabilities(profile.model, profile.modelCapabilities), await reportedWindowFor(config, profile), profile.modelCapabilities)
+    const capabilities = await windowOf(config, profile)
     const wire = profile.wireFormat === 'anthropic' ? 'anthropic' : profile.wireFormat === 'gemini' ? 'gemini' : 'openai'
     const process = new RoleProcess({
       exe,
@@ -8961,11 +8971,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const facts = handoffFacts(messages)
       const config = await loadSettings()
       const profile = activeProfileHere(config)
-      const capabilities = withReportedWindow(
-        resolveModelCapabilities(profile.model, profile.modelCapabilities),
-        await reportedWindowFor(config, profile),
-        profile.modelCapabilities,
-      )
+      const capabilities = await windowOf(config, profile)
       const provider = createChatProvider(profile, httpClient, authStrategyFor(config, profile), logger, hostModelSources)
       // About half the window for the conversation, at roughly three and a half characters a token.
       let maxChars = Math.max(20_000, Math.floor(capabilities.contextWindow * 0.5 * 3.5))
@@ -9000,6 +9006,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           progress('cancelled')
           return
         }
+        if (refused !== undefined) learnFromError(profile, refused)
         // Too long for this model after all (an unknown window was guessed): again, with half each time.
         if (refused !== undefined && attempt < 3 && isContextOverflow(refused)) {
           maxChars = Math.floor(maxChars / 2)
@@ -9276,7 +9283,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
        * their sum (reported: the first reply in a Fire Code chat took very long, the rest were quick).
        * The MCP servers and Python's worker are the slow ones; `warmUp` usually has them ready.
        */
-      const windowReady = early(reportedWindowFor(config, profile))
+      const windowReady = early(windowOf(config, profile))
       const expertReady = early(resolveExpert(config))
       const skillsReady = early(refreshSkills())
       const instructionsReady = early(readCodebaseInstructions(codebaseInstructionsFile))
@@ -9290,13 +9297,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         })(),
       )
       timing.mark("asking the model's server for its context window")
-      const capabilities = withReportedWindow(
-        resolveModelCapabilities(profile.model, profile.modelCapabilities),
-        await windowReady,
-        profile.modelCapabilities,
-      )
+      const capabilities = await windowReady
       timing.mark('checking the expert')
       const expertCliInfo = await expertReady
+      // What an earlier chat learned about counting this model's tokens, so the first estimate is near too.
+      seedCalibration(`${profile.baseUrl}|${profile.model}`, modelLimits.get(profile.baseUrl, profile.model)?.ratio)
       timing.mark('search connections')
       const search = await resolveSearch(config)
       const embedder = await resolveEmbedder(config)
@@ -9976,7 +9981,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         {
           onContextUpdate: (breakdown, supersededCount, compactedCount) => {
             timing.request()
-            post({ type: 'contextUsage', usage: { ...breakdown, supersededCount, compactedCount } })
+            post({ type: 'contextUsage', usage: { ...breakdown, windowFrom: sizedNow(profile).windowFrom, supersededCount, compactedCount } })
             // Before every request - so just after your message and after each tool result: saved as it goes.
             persistSoon()
           },
@@ -9988,12 +9993,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             recordTokens(profile.model, counted)
             recordWork('main', profile.model, counted)
           },
-          onContextWindowLearned: (tokens) => {
-            if (profile.modelCapabilities?.contextWindow !== undefined) return
-            reportedWindows.set(`${profile.baseUrl}|${profile.model}`, tokens)
-            logger.info(`the model's server reports a context window of ${String(tokens)} tokens`)
-            void postCapabilities()
-          },
+          onRequestSize: (size) => noteRequestSize(profile, size),
           onNudgedToContinue: () => {
             // Logged, not shown. The transcript already reads correctly — the preamble, then the
             // tool call it should have made — and a banner between them would explain a seam the
@@ -13641,6 +13641,10 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ...(config.tls !== undefined ? { globalTls: config.tls } : {}),
         copilot: hostModelSources.copilot !== undefined,
         window: (profile, model) => reportedWindows.get(`${profile.baseUrl}|${model}`),
+        learned: (profile, model) => {
+          const seat = withSeatModel(profile, model)
+          return cachedLearnLimits ? learnedWindow(modelLimits.get(seat.baseUrl, seat.model), windowFacts(seat)) : undefined
+        },
       },
       ...(cachedWebChat?.server !== undefined ? { webChatServer: cachedWebChat.server } : {}),
       reachAnywhere: services.fileReach === 'anywhere',
@@ -14055,6 +14059,13 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     })
   }
 
+  /** Something learned about a model through OpenCode, when it is one of our providers. */
+  async function noteOpenCodeModel(providerID: string | undefined, modelID: string, note: (profile: ProviderProfile) => void): Promise<void> {
+    if (providerID === undefined) return
+    const profile = ((await configManager.load()).config.profiles ?? []).find((p) => openCodeProviderId(p) === providerID)
+    if (profile !== undefined) note(withSeatModel(profile, modelID))
+  }
+
   /** A model's window: ours from the profile when it is one of our providers, else what OpenCode knows. */
   const openCodeWindows = new Map<string, number | undefined>()
   async function openCodeWindowFor(providerID: string, modelID: string): Promise<number | undefined> {
@@ -14064,9 +14075,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     const profile = (config.profiles ?? []).find((p) => openCodeProviderId(p) === providerID)
     let window: number | undefined
     if (profile !== undefined) {
-      const seat = withSeatModel(profile, modelID)
-      const capabilities = resolveModelCapabilities(seat.model, seat.modelCapabilities)
-      window = capabilities.contextWindowKnown === true ? capabilities.contextWindow : await reportedWindowFor(config, seat)
+      const capabilities = await windowOf(config, withSeatModel(profile, modelID))
+      window = capabilities.contextWindowKnown === true ? capabilities.contextWindow : undefined
     }
     window ??= await openCodeLink?.current?.contextWindow(providerID, modelID).catch(() => undefined)
     openCodeWindows.set(key, window)
@@ -20554,8 +20564,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
    * Asked for directly: compaction should follow the model actually deployed - a self-hosted Qwen's
    * window is whatever its server was started with, which no table can know. Learned two ways: from
    * the `/models` reply (vLLM's `max_model_len` and friends), asked once per session and bounded at
-   * ten seconds; and from the server's own refusal of an over-long request, which states the number.
-   * A window set on the profile still wins over both.
+   * ten seconds; and from how the model takes real requests - a refusal of an over-long one above all -
+   * which `providers/modelLimits.ts` remembers for every later chat. `windowOf` puts them together.
    */
   const reportedWindows = new Map<string, number>()
   const windowProbes = new Map<string, Promise<void>>()
@@ -20591,16 +20601,84 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return reportedWindows.get(key)
   }
 
+  function windowFacts(profile: ProviderProfile): WindowFacts {
+    const set = profile.modelCapabilities?.contextWindow
+    return { set, reported: set === undefined ? reportedWindows.get(`${profile.baseUrl}|${profile.model}`) : undefined }
+  }
+
+  /** What is known of a model's window now: set, learned, reported or in the table. `windowOf` asks its server first. */
+  function sizedNow(profile: ProviderProfile): SizedCapabilities {
+    const sized = sizedCapabilities(resolveModelCapabilities(profile.model, profile.modelCapabilities), windowFacts(profile), cachedLearnLimits ? modelLimits.get(profile.baseUrl, profile.model) : undefined)
+    // The web chat keeps what it learned with its own setup (`webchat/limit.ts`).
+    if (!isWebChatProfile(profile) || sized.windowFrom === 'set') return sized
+    return { ...sized, windowFrom: cachedWebChat?.limits?.[profile.model] !== undefined ? 'learned' : 'table' }
+  }
+
+  /** **The one way to a model's window**, for the chat, specialists, observers, handoffs and the token bar alike. */
+  async function windowOf(config: LightCodeConfig, profile: ProviderProfile): Promise<SizedCapabilities> {
+    await Promise.all([reportedWindowFor(config, profile), modelLimits.load()])
+    return sizedNow(profile)
+  }
+
+  /** The longest request each model took this session. */
+  const accepted = new Map<string, number>()
+
+  /** How long a request was and how it went: what that says about the model is kept for later chats. */
+  function noteRequestSize(profile: ProviderProfile, size: RequestSize): SizedCapabilities | undefined {
+    if (isWebChatProfile(profile) || !cachedLearnLimits) return undefined
+    const key = `${profile.baseUrl}|${profile.model}`
+    const before = sizedNow(profile)
+    const taken = accepted.get(key)
+    const learned = learnFromRequest(size, { ...windowFacts(profile), window: before.contextWindow, known: before.contextWindowKnown === true, accepted: taken })
+    if (size.counted && !size.refused && size.tokens > (taken ?? 0)) accepted.set(key, size.tokens)
+    // Past a window already known to be too small, only now and then: every step of a long chat is a little longer.
+    const news = learned !== undefined && (before.windowFrom !== 'atLeast' || size.refused || size.tokens > before.contextWindow * 1.1)
+    const ratio = calibrationFor(key)
+    const kept = modelLimits.get(profile.baseUrl, profile.model)?.ratio
+    const counting = size.counted && ratio !== undefined && (kept === undefined || Math.abs(ratio - kept) > kept * 0.05)
+    if (news || counting) void modelLimits.learn(profile.baseUrl, profile.model, { ...(news ? learned : {}), ...(counting ? { ratio } : {}) })
+    const after = sizedNow(profile)
+    if (after.contextWindow !== before.contextWindow || after.windowFrom !== before.windowFrom) {
+      logger.info(`${profile.model}: context window ${after.contextWindowKnown === true ? '' : 'at least '}${String(after.contextWindow)} tokens (${after.windowFrom}; was ${String(before.contextWindow)}, ${before.windowFrom})`)
+      openCodeWindows.clear()
+      if (openCodeLink !== undefined && after.windowFrom === 'learned') scheduleOpenCodeCheck()
+      void postCapabilities()
+    }
+    return after
+  }
+
+  /** From a failure whose request was not measured: only a window it names is worth keeping. */
+  function learnFromError(profile: ProviderProfile, error: unknown): void {
+    const said = error instanceof Error ? error.message : String(error)
+    const stated = isContextOverflow(said) && !ALLOWANCE.test(said) ? contextWindowFromError(said) : undefined
+    if (stated !== undefined) noteRequestSize(profile, { tokens: stated, counted: false, refused: true, stated })
+  }
+
+  async function forgetModelLimit(): Promise<void> {
+    const profile = chatProfile((await configManager.load()).config)
+    if (profile === undefined) return
+    if (isWebChatProfile(profile)) {
+      const setup = await loadWebChat()
+      if (setup?.limits === undefined || webChatFile === undefined) return
+      const limits = Object.fromEntries(Object.entries(setup.limits).filter(([model]) => model !== profile.model))
+      const next = { ...setup, limits }
+      await writeWebChatSetup(webChatFile, next)
+      await loadWebChat()
+      rememberWindows(WEB_CHAT_BASE_URL, { [profile.model]: webChatWindow(next, profile.model === WEB_CHAT_MODEL ? undefined : profile.model) })
+    } else {
+      accepted.delete(`${profile.baseUrl}|${profile.model}`)
+      await modelLimits.forget(profile.baseUrl, profile.model)
+    }
+    openCodeWindows.clear()
+    await postCapabilities()
+  }
+
   /** Tells the composer whether to offer image attachment for the active model (§9). */
   async function postCapabilities(): Promise<void> {
     try {
       const config = await restoreModelChoice((await configManager.load()).config)
       const profile = activeProfileHere(config)
-      const capabilities = withReportedWindow(
-        resolveModelCapabilities(profile.model, profile.modelCapabilities),
-        await reportedWindowFor(config, profile),
-        profile.modelCapabilities,
-      )
+      const capabilities = await windowOf(config, profile)
       post({
         type: 'capabilities',
         // A vision model reads images for a chat model that cannot, so attaching is offered then too.
@@ -20616,6 +20694,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ...(profile.thinking !== undefined ? { thinkingLevel: profile.thinking.level } : {}),
         supportsTools: capabilities.supportsTools,
         contextWindow: capabilities.contextWindow,
+        windowFrom: capabilities.windowFrom,
       })
     } catch {
       // No profile configured yet — the composer simply offers no attachment button.
@@ -21652,6 +21731,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           subAgentRuns.step(agent.role, name)
         },
         signal: request.signal,
+      }).catch((error: unknown) => {
+        learnFromError(seatProfile, error)
+        throw error
       })
       if (answer.truncated) logger.info(`${agent.role} reached its lookup limit and answered with what it had`)
       if (answer.spent !== undefined) {
@@ -21689,6 +21771,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         recordWork(agent.label, seatProfile.model, counted)
         subAgentRuns.usage(agent.role, counted)
       },
+    }).catch((error: unknown) => {
+      learnFromError(seatProfile, error)
+      throw error
     })
     if (result.truncated) {
       logger.info(`${agent.role} reached its lookup limit and answered with what it had`)
@@ -22775,6 +22860,19 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       post({ type: 'subAgentRuns', runs: subAgentRuns.runs() })
     } else if (message.type === 'requestStartupProgress') {
       postStartupProgress(true)
+    } else if (message.type === 'setLearnContextLimits') {
+      void configManager
+        .save('user', { learnContextLimits: message.value })
+        .then(async () => {
+          cachedLearnLimits = message.value
+          openCodeWindows.clear()
+          if (openCodeLink !== undefined) scheduleOpenCodeCheck()
+          await postSettings()
+          await postCapabilities()
+        })
+        .catch((error: unknown) => post({ type: 'error', message: String(error) }))
+    } else if (message.type === 'forgetModelLimit') {
+      void forgetModelLimit().catch((error: unknown) => post({ type: 'error', message: String(error) }))
     } else if (message.type === 'setAutoHandoff') {
       void configManager
         .save('user', { autoHandoff: message.value })
@@ -23742,7 +23840,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
             'Model gateway sign-in',
             (async () => {
               if (profile.wireFormat !== 'vscode-lm') await authStrategyFor(config, profile).resolveHeaders()
-              await reportedWindowFor(config, profile)
+              await windowOf(config, profile)
             })(),
           ),
         )

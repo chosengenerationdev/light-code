@@ -601,6 +601,8 @@ describe('finding the right topic', () => {
       ['how do I know which codebase is waiting for me', 'fire-code'],
       ['how do I work on my jupyterhub folders', 'jupyterhub'],
       ['context length exceeded how do I compact', 'context'],
+      ['does it remember the context limit of a model', 'context'],
+      ['the token bar says limit not known yet', 'context'],
       ['recalculate the sheet like shift f9 in excel', 'office'],
       ['make a pivot table from my sales sheet', 'office'],
       ['what files did it create in this folder', 'files-panel'],

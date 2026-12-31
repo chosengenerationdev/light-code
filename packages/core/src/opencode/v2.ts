@@ -73,7 +73,7 @@ function textOf(content: readonly { type?: string; text?: string }[] | undefined
     .join('\n')
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (typeof error === 'string') return error
   if (error !== null && typeof error === 'object') {
     const message = (error as { message?: unknown; data?: { message?: unknown } }).message ?? (error as { data?: { message?: unknown } }).data?.message
@@ -170,8 +170,14 @@ export function v2EventToV1(event: { type?: string; data?: Record<string, unknow
       return sessionID === undefined ? [] : [{ type: 'session.status', properties: { sessionID, status: { type: 'busy' } } }]
     case 'session.retry.scheduled':
       return sessionID === undefined ? [] : [{ type: 'session.status', properties: { sessionID, status: { type: 'retry' } } }]
-    case 'session.execution.succeeded':
     case 'session.execution.failed':
+      if (sessionID === undefined) return []
+      return [
+        // As 1.x says it: what went wrong, then idle.
+        ...(data['error'] !== undefined && data['error'] !== null ? [{ type: 'session.error', properties: { sessionID, error: errorText(data['error']) } }] : []),
+        { type: 'session.status', properties: { sessionID, status: { type: 'idle' } } },
+      ]
+    case 'session.execution.succeeded':
     case 'session.execution.interrupted':
       return sessionID === undefined ? [] : [{ type: 'session.status', properties: { sessionID, status: { type: 'idle' } } }]
     case 'session.model.selected': {

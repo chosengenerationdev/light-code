@@ -1583,6 +1583,11 @@ export const configSchema = z
      */
     autoHandoff: z.boolean(),
     /**
+     * Learn each model's real context limit from how it takes requests, and go by it in every later chat - over a size set by
+     * hand too (`providers/modelLimits.ts`). Asked for as on by default: absent means on; only `false` switches it off.
+     */
+    learnContextLimits: z.boolean(),
+    /**
      * No step limit for a chat's replies: the agent runs until it finishes, is stopped, or fails the same way three times
      * in a row. Asked for, with the Anti Hallucinator watching and guiding it. Scheduled runs keep `maxIterations` -
      * nobody is there to press Stop. Off unless set to true.

@@ -215,28 +215,20 @@ export function extractContextWindows(payload: unknown): Record<string, number> 
  * is the one fact about the window that is never a guess.
  */
 export function contextWindowFromError(error: string): number | undefined {
+  // "128,000 tokens" is 128000. A `max_tokens` is the length of the reply, not of the window.
+  const text = error.replace(/(\d),(?=\d{3}\b)/g, '$1')
   const patterns = [
     /maximum context length is (\d+)/i,
     /context (?:length|window|size) (?:is|of) (\d+)/i,
     /available context size \((\d+) tokens?\)/i,
     /> ?(\d+) (?:tokens? )?maximum/i,
-    /max(?:imum)?_?(?:model_?len|context_?length|tokens)\s*[=:]\s*(\d+)/i,
+    /max(?:imum)?_?(?:model_?len|context_?length|input_?tokens|prompt_?tokens)\s*[=:]\s*(\d+)/i,
   ]
   for (const pattern of patterns) {
-    const value = Number(pattern.exec(error)?.[1])
+    const value = Number(pattern.exec(text)?.[1])
     if (Number.isInteger(value) && value >= 1_024 && value <= 100_000_000) return value
   }
   return undefined
-}
-
-/** Capabilities with a window the server reported. An explicit profile override still wins. */
-export function withReportedWindow(
-  capabilities: ModelCapabilities,
-  reported: number | undefined,
-  overrides: ModelCapabilityOverrides | undefined,
-): ModelCapabilities {
-  if (reported === undefined || overrides?.contextWindow !== undefined) return capabilities
-  return { ...capabilities, contextWindow: reported, contextWindowKnown: true }
 }
 
 function extractModelIds(payload: unknown): string[] {

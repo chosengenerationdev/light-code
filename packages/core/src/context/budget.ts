@@ -60,6 +60,11 @@ export function calibrate(key: string, estimated: number, reported: number): voi
   calibrations.set(key, previous === undefined ? ratio : previous * 0.3 + ratio * 0.7)
 }
 
+/** Starts from a ratio learned in an earlier session, until this one has its own. */
+export function seedCalibration(key: string, ratio: number | undefined): void {
+  if (ratio !== undefined && !calibrations.has(key)) calibrations.set(key, ratio)
+}
+
 export function calibrationFor(key: string): number | undefined {
   return calibrations.get(key)
 }

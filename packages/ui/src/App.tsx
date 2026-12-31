@@ -229,6 +229,7 @@ export function App(props: AppProps): ReactElement {
   const [chatPicks, setChatPicks] = useState<'off' | 'skills' | 'tools' | 'both'>('off')
   const [autoCompact, setAutoCompact] = useState(false)
   const [autoHandoff, setAutoHandoff] = useState(false)
+  const [learnLimits, setLearnLimits] = useState(true)
   const [startupWaiting, setStartupWaiting] = useState<{ label: string; since: number; full?: string | undefined }[]>([])
   const [subAgents, setSubAgents] = useState<SubAgentRun[]>([])
   const [docsHealth, setDocsHealth] = useState<DocsIndexHealthInfo | undefined>(undefined)
@@ -780,6 +781,7 @@ export function App(props: AppProps): ReactElement {
         setPicksBy(message.picksBy)
         setAutoCompact(message.autoCompact === true)
         setAutoHandoff(message.autoHandoff === true)
+        setLearnLimits(message.learnContextLimits !== false)
         setConnectionRetry({ stallSeconds: message.stallSeconds, retries: message.retries })
         setAccentColor(message.accentColor)
         setReadRoots(message.readRoots)
@@ -925,6 +927,8 @@ export function App(props: AppProps): ReactElement {
         }
       } else if (message.type === 'capabilities') {
         setSupportsVision(message.supportsVision)
+        // Another model chosen, or its limit learned: the bar measures against that from now on, not from the next request.
+        setUsage((prev) => (prev === undefined || message.contextWindow <= 0 ? prev : { ...prev, contextWindow: message.contextWindow, windowFrom: message.windowFrom }))
         setModelImages(message.modelSeesImages === undefined ? undefined : { sees: message.modelSeesImages, setHere: message.imagesSetHere === true })
         setSpeechReady(message.speechReady === true)
         setModelThinking(
@@ -3140,6 +3144,12 @@ export function App(props: AppProps): ReactElement {
             onRollback={rollback}
             usage={usage}
             onCompact={() => props.transport.post({ type: 'compactConversation' } satisfies UiToHostMessage)}
+            learnLimits={learnLimits}
+            onSetLearnLimits={(value) => {
+              setLearnLimits(value)
+              props.transport.post({ type: 'setLearnContextLimits', value } satisfies UiToHostMessage)
+            }}
+            onForgetLimit={() => props.transport.post({ type: 'forgetModelLimit' } satisfies UiToHostMessage)}
             autoCompact={autoCompact}
             onSetAutoCompact={(value) => {
               setAutoCompact(value)

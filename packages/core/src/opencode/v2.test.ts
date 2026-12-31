@@ -63,7 +63,7 @@ describe('OpenCode 2 in 1.x shapes', () => {
     for (const event of converted) (link as unknown as { onEvent: (e: unknown) => void }).onEvent(event)
     expect(steps).toContainEqual({ kind: 'assistant', sessionId: sid, text: 'Adding one todo', reasoning: 'The user wants three words.' })
     expect(steps).toContainEqual({ kind: 'tool', sessionId: sid, callId: 'call_1', tool: 'execute', input: { code: 'return 1' }, output: '[]', failed: false })
-    expect(usage).toEqual([{ sessionId: sid, model: 'big-pickle', inputTokens: 7815, outputTokens: 242, cachedTokens: 768 }])
+    expect(usage).toEqual([{ sessionId: sid, model: 'big-pickle', providerID: 'opencode', inputTokens: 7815, outputTokens: 242, cachedTokens: 768 }])
     expect(idle).toEqual([sid])
   })
 

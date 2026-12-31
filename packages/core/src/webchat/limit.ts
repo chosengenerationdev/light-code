@@ -1,4 +1,4 @@
-import { isContextOverflow } from '../context/compact.js'
+import { ALLOWANCE, isContextOverflow } from '../context/compact.js'
 import type { WebChatAnswers } from './answers.js'
 import { conversationIds } from './fresh.js'
 import type { FreshId, WebChatSetup } from './setup.js'
@@ -12,9 +12,6 @@ import type { FreshId, WebChatSetup } from './setup.js'
  * web chat drives a chat and a step holds more than the model takes: that is a `WebChatFull`, worded so the agent loop
  * knows it for a full context, which hands off to a new chat here.
  */
-
-/** Allowances, not lengths: "you have reached your message limit, try again tomorrow" is not a full conversation. */
-const ALLOWANCE = /\b(per|every|each) (second|minute|hour|day|week|month)\b|\b(daily|hourly|weekly|monthly)\b|\btry again (in|at|after|later|tomorrow)\b|\bresets?\b|rate.?limit|\bquota\b|too many requests|HTTP 429|\bupgrade\b/i
 
 const PLACE = '(?:conversation|chat|thread|session|context|prompt|message|input|request|question)'
 const TOO_LONG = new RegExp(`\\b${PLACE}\\b[^.\\n]{0,40}\\b(?:is|was|are|has become|got)\\s+(?:now\\s+|getting\\s+)?(?:too (?:long|large|big)|full)\\b`, 'i')

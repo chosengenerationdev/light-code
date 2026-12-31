@@ -119,6 +119,7 @@ export default tseslint.config(
       'apps/host/src/auditorDefault.test.ts',
       'apps/host/src/alertReview.test.ts',
       'apps/host/src/webChatLimit.test.ts',
+      'apps/host/src/modelLimit.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
       'apps/host/src/speechModel.test.ts',
       // The tool and skill index kept current: a stand-in Qdrant and embedding endpoint on loopback. Ingress only.
@@ -201,6 +202,7 @@ export default tseslint.config(
       'apps/host/src/auditorDefault.test.ts',
       'apps/host/src/alertReview.test.ts',
       'apps/host/src/webChatLimit.test.ts',
+      'apps/host/src/modelLimit.test.ts',
       'apps/host/src/teamSkillsSend.test.ts',
       'apps/host/src/speechModel.test.ts',
       'apps/host/src/typeAhead.test.ts',

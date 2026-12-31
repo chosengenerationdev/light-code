@@ -82,6 +82,9 @@ export interface ChatProps {
   onAlwaysAllow: (id: string, scope: 'tool' | 'command' | 'folder') => void
   onRollback: () => void
   usage: ContextUsage | undefined
+  onForgetLimit?: (() => void) | undefined
+  learnLimits?: boolean | undefined
+  onSetLearnLimits?: ((value: boolean) => void) | undefined
   /** The token bar's Compact now. */
   onCompact?: (() => void) | undefined
   autoCompact?: boolean | undefined
@@ -389,6 +392,9 @@ export function Chat(props: ChatProps): ReactElement {
       <TokenBar
         usage={props.usage}
         onCompact={props.onCompact}
+        onForgetLimit={props.onForgetLimit}
+        learnLimits={props.learnLimits}
+        onSetLearnLimits={props.onSetLearnLimits}
         busy={props.isStreaming}
         autoCompact={props.autoCompact}
         onSetAutoCompact={props.onSetAutoCompact}

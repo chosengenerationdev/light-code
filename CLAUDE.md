@@ -5795,6 +5795,24 @@ web chat opens blank chrome , please make it use the setup done in fire code".
 - Verified with the real OpenCode 2.5.1 (`LC_OPENCODE_E2E=1`, its own XDG folders) against a server demanding a client
   certificate, and with a stand-in web chat model running a tool. **Not verified against the office's gateway or web chat.**
 
+## 12ch. The context limit of every model, learned and remembered (VS Code 0.297.0, host 0.281.0, Fire Code 0.191.0, Fire Open Code 0.3.68, JetBrains 0.4.87)
+
+Asked for: "I like the idea of remembering the context limit and use it in future sessions, can we apply for all the models under existing
+providers too? And token used status in the chat should utilise it too". `providers/modelLimits.ts`: `<personalDir ?? storageDir>/model-limits.json`,
+keyed like `model-choices.json`. Switch `learnContextLimits` (absent = on, asked for so), in the opened token bar.
+
+- **`windowOf(config, profile)` in the bridge is the one way to a model's window** (`sizedNow` without asking the server). Never go to
+  `resolveModelCapabilities(...).contextWindow` for a decision. It replaced six copies of one expression; `withReportedWindow` is gone.
+- The loop reports every request (`onRequestSize`) and goes by the window it is answered with. A refusal that names a number is that number;
+  one that does not is 90% of what was sent, never under what the model took this session. `ALLOWANCE` (rate limits) teaches nothing.
+- **What was learned is kept with what it contradicted** (the user's setting, the server's report) and dropped when either now says something
+  else, when the model takes more, or by **Forget it**. So a learned limit beats a *larger* number set by hand: this reverses "a window set on
+  the profile wins over both", and the user confirmed it ("it can be overridden"), in both directions.
+- A window taken past without a refusal is `atLeast`: known to be larger, so nothing is compacted or handed off for it.
+- `windowFrom` goes with `contextUsage` and `capabilities`; the bar never shows a guess as a limit. The count ratio (`calibrate`) is kept too.
+- The web chat keeps its own (`withLearnedLimit`), since it counts characters. OpenCode: `learned` in the layer, taught by `session.error`.
+  **OpenCode 2's own error event is assumed to carry `error`, not seen.**
+
 ---
 
 ## 13. Python interop and skills (phase 9)

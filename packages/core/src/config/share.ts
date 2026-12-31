@@ -387,7 +387,7 @@ export const SHARE_SECTIONS: readonly ShareSection[] = [
     id: 'workspace',
     label: 'Workspace behaviour',
     description: 'Mode, step cap, automatic compaction, retries, folders tools may read, and folders hidden from the @ picker.',
-    keys: ['modeId', 'maxIterations', 'autoCompact', 'autoHandoff', 'unlimitedSteps', 'openCode', 'composerCompletion', 'composerCompletionProfileId', 'composerCompletionModel', 'connection', 'filesystem'],
+    keys: ['modeId', 'maxIterations', 'autoCompact', 'autoHandoff', 'learnContextLimits', 'unlimitedSteps', 'openCode', 'composerCompletion', 'composerCompletionProfileId', 'composerCompletionModel', 'connection', 'filesystem'],
     machineSpecific: true,
   },
   {

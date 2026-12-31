@@ -1,5 +1,10 @@
 # @chosengeneration/light-code
 
+## 0.281.0
+
+- **The context limit of every model is learned and remembered.** When a model refuses a chat as too long, its real limit is kept and used in every later chat, on any provider: for the token bar, automatic handoff and compaction, and specialists. How it counts tokens is remembered too, so a new chat's first estimate is close. If the server later reports or takes a different size, that wins. It also corrects a size you set by hand. On by default; the switch is in the opened token bar.
+- **The token bar shows the right limit.** It follows the model you choose at once, says "limit not known yet" instead of a guess, and, opened, says where the limit comes from. **Forget it** there drops a learned one.
+
 ## 0.280.0
 
 - **Web chat: a full conversation starts a new one.** The web chat has a length limit too. While it drives a chat with **Hand off automatically** ticked, reaching that limit writes a handoff, starts a new chat here and a new conversation there, and carries on by itself, files included. Unticked, it stops and says what to do. The length it refused is remembered, so the next chat hands off in time.

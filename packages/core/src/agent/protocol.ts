@@ -817,6 +817,8 @@ export interface ContextUsage {
   results: number
   total: number
   contextWindow: number
+  /** Where that window comes from (`providers/modelLimits.ts`); with 'guess' and 'atLeast' the real one is not known. */
+  windowFrom?: 'set' | 'learned' | 'reported' | 'table' | 'atLeast' | 'guess' | undefined
   /** True when these are character-based estimates rather than provider-reported. */
   estimated: boolean
   /** How many superseded file reads were dropped from this request. */
@@ -1008,6 +1010,10 @@ export type UiToHostMessage =
   | { type: 'setAutoCompact'; value: boolean }
   /** Hand off to a new chat by itself when the context limit is reached (`autoHandoff`). */
   | { type: 'setAutoHandoff'; value: boolean }
+  /** Forget the context limit learned for this chat's model, so it is found out again. */
+  | { type: 'forgetModelLimit' }
+  /** Learn and use each model's real context limit (`learnContextLimits`). */
+  | { type: 'setLearnContextLimits'; value: boolean }
   /** Let a chat's replies run without a step limit (`unlimitedSteps`). */
   | { type: 'setUnlimitedSteps'; value: boolean }
   /** Suggestions in grey while typing (`composerCompletion`). */
@@ -2051,6 +2057,7 @@ export type HostToUiMessage =
       autoCompact: boolean
       /** Whether a chat near its context limit hands off to a new chat by itself. Off unless turned on. */
       autoHandoff: boolean
+      learnContextLimits: boolean
       /** No step limit for this user's chat replies (scheduled runs keep theirs). */
       unlimitedSteps: boolean
       /** Grey suggestions while typing in the chat box, from the chat's model. Off unless turned on. */
@@ -2510,6 +2517,7 @@ export type HostToUiMessage =
       supportsVision: boolean
       supportsTools: boolean
       contextWindow: number
+      windowFrom?: ContextUsage['windowFrom']
       modelSeesImages?: boolean
       imagesSetHere?: boolean
       /** The Thinking slider: how this model's thinking can be adjusted ('none' hides it), and the level set now. */

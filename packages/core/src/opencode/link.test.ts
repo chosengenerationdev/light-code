@@ -81,13 +81,15 @@ describe('the OpenCode link', () => {
           info: { id: 'msg_a', sessionID: sid, role: 'assistant', providerID: 'firecode-gw', modelID: 'qwen3', time: { created: 1, completed: 2 }, tokens: { input: 1000, output: 50, reasoning: 0, cache: { read: 9000, write: 0 } } },
         },
       },
+      { type: 'session.error', properties: { sessionID: sid, error: { name: 'APIError', data: { message: 'maximum context length is 32768 tokens' } } } },
       { type: 'session.status', properties: { sessionID: sid, status: { type: 'idle' } } },
     ])
     const usage: unknown[] = []
+    const failed: unknown[] = []
     const states: (OpenCodeSessionState | undefined)[] = []
     const steps: OpenCodeStep[] = []
     const idle: string[] = []
-    const link = new OpenCodeLink(http, { onState: (s) => states.push(s && { ...s }), onStep: (s) => steps.push(s), onIdle: (s) => idle.push(s), onUsage: (u) => usage.push(u) })
+    const link = new OpenCodeLink(http, { onState: (s) => states.push(s && { ...s }), onStep: (s) => steps.push(s), onIdle: (s) => idle.push(s), onUsage: (u) => usage.push(u), onModelError: (f) => failed.push(f) })
     link.attach(4321)
     await until(() => idle.length === 1)
     link.detach()
@@ -99,7 +101,9 @@ describe('the OpenCode link', () => {
     expect(steps).toContainEqual({ kind: 'assistant', sessionId: sid, text: 'Done it.', reasoning: 'thinking' })
     expect(steps).toContainEqual({ kind: 'tool', sessionId: sid, callId: 'c1', tool: 'bash', input: { command: 'npm test' }, output: 'ok', failed: false })
     // Counted once, for the usage dashboard and the agentic issue's token record.
-    expect(usage).toEqual([{ sessionId: sid, model: 'qwen3', inputTokens: 10_000, outputTokens: 50, cachedTokens: 9000 }])
+    expect(usage).toEqual([{ sessionId: sid, model: 'qwen3', providerID: 'firecode-gw', inputTokens: 10_000, outputTokens: 50, cachedTokens: 9000 }])
+    // What the model's server said, by model: a refusal for length teaches its context limit.
+    expect(failed).toEqual([{ sessionId: sid, providerID: 'firecode-gw', modelID: 'qwen3', error: 'maximum context length is 32768 tokens' }])
   })
 
   it('delivers into the current session, or a new one shown in the TUI, and never without OpenCode running', async () => {

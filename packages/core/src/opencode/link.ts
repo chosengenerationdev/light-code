@@ -11,6 +11,7 @@
  * replaces the server and keeps listening.
  */
 import type { HttpClient } from '../platform/http.js'
+import { errorText } from './v2.js'
 import { currentSession, OpenCodeServer, type OpenCodeEvent, type OpenCodeMessage, type OpenCodeServerOptions, type OpenCodeTodo } from './server.js'
 
 export interface OpenCodeSessionState {
@@ -39,7 +40,9 @@ export interface OpenCodeLinkListeners {
   /** The session went idle after a reply. */
   onIdle?: (sessionId: string) => void
   /** A finished assistant message's tokens, once per message - sub-agents' included (their work is the issue's too). */
-  onUsage?: (usage: { sessionId: string; model: string; inputTokens: number; outputTokens: number; cachedTokens: number }) => void
+  onUsage?: (usage: { sessionId: string; model: string; providerID?: string; inputTokens: number; outputTokens: number; cachedTokens: number }) => void
+  /** A reply failed; `error` is what the model's server said. */
+  onModelError?: (failed: { sessionId: string; providerID: string; modelID: string; error: string }) => void
   /** Something worth logging. */
   log?: (text: string) => void
   /** OpenCode 2: a session was opened for work its screen cannot be told to show - start the screen on it. */
@@ -171,6 +174,11 @@ export class OpenCodeLink {
         if (status === 'idle' && was !== 'idle') this.listeners.onIdle?.(sessionId)
         return
       }
+      case 'session.error': {
+        const model = sessionId === undefined ? undefined : this.states.get(sessionId)?.model
+        if (sessionId !== undefined && model !== undefined && p['error'] !== undefined) this.listeners.onModelError?.({ sessionId, ...model, error: errorText(p['error']) })
+        return
+      }
       case 'session.idle': {
         if (sessionId === undefined) return
         const state = this.stateOf(sessionId)
@@ -223,6 +231,7 @@ export class OpenCodeLink {
               this.listeners.onUsage?.({
                 sessionId: sid,
                 model: info.modelID ?? 'opencode',
+                ...(info.providerID !== undefined ? { providerID: info.providerID } : {}),
                 inputTokens: size,
                 outputTokens: t.output + t.reasoning,
                 cachedTokens: t.cache.read,

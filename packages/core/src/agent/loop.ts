@@ -3,13 +3,14 @@ import { requiresApproval, type ApprovalGate } from '../approval/types.js'
 import { repairUnansweredToolCalls } from './repairHistory.js'
 import type { Checkpoint, ShadowGit } from '../checkpoints/shadowGit.js'
 import { applyReportedUsage, calibrate, calibrationFor, computeBreakdown, estimateTokens, promptTokensFromError, scaleBreakdown, type TokenBreakdown } from '../context/budget.js'
-import { compactHistory, isContextOverflow, isSummaryMessage, shouldCompact, type CompactionOptions } from '../context/compact.js'
+import { ALLOWANCE, compactHistory, isContextOverflow, isSummaryMessage, shouldCompact, type CompactionOptions } from '../context/compact.js'
 import { dropSupersededReads } from '../context/supersede.js'
 import { dropEvictedDocs } from '../context/evict.js'
 import { CODE_MODE } from '../modes/builtin.js'
 import { toolsForMode } from '../modes/resolve.js'
 import type { Mode } from '../modes/types.js'
 import type { ChatProvider, ChatStreamOptions, ImageAttachment, ToolCall } from '../providers/types.js'
+import type { RequestSize } from '../providers/modelLimits.js'
 import { contextWindowFromError } from '../providers/models.js'
 import { takeWhy, toToolDefinitions } from '../tools/registry.js'
 import { CALL_TOOL_NAME, callToolParamsSchema } from '../tools/callTool.js'
@@ -59,8 +60,11 @@ export interface AgentTurnEvents {
    * so a live view should clear it rather than show the start of the reply twice.
    */
   onRetry?(info: RetryInfo): void
-  /** The provider's refusal stated the model's real context window; the host remembers it. */
-  onContextWindowLearned?(tokens: number): void
+  /**
+   * How long a request was, and whether the provider took it: the host remembers what that says about the model
+   * (`providers/modelLimits.ts`) and answers with the window to go by from now on, when it changed.
+   */
+  onRequestSize?(size: RequestSize): { contextWindow: number; contextWindowKnown?: boolean } | undefined
   /**
    * The approval gate answered - with the literal preview the user was, or would have been, shown. For the
    * Auditor (`observers/`): what was approved is ground truth, what the model said it would do is not.
@@ -881,10 +885,36 @@ export async function runAgentTurn(
      * next request. From the provider's count, or from a refusal that states it ("your prompt contains at least N
      * input tokens") - reported as the bar reading 175k of 262k while the gateway refused for length.
      */
-    const reportedInput = outcome.usage?.inputTokens ?? (streamError !== undefined && isContextOverflow(streamError) ? promptTokensFromError(streamError) : undefined)
-    if (reportedInput !== undefined && meter.breakdown !== undefined) {
-      calibrate(options.usageKey ?? '', meter.estimated, reportedInput)
-      events.onContextUpdate?.(applyReportedUsage(meter.breakdown, { inputTokens: reportedInput }), meter.dropped, conversation.compactedCount())
+    const tooLong = streamError !== undefined && isContextOverflow(streamError)
+    const reportedInput = outcome.usage?.inputTokens ?? (tooLong ? promptTokensFromError(streamError ?? '') : undefined)
+    if (reportedInput !== undefined && meter.breakdown !== undefined) calibrate(options.usageKey ?? '', meter.estimated, reportedInput)
+    /*
+     * What this says about the model's window. A refusal that names the real one is the one fact about it that is never
+     * a guess - a self-hosted model's limit is whatever its server was started with - and one that names nothing still
+     * says it is smaller than what was sent. Used for the rest of this turn; the host remembers it for later chats.
+     */
+    let resized = false
+    const resize = (window: number, known: boolean): void => {
+      if (window === options.contextWindow && known === (options.contextWindowKnown !== false)) return
+      options.contextWindow = window
+      options.contextWindowKnown = known
+      resized = true
+    }
+    const statedWindow = tooLong ? contextWindowFromError(streamError ?? '') : undefined
+    if (statedWindow !== undefined) resize(statedWindow, true)
+    // An allowance ("token limit per minute") is about how often, not how long.
+    if (tooLong ? !ALLOWANCE.test(streamError ?? '') : streamError === undefined && reportedInput !== undefined) {
+      const sent = reportedInput ?? (meter.breakdown === undefined ? 0 : scaleBreakdown(meter.breakdown, calibrationFor(options.usageKey ?? '')).total)
+      const now = events.onRequestSize?.({ tokens: sent, counted: reportedInput !== undefined, refused: tooLong, ...(statedWindow !== undefined ? { stated: statedWindow } : {}) })
+      if (now !== undefined) resize(now.contextWindow, now.contextWindowKnown !== false)
+    }
+    if (meter.breakdown !== undefined && (reportedInput !== undefined || resized)) {
+      const sized = { ...meter.breakdown, contextWindow: options.contextWindow ?? meter.breakdown.contextWindow }
+      events.onContextUpdate?.(
+        reportedInput !== undefined ? applyReportedUsage(sized, { inputTokens: reportedInput }) : scaleBreakdown(sized, calibrationFor(options.usageKey ?? '')),
+        meter.dropped,
+        conversation.compactedCount(),
+      )
     }
     // Tokens burned by this request, for the usage dashboard: counted, or estimated when the provider is silent.
     if (outcome.usage !== undefined) {
@@ -909,18 +939,6 @@ export async function runAgentTurn(
      * to end the chat for good: every retry sent the same too-long history. Now the refusal itself
      * triggers compaction, once, and the same request is sent again.
      */
-    /*
-     * A refusal that names the real window is the one fact about it that is never a guess - a
-     * self-hosted model's limit is whatever its server was started with. Remembered by the host, and
-     * used for the rest of this turn.
-     */
-    const statedWindow = streamError !== undefined && isContextOverflow(streamError) ? contextWindowFromError(streamError) : undefined
-    if (statedWindow !== undefined && statedWindow !== options.contextWindow) {
-      options.contextWindow = statedWindow
-      options.contextWindowKnown = true
-      events.onContextWindowLearned?.(statedWindow)
-    }
-
     const handsOff = options.onContextFull !== undefined && (options.mayHandOff?.() ?? true)
     if (
       streamError !== undefined &&
