@@ -1,5 +1,11 @@
 # light-code-vscode
 
+## 0.299.0
+
+- **Web chat: no more handoffs at 100k.** For a model Light Code does not know, 100k was only a guess, but chats were handed off at it and no setting raised it. Now an unknown limit is not a limit: the chat carries on until the web chat itself says it is full. **Context limit (tokens)** in Settings → Agents → Web chat sets it by hand for every model of the web chat, and a size set on the provider holds whichever of its models a chat uses.
+- **Web chat: its models are found, and can be changed.** **Find models** reads the list the page loads, or opens the page's own model picker. The model is then changed in the request where the request names it, or chosen in that picker before each question where it does not. A window that already had the web chat open now follows a change made in another.
+- **Web chat: the assistant can fix the setup.** **Fix with the assistant…** has it study the page, correct the setup with your approval, check it with one question and undo what does not work.
+
 ## 0.298.0
 
 - **A scheduled prompt can send email from your Outlook,** for a status report nobody has to press Send on. Tick `outlook_send_email` on the schedule and say who it may email; saving is the approval. It writes to those addresses only, never sends the same message twice in a run, and Outlook has to be open. A chat still only drafts. The permission never travels in an exported settings file.

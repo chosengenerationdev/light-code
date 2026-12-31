@@ -5832,6 +5832,25 @@ keyed like `model-choices.json`. Switch `learnContextLimits` (absent = on, asked
 - `postSchedules` reads the settings first: its tool list came from empty defaults on a panel's first request.
 - **Not verified**: a real send from Outlook (none is sent from here), or a live AutoSys.
 
+## 12cj. The web chat's limit, its models, and the assistant fixing its setup (VS Code 0.299.0, host 0.283.0, Fire Code 0.193.0, Fire Open Code 0.3.70)
+
+Reported: "it is always showing 100 k as limit", "this makes the chat to handoff automatically whenever 100k is reached", and "it is not
+listing available models, and I am not able to change the model, I asked you to provide a way for agent to study and fix it".
+
+- **`webChatSize` (webchat/driver.ts) says how a size is known; `guess` is never a limit** (`contextWindowKnown: false`, so nothing hands off or
+  compacts for it, and it is not given to OpenCode). `sizedNow` reads it live from the setup - never cache a web chat window in
+  `reportedWindows` again: another window's change was not seen. `contextTokens` (panel) and the provider's own box are one size: saving
+  the panel's clears the provider's. A size on the provider was lost when a chat picked another model of the web chat (`withProfileModel`).
+- **`ModelPlace`** (webchat/setup.ts): a field `modelPlaces` does not know, a piece of the address (**`backendOf` is the one way to the backend
+  address**; only the path changes, never the site), or the page's own picker (`chooseOnPage`, before typing, so always the chat window).
+- **`webchat/models.ts`** finds them from Chrome's own record of what the page loaded (`list_network_requests` / `get_network_request`,
+  formats checked against 1.13.0: bodies cut at 10,000 characters, headers never returned) - no request of ours - and from the picker, opened
+  and closed. Only the page's site and the approved backend's are read. A place in the address is never chosen by the button: it changes what was approved.
+- **`study_web_chat` / `setup_web_chat`** (webchat/setupTool.ts): the second always asks, is never scheduled, asks one question and restores the
+  old setup when that fails. Offered only where the web chat's Chrome is connected.
+- `askHere` read a cached setup, so a window answering for others kept the old model. It reads the file each time now.
+- `chromeReal.test.ts` "finds the models" runs both ways in real Chrome. **Not verified against the office's web chat.**
+
 ---
 
 ## 13. Python interop and skills (phase 9)

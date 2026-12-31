@@ -4123,7 +4123,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     keywords: [
       'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
       'web chat is full', 'web chat reaches its context limit', 'web chat context limit', 'web chat conversation too long', 'web chat limit reached', 'new session in the web chat',
-      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
+      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'web chat does not list its models', 'web chat models not listed', 'web chat does not list', 'web chat model', 'list its models', 'models of the web chat', 'cannot change the web chat model', 'find models', 'fix the web chat', 'study_web_chat', 'setup_web_chat', 'web chat token limit', 'limit of the web chat', 'token limit of the web chat', 'web chat 100k', 'increase the web chat limit', 'raise the web chat limit', 'web chat hands off too early', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
     ],
     body: `
 **The model behind your organisation's web chat can be the assistant itself**: it reads files, makes changes and runs
@@ -4137,11 +4137,23 @@ commands with Light Code's own tools, with the same approvals, diffs and Rollbac
 3. Press **Use it as this chat's model**. It becomes a provider, chosen for this chat only. Choose another provider under
    the message box to stop; from then on it is in that list, for any chat.
 
-**Different models.** If the web chat offers several, a chat can pick one under the message box, beside the provider. Add them
-in the Web chat panel: press **Capture again** with the other model selected in the web chat (surest: its name and its own
-request are kept beside those you have), or type names under **Other models to choose from**, written as the web chat's own
-request writes them. Run **Test as a coding assistant** after changing **Model** there: some follow it better than others. Where the
-request does not name its model, the panel says so, and only capturing again changes it.
+**Different models.** Press **Find models** in the Web chat panel. It reads the list the web chat page loads for itself, or opens
+the page's own model picker, and sends the web chat nothing. Then choose one under **Model** there for every chat, or under the
+message box, beside the provider, for one chat. Where the web chat's request names its model, that name is changed; where it does
+not, the model is chosen in the page's picker before each question, which is then typed into the chat window (slower). If one is
+missing, press **Capture again** with it selected in the web chat, or type names under **Other models to choose from**. Run
+**Test as a coding assistant** after changing it: some follow it better than others.
+
+**If its models are not listed, the model does not change, or answers are read wrongly,** press **Fix with the assistant…** there, say
+what is wrong and name any documentation, and send the message it puts in the chat. The assistant looks at the web chat page
+(\`study_web_chat\`, which sends nothing), corrects the setup (\`setup_web_chat\`, which you approve each time), checks it with one
+short question and undoes a change that does not work. It needs a chat whose window has the web chat's Chrome connected, and cannot change
+the page or the backend's site.
+
+**Its context limit.** Type it under **Context limit (tokens)** in the Web chat panel, such as 400k, for every model of it. Empty, it is worked
+out: from the web chat's own list of models, the usual size of a model Light Code knows (200,000 at most), or what it refused before. When none of
+these is known there is no limit: the token bar says so, and the chat carries on until the web chat itself says it is full. A number you
+type is lowered only if the web chat turns less than that away.
 
 **Several chats at once.** Any number of chats and windows on this PC can use the web chat, driving or consulting; up to four
 questions are answered at a time and the rest wait their turn. Extra tabs of the web chat open in its Chrome for this; leave them, they
@@ -4160,11 +4172,11 @@ through your Chrome, signed in as you, to the approved backend address only, and
 that your organisation allows its web chat to be used this way - automated use may be limited or not permitted.
 
 **What to expect.** Slower than a model reached directly: a whole new message for every step. The
-model is the one the web chat was captured with, or the one typed in the Web chat panel. Suggestions while typing never use
+model is the one the web chat was captured with, or the one chosen in the Web chat panel or under the message box. Suggestions while typing never use
 it. The Auditor and Anti Hallucinator cannot use it as their model; Fire Open Code's OpenCode can.
 
 **When the web chat is full.** It has a length limit too. Tick **Hand off automatically** (config:autoHandoff) under the message box:
-when the chat reaches the limit, or the web chat refuses it as too long, the assistant writes a handoff, a new chat starts
+when the chat gets close to a known limit, or the web chat refuses it as too long, the assistant writes a handoff, a new chat starts
 here and a new conversation in the web chat, and the work carries on by itself with its files. Unticked, the reply stops and says what to do: press
 **New chat with a handoff** or **Compact now**. A length it refused is remembered for that model, so the next chat hands off
 before being refused; run **Test as a coding assistant** again to measure it afresh. After five handoffs in a row with nothing from you, it

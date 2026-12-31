@@ -60,8 +60,10 @@ process.stdin.on('data', async (chunk) => {
     if (message.id === undefined) continue
     const say = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\n')
     if (message.method === 'initialize') say({ protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'chrome', version: '1' } })
-    else if (message.method === 'tools/list') say({ tools: [tool('list_pages', {}), tool('evaluate_script', { function: { type: 'string' }, pageId: { type: 'number' } })] })
+    else if (message.method === 'tools/list') say({ tools: [tool('list_network_requests', { pageId: { type: 'number' } }), tool('get_network_request', { pageId: { type: 'number' }, reqid: { type: 'number' } }), tool('list_pages', {}), tool('evaluate_script', { function: { type: 'string' }, pageId: { type: 'number' } })] })
     else if (message.method === 'tools/call' && message.params.name === 'list_pages') say({ content: [{ type: 'text', text: '1: Chat (${ORIGIN}/chat) [selected]' }] })
+    else if (message.method === 'tools/call' && message.params.name === 'list_network_requests') say({ content: [{ type: 'text', text: 'reqid=4 GET ${ORIGIN}/api/models [200]' }] })
+    else if (message.method === 'tools/call' && message.params.name === 'get_network_request') say({ content: [{ type: 'text', text: '### Response Body\n{"data":[{"id":"gemini-pro"},{"id":"office-large"}]}' }] })
     else if (message.method === 'tools/call') vm.runInContext('(' + message.params.arguments.function + ')', page)().then((value) => say({ content: [{ type: 'text', text: JSON.stringify(value) }] }))
     else say({})
   }
@@ -265,5 +267,41 @@ describe('the web chat', () => {
     await fs.writeFile(file, JSON.stringify({ ...(JSON.parse(await fs.readFile(file, 'utf8')) as object), uploadAsked: ['https://files.example.internal'] }))
     expect(await uploads('https://files.example.internal', true)).toEqual(['https://files.example.internal'])
     expect(await uploads('https://files.example.internal', false)).toEqual([])
+  }, 60_000)
+
+  // Reported: "it is always showing 100 k as limit", "it is not listing available models", "not able to change the model".
+  it('finds its models, changes between them, and has no limit nobody set', async () => {
+    const { post, until, inbox } = await start([], {})
+    await until((m) => m.type === 'webChat' || m.type === 'settings' || m.type === 'profiles').catch(() => undefined)
+    const chosen = async (): Promise<Message> => {
+      for (let i = 0; i < 200; i += 1) {
+        inbox.length = 0
+        await post({ type: 'requestWebChat' })
+        const state = await until((m) => m.type === 'webChat')
+        if ((state['chrome'] as { servers: unknown[] }).servers.length > 0) return state
+      }
+      throw new Error('Chrome never connected')
+    }
+    await chosen()
+    await post({ type: 'findWebChatModels' })
+    const found = await until((m) => m.type === 'webChat' && String(m['message']).includes('2 models found'))
+    expect(found['setup']).toMatchObject({ models: ['gemini-pro', 'office-large'], place: 'named in its request' })
+
+    await post({ type: 'useWebChatAsModel' })
+    await until((m) => m.type === 'webChat' && m['driving'] === true)
+    inbox.length = 0
+    await post({ type: 'setWebChatModel', model: 'office-large' })
+    // A model nobody knows: no number that a chat would be handed off at.
+    expect(await until((m) => m.type === 'capabilities')).toMatchObject({ windowFrom: 'guess' })
+    inbox.length = 0
+    await post({ type: 'setWebChatSize', tokens: 400_000 })
+    expect(await until((m) => m.type === 'capabilities')).toMatchObject({ contextWindow: 400_000, windowFrom: 'set' })
+    // And for this chat's own pick of its models.
+    inbox.length = 0
+    await post({ type: 'requestProfileModels', profileId: 'web-chat' })
+    expect(await until((m) => m.type === 'profileModels')).toMatchObject({ models: expect.arrayContaining(['gemini-pro', 'office-large']) as unknown })
+    inbox.length = 0
+    await post({ type: 'setChatModel', value: { profileId: 'web-chat', model: 'gemini-pro' } })
+    expect(await until((m) => m.type === 'capabilities' && m['contextWindow'] !== 0)).toMatchObject({ contextWindow: 400_000, windowFrom: 'set' })
   }, 60_000)
 })

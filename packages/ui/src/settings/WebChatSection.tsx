@@ -29,6 +29,33 @@ function waysOf(test: TestMessage): readonly TestWay[] {
   return way === 'memory' || way === 'tools' || way === 'long' ? ['memory', 'tools', 'long'] : ['direct', 'window']
 }
 
+const SIZE_FROM: Record<NonNullable<WebChatMessage['setup']>['size']['from'], string> = {
+  set: 'Set by you. It is lowered by itself if the web chat turns less than that away. Empty the box to have it worked out.',
+  learned: 'Found by asking the web chat. Type a number to use yours instead.',
+  reported: "From the web chat's own list of models. Type a number to use yours instead.",
+  table: 'The usual size for this model, 200,000 at most. Type a number to use yours instead.',
+  guess: "Not known for this model, so nothing is cut short for it. Type the number if you know it.",
+}
+
+/** "128k", "128,000" and "128000" alike; undefined for nothing usable. */
+function tokensIn(text: string): number | undefined {
+  const match = /^\s*([\d.,\s_]+?)\s*([km])?\s*$/i.exec(text)
+  if (match === null) return undefined
+  const unit = match[2]?.toLowerCase()
+  const value = unit === undefined ? Number((match[1] ?? '').replace(/[^\d]/g, '')) : Number((match[1] ?? '').replace(',', '.')) * (unit === 'k' ? 1000 : 1_000_000)
+  return Number.isFinite(value) && value >= 1000 ? Math.round(value) : undefined
+}
+
+/** What the assistant is asked. The person reads it in the message box and sends it. */
+export function webChatFixRequest(problem: string): string {
+  const said = problem.trim()
+  return [
+    "Fix how my organisation's web chat is set up here (Settings → Agents → Web chat).",
+    said.length > 0 ? `What is wrong, in my words:\n${said}` : 'Its models are not listed, or I cannot change its model.',
+    'Start with study_web_chat to see which models it offers, how its request names one, and what the page loads. If documentation is named above, read it first. Then correct the setup with setup_web_chat, check that each change works, and carry on until I can see its models and change between them - or tell me exactly what only I can do.',
+  ].join('\n\n')
+}
+
 /** The Chrome DevTools MCP server entry the rules allow: an installed copy, reporting off, this PC's Chrome only. */
 const SERVER_ENTRY = `"chrome-webchat": {
   "command": "chrome-devtools-mcp",
@@ -49,6 +76,8 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
   const [pageUrl, setPageUrl] = useState('')
   const [model, setModel] = useState('')
   const [models, setModels] = useState('')
+  const [size, setSize] = useState('')
+  const [fixing, setFixing] = useState<string | undefined>(undefined)
   const [server, setServer] = useState('')
   const [test, setTest] = useState<TestMessage | undefined>(undefined)
 
@@ -62,6 +91,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
           setPageUrl((current) => (current.length > 0 ? current : (message.setup?.pageUrl ?? '')))
           setModel(message.setup.modelOverride ?? '')
           setModels(message.setup.models.join(', '))
+          setSize(message.setup.contextTokens === undefined ? '' : String(message.setup.contextTokens))
         }
         if (message.message !== undefined) setCapture(undefined)
       } else if (message.type === 'webChatTest') {
@@ -80,6 +110,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
   const chosenEntry = servers.find((entry) => entry.name === server)
   const chromeReady = chosenEntry !== undefined && chosenEntry.problems.length === 0
   const setup = state.setup
+  const known = setup === undefined ? [] : [...new Set([setup.model, ...setup.capturedModels, ...setup.models, setup.modelOverride].filter((name): name is string => name !== undefined && name.length > 0))]
 
   return (
     <div style={{ padding: '0 12px 12px' }}>
@@ -190,6 +221,14 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             <label style={labelStyle()} htmlFor="webchat-model">
               Model {setup.model !== undefined ? `(captured: ${setup.model})` : ''}
             </label>
+            {known.length > 1 && (
+              <Select
+                value={setup.modelOverride ?? setup.model ?? ''}
+                ariaLabel="The web chat's model"
+                options={[...(setup.model === undefined ? [{ value: '', label: 'As captured' }] : []), ...known.map((name) => ({ value: name, label: name }))]}
+                onChange={(value) => post({ type: 'setWebChatModel', ...(value.length > 0 && value !== setup.model ? { model: value } : {}) })}
+              />
+            )}
             <input
               id="webchat-model"
               value={model}
@@ -209,11 +248,70 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
               onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}), models: models.split(',') })}
               style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
             />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                style={secondaryButtonStyle()}
+                onClick={() => post({ type: 'findWebChatModels' })}
+                {...disabledWhen([!chromeReady, 'Choose a Chrome DevTools MCP server that can be used (step 1).'], { enabledTitle: 'Reads the list of models the web chat page loads, or opens its model picker, in your Chrome. Nothing is sent to the web chat.' })}
+              >
+                Find models
+              </button>
+              <button type="button" style={secondaryButtonStyle()} onClick={() => setFixing((now) => (now === undefined ? '' : undefined))} title="The assistant studies the web chat page and corrects its setup. You approve each step.">
+                Fix with the assistant…
+              </button>
+            </div>
+            {fixing !== undefined && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <textarea
+                  aria-label="What is wrong with the web chat"
+                  value={fixing}
+                  rows={3}
+                  placeholder="What is wrong, and any documentation to follow (optional): its models are not listed, the model does not change…"
+                  onChange={(event) => setFixing(event.target.value)}
+                  style={{ ...textFieldStyle(), resize: 'vertical' }}
+                />
+                <span style={{ color: colors.muted }}>
+                  It works with the model your chat uses now. If that is the web chat itself, choose another under the message box first if it does not answer.
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    style={primaryButtonStyle(false)}
+                    onClick={() => {
+                      post({ type: 'askInChat', text: webChatFixRequest(fixing) })
+                      setFixing(undefined)
+                    }}
+                  >
+                    Put it in the chat
+                  </button>
+                </div>
+              </div>
+            )}
             {setup.capturedModels.length > 0 && <span>Also captured: {setup.capturedModels.join(', ')}</span>}
             <span style={{ color: setup.namesModel ? colors.muted : colors.warning }}>
               {setup.namesModel
-                ? 'Each chat the web chat drives can pick its own under the message box. The surest way to add one: press Capture again with that model selected in the web chat. Its name and request are kept beside those you have.'
-                : "This web chat's request does not name its model, so a name here changes nothing: it answers with the model it was captured with. To change it, press Capture again with the other model selected."}
+                ? `The model is ${setup.place}. Each chat the web chat drives can pick its own under the message box. If Find models misses one, press Capture again with it selected in the web chat: its name and request are kept beside those you have.`
+                : "This web chat's request does not name its model, so a name here changes nothing yet. Press Find models: if the page has a model picker, the model is chosen there instead."}
+            </span>
+            <label style={labelStyle()} htmlFor="webchat-size">
+              Context limit (tokens)
+            </label>
+            <input
+              id="webchat-size"
+              value={size}
+              inputMode="numeric"
+              placeholder={setup.size.from === 'guess' ? 'not known' : String(setup.size.tokens)}
+              onChange={(event) => setSize(event.target.value)}
+              onBlur={() => {
+                const tokens = tokensIn(size)
+                if (tokens !== setup.contextTokens) post({ type: 'setWebChatSize', ...(tokens !== undefined ? { tokens } : {}) })
+              }}
+              style={{ ...textFieldStyle(), width: 160, boxSizing: 'border-box' }}
+            />
+            <span style={{ color: colors.muted }}>
+              {SIZE_FROM[setup.size.from]} A chat it drives hands off (with Hand off automatically ticked) when it gets close to a known limit, and
+              otherwise only when the web chat itself says it is full.
             </span>
             <span>Wait for an answer up to</span>
             <Select

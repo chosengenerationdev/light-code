@@ -134,6 +134,8 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   'setup_reranker',
   // Says where a provider's credentials are sent (tools/providerSetup.ts); the user types them.
   'setup_provider',
+  // Which model the web chat is asked with and how; it also sends it a question (webchat/setupTool.ts).
+  'setup_web_chat',
   /*
    * Running a macro executes somebody else's VBA as the user: it can rewrite the workbook, write
    * files, or send mail. That is not something a category toggle should ever cover, and the

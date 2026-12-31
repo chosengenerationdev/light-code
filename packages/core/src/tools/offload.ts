@@ -36,7 +36,7 @@ const named =
 
 export const OFFLOAD_FAMILIES: readonly OffloadFamily[] = [
   // `ask_web_chat` stays in view and its result names both.
-  { label: 'Web chat', about: "read a late answer; save an answer to a file", matches: (n) => n === 'read_web_chat' || n === 'save_web_chat_answer' },
+  { label: 'Web chat', about: "answers, its models", matches: named('read_web_chat', 'save_web_chat_answer', 'study_web_chat', 'setup_web_chat') },
   { label: 'Excel', about: 'open, read, trace, recalculate, write and save workbooks; charts and pivot tables; read, check, write and run VBA', matches: (n) => n.startsWith('excel_') },
   {
     label: 'Outlook and mail',

@@ -4,7 +4,7 @@ import type { ChatMessage, StreamChunk, ToolDefinition } from '../providers/type
 import { WebChatStillAnswering, type WebChatProgress } from './chrome.js'
 import { testCoding, type CodingCheck } from './codingTest.js'
 import { splitReply, readAnswer } from './answer.js'
-import { createWebChatModels, inAskedForm, splitThinking, toolCallIn, visibleReply, webChatPrompt, webChatWindow, type WebChatDriverDeps } from './driver.js'
+import { createWebChatModels, inAskedForm, splitThinking, toolCallIn, visibleReply, webChatPrompt, webChatSize, webChatWindow, type WebChatDriverDeps } from './driver.js'
 import { splitNarration } from './narration.js'
 import { conversationIds, withFreshIds } from './fresh.js'
 import { fillBody, keepModels, modelIn, setupFor, webChatModels, type FreshId, type WebChatSetup } from './setup.js'
@@ -315,7 +315,14 @@ describe('a step', () => {
 
   it('keeps to a size the web chat takes', () => {
     expect(webChatWindow({ model: 'gemini-2.5-pro' })).toBe(200_000)
-    expect(webChatWindow({})).toBe(100_000)
+    // Reported: "it is always showing 100 k as limit" - it was only ever a guess, and is said to be one.
+    expect(webChatSize({}).from).toBe('guess')
+    expect(webChatSize({ model: 'office-assistant' }, 'web-chat').from).toBe('guess')
+    expect(webChatSize({ model: 'office-assistant', contextTokens: 400_000 })).toEqual({ tokens: 400_000, from: 'set' })
+    expect(webChatSize({ model: 'office-assistant', sizes: { 'office-assistant': 128_000 } })).toEqual({ tokens: 128_000, from: 'reported' })
+    // What it is found to take counts either way: below a size set, and above the guess.
+    expect(webChatSize({ contextTokens: 400_000, limits: { 'web-chat': 800_000 } })).toEqual({ tokens: 200_000, from: 'learned' })
+    expect(webChatSize({ limits: { 'web-chat': 1_200_000 } })).toEqual({ tokens: 300_000, from: 'learned' })
     expect(webChatWindow({ model: 'gemini-2.5-pro', maxChars: 60_000 })).toBe(15_000)
   })
 })

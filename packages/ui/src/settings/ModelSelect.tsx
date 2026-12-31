@@ -104,7 +104,9 @@ export function ModelSelect(props: ModelSelectProps): ReactElement {
               id="lc-context-window"
               type="number"
               min={1}
-              value={props.capabilities.contextWindow ?? resolved.contextWindow}
+              // Of a model nobody knows, a number here would look like a limit it has.
+              value={props.capabilities.contextWindow ?? (resolved.contextWindowKnown === false ? '' : resolved.contextWindow)}
+              placeholder="not known"
               onChange={(event) => {
                 const parsed = Number.parseInt(event.target.value, 10)
                 if (Number.isNaN(parsed) || parsed <= 0) clearContextWindow()

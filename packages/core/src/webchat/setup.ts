@@ -38,6 +38,13 @@ export interface FreshId {
   as: 'uuid' | 'null'
 }
 
+/**
+ * Where a question says which model answers it, when the request has no field `modelPlaces` knows (reported: "i am not
+ * able to change the model"). `body`: another field of the JSON body. `url`: a piece of the approved address, which stays
+ * on its own site. `page`: nowhere in the request - the page keeps the choice, so it is made in the page's own picker.
+ */
+export type ModelPlace = { in: 'body'; path: (string | number)[] } | { in: 'url'; text: string } | { in: 'page'; picker?: string | undefined }
+
 export type CapturedModel = Pick<WebChatSetup, 'request' | 'response' | 'method' | 'backendUrl' | 'freshIds'>
 
 export interface WebChatSetup {
@@ -88,7 +95,13 @@ export interface WebChatSetup {
   models?: string[] | undefined
   /** The request of each model captured, whole: models may differ by more than a name. Every one was approved. */
   captured?: Record<string, CapturedModel> | undefined
+  /** Absent: the field `modelPlaces` finds. */
+  modelPlace?: ModelPlace | undefined
   capturedAt: string
+  /** Tokens each of its models takes, as the web chat's own model list says (`models.ts`). */
+  sizes?: Record<string, number> | undefined
+  /** The context limit in tokens the user set, for every model of it. */
+  contextTokens?: number | undefined
   /** The longest message the coding test saw arrive whole, when a long one did not. */
   maxChars?: number | undefined
   /** The longest message each model is sent, by the name a chat picks it by: learned when it refused a longer one (`limit.ts`). */
@@ -203,17 +216,39 @@ export function modelIn(body: string): string | undefined {
   return modelPlaces(body)[0]?.model
 }
 
-/** The body naming `model` instead, wherever it named one. */
-export function withModel(body: string, model: string): string {
-  const places = modelPlaces(body)
+/** The body naming `model` instead, wherever it named one - or at `at`, where that is known. */
+export function withModel(body: string, model: string, at?: (string | number)[]): string {
+  const places = at === undefined ? modelPlaces(body).map((place) => place.path) : [at]
   if (places.length === 0) return body
   const value = JSON.parse(body) as unknown
-  for (const { path: at } of places) {
-    let node = value as Record<string | number, unknown>
-    for (const key of at.slice(0, -1)) node = node[key] as Record<string | number, unknown>
-    node[at.at(-1) as string | number] = model
+  for (const place of places) {
+    let node: unknown = value
+    for (const key of place.slice(0, -1)) node = (node as Record<string | number, unknown> | null | undefined)?.[key]
+    if (node === null || typeof node !== 'object') return body
+    ;(node as Record<string | number, unknown>)[place.at(-1) as string | number] = model
   }
   return JSON.stringify(value)
+}
+
+/** The approved backend address, whole - with the model asked for in it, where the address is what names the model. */
+export function backendOf(setup: WebChatSetup): string {
+  const address = setup.backendUrl ?? new URL(setup.request.path, new URL(setup.pageUrl).origin).href
+  const model = setup.modelOverride?.trim()
+  if (setup.modelPlace?.in !== 'url' || model === undefined || model.length === 0) return address
+  const url = new URL(address)
+  // Only inside the path and query: the site is what was approved.
+  const rest = `${url.pathname}${url.search}`.split(setup.modelPlace.text).join(encodeURIComponent(model))
+  return `${url.origin}${rest}`
+}
+
+/** Whether another model can be asked for at all. */
+export function canChooseModel(setup: WebChatSetup): boolean {
+  return setup.modelPlace !== undefined || (setup.model !== undefined && setup.request.encoding === 'json')
+}
+
+/** The model has to be chosen on the page before the question is typed. */
+export function chosenOnPage(setup: WebChatSetup): boolean {
+  return setup.modelPlace?.in === 'page' && setup.modelOverride !== undefined
 }
 
 /** Every model this web chat is known to have, the one it uses unless a chat says otherwise first. */
@@ -226,7 +261,10 @@ export function webChatModels(setup: WebChatSetup): string[] {
 export function setupFor(setup: WebChatSetup, model?: string): WebChatSetup {
   const wanted = model?.trim() || setup.modelOverride?.trim()
   if (wanted === undefined || wanted.length === 0) return setup
-  return { ...setup, ...(wanted === setup.model ? {} : setup.captured?.[wanted]), modelOverride: wanted }
+  const own = wanted === setup.model ? {} : setup.captured?.[wanted]
+  // A request captured with that very model already asks for it: nothing to choose on the page.
+  const { modelPlace, ...rest } = setup
+  return { ...rest, ...(modelPlace !== undefined && (own === undefined || modelPlace.in !== 'page') ? { modelPlace } : {}), ...own, modelOverride: wanted }
 }
 
 /** A new capture of the same web chat: the models known before stay, each with the request it was captured with. */
@@ -236,7 +274,7 @@ export function keepModels(next: WebChatSetup, before: WebChatSetup | undefined)
   const captured = { ...(before.captured ?? {}), ...(before.model !== undefined ? { [before.model]: { request, response, method, backendUrl, freshIds } } : {}) }
   if (next.model !== undefined) delete captured[next.model]
   const models = webChatModels(before).filter((model) => model !== next.model && captured[model] === undefined)
-  return { ...next, ...(Object.keys(captured).length > 0 ? { captured } : {}), ...(models.length > 0 ? { models } : {}) }
+  return { ...next, ...(before.contextTokens !== undefined ? { contextTokens: before.contextTokens } : {}), ...(before.sizes !== undefined ? { sizes: before.sizes } : {}), ...(before.modelPlace?.in === 'page' && next.model === undefined ? { modelPlace: before.modelPlace } : {}), ...(Object.keys(captured).length > 0 ? { captured } : {}), ...(models.length > 0 ? { models } : {}) }
 }
 
 /** The body for one question: the question written in the way the body expects, and the model replaced if asked. */
@@ -246,8 +284,8 @@ export function fillBody(setup: WebChatSetup, question: string): string {
   const template = setup.request.encoding === 'json' ? withFreshIds(setup.request.body, setup.freshIds) : setup.request.body
   let body = template.split(QUESTION_PLACEHOLDER).join(written)
   const override = setup.modelOverride?.trim()
-  if (override !== undefined && override.length > 0 && setup.request.encoding === 'json') {
-    body = withModel(body, override)
+  if (override !== undefined && override.length > 0 && setup.request.encoding === 'json' && (setup.modelPlace === undefined || setup.modelPlace.in === 'body')) {
+    body = withModel(body, override, setup.modelPlace?.path)
   }
   return body
 }

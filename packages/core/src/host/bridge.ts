@@ -13,7 +13,7 @@ import { FileMachineApprovals } from '../python/machineApprovals.js'
 import { redact } from '../logging/redact.js'
 import { cleanSuggestion, TYPE_AHEAD_MIN_CHARS, typeAheadMessages } from '../agent/typeAhead.js'
 import { shortenPaths } from './startupPaths.js'
-import { DEFAULT_WAIT_MINUTES, keepModels, readWebChatSetup, setupFor, webChatModels, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
+import { backendOf, canChooseModel, chosenOnPage, DEFAULT_WAIT_MINUTES, keepModels, readWebChatSetup, setupFor, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from '../webchat/guard.js'
 import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
@@ -27,12 +27,14 @@ import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inp
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
 import { WebChatAnswers } from '../webchat/answers.js'
 import { testCoding } from '../webchat/codingTest.js'
-import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatWindow } from '../webchat/driver.js'
+import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatSize } from '../webchat/driver.js'
+import { describePlace, findingOf, studyWebChat } from '../webchat/models.js'
+import { createSetupWebChatTool, createStudyWebChatTool, setContextTokens, TEST_QUESTION } from '../webchat/setupTool.js'
 import { WebChatStillAnswering } from '../webchat/chrome.js'
 import { calibrationFor, estimateTokens, seedCalibration } from '../context/budget.js'
 import type { FreshId } from '../webchat/setup.js'
 import { checkImageAnswer, createLookAtImageTool, imageExtension, pathsForSpecialistsNote, saveImages, savedImagesNote, testVisionModel, worthChecking, type VisionAnswer, type VisionModel } from '../vision/vision.js'
-import { isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withThinkingLevel } from '../providers/seat.js'
+import { hasOwnSize, isChatModel, seatLabel, seatProfile as withSeatModel, type ChatModel, withCapability, withProfileModel, withoutSize, withThinkingLevel } from '../providers/seat.js'
 import { THINKING_ORDER, thinkingControlFor, thinkingStepsFor } from '../providers/thinkingControl.js'
 import { MAX_SPEECH_BYTES, silentWav, tidyPrompt, transcribe, type SpeechModel } from '../speech/speech.js'
 import { isHeldElsewhere } from '../webchat/tabs.js'
@@ -4742,6 +4744,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       combined.register(createReadWebChatTool({ ...askWebChatDeps(way, surface), lastQuestion: () => webChatAsked.at(-1)?.question, read: (options) => way.read(webChatAsked.at(-1)?.question, { ...options, onProgress: showWebChat('') }) }))
       combined.register(createSaveWebChatAnswerTool(webChatAnswers))
     }
+    // Working out the web chat's own setup. Needs its Chrome here; offered while it drives the chat too, to change its model.
+    if (webChatFile !== undefined && cachedWebChat !== undefined && chrome !== undefined) {
+      combined.register(createStudyWebChatTool(webChatSetupDeps))
+      combined.register(createSetupWebChatTool(webChatSetupDeps))
+    }
     // Images for a chat model that cannot see them, read by the vision model (vision/vision.ts). Under OpenCode, whenever a
     // vision model is set: what matters there is OpenCode's model, which a pasted picture is checked against.
     // And while the web chat drives, for a picture its page would not take.
@@ -6151,9 +6158,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       const known = cachedWebChat ?? (await loadWebChat())
       if (known === undefined) return undefined
       const setup = setupFor(known)
-      const backend = setup.backendUrl ?? new URL(setup.request.path, new URL(setup.pageUrl).origin).href
+      const backend = backendOf(setup)
       const model = setup.modelOverride ?? setup.model
-      return { backend, method: setup.method ?? 'replay', ...(model !== undefined ? { model } : {}) }
+      return { backend, method: chosenOnPage(setup) ? 'window' : (setup.method ?? 'replay'), ...(model !== undefined ? { model } : {}) }
     },
     problem: async () => {
       const setup = cachedWebChat ?? (await loadWebChat())
@@ -6163,13 +6170,14 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       throughHolder(() => webChatTool.askHere(question, options), () => relayedWebChatTool.ask(question, options)),
     /** In this host's own Chrome session, never passed on: what a question from another chat gets. */
     askHere: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
-      const known = cachedWebChat ?? (await loadWebChat())
+      // Read again: another window may have changed the model since, and this one may be answering for it.
+      const known = await loadWebChat()
       if (known === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
-      const setup = setupFor(known, options.model)
+      const setup = setupFor(known, options.model === WEB_CHAT_MODEL ? undefined : options.model)
       const full = `${known.capturedAt}|${options.model ?? ''}`
       // Its direct conversation is full and cannot be renewed: the window from then on, until it is captured again.
       const was: AskingWay = {
-        window: setup.method === 'window' || (options.files ?? []).length > 0 || webChatFullFor.has(full),
+        window: setup.method === 'window' || chosenOnPage(setup) || (options.files ?? []).length > 0 || webChatFullFor.has(full),
         fresh: options.fresh === true || options.newSession === true,
       }
       /** The first of `ways` that gets there: the answer, or the web chat's words when they say it is too long. */
@@ -6369,7 +6377,6 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           await writeWebChatSetup(webChatFile, learned)
           await loadWebChat()
           // This chat hands off sooner from now on; without it, the next one would run into the same wall.
-          rememberWindows(WEB_CHAT_BASE_URL, { [model]: webChatWindow(learned, model === WEB_CHAT_MODEL ? undefined : model) })
           openCodeWindows.clear()
           void postCapabilities()
         }
@@ -6456,13 +6463,66 @@ export function wireChatBridge(services: HostServices): ChatBridge {
           const next: WebChatSetup = { ...rest, ...(chars !== undefined ? { maxChars: chars } : {}) }
           await writeWebChatSetup(webChatFile, next)
           await loadWebChat()
-          rememberWindows(WEB_CHAT_BASE_URL, { [WEB_CHAT_MODEL]: webChatWindow(next) })
+          openCodeWindows.clear()
+          await postCapabilities()
         },
         onResult: (results, running) => post({ type: 'webChatTest', results, ...(running !== undefined ? { running } : {}) }),
       })
     } finally {
       webChatTesting = false
     }
+  }
+
+  /** The list under the message box, the size each model takes, and OpenCode's copy of both. */
+  async function afterWebChatChange(): Promise<void> {
+    await loadWebChat()
+    openCodeWindows.clear()
+    await postProfiles()
+    await postAgents()
+    await postCapabilities()
+    if (openCodeLink !== undefined) scheduleOpenCodeCheck()
+  }
+
+  /** "Find models": what the page itself knows of them, saved where it is certain. */
+  async function findWebChatModels(): Promise<void> {
+    const setup = await loadWebChat()
+    const server = webChatServer()
+    if (setup === undefined || webChatFile === undefined) return
+    const problem = await webChatProblem(setup.pageUrl, server)
+    if (problem !== undefined || server === undefined) return postWebChat(problem ?? 'Its Chrome is not connected.')
+    await postWebChat('Looking at the web chat page for its models…')
+    const study = await studyWebChat(chromeAccess(server), setup)
+    const { change, said } = findingOf(setup, study)
+    if (change === undefined) return postWebChat(`${said} ${study.problems.join(' ')} Press Fix with the assistant to have it worked out.`.replace(/\s+/g, ' '))
+    // Read again: the study takes a while, and another window may have saved meanwhile.
+    const latest = (await loadWebChat()) ?? setup
+    await writeWebChatSetup(webChatFile, { ...latest, ...change })
+    await postWebChat(`${said} Pick one below, or under the message box for one chat.`)
+    await afterWebChatChange()
+  }
+
+  /** The assistant's own way to do the same and more (`webchat/setupTool.ts`). */
+  const webChatSetupDeps = {
+    setup: loadWebChat,
+    problem: async (): Promise<string | undefined> => {
+      const setup = await loadWebChat()
+      if (setup === undefined) return 'The web chat is not set up.'
+      return webChatServer() === undefined
+        ? "The web chat's Chrome is not connected in this chat's window, so it cannot be looked at from here (Settings → Agents → Web chat, step 1)."
+        : webChatProblem(setup.pageUrl, webChatServer())
+    },
+    chrome: (): ChromeAccess | undefined => {
+      const server = webChatServer()
+      return server === undefined ? undefined : chromeAccess(server)
+    },
+    save: async (setup: WebChatSetup): Promise<void> => {
+      if (webChatFile === undefined) throw new Error('There is nowhere to save it here.')
+      await writeWebChatSetup(webChatFile, setup)
+      await postWebChat()
+      await afterWebChatChange()
+    },
+    test: (model: string | undefined, signal?: AbortSignal): Promise<WebChatAnswered> => webChatTool.askHere(TEST_QUESTION, { fresh: true, ...(model !== undefined ? { model } : {}), ...(signal !== undefined ? { signal } : {}) }),
+    redact: (text: string): string => redact(text, cachedSecretValues),
   }
 
   /** The web chat as a specialist (Settings → Agents), once it is set up. */
@@ -6626,14 +6686,17 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         ? {
             setup: {
               pageUrl: setup.pageUrl,
-              backend: setup.backendUrl ?? new URL(setup.request.path, new URL(setup.pageUrl).origin).href,
+              backend: backendOf(setupFor(setup)),
               via: setup.method ?? 'replay',
               method: setup.request.method,
               ...(setup.model !== undefined ? { model: setup.model } : {}),
               ...(setup.modelOverride !== undefined ? { modelOverride: setup.modelOverride } : {}),
               models: setup.models ?? [],
               capturedModels: Object.keys(setup.captured ?? {}),
-              namesModel: setup.model !== undefined && setup.request.encoding === 'json',
+              namesModel: canChooseModel(setup),
+              place: describePlace(setup.modelPlace, setup),
+              size: webChatSize(setup),
+              ...(setup.contextTokens !== undefined ? { contextTokens: setup.contextTokens } : {}),
               fromPage: setup.request.fromPage,
               capturedAt: setup.capturedAt,
               waitMinutes: setup.waitMinutes ?? DEFAULT_WAIT_MINUTES,
@@ -10442,6 +10505,9 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // The Agents tab lists these as the models a role can be given, so it goes stale the moment
     // the list changes — a provider added and then not offered reads as the tab being broken.
     await postAgents()
+    // The size, images and thinking just set, in the chat now rather than at its next message.
+    openCodeWindows.clear()
+    await postCapabilities()
   }
 
   /** `endpoints` as a form or the assistant sent them: empty boxes removed, and refused as the config file would be. */
@@ -13648,7 +13714,11 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       providerOptions: {
         ...(config.tls !== undefined ? { globalTls: config.tls } : {}),
         copilot: hostModelSources.copilot !== undefined,
-        window: (profile, model) => reportedWindows.get(`${profile.baseUrl}|${model}`),
+        window: (profile, model) => {
+          if (!isWebChatProfile(profile)) return reportedWindows.get(`${profile.baseUrl}|${model}`)
+          const size = webChatSize(cachedWebChat, model)
+          return size.from === 'guess' ? undefined : size.tokens
+        },
         learned: (profile, model) => {
           const seat = withSeatModel(profile, model)
           return cachedLearnLimits ? learnedWindow(modelLimits.get(seat.baseUrl, seat.model), windowFacts(seat)) : undefined
@@ -20644,7 +20714,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
   }
 
   async function reportedWindowFor(config: LightCodeConfig, profile: ProviderProfile): Promise<number | undefined> {
-    if (profile.modelCapabilities?.contextWindow !== undefined) return undefined
+    if (profile.modelCapabilities?.contextWindow !== undefined || isWebChatProfile(profile)) return undefined
     const key = `${profile.baseUrl}|${profile.model}`
     if (!reportedWindows.has(key) && !windowProbes.has(key)) {
       windowProbes.set(
@@ -20673,15 +20743,20 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   /** What is known of a model's window now: set, learned, reported or in the table. `windowOf` asks its server first. */
   function sizedNow(profile: ProviderProfile): SizedCapabilities {
-    const sized = sizedCapabilities(resolveModelCapabilities(profile.model, profile.modelCapabilities), windowFacts(profile), cachedLearnLimits ? modelLimits.get(profile.baseUrl, profile.model) : undefined)
-    // The web chat keeps what it learned with its own setup (`webchat/limit.ts`).
-    if (!isWebChatProfile(profile) || sized.windowFrom === 'set') return sized
-    return { ...sized, windowFrom: cachedWebChat?.limits?.[profile.model] !== undefined ? 'learned' : 'table' }
+    const capabilities = resolveModelCapabilities(profile.model, profile.modelCapabilities)
+    if (!isWebChatProfile(profile)) return sizedCapabilities(capabilities, windowFacts(profile), cachedLearnLimits ? modelLimits.get(profile.baseUrl, profile.model) : undefined)
+    // The web chat keeps its size with its own setup (`webchat/driver.ts`). One set on the provider stands beside it, until
+    // the web chat turns less than that away.
+    const set = profile.modelCapabilities?.contextWindow
+    const size = webChatSize(cachedWebChat, profile.model)
+    if (set !== undefined && !(size.from === 'learned' && size.tokens < set)) return { ...capabilities, contextWindow: set, contextWindowKnown: true, windowFrom: 'set' }
+    // Not known is not a limit: the chat goes on until the web chat itself says it is full.
+    return { ...capabilities, contextWindow: size.tokens, contextWindowKnown: size.from !== 'guess', windowFrom: size.from }
   }
 
   /** **The one way to a model's window**, for the chat, specialists, observers, handoffs and the token bar alike. */
   async function windowOf(config: LightCodeConfig, profile: ProviderProfile): Promise<SizedCapabilities> {
-    await Promise.all([reportedWindowFor(config, profile), modelLimits.load()])
+    await Promise.all([reportedWindowFor(config, profile), modelLimits.load(), isWebChatProfile(profile) ? loadWebChat() : undefined])
     return sizedNow(profile)
   }
 
@@ -20724,12 +20799,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     if (profile === undefined) return
     if (isWebChatProfile(profile)) {
       const setup = await loadWebChat()
-      if (setup?.limits === undefined || webChatFile === undefined) return
-      const limits = Object.fromEntries(Object.entries(setup.limits).filter(([model]) => model !== profile.model))
-      const next = { ...setup, limits }
-      await writeWebChatSetup(webChatFile, next)
+      if (setup === undefined || webChatFile === undefined) return
+      const { maxChars: _measured, ...rest } = setup
+      void _measured
+      const limits = Object.fromEntries(Object.entries(setup.limits ?? {}).filter(([model]) => model !== profile.model))
+      await writeWebChatSetup(webChatFile, { ...rest, limits })
       await loadWebChat()
-      rememberWindows(WEB_CHAT_BASE_URL, { [profile.model]: webChatWindow(next, profile.model === WEB_CHAT_MODEL ? undefined : profile.model) })
     } else {
       accepted.delete(`${profile.baseUrl}|${profile.model}`)
       await modelLimits.forget(profile.baseUrl, profile.model)
@@ -22647,12 +22722,24 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         }
         await writeWebChatSetup(webChatFile, next)
         await postWebChat('Saved.')
-        // The list under the message box, and the size each takes.
-        for (const id of webChatModels(next)) rememberWindows(WEB_CHAT_BASE_URL, { [id]: webChatWindow(next, id) })
-        rememberWindows(WEB_CHAT_BASE_URL, { [WEB_CHAT_MODEL]: webChatWindow(next) })
-        await postProfiles()
-        await postAgents()
+        await afterWebChatChange()
       })()
+    } else if (message.type === 'setWebChatSize') {
+      void (async () => {
+        const setup = await loadWebChat()
+        if (setup === undefined || webChatFile === undefined) return
+        const next: WebChatSetup = { ...setup }
+        setContextTokens(next, message.tokens)
+        await writeWebChatSetup(webChatFile, next)
+        // One size for it, not two: the provider's own box would stand over this one.
+        const { config } = await configManager.load()
+        const profiles = config.profiles ?? []
+        if (profiles.some((profile) => isWebChatProfile(profile) && hasOwnSize(profile))) await configManager.save('user', { profiles: profiles.map((profile) => (isWebChatProfile(profile) ? withoutSize(profile) : profile)) })
+        await postWebChat('Saved.')
+        await afterWebChatChange()
+      })().catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
+    } else if (message.type === 'findWebChatModels') {
+      void findWebChatModels().catch((error: unknown) => postWebChat(`The models could not be looked for: ${error instanceof Error ? error.message : String(error)}`))
     } else if (message.type === 'setWebChatWait') {
       void (async () => {
         const setup = await loadWebChat()

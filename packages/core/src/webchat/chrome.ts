@@ -4,7 +4,8 @@ import { splitNarration } from './narration.js'
 import { inTab } from './tabs.js'
 import { ATTACH_WAYS, attachEndScript, attachGiveScript, attachPartScript, attachStartScript, attachStatusScript, PART_BYTES, type WebChatFile } from './attach.js'
 import { askScript, pageReadyScript, pageTextScript, readJobScript, readRepliesScript, reopenScript, scriptResult, typeTextScript, watchScript } from './inpage.js'
-import { waitMsOf, type WebChatSetup } from './setup.js'
+import { backendOf, chosenOnPage, waitMsOf, type WebChatSetup } from './setup.js'
+import { chooseOnPage } from './models.js'
 
 /**
  * Chrome, through the user's own Chrome DevTools MCP server - called by Light Code itself, never by the agent (the
@@ -312,7 +313,7 @@ async function askDirectly(chrome: ChromeAccess, setup: WebChatSetup, question: 
   const jobId = options.jobId ?? `q${String(Date.now())}-${Math.random().toString(36).slice(2, 10)}`
   // Watching the page's own requests is what lets a credential header be taken from it rather than stored.
   // Watching the approved backend too, so the page's sign-in header is kept from its requests there (another site or not).
-  const watched = await runScript(chrome, watchScript(origin, undefined, setup.backendUrl ?? new URL(setup.request.path, origin).href), pageId)
+  const watched = await runScript(chrome, watchScript(origin, undefined, backendOf(setup)), pageId)
   if (watched['ok'] !== true) throw new WebChatNotDelivered(String(watched['error'] ?? 'The web chat page could not be prepared.'))
   const sent = await runScript(chrome, askScript(setup, question, jobId), pageId)
   if (Array.isArray(sent['needsActivity'])) {
@@ -339,7 +340,7 @@ export async function attachFiles(
 ): Promise<void> {
   const sleep = options.sleep ?? pause
   const origin = new URL(setup.pageUrl).origin
-  const backend = new URL(setup.backendUrl ?? new URL(setup.request.path, origin).href).origin
+  const backend = new URL(backendOf(setup)).origin
   const names = files.map((file) => file.name).join(', ')
   const run = async (source: string): Promise<Record<string, unknown>> => {
     if (options.signal?.aborted === true) throw new Error('Stopped before anything was sent.')
@@ -452,10 +453,12 @@ async function typeAndRead(
   const waitMs = options.waitMs ?? waitMsOf(setup)
   const quietMs = options.quietMs ?? 8000
   const origin = new URL(setup.pageUrl).origin
-  const backend = setup.backendUrl ?? new URL(setup.request.path, origin).href
+  const backend = backendOf(setup)
   // A tab just opened is a new conversation already, once it can be typed in.
   if (isNew) await untilReady(chrome, setup.pageUrl, pageId, sleep)
   else if (options.fresh === true) await openAfresh(chrome, setup.pageUrl, pageId, sleep)
+  // After the page was opened afresh, which may have put its own choice back.
+  if (chosenOnPage(setup)) await chooseOnPage(chrome, setup, pageId, sleep)
   const first = await runScript(chrome, pageTextScript(origin), pageId)
   const before = String(first['text'] ?? '')
   // A page that always shows a Stop button (or something busy) says nothing by it.
@@ -466,7 +469,7 @@ async function typeAndRead(
     options.onProgress?.({ phase: 'attaching', elapsedMs: 0 })
     await attachFiles(chrome, setup, pageId, files, { ...options, until: started + waitMs, onLook: () => options.onProgress?.({ phase: 'attaching', elapsedMs: Date.now() - started }) })
   }
-  const watched = await runScript(chrome, watchScript(origin, undefined, backend, setup.modelOverride), pageId)
+  const watched = await runScript(chrome, watchScript(origin, undefined, backend, setup.modelPlace === undefined || setup.modelPlace.in === 'body' ? setup.modelOverride : undefined, setup.modelPlace?.in === 'body' ? setup.modelPlace.path : undefined), pageId)
   if (watched['ok'] !== true) throw new Error(String(watched['error'] ?? 'The web chat page could not be prepared.'))
   const typed = await runScript(chrome, typeTextScript(origin, question, { afterFiles: files.length > 0 }), pageId)
   if (files.length > 0) {
@@ -481,7 +484,7 @@ async function typeAndRead(
   let stableSince = Date.now()
   let missed = 0
   let unreadable = false
-  let modelSet = false
+  let modelSet = chosenOnPage(setup)
   for (;;) {
     await sleep(1000)
     const elapsed = Date.now() - started

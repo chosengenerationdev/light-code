@@ -41,13 +41,13 @@ function describeWindow(usage: ContextUsage): string {
     case 'learned':
       return `Limit ${size}: learned from this model, and remembered for every chat.`
     case 'reported':
-      return `Limit ${size}: reported by the model's server.`
+      return `Limit ${size}: reported by the provider.`
     case 'set':
-      return `Limit ${size}: set by you in Settings → Providers.`
+      return `Limit ${size}: set by you in Settings.`
     case 'atLeast':
       return `Limit not known yet: this model has taken ${formatTokens(Math.max(usage.contextWindow, usage.total))}. It is learned when the model refuses a longer chat.`
     case 'guess':
-      return 'Limit not known yet: it is learned when the model refuses a chat as too long. You can also set it in Settings → Providers.'
+      return 'Limit not known yet: it is learned when the model refuses a chat as too long. You can also set it in Settings → Providers (the web chat: Settings → Agents → Web chat).'
     default:
       return `Limit ${size}: the usual size for this model.`
   }

@@ -1,4 +1,4 @@
-import { fillBody, type WebChatSetup } from './setup.js'
+import { backendOf, fillBody, type WebChatSetup } from './setup.js'
 
 /**
  * The JavaScript `ask_web_chat` runs inside the chat page, through the Chrome DevTools MCP server's `evaluate_script`.
@@ -15,7 +15,7 @@ import { fillBody, type WebChatSetup } from './setup.js'
  * latest value of each credential-like header the page sends, so a replay can take it from the page instead of storing
  * it. Installed once per page; installing again changes only the phrase looked for.
  */
-export function watchScript(origin: string, marker: string | undefined, backendUrl?: string, useModel?: string): string {
+export function watchScript(origin: string, marker: string | undefined, backendUrl?: string, useModel?: string, useModelAt?: (string | number)[]): string {
   return `async () => {
   const ORIGIN = ${JSON.stringify(origin)}
   if (location.origin !== ORIGIN) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
@@ -23,7 +23,7 @@ export function watchScript(origin: string, marker: string | undefined, backendU
   w.__lcWebChat = w.__lcWebChat || { found: [], headers: {}, ws: false, marker: undefined, replies: [] }
   const state = w.__lcWebChat
   state.replies = state.replies || []
-  ${backendUrl !== undefined ? `state.watchUrl = ${JSON.stringify(backendUrl)}; state.replies = []; state.ws = false; state.useModel = ${JSON.stringify(useModel ?? null)}; state.useModelUntil = Date.now() + 60000; state.modelSet = false` : ''}
+  ${backendUrl !== undefined ? `state.watchUrl = ${JSON.stringify(backendUrl)}; state.replies = []; state.ws = false; state.useModel = ${JSON.stringify(useModel ?? null)}; state.useModelAt = ${JSON.stringify(useModelAt ?? null)}; state.useModelUntil = Date.now() + 60000; state.modelSet = false` : ''}
   ${marker !== undefined ? `state.marker = ${JSON.stringify(marker)}; state.found = []; state.ws = false` : ''}
   if (state.installed) return { ok: true }
   state.installed = true
@@ -103,6 +103,16 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     if (!use || Date.now() > state.useModelUntil || typeof body !== 'string' || !toBackend(url)) return body
     try {
       const value = JSON.parse(body)
+      if (state.useModelAt) {
+        const at = state.useModelAt
+        let node = value
+        for (const k of at.slice(0, -1)) node = node && node[k]
+        if (!node || typeof node !== 'object') return body
+        node[at[at.length - 1]] = use
+        state.useModel = null
+        state.modelSet = true
+        return JSON.stringify(value)
+      }
       const key = /^(llm|chat|selected)?_?(model|llm|engine|deployment)_?(id|name|slug|key)?$/i
       const places = []
       const walk = (node, depth) => {
@@ -176,7 +186,7 @@ export function askScript(setup: WebChatSetup, question: string, jobId: string):
   const ORIGIN = ${JSON.stringify(origin)}
   if (location.origin !== ORIGIN) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
   // The exact backend address the user approved - on the chat page's site or another (an api. address) - and no other.
-  const url = new URL(${JSON.stringify(setup.backendUrl ?? new URL(setup.request.path, origin).href)})
+  const url = new URL(${JSON.stringify(backendOf(setup))})
   ${setup.backendUrl === undefined ? "if (url.origin !== ORIGIN) return { ok: false, error: 'The saved backend address is not on the web chat site; nothing was sent.' }" : ''}
   const state = window.__lcWebChat || { headers: {} }
   const headers = Object.assign({}, ${JSON.stringify(setup.request.headers)})

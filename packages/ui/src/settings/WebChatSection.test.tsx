@@ -77,7 +77,7 @@ describe('Settings → Agents → Web chat', () => {
       type: 'webChat',
       available: true,
       chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
-      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, place: 'named in its request', size: { tokens: 100_000, from: 'guess' }, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
     })
     act(() => button(container, 'Test both ways').click())
     expect(sent.some((m) => m['type'] === 'testWebChat')).toBe(true)
@@ -102,7 +102,7 @@ describe('Settings → Agents → Web chat', () => {
       type: 'webChat',
       available: true,
       chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
-      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: ['https://old.example.internal'], uploadAsked: ['https://files.example.internal'] },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, place: 'named in its request', size: { tokens: 100_000, from: 'guess' }, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: ['https://old.example.internal'], uploadAsked: ['https://files.example.internal'] },
     })
     act(() => button(container, 'Test a file').click())
     expect(sent.at(-1)).toEqual({ type: 'testWebChat', file: true })
@@ -123,7 +123,7 @@ describe('as a coding assistant', () => {
       type: 'webChat',
       available: true,
       chrome: { servers: [{ name: 'chrome-webchat', problems: [] }], chosen: 'chrome-webchat' },
-      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
+      setup: { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', models: ['gpt'], capturedModels: [], namesModel: true, place: 'named in its request', size: { tokens: 100_000, from: 'guess' }, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] },
     }
     deliver(state)
     expect(container.textContent).toContain('sent to the web chat at every step without asking first')

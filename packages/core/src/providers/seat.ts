@@ -38,8 +38,10 @@ export function withProfileModel(profile: ProviderProfile, model: string): Provi
   void _own
   void _thinking
   void _map
-  // A web chat takes pictures itself, through its own page, whichever of its models answers.
-  const next = overrides[model] ?? (isWebChatProfile(profile) ? { supportsVision: true } : undefined)
+  // A web chat takes pictures itself, through its own page, whichever of its models answers - and a size set for it holds
+  // for each of them: it used to be lost as soon as a chat picked one by name.
+  const size = overrides['web-chat']?.contextWindow ?? profile.modelCapabilities?.contextWindow
+  const next = isWebChatProfile(profile) ? { supportsVision: true, ...(size !== undefined ? { contextWindow: size } : {}), ...overrides[model] } : overrides[model]
   // A model with no level of its own keeps the one in use, as every model on the profile did before.
   const thinking = thinkingByModel[model] ?? profile.thinking
   return {
@@ -109,6 +111,24 @@ export function isChatModel(value: unknown): value is ChatModel {
   if (value === null || typeof value !== 'object') return false
   const { profileId, model } = value as Record<string, unknown>
   return typeof profileId === 'string' && profileId !== '' && typeof model === 'string' && model.trim() !== '' && model.length <= 200
+}
+
+/** A context size set on the profile, for its own model or any other. */
+export function hasOwnSize(profile: ProviderProfile): boolean {
+  return profile.modelCapabilities?.contextWindow !== undefined || Object.values(profile.modelOverrides ?? {}).some((entry) => entry.contextWindow !== undefined)
+}
+
+/** The profile without them. */
+export function withoutSize(profile: ProviderProfile): ProviderProfile {
+  const next = { ...profile }
+  const without = <T extends { contextWindow?: number | undefined }>(entry: T): T => {
+    const rest = { ...entry }
+    delete rest.contextWindow
+    return rest
+  }
+  if (next.modelCapabilities !== undefined) next.modelCapabilities = without(next.modelCapabilities)
+  if (next.modelOverrides !== undefined) next.modelOverrides = Object.fromEntries(Object.entries(next.modelOverrides).map(([id, entry]) => [id, without(entry)]))
+  return next
 }
 
 /** How a seat is named on screen: the profile, and the model when it is not the profile's own. */

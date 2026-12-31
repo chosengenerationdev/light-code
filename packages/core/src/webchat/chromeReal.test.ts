@@ -8,8 +8,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { candidatesFrom, capturePhrase, type CapturedRequest } from './capture.js'
 import type { WebChatFile } from './attach.js'
-import { askThroughWindow, askWebChat, readWebChatAnswer, runScript, selectWebChatPage, WebChatUploadRefused, type ChromeAccess } from './chrome.js'
+import { askThroughWindow, askWebChat, pagesIn, readWebChatAnswer, runScript, selectWebChatPage, WebChatUploadRefused, type ChromeAccess } from './chrome.js'
 import { readCaptureScript, typePhraseScript, watchScript } from './inpage.js'
+import { findingOf, readStudiedReply, studyWebChat } from './models.js'
 import { inTab } from './tabs.js'
 import { setupFor, type WebChatSetup } from './setup.js'
 
@@ -34,6 +35,33 @@ async function send(text) {
   document.getElementById('out').textContent = j.reply
 }
 document.getElementById('box').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(e.target.value) } })
+</script></body></html>`
+
+/**
+ * A chat that keeps the choice of model to itself: its request names none, and the page's own menu, opened by the pointer
+ * as many menu libraries do, tells the server.
+ */
+const PICKER_HTML = `<!doctype html><html><head><title>Picker chat</title></head><body>
+<button id="who" aria-haspopup="menu">Account</button>
+<button id="pick" aria-haspopup="listbox">Gemini Pro</button><div id="menu"></div>
+<textarea id="box" style="width:600px;height:60px"></textarea><div id="out"></div>
+<script>
+let now = 'Gemini Pro'
+fetch('/api/bootstrap')
+const menu = document.getElementById('menu'), pick = document.getElementById('pick')
+const close = () => { menu.innerHTML = '' }
+pick.addEventListener('pointerdown', () => {
+  if (menu.innerHTML) return close()
+  menu.innerHTML = '<div role="listbox">' + ['Gemini Pro', 'Gemini Flash'].map((m) => '<div role="option"><b>' + m + '</b><br><small>fast</small></div>').join('') + '</div>'
+  for (const o of menu.querySelectorAll('[role=option]')) o.addEventListener('click', () => { now = o.querySelector('b').textContent; pick.textContent = now; close() })
+})
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close() })
+document.getElementById('box').addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter') return
+  e.preventDefault()
+  const r = await fetch('/api/pick', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-now': now }, body: JSON.stringify({ q: e.target.value }) })
+  document.getElementById('out').textContent = (await r.json()).reply
+})
 </script></body></html>`
 
 let site: Server
@@ -64,8 +92,18 @@ beforeAll(async () => {
         response.end(JSON.stringify({ id: 'r1', reply: `Echo from ${body.model}: ${body.messages.at(-1)?.content ?? ''}` }))
         return
       }
+      if (request.url === '/api/pick') {
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify({ reply: `Answered by ${String(request.headers['x-now'])}` }))
+        return
+      }
+      if (request.url === '/api/bootstrap') {
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        response.end(JSON.stringify({ models: [{ id: 'gemini-pro', context_window: 500_000 }, { id: 'gemini-flash', context_window: 90_000 }] }))
+        return
+      }
       response.writeHead(200, { 'Content-Type': 'text/html' })
-      response.end(PAGE_HTML)
+      response.end((request.url ?? '').startsWith('/picker') ? PICKER_HTML : PAGE_HTML)
     })
   })
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', () => resolve()))
@@ -93,6 +131,34 @@ afterAll(async () => {
 })
 
 describe.skipIf(!run)('the web chat through the real chrome-devtools-mcp 1.13.0 and Chrome', () => {
+  it('finds the models from what the page loaded or its own menu, and changes to one', async () => {
+    const origin = new URL(siteUrl).origin
+    const base: WebChatSetup = {
+      version: 1,
+      pageUrl: `${origin}/picker`,
+      request: { path: '/api/pick', method: 'POST', headers: { 'content-type': 'application/json' }, fromPage: [], body: '{"q":"%%LIGHT_CODE_QUESTION%%"}', encoding: 'json' },
+      response: { kind: 'json', path: ['reply'] },
+      capturedAt: '2026-12-31',
+    }
+    await chrome.call('new_page', { url: base.pageUrl })
+    const study = await studyWebChat(chrome, base)
+    expect(study.problems).toEqual([])
+    expect(study.lists[0]?.models).toEqual([{ fields: { id: 'gemini-pro' }, tokens: 500_000 }, { fields: { id: 'gemini-flash' }, tokens: 90_000 }])
+    expect(study.pickers).toContainEqual({ label: 'Gemini Pro', options: ['Gemini Pro', 'Gemini Flash'] })
+    expect(await readStudiedReply(chrome, base, study.requests.find((entry) => entry.url.endsWith('/api/bootstrap'))!.id)).toContain('gemini-flash')
+    // The request names no model, so the page's menu it is.
+    const { change } = findingOf(base, study)
+    expect(change?.modelPlace).toEqual({ in: 'page' })
+    const setup = { ...base, ...change }
+    expect(await askThroughWindow(chrome, setupFor(setup, 'Gemini Flash'), 'Who?')).toMatchObject({ answer: 'Answered by Gemini Flash', from: 'reply' })
+    expect(await askThroughWindow(chrome, setupFor(setup, 'gemini-pro'), 'And now?')).toMatchObject({ answer: 'Answered by Gemini Pro' })
+    await expect(askThroughWindow(chrome, setupFor(setup, 'Nonesuch 9'), 'Who?')).rejects.toThrow(/Nothing was sent.*Gemini Flash/s)
+    // One that names it in its request is matched to the list instead.
+    expect(findingOf({ ...base, model: 'gemini-pro' }, study).change).toMatchObject({ models: ['gemini-pro', 'gemini-flash'], sizes: { 'gemini-pro': 500_000, 'gemini-flash': 90_000 } })
+    // The next test looks for a tab of this site, and must not find this page.
+    for (const page of pagesIn((await chrome.call('list_pages', {})).text)) if (page.url.includes('/picker')) await chrome.call('close_page', { pageId: page.id })
+  }, 120_000)
+
   it('requires pageId on evaluate_script, as reported', () => {
     const schema = chrome.schema('evaluate_script') as { properties: Record<string, unknown>; required?: string[] }
     expect(Object.keys(schema.properties)).toContain('pageId')

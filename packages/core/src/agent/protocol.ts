@@ -1079,6 +1079,10 @@ export type UiToHostMessage =
   | { type: 'cancelWebChatCapture' }
   /** `models`: other models it has, for any chat to pick; absent leaves the list as it is. */
   | { type: 'setWebChatModel'; model?: string; models?: string[] }
+  /** How many tokens it takes, for every model of it; absent: not known. */
+  | { type: 'setWebChatSize'; tokens?: number }
+  /** Looks at the web chat page for the models it offers and how one is asked for (`webchat/models.ts`). */
+  | { type: 'findWebChatModels' }
   /** Minutes to wait for an answer; absent for the default. */
   | { type: 'setWebChatWait'; minutes?: number }
   /** A site the chat page uploads files to: allowed, or not (no longer). */
@@ -2458,7 +2462,7 @@ export type HostToUiMessage =
       /** False on a shared server: there is no personal folder to keep it in. */
       available: boolean
       /** `method`: the HTTP method; `via`: replay (Light Code sends the request) or window (typed into the chat window). */
-      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; models: string[]; capturedModels: string[]; namesModel: boolean; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
+      setup?: { pageUrl: string; backend: string; via: 'replay' | 'window'; method: string; model?: string; modelOverride?: string; models: string[]; capturedModels: string[]; namesModel: boolean; /** Where the model is named, in words. */ place: string; size: { tokens: number; from: 'set' | 'learned' | 'reported' | 'table' | 'guess' }; /** The size set by the user. */ contextTokens?: number; fromPage: string[]; capturedAt: string; waitMinutes: number; uploadOrigins: string[]; uploadAsked: string[] }
       /** It drives this chat. */
       driving?: boolean
       /** Here the chat is OpenCode's (Fire Open Code), so it becomes the model OpenCode uses. */

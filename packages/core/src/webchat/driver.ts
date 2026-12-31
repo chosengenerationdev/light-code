@@ -32,15 +32,37 @@ export const WEB_CHAT_MODEL = 'web-chat'
 
 /** Larger than this is slower than it is useful: the whole of it is sent again at every step. */
 const MAX_WINDOW = 200_000
-/** A web chat whose model is not named, or not known: small enough for any model offered in one. */
+/**
+ * Only something to work with where nothing is known, never a limit: a chat used to be handed off at it, which no setting
+ * changed (reported: "it is always showing 100 k as limit", "this makes the chat to handoff automatically").
+ */
 const UNKNOWN_WINDOW = 100_000
 
-export function webChatWindow(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars' | 'limits'> | undefined, chosen?: string): number {
-  const model = chosen ?? setup?.modelOverride ?? setup?.model
+export interface WebChatSize {
+  tokens: number
+  from: 'set' | 'learned' | 'reported' | 'table' | 'guess'
+}
+
+/** How much a model of the web chat takes, and how that is known. `chosen`: its own name; `web-chat` or absent, the one in use. */
+export function webChatSize(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars' | 'limits' | 'sizes' | 'contextTokens'> | undefined, chosen?: string): WebChatSize {
+  const model = chosen === undefined || chosen === WEB_CHAT_MODEL ? (setup?.modelOverride ?? setup?.model) : chosen
   const known = model === undefined ? undefined : resolveModelCapabilities(model, undefined)
-  const window = known?.contextWindowKnown === true ? Math.min(MAX_WINDOW, known.contextWindow) : UNKNOWN_WINDOW
-  const chars = Math.min(setup?.maxChars ?? Infinity, setup?.limits?.[chosen ?? WEB_CHAT_MODEL] ?? Infinity)
-  return Math.min(window, Math.floor(chars / 4))
+  const reported = model === undefined ? undefined : setup?.sizes?.[model]
+  const size: WebChatSize =
+    setup?.contextTokens !== undefined
+      ? { tokens: setup.contextTokens, from: 'set' }
+      : reported !== undefined
+        ? { tokens: Math.min(MAX_WINDOW, reported), from: 'reported' }
+        : known?.contextWindowKnown === true
+          ? { tokens: Math.min(MAX_WINDOW, known.contextWindow), from: 'table' }
+          : { tokens: UNKNOWN_WINDOW, from: 'guess' }
+  // Found out by asking it: a longer message was refused, or arrived cut.
+  const found = Math.floor(Math.min(setup?.maxChars ?? Infinity, setup?.limits?.[chosen ?? WEB_CHAT_MODEL] ?? Infinity) / 4)
+  return Number.isFinite(found) && (found < size.tokens || size.from === 'guess') ? { tokens: found, from: 'learned' } : size
+}
+
+export function webChatWindow(setup: Parameters<typeof webChatSize>[0], chosen?: string): number {
+  return webChatSize(setup, chosen).tokens
 }
 
 /**
@@ -321,6 +343,12 @@ export interface WebChatDriverDeps {
 
 const NOT_SET_UP = 'The web chat is not set up: Settings → Agents → Web chat.'
 
+/** A size to state, only where one is known. */
+function sized(setup: WebChatSetup, model?: string): { maxInputTokens?: number } {
+  const size = webChatSize(setup, model)
+  return size.from === 'guess' ? {} : { maxInputTokens: size.tokens }
+}
+
 export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels {
   /** Files the web chat page would not take, and why: said once, and not tried again at every step. */
   const refused = new Map<string, string>()
@@ -333,9 +361,9 @@ export function createWebChatModels(deps: WebChatDriverDeps): HostLanguageModels
       const model = setup.modelOverride ?? setup.model
       const models = webChatModels(setup)
       return [
-        { id: WEB_CHAT_MODEL, name: model === undefined ? 'Web chat' : `Web chat (${model})`, vendor: 'web-chat', maxInputTokens: webChatWindow(setup) },
+        { id: WEB_CHAT_MODEL, name: model === undefined ? 'Web chat' : `Web chat (${model})`, vendor: 'web-chat', ...sized(setup) },
         // Each by its own name, so a chat can keep to one whatever Settings says; alone, it would be the same twice.
-        ...(models.length > 1 ? models.map((id) => ({ id, name: id, vendor: 'web-chat', maxInputTokens: webChatWindow(setup, id) })) : []),
+        ...(models.length > 1 ? models.map((id) => ({ id, name: id, vendor: 'web-chat', ...sized(setup, id) })) : []),
       ]
     },
     async *chat(request: HostModelRequest, signal?: AbortSignal): AsyncGenerator<StreamChunk> {
