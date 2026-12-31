@@ -5851,6 +5851,21 @@ listing available models, and I am not able to change the model, I asked you to 
 - `askHere` read a cached setup, so a window answering for others kept the old model. It reads the file each time now.
 - `chromeReal.test.ts` "finds the models" runs both ways in real Chrome. **Not verified against the office's web chat.**
 
+## 12ck. Following the model selected on the web chat page (VS Code 0.300.0, host 0.284.0, Fire Code 0.194.0, Fire Open Code 0.3.71)
+
+Asked for: "Possible to make it respect the model selected in web chat too?" `webchat/pageModel.ts`.
+
+- **`followsPage(setup)` owns it**: on until a model is chosen here (`followPage` absent and no `modelOverride`), and only where a model can be
+  asked for. `followWebChatPage` in the bridge looks before each question a chat asks with no model of its own, and before the approval of
+  one, so what is approved names it. `modelOverride` is then the last one seen: everything that shows or sizes a model reads that as before.
+- **Told, never guessed** (`decidePageModel`): the picker's words, read without opening it, matched to a known model or its title (`labels`, from
+  its model list); else the model named in the last message the *user* sent there (`state.pageModel`, needs a trusted key or press, never
+  one of ours - `state.own`). Unclear: the last one stays and the panel says why.
+- Choosing on the page for one chat (`chooseOnPage`) changes what the user sees there, so `__lcPicked` in the page keeps the user's own choice; it goes
+  when they pick that model themselves. Never open a tab, or Chrome, just to look.
+- `limitKey`: a learned length belongs to the model followed, not to `web-chat`. `pickerParts(label, names)` recognises in-house names.
+- `chromeReal.test.ts` "follows the model" uses genuine clicks and keys. **Not verified against the office's web chat.**
+
 ---
 
 ## 13. Python interop and skills (phase 9)

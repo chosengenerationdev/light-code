@@ -37,6 +37,9 @@ const SIZE_FROM: Record<NonNullable<WebChatMessage['setup']>['size']['from'], st
   guess: "Not known for this model, so nothing is cut short for it. Type the number if you know it.",
 }
 
+/** Not a model: the choice made on the page. No model's name starts with a space. */
+const FOLLOW = ' follow'
+
 /** "128k", "128,000" and "128000" alike; undefined for nothing usable. */
 function tokensIn(text: string): number | undefined {
   const match = /^\s*([\d.,\s_]+?)\s*([km])?\s*$/i.exec(text)
@@ -221,20 +224,30 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
             <label style={labelStyle()} htmlFor="webchat-model">
               Model {setup.model !== undefined ? `(captured: ${setup.model})` : ''}
             </label>
-            {known.length > 1 && (
+            {(known.length > 1 || setup.namesModel) && (
               <Select
-                value={setup.modelOverride ?? setup.model ?? ''}
+                value={setup.follow ? FOLLOW : (setup.modelOverride ?? setup.model ?? '')}
                 ariaLabel="The web chat's model"
-                options={[...(setup.model === undefined ? [{ value: '', label: 'As captured' }] : []), ...known.map((name) => ({ value: name, label: name }))]}
-                onChange={(value) => post({ type: 'setWebChatModel', ...(value.length > 0 && value !== setup.model ? { model: value } : {}) })}
+                options={[...(setup.namesModel ? [{ value: FOLLOW, label: 'Follow the web chat page' }] : []), ...(setup.model === undefined ? [{ value: '', label: 'As captured' }] : []), ...known.map((name) => ({ value: name, label: name }))]}
+                onChange={(value) => post(value === FOLLOW ? { type: 'setWebChatModel', follow: true } : { type: 'setWebChatModel', ...(value.length > 0 && value !== setup.model ? { model: value } : {}) })}
               />
             )}
+            {setup.follow && (
+              <span style={{ color: colors.muted }}>
+                Uses the model you select on the web chat page, looked at before each question{setup.modelOverride !== undefined ? <>: <strong>{setup.modelOverride}</strong> last time</> : ''}. It holds for every chat
+                that has not picked a web chat model of its own.
+              </span>
+            )}
+            {setup.followProblem !== undefined && <span style={{ color: colors.warning }}>{setup.followProblem} Until then {setup.modelOverride ?? setup.model ?? 'the captured one'} is used.</span>}
             <input
               id="webchat-model"
-              value={model}
-              placeholder={setup.model ?? 'as captured'}
+              value={setup.follow && model === setup.modelOverride ? '' : model}
+              placeholder={setup.follow ? "Type a model's name to use that one instead" : (setup.model ?? 'as captured')}
               onChange={(event) => setModel(event.target.value)}
-              onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}) })}
+              onBlur={() => {
+                // Only a change: leaving the box as it was must not stop following the page.
+                if (model.trim() !== (setup.modelOverride ?? '') && !(setup.follow && model.trim().length === 0)) post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}) })
+              }}
               style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
             />
             <label style={labelStyle()} htmlFor="webchat-models">
@@ -245,7 +258,7 @@ export function WebChatSection(props: { transport: Transport }): ReactElement | 
               value={models}
               placeholder="Names as the web chat's own request writes them, separated by commas"
               onChange={(event) => setModels(event.target.value)}
-              onBlur={() => post({ type: 'setWebChatModel', ...(model.trim().length > 0 ? { model: model.trim() } : {}), models: models.split(',') })}
+              onBlur={() => post({ type: 'setWebChatModel', ...(setup.follow ? { follow: true } : model.trim().length > 0 ? { model: model.trim() } : {}), models: models.split(',') })}
               style={{ ...textFieldStyle(), width: '100%', boxSizing: 'border-box' }}
             />
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

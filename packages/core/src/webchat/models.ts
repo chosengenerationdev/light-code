@@ -1,6 +1,7 @@
 import { pagesIn, propertyNames, runScript, type ChromeAccess } from './chrome.js'
 import { reopenScript, pageReadyScript } from './inpage.js'
-import { backendOf, modelIn, type ModelPlace, type WebChatSetup } from './setup.js'
+import { pickerNowScript, rememberPickScript } from './pageModel.js'
+import { backendOf, modelIn, pickerNames, type ModelPlace, type WebChatSetup } from './setup.js'
 import { inTab } from './tabs.js'
 
 /**
@@ -44,6 +45,8 @@ export interface WebChatStudy {
 
 const MODEL_WORDS = /\b(gemini|gemma|gpt|chatgpt|claude|sonnet|opus|haiku|llama|mistral|mixtral|qwen|deepseek|kimi|glm|grok|nova|phi|command-r|o[1345](?:-\w+)?|copilot|granite|jamba)\b|gpt-?\d/i
 const NAME_FIELDS = ['id', 'model', 'modelId', 'model_id', 'modelName', 'model_name', 'name', 'slug', 'key', 'value', 'deployment', 'deploymentName', 'deployment_name', 'displayName', 'display_name', 'label', 'title'] as const
+/** What a picker shows for a model, where that is not the name its request uses. */
+const TITLE_FIELDS = ['displayName', 'display_name', 'label', 'title', 'name'] as const
 const SIZE_FIELDS = ['max_model_len', 'context_length', 'contextLength', 'context_window', 'contextWindow', 'max_context_length', 'maxContextLength', 'maxContextTokens', 'max_context_tokens', 'inputTokenLimit', 'input_token_limit', 'max_input_tokens', 'maxInputTokens'] as const
 
 function listed(entry: unknown): ListedModel | undefined {
@@ -180,7 +183,7 @@ export async function studyWebChat(chrome: ChromeAccess, setup: WebChatSetup, op
     } else problems.push('This Chrome DevTools MCP server does not offer list_network_requests, so what the page loaded could not be read.')
     let pickers: PagePicker[] = []
     try {
-      const found = await runScript(chrome, pickerScript(origin, options.picker !== undefined ? { label: options.picker } : {}), pageId)
+      const found = await runScript(chrome, pickerScript(origin, { ...(options.picker !== undefined ? { label: options.picker } : {}), names: pickerNames(setup) }), pageId)
       if (found['ok'] === true) pickers = (found['controls'] as PagePicker[] | undefined) ?? []
       else problems.push(String(found['error'] ?? 'The page could not be searched for a model picker.'))
     } catch (error) {
@@ -219,7 +222,7 @@ function placesOf(body: string, value: string): (string | number)[][] {
 
 export interface ModelFinding {
   /** What to save, when it is certain enough to be saved without anybody checking. */
-  change?: Pick<WebChatSetup, 'models'> & Partial<Pick<WebChatSetup, 'model' | 'modelPlace' | 'sizes'>>
+  change?: Pick<WebChatSetup, 'models'> & Partial<Pick<WebChatSetup, 'model' | 'modelPlace' | 'sizes' | 'labels'>>
   said: string
 }
 
@@ -233,8 +236,15 @@ export function findingOf(setup: WebChatSetup, study: WebChatStudy): ModelFindin
       const place = named === undefined ? all.flatMap(({ id }) => placesOf(setup.request.body, id).map((path) => ({ id, path })))[0] : undefined
       if (!all.some(({ id }) => id === named) && place === undefined) continue
       const sizes = Object.fromEntries(all.flatMap(({ id, tokens }) => (tokens === undefined ? [] : [[id, tokens]])))
+      const labels = Object.fromEntries(
+        models.flatMap(({ fields }) => {
+          const id = fields[field]
+          const title = TITLE_FIELDS.map((key) => fields[key]).find((text) => text !== undefined)
+          return id === undefined || title === undefined || title === id ? [] : [[id, title]]
+        }),
+      )
       return {
-        change: { models: [...new Set(all.map(({ id }) => id))], ...(Object.keys(sizes).length > 0 ? { sizes } : {}), ...(place !== undefined ? { model: place.id, modelPlace: { in: 'body', path: place.path } } : {}) },
+        change: { ...(Object.keys(labels).length > 0 ? { labels } : {}), models: [...new Set(all.map(({ id }) => id))], ...(Object.keys(sizes).length > 0 ? { sizes } : {}), ...(place !== undefined ? { model: place.id, modelPlace: { in: 'body', path: place.path } } : {}) },
         said: `${String(all.length)} models found in the list the page loads (${new URL(from).pathname}). Its request names one of them, so each can be asked for by name.`,
       }
     }
@@ -257,12 +267,22 @@ function score(picker: PagePicker): number {
 export async function chooseOnPage(chrome: ChromeAccess, setup: WebChatSetup, pageId: number | undefined, sleep: (ms: number) => Promise<void> = pause): Promise<void> {
   const model = setup.modelOverride ?? ''
   const label = setup.modelPlace?.in === 'page' ? setup.modelPlace.picker : undefined
+  const origin = new URL(setup.pageUrl).origin
+  const names = pickerNames(setup)
+  const now = async (): Promise<string | undefined> => ((await runScript(chrome, pickerNowScript(origin, label, names), pageId).catch(() => ({}) as Record<string, unknown>))['shown'] as string[] | undefined)?.[0]
+  const was = await now()
   let said = 'its picker was not found on the page'
   // A page just opened draws its picker a moment after its message box.
   for (let tries = 0; tries < 3; tries += 1) {
-    const done = await runScript(chrome, pickerScript(new URL(setup.pageUrl).origin, { ...(label !== undefined ? { label } : {}), choose: model }), pageId)
+    const done = await runScript(chrome, pickerScript(new URL(setup.pageUrl).origin, { ...(label !== undefined ? { label } : {}), choose: model, names }), pageId)
     if (done['ok'] !== true) throw new Error(`Nothing was sent. ${String(done['error'] ?? 'The web chat page could not be used.')}`)
-    if (done['chosen'] === true) return
+    if (done['chosen'] === true) {
+      const is = await now()
+      // Picked for one chat only: the user's own choice is what following the page goes by (`pageModel.ts`).
+      if (setup.followPage === true) await runScript(chrome, rememberPickScript(origin, label), pageId).catch(() => undefined)
+      else if (was !== undefined && is !== undefined && was !== is) await runScript(chrome, rememberPickScript(origin, label, { was, now: is }), pageId).catch(() => undefined)
+      return
+    }
     const offered = ((done['controls'] as PagePicker[] | undefined) ?? []).flatMap((control) => control.options)
     if (offered.length > 0) said = `the page offers ${[...new Set(offered)].slice(0, 20).join(', ')}`
     await sleep(1500)
@@ -271,19 +291,52 @@ export async function chooseOnPage(chrome: ChromeAccess, setup: WebChatSetup, pa
 }
 
 /**
- * The page's model picker: a `<select>`, or a button that opens a list. Opened, read (or one option pressed), closed.
- * `label`: words on the control, when the page has several or its own does not look like one.
+ * How the page's model picker is recognised, for every script that looks for it. `names`: the models known, since an
+ * organisation's own names say nothing of a model by themselves.
  */
-export function pickerScript(origin: string, options: { label?: string; choose?: string }): string {
-  return `async () => {
-  if (location.origin !== ${JSON.stringify(origin)}) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
-  const label = ${JSON.stringify(options.label ?? null)}, choose = ${JSON.stringify(options.choose ?? null)}
+export function pickerParts(label?: string, names: readonly string[] = []): string {
+  return `const label = ${JSON.stringify(label ?? null)}
+  const known = ${JSON.stringify(names.map((name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '')).filter((name) => name.length > 1))}
   const words = new RegExp(${JSON.stringify(MODEL_WORDS.source)}, 'i')
   const wait = (ms) => new Promise((r) => setTimeout(r, ms))
   const visible = (el) => { const box = el.getBoundingClientRect(); return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden' }
   const first = (el) => ((el.innerText || el.textContent || '').split('\\n').map((x) => x.trim()).filter(Boolean)[0] || '').slice(0, 100)
   const says = (el) => [el.getAttribute('aria-label'), el.title, first(el)].filter(Boolean).join(' ')
   const plain = (x) => String(x).toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const looks = (el) => {
+    const text = says(el)
+    if (label !== null) return text.toLowerCase().includes(label.toLowerCase())
+    if (text.length > 80) return false
+    if (/new (chat|conversation)|send|attach|upload|history|sign (in|out)|log ?out|delete|share|copy/i.test(text)) return false
+    const opens = el.tagName === 'SELECT' || el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded')
+    return words.test(text) || known.includes(plain(first(el))) || (el.tagName === 'SELECT' && [...el.options].some((o) => known.includes(plain(o.text)))) || (/\\bmodel\\b/i.test(text) && opens) || (el.tagName === 'SELECT' && [...el.options].some((o) => words.test(o.text)))
+  }
+  const pickers = () => {
+  const controls = [...document.querySelectorAll('select, [role="combobox"], [aria-haspopup], button, [role="button"]')].filter((el) => visible(el) && looks(el))
+  // Outermost of nested matches, and those that say they open something first.
+  return controls.filter((el) => !controls.some((other) => other !== el && other.contains(el))).sort((a, b) => Number(b.tagName === 'SELECT' || b.hasAttribute('aria-haspopup')) - Number(a.tagName === 'SELECT' || a.hasAttribute('aria-haspopup'))).slice(0, 4)
+  }
+  const chosenIn = (el) => (el.tagName === 'SELECT' ? el.options[el.selectedIndex]?.text?.trim() || '' : first(el) || (el.getAttribute('aria-label') || '').slice(0, 100))
+  // One button per model: the pressed one.
+  const chosenNow = () => {
+    const all = pickers(), on = all.filter((el) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((name) => el.getAttribute(name) === 'true'))
+    return (on.length > 0 ? on : all).map(chosenIn).filter(Boolean)
+  }`
+}
+
+export function looksLikeModel(text: string): boolean {
+  return MODEL_WORDS.test(text)
+}
+
+/**
+ * The page's model picker: a `<select>`, or a button that opens a list. Opened, read (or one option pressed), closed.
+ * `label`: words on the control, when the page has several or its own does not look like one.
+ */
+export function pickerScript(origin: string, options: { label?: string; choose?: string; names?: readonly string[] }): string {
+  return `async () => {
+  if (location.origin !== ${JSON.stringify(origin)}) return { ok: false, error: 'The selected page is ' + location.origin + ', not the web chat.' }
+  ${pickerParts(options.label, options.names)}
+  const choose = ${JSON.stringify(options.choose ?? null)}
   const wanted = choose === null ? '' : plain(choose)
   const best = (list, text) => list.find((x) => plain(text(x)) === wanted) || (() => { const near = list.filter((x) => plain(text(x)).startsWith(wanted) || (plain(text(x)).length > 3 && wanted.startsWith(plain(text(x))))); return near.length === 1 ? near[0] : undefined })()
   const optionQuery = '[role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="radio"], [role="listbox"] li, [role="menu"] li, [role="menu"] button, [role="dialog"] li, [role="dialog"] button, ul li, [data-value]'
@@ -293,17 +346,7 @@ export function pickerScript(origin: string, options: { label?: string; choose?:
     if (!click && window.PointerEvent) { el.dispatchEvent(new PointerEvent('pointerdown', { ...at, pointerType: 'mouse' })); el.dispatchEvent(new MouseEvent('mousedown', at)); el.dispatchEvent(new PointerEvent('pointerup', { ...at, pointerType: 'mouse' })); el.dispatchEvent(new MouseEvent('mouseup', at)) }
     else el.click()
   }
-  const looks = (el) => {
-    const text = says(el)
-    if (label !== null) return text.toLowerCase().includes(label.toLowerCase())
-    if (text.length > 80) return false
-    if (/new (chat|conversation)|send|attach|upload|history|sign (in|out)|log ?out|delete|share|copy/i.test(text)) return false
-    const opens = el.tagName === 'SELECT' || el.getAttribute('role') === 'combobox' || el.hasAttribute('aria-haspopup') || el.hasAttribute('aria-expanded')
-    return words.test(text) || (/\\bmodel\\b/i.test(text) && opens) || (el.tagName === 'SELECT' && [...el.options].some((o) => words.test(o.text)))
-  }
-  const controls = [...document.querySelectorAll('select, [role="combobox"], [aria-haspopup], button, [role="button"]')].filter((el) => visible(el) && looks(el))
-  // Outermost of nested matches, and those that say they open something first.
-  const kept = controls.filter((el) => !controls.some((other) => other !== el && other.contains(el))).sort((a, b) => Number(b.tagName === 'SELECT' || b.hasAttribute('aria-haspopup')) - Number(a.tagName === 'SELECT' || a.hasAttribute('aria-haspopup'))).slice(0, 4)
+  const kept = pickers()
   const read = []
   for (const el of kept) {
     if (el.tagName === 'SELECT') {

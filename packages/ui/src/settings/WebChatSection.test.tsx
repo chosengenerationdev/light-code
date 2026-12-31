@@ -139,6 +139,37 @@ describe('as a coding assistant', () => {
   })
 })
 
+describe('its model', () => {
+  // Asked for: "possible to make it respect the model selected in web chat too?"
+  it('follows the page, says what it could not tell, and stops only when a model is chosen', () => {
+    const { container, sent, deliver } = mount()
+    const setup = { pageUrl: 'https://ai-chat.example.internal/', backend: 'https://api.example.internal/v1/chat', via: 'replay', method: 'POST', model: 'pro', modelOverride: 'flash', follow: true, models: ['flash'], capturedModels: [], namesModel: true, place: 'named in its request', size: { tokens: 100_000, from: 'guess' }, fromPage: [], capturedAt: '2026-11-21', waitMinutes: 30, uploadOrigins: [], uploadAsked: [] }
+    const deliverSetup = (part: object): void => deliver({ type: 'webChat', available: true, chrome: { servers: [], chosen: 'c' }, setup: { ...setup, ...part } })
+    deliverSetup({})
+    expect(container.textContent).toContain('Follow the web chat page')
+    expect(container.textContent).toContain('flash last time')
+    const box = container.querySelector('#webchat-model') as HTMLInputElement
+    const before = sent.length
+    act(() => {
+      box.focus()
+      box.blur()
+    })
+    expect(sent).toHaveLength(before)
+    const others = container.querySelector('#webchat-models') as HTMLInputElement
+    act(() => {
+      others.focus()
+      others.blur()
+    })
+    expect(sent.at(-1)).toEqual({ type: 'setWebChatModel', follow: true, models: ['flash'] })
+    deliverSetup({ followProblem: 'The page shows "Smart".' })
+    expect(container.textContent).toContain('The page shows "Smart". Until then flash is used.')
+    deliverSetup({ follow: false })
+    act(() => (container.querySelector('[aria-label="The web chat\'s model"]') as HTMLElement).click())
+    act(() => ([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Follow the web chat page')) as HTMLElement).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true })))
+    expect(sent.at(-1)).toEqual({ type: 'setWebChatModel', follow: true })
+  })
+})
+
 describe('fixing the chosen server', () => {
   // Asked for: "its tiring for me to go back and forth, can you fix these for good please".
   it('offers to fix a server the web chat cannot use yet', () => {

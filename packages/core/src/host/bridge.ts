@@ -13,7 +13,7 @@ import { FileMachineApprovals } from '../python/machineApprovals.js'
 import { redact } from '../logging/redact.js'
 import { cleanSuggestion, TYPE_AHEAD_MIN_CHARS, typeAheadMessages } from '../agent/typeAhead.js'
 import { shortenPaths } from './startupPaths.js'
-import { backendOf, canChooseModel, chosenOnPage, DEFAULT_WAIT_MINUTES, keepModels, readWebChatSetup, setupFor, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
+import { backendOf, canChooseModel, chosenOnPage, followsPage, DEFAULT_WAIT_MINUTES, keepModels, readWebChatSetup, setupFor, webChatSetupFile, writeWebChatSetup, type WebChatSetup } from '../webchat/setup.js'
 import { chromeMode, chromeServerProblems, fixChromeServer, webChatAddressProblem, withChromeMode } from '../webchat/guard.js'
 import { replyShape } from '../webchat/answer.js'
 import { askThroughWindow, askWebChat, isChromeDevToolsServer, readWebChatAnswer, runScript, selectWebChatPage, WebChatNotDelivered, WebChatUploadRefused, type ChromeAccess, type WebChatAskOptions } from '../webchat/chrome.js'
@@ -27,8 +27,9 @@ import { readCaptureScript, typePhraseScript, watchScript } from '../webchat/inp
 import { createAskWebChatTool, createReadWebChatTool, createSaveWebChatAnswerTool, type AskWebChatDeps, type WebChatAnswered } from '../webchat/tool.js'
 import { WebChatAnswers } from '../webchat/answers.js'
 import { testCoding } from '../webchat/codingTest.js'
-import { createWebChatModels, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatSize } from '../webchat/driver.js'
+import { createWebChatModels, limitKey, WEB_CHAT_MODEL, WEB_CHAT_PROFILE_ID, webChatSize } from '../webchat/driver.js'
 import { describePlace, findingOf, studyWebChat } from '../webchat/models.js'
+import { pageModel, type FollowedModel } from '../webchat/pageModel.js'
 import { createSetupWebChatTool, createStudyWebChatTool, setContextTokens, TEST_QUESTION } from '../webchat/setupTool.js'
 import { WebChatStillAnswering } from '../webchat/chrome.js'
 import { calibrationFor, estimateTokens, seedCalibration } from '../context/budget.js'
@@ -6033,6 +6034,51 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     return cachedWebChat
   }
 
+  /** What could not be told about the model selected on the web chat page, last time it was looked at. */
+  let webChatFollowProblem: string | undefined
+  let webChatModelShown: string | undefined
+  /**
+   * The setup to ask with when this chat names no model of its own: where the page's model is followed, the one selected
+   * there now (`webchat/pageModel.ts`). When it cannot be told, the last one known, and why.
+   */
+  async function followWebChatPage(): Promise<WebChatSetup | undefined> {
+    const setup = await loadWebChat()
+    const server = webChatServer()
+    if (setup === undefined || webChatFile === undefined || server === undefined || !followsPage(setup)) return setup
+    // Its Chrome is another chat's, or may not be used: whoever does the asking says so.
+    if (Date.now() < webChatHeldUntil || (await webChatProblem(setup.pageUrl, server)) !== undefined) return setup
+    let found: FollowedModel
+    try {
+      found = await pageModel(chromeAccess(server), setup)
+    } catch (error) {
+      logger.info(`web chat: its page's model could not be looked at: ${error instanceof Error ? error.message : String(error)}`)
+      return setup
+    }
+    webChatFollowProblem = found.problem
+    const { model, label } = found
+    if (model === undefined || (model === setup.modelOverride && (label === undefined || setup.labels?.[model] === label))) return setup
+    // Read again: another window may have chosen a model here meanwhile, which then wins.
+    const latest = await loadWebChat()
+    if (latest === undefined || !followsPage(latest)) return latest
+    const before = latest.modelOverride ?? latest.model
+    await writeWebChatSetup(webChatFile, { ...latest, followPage: true, modelOverride: model, ...(label !== undefined ? { labels: { ...latest.labels, [model]: label } } : {}) })
+    if (model !== before) {
+      logger.info(`web chat: following the page's model: ${model}`)
+      observerHub.event({ kind: 'behind', at: Date.now(), area: 'web chat', summary: `The model selected on the web chat's page is used: ${model}${before === undefined ? '' : `, instead of ${before}`}.` })
+    }
+    const next = await loadWebChat()
+    webChatModelShown = model
+    if (model !== before) void afterWebChatChange().then(() => postWebChat()).catch((error: unknown) => logger.info(`web chat: ${String(error)}`))
+    return next
+  }
+  /** The chat that asked for this one may have found another model selected on the page: shown here too. */
+  async function noteWebChatModel(): Promise<void> {
+    const before = webChatModelShown ?? cachedWebChat?.modelOverride
+    const now = (await loadWebChat())?.modelOverride
+    webChatModelShown = now
+    if (now !== before) await afterWebChatChange()
+  }
+
   /** Every connected Chrome DevTools MCP server, by name - the ones that can be chosen for the web chat. */
   function chromeServers(): string[] {
     return mcp
@@ -6155,7 +6201,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
 
   const webChatTool = {
     destination: async () => {
-      const known = cachedWebChat ?? (await loadWebChat())
+      const known = await followWebChatPage()
       if (known === undefined) return undefined
       const setup = setupFor(known)
       const backend = backendOf(setup)
@@ -6171,10 +6217,12 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     /** In this host's own Chrome session, never passed on: what a question from another chat gets. */
     askHere: async (question: string, options: WebChatAskOptions = {}): Promise<WebChatAnswered> => {
       // Read again: another window may have changed the model since, and this one may be answering for it.
-      const known = await loadWebChat()
+      const own = options.model === WEB_CHAT_MODEL ? undefined : options.model
+      const before = (await loadWebChat())?.modelOverride
+      const known = own === undefined ? await followWebChatPage() : cachedWebChat
       if (known === undefined) throw new Error('The web chat or its Chrome DevTools MCP server is not available.')
-      const setup = setupFor(known, options.model === WEB_CHAT_MODEL ? undefined : options.model)
-      const full = `${known.capturedAt}|${options.model ?? ''}`
+      const setup = setupFor(known, own)
+      const full = `${known.capturedAt}|${options.model ?? ''}|${own === undefined && known.followPage === true ? (known.modelOverride ?? '') : ''}`
       // Its direct conversation is full and cannot be renewed: the window from then on, until it is captured again.
       const was: AskingWay = {
         window: setup.method === 'window' || chosenOnPage(setup) || (options.files ?? []).length > 0 || webChatFullFor.has(full),
@@ -6215,6 +6263,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       if ('answer' in first) {
         if (first.way !== was) await keep(first.way)
         else if (begin.length > 0) webChatNotRenewed.add(full)
+        // Changed since the question was approved: said, since the approval named the one before.
+        if (own === undefined && known.followPage === true && before !== undefined && known.modelOverride !== before) return { ...first.answer, note: [first.answer.note, `Asked of ${known.modelOverride ?? ''}, the model now selected on the web chat's page.`].filter(Boolean).join(' ') }
         return first.answer
       }
       logger.info(`web chat: its conversation or the question is too long (${first.full.slice(0, 200)})`)
@@ -6371,7 +6421,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
       files: (messages) => filesForStep(messages, droppedFilesDir, [...webChatViewed]),
       tooLong: async (chars, model) => {
         const setup = await loadWebChat()
-        const learned = setup === undefined || !cachedLearnLimits ? undefined : withLearnedLimit(setup, model, chars)
+        const learned = setup === undefined || !cachedLearnLimits ? undefined : withLearnedLimit(setup, limitKey(setup, model), chars)
         logger.info(`web chat: a message of ${String(chars)} characters was refused as too long`)
         if (learned !== undefined && webChatFile !== undefined) {
           await writeWebChatSetup(webChatFile, learned)
@@ -6596,7 +6646,7 @@ export function wireChatBridge(services: HostServices): ChatBridge {
     // The chat holding the session checks the rules for its Chrome before answering.
     problem: async (): Promise<string | undefined> => undefined,
     ask: (question: string, { files, ...options }: RelayedAskOptions & { fresh?: boolean; newSession?: boolean; handoff?: string; model?: string; files?: readonly WebChatFile[] } = {}): Promise<WebChatAnswered> =>
-      webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)),
+      webChatRelayCall({ op: 'ask', question, ...(files !== undefined ? { files } : {}) }, relayOptions(options)).finally(() => void noteWebChatModel().catch(() => undefined)),
     read: (question: string | undefined, options: RelayedAskOptions = {}): Promise<WebChatAnswered> =>
       webChatRelayCall({ op: 'read', ...(question !== undefined ? { question } : {}) }, relayOptions(options)),
   }
@@ -6691,6 +6741,8 @@ export function wireChatBridge(services: HostServices): ChatBridge {
               method: setup.request.method,
               ...(setup.model !== undefined ? { model: setup.model } : {}),
               ...(setup.modelOverride !== undefined ? { modelOverride: setup.modelOverride } : {}),
+              follow: followsPage(setup),
+              ...(followsPage(setup) && webChatFollowProblem !== undefined ? { followProblem: webChatFollowProblem } : {}),
               models: setup.models ?? [],
               capturedModels: Object.keys(setup.captured ?? {}),
               namesModel: canChooseModel(setup),
@@ -22713,17 +22765,22 @@ export function wireChatBridge(services: HostServices): ChatBridge {
         if (setup === undefined || webChatFile === undefined) return
         const model = message.model?.trim()
         const next: WebChatSetup = { ...setup }
-        if (model === undefined || model.length === 0) delete next.modelOverride
-        else next.modelOverride = model
+        if (message.follow === true) next.followPage = true
+        else {
+          next.followPage = false
+          if (model === undefined || model.length === 0) delete next.modelOverride
+          else next.modelOverride = model
+        }
         if (message.models !== undefined) {
           const models = [...new Set(message.models.map((name) => name.trim()).filter((name) => name.length > 0))]
           if (models.length > 0) next.models = models
           else delete next.models
         }
         await writeWebChatSetup(webChatFile, next)
-        await postWebChat('Saved.')
+        const followed = message.follow === true && message.models === undefined ? await followWebChatPage() : undefined
+        await postWebChat(followed === undefined ? 'Saved.' : webChatFollowProblem !== undefined ? `Saved. ${webChatFollowProblem}` : followed.modelOverride !== undefined ? `Saved. The page has ${followed.modelOverride} selected.` : 'Saved. The page is looked at before each question.')
         await afterWebChatChange()
-      })()
+      })().catch((error: unknown) => postWebChat(`Could not save: ${error instanceof Error ? error.message : String(error)}`))
     } else if (message.type === 'setWebChatSize') {
       void (async () => {
         const setup = await loadWebChat()

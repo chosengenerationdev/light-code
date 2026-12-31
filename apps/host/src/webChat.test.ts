@@ -48,7 +48,10 @@ const fetch = async (_url, init) => new Response(new ReadableStream({ async star
 } }), { headers: { 'content-type': 'text/event-stream' } })
 class X { open() {} send() {} setRequestHeader() {} }
 class W { send() {} }
-const page = { location: { origin: '${ORIGIN}', href: '${ORIGIN}/chat' }, URL, Headers, Request, TextDecoder, XMLHttpRequest: X, WebSocket: W, Date, setTimeout, fetch }
+// The page's model picker, showing what the user last selected there.
+const picker = () => { try { return [{ tagName: 'BUTTON', textContent: require('node:fs').readFileSync(__dirname + '/selected.txt', 'utf8'), title: '', getAttribute: (n) => (n === 'aria-haspopup' ? 'listbox' : null), hasAttribute: (n) => n === 'aria-haspopup', getBoundingClientRect: () => ({ width: 9, height: 9 }), contains: () => false }] } catch { return [] } }
+const document = { querySelectorAll: picker, addEventListener() {}, visibilityState: 'visible' }
+const page = { document, getComputedStyle: () => ({ visibility: 'visible' }), location: { origin: '${ORIGIN}', href: '${ORIGIN}/chat' }, URL, Headers, Request, TextDecoder, XMLHttpRequest: X, WebSocket: W, Date, setTimeout, fetch }
 page.window = page
 vm.createContext(page)
 const tool = (name, properties) => ({ name, description: name, inputSchema: { type: 'object', properties } })
@@ -73,7 +76,7 @@ process.stdin.on('data', async (chunk) => {
 type Message = { type: string } & Record<string, unknown>
 type Body = { messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] }
 
-async function start(calls: { name: string; arguments: object }[], agents: object): Promise<{ post: (m: object) => Promise<void>; until: (match: (m: Message) => boolean) => Promise<Message>; inbox: Message[]; bodies: Body[]; workspace: string }> {
+async function start(calls: { name: string; arguments: object }[], agents: object): Promise<{ post: (m: object) => Promise<void>; until: (match: (m: Message) => boolean) => Promise<Message>; inbox: Message[]; bodies: Body[]; workspace: string; dataDir: string }> {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-webchat-data-'))
   const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'lc-webchat-ws-'))
   folders.push(dataDir, workspace)
@@ -144,7 +147,7 @@ async function start(calls: { name: string; arguments: object }[], agents: objec
       await new Promise((resolve) => setTimeout(resolve, 40))
     }
   }
-  return { post, until, inbox, bodies, workspace }
+  return { post, until, inbox, bodies, workspace, dataDir }
 }
 
 describe('the web chat', () => {
@@ -267,6 +270,46 @@ describe('the web chat', () => {
     await fs.writeFile(file, JSON.stringify({ ...(JSON.parse(await fs.readFile(file, 'utf8')) as object), uploadAsked: ['https://files.example.internal'] }))
     expect(await uploads('https://files.example.internal', true)).toEqual(['https://files.example.internal'])
     expect(await uploads('https://files.example.internal', false)).toEqual([])
+  }, 60_000)
+
+  // Asked for: "possible to make it respect the model selected in web chat too?"
+  it('uses the model selected on its page, until one is chosen here', async () => {
+    const { post, until, inbox, dataDir } = await start([{ name: 'ask_web_chat', arguments: { question: 'Hello?' } }, { name: 'attempt_completion', arguments: { result: 'Asked.' } }, { name: 'ask_web_chat', arguments: { question: 'Again?' } }], {})
+    const setupNow = async (): Promise<Record<string, unknown>> => JSON.parse(await fs.readFile(path.join(dataDir, 'personal', 'web-chat.json'), 'utf8')) as Record<string, unknown>
+    for (let i = 0; i < 200; i += 1) {
+      inbox.length = 0
+      await post({ type: 'requestWebChat' })
+      if (((await until((m) => m.type === 'webChat'))['chrome'] as { servers: unknown[] }).servers.length > 0) break
+    }
+    expect((await until((m) => m.type === 'webChat'))['setup']).toMatchObject({ follow: true })
+    await post({ type: 'findWebChatModels' })
+    await until((m) => m.type === 'webChat' && String(m['message']).includes('2 models found'))
+    await fs.writeFile(path.join(dataDir, 'selected.txt'), 'Office Large')
+    const ask = async (): Promise<string> => {
+      inbox.length = 0
+      await post({ type: 'sendMessage', text: 'Ask the web chat.' })
+      const approval = await until((m) => m.type === 'approvalRequest')
+      await post({ type: 'approvalResponse', id: approval['id'], decision: 'approve' })
+      await until((m) => m.type === 'done')
+      return JSON.stringify(approval)
+    }
+    // What is approved already names it.
+    expect(await ask()).toContain('office-large')
+    expect(await setupNow()).toMatchObject({ followPage: true, modelOverride: 'office-large' })
+    await until((m) => m.type === 'webChat' && (m['setup'] as { modelOverride?: string }).modelOverride === 'office-large').catch(() => undefined)
+
+    // Something on the page nobody can place changes nothing, and says why.
+    await fs.writeFile(path.join(dataDir, 'selected.txt'), 'Model: Whatever')
+    inbox.length = 0
+    await post({ type: 'setWebChatModel', follow: true })
+    expect(await until((m) => m.type === 'webChat' && m['message'] !== undefined)).toMatchObject({ message: expect.stringContaining('"Model: Whatever"') as string, setup: { follow: true, modelOverride: 'office-large' } })
+
+    // Chosen here: the page is no longer looked at.
+    await post({ type: 'setWebChatModel' })
+    await until((m) => m.type === 'webChat' && (m['setup'] as { follow?: boolean }).follow === false)
+    await fs.writeFile(path.join(dataDir, 'selected.txt'), 'Office Large')
+    expect(await ask()).not.toContain('office-large')
+    expect(await setupNow()).toMatchObject({ followPage: false })
   }, 60_000)
 
   // Reported: "it is always showing 100 k as limit", "it is not listing available models", "not able to change the model".

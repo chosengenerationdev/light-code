@@ -11,6 +11,7 @@ import type { WebChatFile } from './attach.js'
 import { askThroughWindow, askWebChat, pagesIn, readWebChatAnswer, runScript, selectWebChatPage, WebChatUploadRefused, type ChromeAccess } from './chrome.js'
 import { readCaptureScript, typePhraseScript, watchScript } from './inpage.js'
 import { findingOf, readStudiedReply, studyWebChat } from './models.js'
+import { pageModel } from './pageModel.js'
 import { inTab } from './tabs.js'
 import { setupFor, type WebChatSetup } from './setup.js'
 
@@ -157,6 +158,57 @@ describe.skipIf(!run)('the web chat through the real chrome-devtools-mcp 1.13.0 
     expect(findingOf({ ...base, model: 'gemini-pro' }, study).change).toMatchObject({ models: ['gemini-pro', 'gemini-flash'], sizes: { 'gemini-pro': 500_000, 'gemini-flash': 90_000 } })
     // The next test looks for a tab of this site, and must not find this page.
     for (const page of pagesIn((await chrome.call('list_pages', {})).text)) if (page.url.includes('/picker')) await chrome.call('close_page', { pageId: page.id })
+  }, 120_000)
+
+  // Asked for: "possible to make it respect the model selected in web chat too?" Real clicks and keys, as the user's are.
+  it('follows the model the user picks on the page, not one picked for a chat', async () => {
+    const origin = new URL(siteUrl).origin
+    const setup: WebChatSetup = {
+      version: 1,
+      pageUrl: `${origin}/picker`,
+      request: { path: '/api/pick', method: 'POST', headers: { 'content-type': 'application/json' }, fromPage: [], body: '{"q":"%%LIGHT_CODE_QUESTION%%"}', encoding: 'json' },
+      response: { kind: 'json', path: ['reply'] },
+      models: ['Gemini Pro', 'Gemini Flash'],
+      modelPlace: { in: 'page' },
+      followPage: true,
+      capturedAt: '2026-12-31',
+    }
+    expect((await pageModel(chrome, setup)).problem).toContain('not open')
+    await chrome.call('new_page', { url: setup.pageUrl })
+    const tabOf = async (path: string): Promise<number> => pagesIn((await chrome.call('list_pages', {})).text).find((page) => page.url.endsWith(path))!.id
+    const pageId = await tabOf('/picker')
+    const press = async (role: string, name: string): Promise<void> => {
+      const snapshot = (await chrome.call('take_snapshot', { pageId, verbose: true })).text
+      const uid = new RegExp(`uid=(\\S+) ${role} "${name}`).exec(snapshot)?.[1]
+      expect(uid, snapshot).toBeDefined()
+      const done = await chrome.call('click', { pageId, uid })
+      expect(done.isError, done.text).toBe(false)
+    }
+    expect(await pageModel(chrome, setup)).toEqual({ model: 'Gemini Pro' })
+    await press('button', 'Gemini Pro')
+    await press('option', 'Gemini Flash')
+    expect(await pageModel(chrome, setup)).toEqual({ model: 'Gemini Flash' })
+    // A question with no model of its own goes to that one.
+    expect(await askThroughWindow(chrome, setupFor({ ...setup, modelOverride: 'Gemini Flash' }), 'Who?')).toMatchObject({ answer: 'Answered by Gemini Flash' })
+    // A chat with its own model changes the page, and the user's choice is still known.
+    expect(await askThroughWindow(chrome, setupFor(setup, 'Gemini Pro'), 'Who?')).toMatchObject({ answer: 'Answered by Gemini Pro' })
+    expect(await pageModel(chrome, setup)).toEqual({ model: 'Gemini Flash' })
+    // Until they pick that very model themselves.
+    await press('button', 'Gemini Pro')
+    await press('option', 'Gemini Pro')
+    expect(await pageModel(chrome, setup)).toEqual({ model: 'Gemini Pro' })
+    await chrome.call('close_page', { pageId })
+
+    // A page with no picker: the model its own message names, whatever Light Code sent there itself.
+    const named: WebChatSetup = { ...setup, pageUrl: siteUrl, request: { path: '/api/chat', method: 'POST', headers: { 'content-type': 'application/json' }, fromPage: [], body: '{"model":"other","messages":[{"content":"%%LIGHT_CODE_QUESTION%%"}]}', encoding: 'json' }, model: 'other', models: [], modelPlace: undefined }
+    await chrome.call('new_page', { url: siteUrl })
+    const chat = await tabOf('/chat')
+    await askWebChat(chrome, setupFor(named), 'Mine').catch(() => undefined)
+    expect((await pageModel(chrome, named)).problem).toContain('no model picker')
+    await runScript(chrome, 'async () => { document.getElementById("box").focus(); return { ok: true } }', chat)
+    for (const key of ['h', 'Enter']) expect((await chrome.call('press_key', { pageId: chat, key })).isError).toBe(false)
+    expect(await pageModel(chrome, named)).toEqual({ model: 'gemini-pro' })
+    await chrome.call('close_page', { pageId: chat })
   }, 120_000)
 
   it('requires pageId on evaluate_script, as reported', () => {

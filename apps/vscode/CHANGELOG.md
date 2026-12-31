@@ -1,5 +1,10 @@
 # light-code-vscode
 
+## 0.300.0
+
+- **Web chat: follows the model you select on its page.** Change the model in the web chat's Chrome and Light Code's next question goes to that one, with nothing to set here. It is on until you choose a model in Settings → Agents → Web chat; pick **Follow the web chat page** there to go back to it. It holds for every chat, except one that has picked a web chat model of its own. When the page's words cannot be matched to a model, the last one is kept and the panel says why.
+- **Web chat: a picker showing your organisation's own model names is recognised,** once those models are known.
+
 ## 0.299.0
 
 - **Web chat: no more handoffs at 100k.** For a model Light Code does not know, 100k was only a guess, but chats were handed off at it and no setting raised it. Now an unknown limit is not a limit: the chat carries on until the web chat itself says it is full. **Context limit (tokens)** in Settings → Agents → Web chat sets it by hand for every model of the web chat, and a size set on the provider holds whichever of its models a chat uses.

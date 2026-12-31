@@ -179,6 +179,8 @@ describe('finding the right topic', () => {
       ['how do I increase the token limit of the web chat', 'web-chat-assistant'],
       ['the web chat does not list its models', 'web-chat-assistant'],
       ['how do I change the web chat model', 'web-chat-assistant'],
+      ['if I change the model in the web chat will light code use the same', 'web-chat-assistant'],
+      ['make it respect the model selected in the web chat', 'web-chat-assistant'],
       ['what happens when the web chat reaches its context limit', 'web-chat'],
       ['the web chat has already responded but the assistant says it did not', 'web-chat'],
       ['can the web chat be the expert', 'web-chat'],

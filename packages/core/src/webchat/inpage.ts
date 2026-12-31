@@ -70,6 +70,7 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     const credentials = (init && init.credentials) || (input instanceof Request ? input.credentials : 'same-origin')
     if (body === undefined && input instanceof Request) { try { body = await input.clone().text() } catch {} }
     note(url, headers)
+    notePageModel(url, body)
     const sent = init && typeof init.body === 'string' ? withModel(url, init.body) : undefined
     const response = sent !== undefined && sent !== init.body ? await origFetch.call(this, input, { ...init, body: sent }) : await origFetch.apply(this, arguments)
     if (state.marker && body && body.includes(state.marker)) {
@@ -96,6 +97,21 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     }
     return response
   }
+  // Where a body names its model, the one that decides first: the same rule as modelPlaces in setup.ts.
+  const modelsIn = (value) => {
+    const key = /^(llm|chat|selected)?_?(model|llm|engine|deployment)_?(id|name|slug|key)?$/i
+    const places = []
+    const walk = (node, depth) => {
+      if (!node || typeof node !== 'object' || depth > 8) return
+      for (const k of Object.keys(node)) {
+        if (!Array.isArray(node) && key.test(k.replace(/([a-z])([A-Z])/g, '$1_$2')) && typeof node[k] === 'string' && node[k]) places.push({ node, k, depth })
+        else walk(node[k], depth + 1)
+      }
+    }
+    walk(value, 0)
+    places.sort((a, b) => a.depth - b.depth || (a.k === 'model' ? 0 : 1) - (b.k === 'model' ? 0 : 1))
+    return places
+  }
   // The model asked for, in place of the one the page was about to use - in the one message Light Code just typed, never
   // in the user's own: it is dropped once used, and after a minute.
   const withModel = (url, body) => {
@@ -113,17 +129,7 @@ export function watchScript(origin: string, marker: string | undefined, backendU
         state.modelSet = true
         return JSON.stringify(value)
       }
-      const key = /^(llm|chat|selected)?_?(model|llm|engine|deployment)_?(id|name|slug|key)?$/i
-      const places = []
-      const walk = (node, depth) => {
-        if (!node || typeof node !== 'object' || depth > 8) return
-        for (const k of Object.keys(node)) {
-          if (!Array.isArray(node) && key.test(k.replace(/([a-z])([A-Z])/g, '$1_$2')) && typeof node[k] === 'string' && node[k]) places.push({ node, k, depth })
-          else walk(node[k], depth + 1)
-        }
-      }
-      walk(value, 0)
-      places.sort((a, b) => a.depth - b.depth || (a.k === 'model' ? 0 : 1) - (b.k === 'model' ? 0 : 1))
+      const places = modelsIn(value)
       if (!places.length) return body
       const now = places[0].node[places[0].k]
       for (const p of places) if (p.node[p.k] === now) p.node[p.k] = use
@@ -131,6 +137,27 @@ export function watchScript(origin: string, marker: string | undefined, backendU
       state.modelSet = true
       return JSON.stringify(value)
     } catch { return body }
+  }
+  // The model the page names in the user's own messages: the first request after they did something there, since a page
+  // may use another model for a title straight after. Never one Light Code makes itself (state.own).
+  const used = (e) => { if (e.isTrusted) state.usedAt = Date.now() }
+  try { for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, used, true) } catch {}
+  const notePageModel = (url, body) => {
+    if (state.own || !state.usedAt || state.usedAt <= (state.pageModel ? state.pageModel.at : 0)) return
+    try {
+      let model
+      if (state.modelUrl) {
+        const { origin, before, after } = state.modelUrl
+        const u = new URL(url, location.href), middle = u.pathname.slice(before.length, u.pathname.length - after.length)
+        if (u.origin === origin && u.pathname.length > before.length + after.length && u.pathname.startsWith(before) && u.pathname.endsWith(after) && !middle.includes('/')) model = decodeURIComponent(middle)
+      } else {
+        if (typeof body !== 'string' || !toBackend(url)) return
+        const value = JSON.parse(body)
+        if (state.modelAt) model = state.modelAt.reduce((node, k) => node && node[k], value)
+        else { const first = modelsIn(value)[0]; model = first && first.node[first.k] }
+      }
+      if (typeof model === 'string' && model && model.length <= 200) state.pageModel = { model, at: Date.now(), shown: state.pickerNow ? state.pickerNow() : [] }
+    } catch {}
   }
   const X = XMLHttpRequest.prototype
   const open = X.open, setHeader = X.setRequestHeader, send = X.send
@@ -140,6 +167,7 @@ export function watchScript(origin: string, marker: string | undefined, backendU
     const info = this.__lc
     if (info) {
       note(info.url, info.headers)
+      notePageModel(info.url, body)
       if (state.marker && typeof body === 'string' && body.includes(state.marker)) {
         const entry = { url: info.url, method: info.method, headers: info.headers, body, credentials: this.withCredentials ? 'include' : 'same-origin' }
         state.found.push(entry)
@@ -214,7 +242,10 @@ export function askScript(setup: WebChatSetup, question: string, jobId: string):
   let response
   try {
     // Cookies or not, as the page's own request did: a cross-site API answers its page's way and no other.
-    response = await fetch(url.href, { method: ${JSON.stringify(setup.request.method)}, headers, body: ${JSON.stringify(fillBody(setup, question))}, credentials: ${JSON.stringify(setup.request.credentials ?? 'include')}, redirect: 'error' })
+    if (window.__lcWebChat) window.__lcWebChat.own = true
+    const going = fetch(url.href, { method: ${JSON.stringify(setup.request.method)}, headers, body: ${JSON.stringify(fillBody(setup, question))}, credentials: ${JSON.stringify(setup.request.credentials ?? 'include')}, redirect: 'error' })
+    if (window.__lcWebChat) window.__lcWebChat.own = false
+    response = await going
   } catch (e) {
     failed('The request failed in the page: ' + (e && e.message ? e.message : String(e)))
     return

@@ -44,7 +44,7 @@ describe('the models a web chat has', () => {
 
   it('are matched to the field of the request that holds one, whatever it is called', () => {
     const { change } = findingOf(SETUP, study({ lists: [{ from: 'https://ai-chat.example.internal/api/bootstrap', models: modelListsIn(LIST, false)[0]! }] }))
-    expect(change).toEqual({ models: ['pro-25', 'flash-25'], sizes: { 'pro-25': 1_000_000, 'flash-25': 64_000 }, model: 'pro-25', modelPlace: { in: 'body', path: ['options', 'brain'] } })
+    expect(change).toEqual({ labels: { 'pro-25': 'Gemini 2.5 Pro', 'flash-25': 'Gemini 2.5 Flash' }, models: ['pro-25', 'flash-25'], sizes: { 'pro-25': 1_000_000, 'flash-25': 64_000 }, model: 'pro-25', modelPlace: { in: 'body', path: ['options', 'brain'] } })
     const asked = setupFor({ ...SETUP, ...change }, 'flash-25')
     expect(JSON.parse(fillBody(asked, 'hi'))).toEqual({ options: { brain: 'flash-25' }, q: 'hi' })
     // The page's own request, when it goes through the chat window, is told the same place.

@@ -60,7 +60,7 @@ process.stdin.on('data', async (chunk) => {
     if (message.method === 'initialize') say({ protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'chrome', version: '1' } })
     else if (message.method === 'tools/list') say({ tools: [tool('list_pages', {}), tool('evaluate_script', { function: { type: 'string' }, pageId: { type: 'number' } })] })
     else if (message.method === 'tools/call' && message.params.name === 'list_pages') say({ content: [{ type: 'text', text: '1: Chat (${ORIGIN}/chat) [selected]' }] })
-    else if (message.method === 'tools/call') vm.runInContext('(' + message.params.arguments.function + ')', page)().then((value) => say({ content: [{ type: 'text', text: JSON.stringify(value) }] }))
+    else if (message.method === 'tools/call') vm.runInContext('(' + message.params.arguments.function + ')', page)().then((value) => say({ content: [{ type: 'text', text: JSON.stringify(value) }] }), (error) => say({ isError: true, content: [{ type: 'text', text: String(error) }] }))
     else say({})
   }
 })

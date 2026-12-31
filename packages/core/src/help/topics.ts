@@ -4123,7 +4123,7 @@ If the chat tab is signed out, it says so; if the chat changed how it replies, i
     keywords: [
       'web chat as coding assistant', 'web chat as a coding assistant', 'as a coding assistant', 'coding assistant', 'web chat as model', 'drive the chat', 'drives this chat', 'web chat as provider', 'gemini as coding assistant',
       'web chat is full', 'web chat reaches its context limit', 'web chat context limit', 'web chat conversation too long', 'web chat limit reached', 'new session in the web chat',
-      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'web chat does not list its models', 'web chat models not listed', 'web chat does not list', 'web chat model', 'list its models', 'models of the web chat', 'cannot change the web chat model', 'find models', 'fix the web chat', 'study_web_chat', 'setup_web_chat', 'web chat token limit', 'limit of the web chat', 'token limit of the web chat', 'web chat 100k', 'increase the web chat limit', 'raise the web chat limit', 'web chat hands off too early', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
+      'attach a picture for the web chat to work on', 'view_files', 'use the web chat as the model', 'make the web chat drive the chat', 'instead of being a consultant', 'different model in the web chat', 'another web chat model', 'change the web chat model', 'web chat models', 'web chat does not list its models', 'web chat models not listed', 'web chat does not list', 'web chat model', 'list its models', 'models of the web chat', 'cannot change the web chat model', 'find models', 'follow the web chat page', 'model selected in the web chat', 'selected on the web chat page', 'respect the model selected', 'change the model in the web chat', 'model in the web chat', 'fix the web chat', 'study_web_chat', 'setup_web_chat', 'web chat token limit', 'limit of the web chat', 'token limit of the web chat', 'web chat 100k', 'increase the web chat limit', 'raise the web chat limit', 'web chat hands off too early', 'use the web chat in several chats', 'web chat only one chat at a time', 'release the web chat', 'instead of consultant', 'consultant', 'test as a coding assistant', 'web chat harness', 'web chat provider',
     ],
     body: `
 **The model behind your organisation's web chat can be the assistant itself**: it reads files, makes changes and runs
@@ -4143,6 +4143,12 @@ message box, beside the provider, for one chat. Where the web chat's request nam
 not, the model is chosen in the page's picker before each question, which is then typed into the chat window (slower). If one is
 missing, press **Capture again** with it selected in the web chat, or type names under **Other models to choose from**. Run
 **Test as a coding assistant** after changing it: some follow it better than others.
+
+**Following the model selected on the web chat page.** With **Model** set to **Follow the web chat page**, which it is until you choose a
+model there, whichever model you select on the web chat page is used, looked at before each question. Change it on the page in the web chat's
+Chrome and the next question goes to it; nothing is sent for this. It holds for every chat and window, except a chat that has picked a web
+chat model of its own under the message box. The panel shows the one last seen. When the page's words cannot be matched to a model, it says so
+and keeps the last one: send any message on the page once, or press **Find models**. To stop, choose a model under **Model**.
 
 **If its models are not listed, the model does not change, or answers are read wrongly,** press **Fix with the assistant…** there, say
 what is wrong and name any documentation, and send the message it puts in the chat. The assistant looks at the web chat page

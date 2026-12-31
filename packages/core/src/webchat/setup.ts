@@ -97,6 +97,13 @@ export interface WebChatSetup {
   captured?: Record<string, CapturedModel> | undefined
   /** Absent: the field `modelPlaces` finds. */
   modelPlace?: ModelPlace | undefined
+  /**
+   * Use the model selected on the web chat page, whatever it is when a question goes (`pageModel.ts`); `modelOverride` is
+   * then the last one seen there. Absent: yes, until a model is chosen here.
+   */
+  followPage?: boolean | undefined
+  /** What the page's picker calls a model, by the name its request uses. */
+  labels?: Record<string, string> | undefined
   capturedAt: string
   /** Tokens each of its models takes, as the web chat's own model list says (`models.ts`). */
   sizes?: Record<string, number> | undefined
@@ -246,6 +253,11 @@ export function canChooseModel(setup: WebChatSetup): boolean {
   return setup.modelPlace !== undefined || (setup.model !== undefined && setup.request.encoding === 'json')
 }
 
+/** Whether the model selected on the web chat page is the one to use. */
+export function followsPage(setup: WebChatSetup): boolean {
+  return canChooseModel(setup) && (setup.followPage ?? setup.modelOverride === undefined)
+}
+
 /** The model has to be chosen on the page before the question is typed. */
 export function chosenOnPage(setup: WebChatSetup): boolean {
   return setup.modelPlace?.in === 'page' && setup.modelOverride !== undefined
@@ -257,14 +269,19 @@ export function webChatModels(setup: WebChatSetup): string[] {
   return [...new Set(all.flatMap((model) => (model === undefined || model.trim().length === 0 ? [] : [model.trim()])))]
 }
 
+/** What the page's picker may show for one of the known models. */
+export function pickerNames(setup: WebChatSetup): string[] {
+  return [...webChatModels(setup), ...Object.values(setup.labels ?? {})]
+}
+
 /** The setup to ask one model with: its own captured request when there is one, else the captured one naming it. */
 export function setupFor(setup: WebChatSetup, model?: string): WebChatSetup {
   const wanted = model?.trim() || setup.modelOverride?.trim()
   if (wanted === undefined || wanted.length === 0) return setup
   const own = wanted === setup.model ? {} : setup.captured?.[wanted]
   // A request captured with that very model already asks for it: nothing to choose on the page.
-  const { modelPlace, ...rest } = setup
-  return { ...rest, ...(modelPlace !== undefined && (own === undefined || modelPlace.in !== 'page') ? { modelPlace } : {}), ...own, modelOverride: wanted }
+  const { modelPlace, followPage, ...rest } = setup
+  return { ...rest, ...(model?.trim() || followPage === undefined ? {} : { followPage }), ...(modelPlace !== undefined && (own === undefined || modelPlace.in !== 'page') ? { modelPlace } : {}), ...own, modelOverride: wanted }
 }
 
 /** A new capture of the same web chat: the models known before stay, each with the request it was captured with. */
@@ -274,7 +291,7 @@ export function keepModels(next: WebChatSetup, before: WebChatSetup | undefined)
   const captured = { ...(before.captured ?? {}), ...(before.model !== undefined ? { [before.model]: { request, response, method, backendUrl, freshIds } } : {}) }
   if (next.model !== undefined) delete captured[next.model]
   const models = webChatModels(before).filter((model) => model !== next.model && captured[model] === undefined)
-  return { ...next, ...(before.contextTokens !== undefined ? { contextTokens: before.contextTokens } : {}), ...(before.sizes !== undefined ? { sizes: before.sizes } : {}), ...(before.modelPlace?.in === 'page' && next.model === undefined ? { modelPlace: before.modelPlace } : {}), ...(Object.keys(captured).length > 0 ? { captured } : {}), ...(models.length > 0 ? { models } : {}) }
+  return { ...next, ...(before.followPage !== undefined ? { followPage: before.followPage } : {}), ...(before.labels !== undefined ? { labels: before.labels } : {}), ...(before.contextTokens !== undefined ? { contextTokens: before.contextTokens } : {}), ...(before.sizes !== undefined ? { sizes: before.sizes } : {}), ...(before.modelPlace?.in === 'page' && next.model === undefined ? { modelPlace: before.modelPlace } : {}), ...(Object.keys(captured).length > 0 ? { captured } : {}), ...(models.length > 0 ? { models } : {}) }
 }
 
 /** The body for one question: the question written in the way the body expects, and the model replaced if asked. */

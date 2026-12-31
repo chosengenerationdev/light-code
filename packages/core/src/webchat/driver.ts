@@ -44,7 +44,7 @@ export interface WebChatSize {
 }
 
 /** How much a model of the web chat takes, and how that is known. `chosen`: its own name; `web-chat` or absent, the one in use. */
-export function webChatSize(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars' | 'limits' | 'sizes' | 'contextTokens'> | undefined, chosen?: string): WebChatSize {
+export function webChatSize(setup: Pick<WebChatSetup, 'model' | 'modelOverride' | 'maxChars' | 'limits' | 'sizes' | 'contextTokens' | 'followPage'> | undefined, chosen?: string): WebChatSize {
   const model = chosen === undefined || chosen === WEB_CHAT_MODEL ? (setup?.modelOverride ?? setup?.model) : chosen
   const known = model === undefined ? undefined : resolveModelCapabilities(model, undefined)
   const reported = model === undefined ? undefined : setup?.sizes?.[model]
@@ -57,8 +57,13 @@ export function webChatSize(setup: Pick<WebChatSetup, 'model' | 'modelOverride' 
           ? { tokens: Math.min(MAX_WINDOW, known.contextWindow), from: 'table' }
           : { tokens: UNKNOWN_WINDOW, from: 'guess' }
   // Found out by asking it: a longer message was refused, or arrived cut.
-  const found = Math.floor(Math.min(setup?.maxChars ?? Infinity, setup?.limits?.[chosen ?? WEB_CHAT_MODEL] ?? Infinity) / 4)
+  const found = Math.floor(Math.min(setup?.maxChars ?? Infinity, setup?.limits?.[limitKey(setup, chosen)] ?? Infinity) / 4)
   return Number.isFinite(found) && (found < size.tokens || size.from === 'guess') ? { tokens: found, from: 'learned' } : size
+}
+
+/** Whose limit a refusal is: while the page's model is followed, that model's own, since it changes. */
+export function limitKey(setup: Pick<WebChatSetup, 'modelOverride' | 'followPage'>, chosen?: string): string {
+  return (chosen === undefined || chosen === WEB_CHAT_MODEL) && setup.followPage === true && setup.modelOverride !== undefined ? setup.modelOverride : (chosen ?? WEB_CHAT_MODEL)
 }
 
 export function webChatWindow(setup: Parameters<typeof webChatSize>[0], chosen?: string): number {

@@ -4,7 +4,7 @@ import type { Tool, ToolPreview, ToolResult } from '../tools/types.js'
 import type { ChromeAccess } from './chrome.js'
 import { webChatSize } from './driver.js'
 import { describePlace, findingOf, readStudiedReply, studyWebChat, type WebChatStudy } from './models.js'
-import { backendOf, canChooseModel, setupFor, webChatModels, type ModelPlace, type WebChatSetup } from './setup.js'
+import { backendOf, canChooseModel, followsPage, setupFor, webChatModels, type ModelPlace, type WebChatSetup } from './setup.js'
 
 /**
  * The assistant working out the web chat's setup by itself - asked for: "provide a way for agent to study and fix it if
@@ -31,7 +31,8 @@ const studySchema = z.object({
 
 const setupSchema = z.object({
   models: z.array(z.string().min(1).max(200)).max(200).optional().describe('Every model a chat may pick, by the name the request (or the page\'s picker) uses.'),
-  model: z.string().max(200).optional().describe('The model to use from now on; an empty string for the one it was captured with.'),
+  model: z.string().max(200).optional().describe('The model to use from now on; an empty string for the one it was captured with. It stops following the page.'),
+  followPage: z.boolean().optional().describe('true: use whichever model the user has selected on the web chat page, looked at before each question.'),
   modelIn: z
     .enum(['request', 'field', 'address', 'page'])
     .optional()
@@ -87,7 +88,10 @@ export function changedSetup(before: WebChatSetup, params: SetupParams): { setup
   if (params.model !== undefined) {
     if (params.model.trim().length === 0) delete next.modelOverride
     else next.modelOverride = params.model.trim()
+    next.followPage = false
   }
+  if (params.followPage !== undefined) next.followPage = params.followPage
+  if (next.followPage === true && !canChooseModel(next)) return { problem: "The page's model can only be followed once it is known how a model is asked for: say so with modelIn." }
   if (next.modelOverride !== undefined && !canChooseModel(next) && next.captured?.[next.modelOverride] === undefined) return { problem: 'Its request does not name a model, so say where the model is chosen with modelIn.' }
   if (params.contextTokens !== undefined) setContextTokens(next, params.contextTokens)
   if (params.answerKind !== undefined || params.answerField !== undefined || params.answerMode !== undefined) {
@@ -113,7 +117,7 @@ function describeSetup(setup: WebChatSetup): string[] {
   return [
     `Page: ${setup.pageUrl}`,
     `Backend: ${setup.request.method} ${backendOf(setup)}`,
-    `Model: ${setup.modelOverride ?? setup.model ?? 'the one it was captured with'}; ${describePlace(setup.modelPlace, setup)}`,
+    `Model: ${setup.modelOverride ?? setup.model ?? 'the one it was captured with'}${followsPage(setup) ? ' (follows the one selected on the page)' : ''}; ${describePlace(setup.modelPlace, setup)}`,
     `Models a chat may pick: ${webChatModels(setup).join(', ') || 'none known'}`,
     `Context limit: ${size.from === 'guess' ? 'not known' : `${String(size.tokens)} tokens (${size.from})`}`,
     `Answer read from: ${setup.response.kind}${setup.response.path !== undefined ? ` ${setup.response.path.join('.')}` : ''}${setup.response.mode !== undefined ? ` (${setup.response.mode})` : ''}`,
