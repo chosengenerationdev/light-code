@@ -962,9 +962,9 @@ Outlook keeps on this computer comes from the server, so it is slower; the index
 (below) is fastest for anything it has indexed.
 
 **Composing mail.** \`outlook_create_draft\` fills in recipients, cc, bcc, subject, body,
-attachments and images embedded in the body, and **shows it to you**. It cannot send: there is no
-send call anywhere in it. You read it and press Send, or close it — closing is what offers to save,
-so deciding against it leaves nothing behind.
+attachments and images embedded in the body, and **shows it to you**. It cannot send: you read it and press Send, or close it — closing is what offers to save,
+so deciding against it leaves nothing behind. **Only a scheduled prompt can send by itself**, to addresses you approve on
+that schedule (Settings → Schedules; ask about "schedules").
 
 **Indexed mail** (config:mail) keeps configured folders searchable and answers the questions
 embeddings are bad at — "any alerts in the last six hours", "does this happen every day at the same
@@ -2614,6 +2614,18 @@ decision model judged the same problem. It also has **alert tools** of its own, 
 else fired in every feed around that time), \`alert_incidents\` (bursts from one source grouped into incidents) and
 \`alert_search\`. They only read.
 
+**A failed AutoSys job is looked up again by itself** (on unless you untick **Look failed AutoSys jobs up again** in the feed's
+monitoring agent). With AutoSys connected in Settings → DevOps of the settings monitoring runs with, Fire Code finds the job
+named in an open problem - AutoSys itself says whether such a job exists - and looks at it every 5 minutes for the first hour,
+every 15 until six hours, then every 30, for three days. Once the job has **run successfully after the alert**, and the decision
+model (or the feed's own model, when none is set up) agrees the alert was about that job, the alert is dismissed with when it
+ran as the comment. This works at every level, also ones the agent does not otherwise decide for, and never on an alert
+somebody has handled. The alert shows what AutoSys last said. The agent can also use AutoSys itself, without ticking anything -
+status, runs, definition, log and predecessors, reading only - when it decides, on **Check again**, and when you ask it why.
+Not cleared? Look at the AutoSys line on the alert: no line means no job AutoSys knows is named in it; times are read in this
+computer's time zone, so the first look can miss a run when AutoSys reports in another one - the next run is still noticed.
+If AutoSys refuses the sign-in it is left alone for six hours, so your account is not locked.
+
 **In a chat**: the same alert tools are there in any Fire Code chat - "has this alert happened before?", "what else fired at
 03:00?", "is this getting worse this week?". \`alert_action\` acknowledges, snoozes, dismisses or restores alerts from the
 chat; it **always asks**, showing each alert as Fire Code holds it, and records the action in your name. Never in a
@@ -3343,6 +3355,7 @@ them uses the full width; in VS Code's narrow panel nothing changes.
       // The words people use for it. Nobody types "unattended"; they type "every morning".
       'every morning', 'every day', 'daily', 'nightly', 'weekly', 'recurring', 'automatically',
       'repeat', 'regularly', 'run now', 'play button', 'did not run', 'nothing happened',
+      'email a report', 'scheduled prompt', 'send an email by itself', 'send email by itself', 'email by itself', 'send email automatically', 'status report by email', 'email the status', 'send email from a schedule', 'send it by email every', 'outlook_send_email',
     ],
     body: `
 **Settings → Schedules**, or ask the assistant to set one up and approve the result.
@@ -3371,6 +3384,26 @@ right after asking the assistant to create the schedule — the run waits for it
 than being skipped. You are told when it starts and when it finishes, with a link to open the run.
 **A run that hits an error is recorded as failed** with the reason, and you are notified: errors are
 kept off the chat while a run works in the background, but never out of its record.
+
+**Email the result: a scheduled prompt can send from your Outlook by itself.** In the schedule, tick
+\`outlook_send_email\` and fill in **Who it may email**; saving is your approval, given once for that job. Or ask in a chat -
+"every weekday at 8, email ana@company.com the status of overnight alerts" - tick the tool in the form, check the addresses,
+and approve. Then:
+- It sends **only to those addresses**; naming anybody else sends nothing. Full addresses, not names; a distribution list's
+  address is fine. At most five messages a run, and never the same one twice.
+- **Nobody reads it first.** Press **Run now** once and read what arrives before leaving it to the timer.
+- Outlook must be switched on in Settings → Tools and **open** on this computer when it runs (Windows), and Light Code or
+  Fire Code running. With Outlook closed nothing is sent, and the run says so.
+- It can attach files, and show pictures and tables in the message. A chat still only drafts.
+- "Handed to Outlook" is as far as it can tell; whether it was delivered shows in Sent Items. If Outlook asks whether a
+  program may send mail, that is your organisation's Outlook policy, and nobody is there to answer it at night.
+- An exported or imported settings file never carries this permission: tick it again on the new computer. A schedule marked
+  **email: no address** has lost its addresses (an older window saved it): edit it and enter them again.
+
+**Alerts in a scheduled report** (Fire Code): tick \`alerts_now\` - every alert feed's colour and its alerts with their state
+(open, acknowledged, snoozed), severity, time and what was last done - and, for more, \`alert_stats\`, \`alert_incidents\`,
+\`alert_search\` and \`monitor_status\`. Type "alert" in the tool filter to find them. They only read. In VS Code there are no
+alert feeds, so make that schedule in Fire Code.
 
 **A run's report is a file.** Put findings in \`notify\`'s details and keep the one-line message
 saying what happened — that line is all that appears on screen, and the report is read in the

@@ -883,6 +883,7 @@ function drawDetail() {
       ),
       skillLine,
       agentLine(a),
+      jobLine(a),
     ),
     // Every part below the header folds (asked for: "make all the sections collapsible so that opened section can take
     // full height"): what is open shares the height, and the message takes all that is left.
@@ -1014,6 +1015,13 @@ function repairBar(a, asRepaired) {
 }
 
 /** What this computer's monitoring agent decided about it, and why. */
+/** Its AutoSys job, as last looked up. */
+function jobLine(a) {
+  const w = a.jobWatch
+  if (!w?.jobs?.length) return null
+  return el('div', { class: 'a-agent a-job' }, svg('bot'), el('span', {}, el('b', { text: 'AutoSys' }), ` · looked up ${stamp(w.at * 1000)} - `, el('i', { text: w.state })))
+}
+
 function agentLine(a) {
   const n = a.agentNote
   if (!n) return null

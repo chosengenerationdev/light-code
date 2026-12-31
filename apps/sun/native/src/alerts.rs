@@ -122,6 +122,10 @@ pub struct FeedAgent {
     /// May snooze a problem that, by the feed's history, usually comes around this time of day - also at levels it does
     /// not otherwise decide for, where snoozing is all it may do (with a decision model, only once it confirms).
     pub snooze_usual: bool,
+    /// May look a failed AutoSys job up again every so often and dismiss its alert once the job has run successfully (asked
+    /// for: "recheck the job status using autosys tools to auto clear it") - at any level, since AutoSys says so and a model
+    /// confirms the alert is about that run. Does nothing while AutoSys is not connected.
+    pub check_jobs: bool,
     /// A skill whose text the agent is given with every batch, after its instructions (asked for: "assign generic skill for
     /// agentic monitoring, so that it can take care of basic things by using that skill"). Blank: none. Shared with the feed.
     pub skill: String,
@@ -135,7 +139,7 @@ pub struct FeedAgent {
 
 impl Default for FeedAgent {
     fn default() -> Self {
-        FeedAgent { enabled: false, profile_id: String::new(), model: String::new(), prompt: DEFAULT_AGENT_PROMPT.into(), levels: vec![Level::Blue, Level::Green, Level::Grey], resolve_problems: true, snooze_usual: true, skill: String::new(), tools: Vec::new(), tools_chosen: false }
+        FeedAgent { enabled: false, profile_id: String::new(), model: String::new(), prompt: DEFAULT_AGENT_PROMPT.into(), levels: vec![Level::Blue, Level::Green, Level::Grey], resolve_problems: true, snooze_usual: true, check_jobs: true, skill: String::new(), tools: Vec::new(), tools_chosen: false }
     }
 }
 
@@ -651,6 +655,61 @@ pub struct Alert {
     /// How many times it was sent, and when last (epoch seconds).
     pub agent_tries: u32,
     pub agent_sent_at: Option<i64>,
+    /// What AutoSys said about its job, once it was looked up.
+    pub job_watch: Option<JobWatch>,
+}
+
+/// An alert's AutoSys job as last seen. No jobs: it is not about one, and is not looked up again.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JobWatch {
+    pub jobs: Vec<String>,
+    /// Each job's run as last seen (`jobCheck.ts`): only a different one can end the problem.
+    pub seen: BTreeMap<String, String>,
+    pub state: String,
+    pub at: i64,
+}
+
+/// Whether an open problem's job should be looked up now: soon and often at first, then less, for three days.
+pub fn job_check_due(a: &Alert, since: i64, now: i64) -> bool {
+    if !a.level.needs_attention() || a.dismissed || a.hidden || person_acted(a) || a.first_seen < since {
+        return false;
+    }
+    let age = now - a.at / 1000;
+    if age > 3 * 86_400 {
+        return false;
+    }
+    match &a.job_watch {
+        None => true,
+        Some(w) if w.jobs.is_empty() => false,
+        Some(w) => now - w.at >= if age < 3600 { 300 } else if age < 6 * 3600 { 900 } else { 1800 },
+    }
+}
+
+/// What AutoSys said, applied: the job kept beside each alert, and a problem whose job has recovered dismissed - unless
+/// somebody did something with it meanwhile. Returns the alerts changed and the actions to record, as `apply_decisions`.
+pub fn apply_job_checks(data: &mut FeedData, results: &[Value], now: i64) -> (Vec<String>, Vec<(String, String, String, Option<i64>)>) {
+    let mut changed = Vec::new();
+    let mut actions = Vec::new();
+    for r in results {
+        let Some(key) = r.get("key").and_then(Value::as_str) else { continue };
+        let Some(a) = data.alerts.iter_mut().find(|a| a.key == key) else { continue };
+        a.job_watch = Some(JobWatch {
+            jobs: serde_json::from_value(r.get("jobs").cloned().unwrap_or_default()).unwrap_or_default(),
+            seen: serde_json::from_value(r.get("seen").cloned().unwrap_or_default()).unwrap_or_default(),
+            state: r.get("state").and_then(Value::as_str).unwrap_or("").chars().take(500).collect(),
+            at: now,
+        });
+        changed.push(key.to_string());
+        if r.get("over").and_then(Value::as_bool) != Some(true) || a.dismissed || a.hidden || person_acted(a) {
+            continue;
+        }
+        let comment: String = r.get("comment").and_then(Value::as_str).unwrap_or("Its AutoSys job has run successfully since.").chars().take(500).collect();
+        a.dismissed = true;
+        a.agent_note = Some(AgentNote { action: "dismiss".into(), comment: comment.clone(), at: now });
+        actions.push((key.to_string(), "dismiss".to_string(), comment, None));
+    }
+    (changed, actions)
 }
 
 impl Default for Level {
@@ -1001,12 +1060,18 @@ pub fn agent_facts(feed: &Feed, data: &FeedData, a: &Alert) -> Vec<String> {
     }
     if a.level.needs_attention() && !agent.levels.contains(&a.level) {
         facts.push(format!(
-            "At this level the agent may {} by itself. It can be cleared only when a later alert says the problem is over.",
+            "At this level the agent may {} by itself. It can be cleared only when a later alert, or its AutoSys job, says the problem is over.",
             if agent.snooze_usual { "only snooze it or keep it" } else { "do nothing" }
         ));
     }
     if a.level.needs_attention() && !agent.resolve_problems {
         facts.push("\"Dismiss a problem a later alert says is over\" is switched off for this feed.".to_string());
+    }
+    match &a.job_watch {
+        Some(w) if !w.jobs.is_empty() => facts.push(format!("Its AutoSys job, last looked up at {}: {}", t(w.at), w.state)),
+        Some(_) => facts.push("No job named in it is known to AutoSys, so it is not looked up there.".to_string()),
+        None if a.level.needs_attention() && !agent.check_jobs => facts.push("\"Look failed AutoSys jobs up again\" is switched off for this feed.".to_string()),
+        None => {}
     }
     if person_acted(a) {
         facts.push("Somebody acknowledged it or did something else with it, and the agent leaves such alerts alone.".to_string());
@@ -1130,6 +1195,37 @@ fn apply(feed: &Feed, data: &mut FeedData, sent: &[String], earlier: &[(String, 
         }
     }
     (changed, actions)
+}
+
+/// One feed for `alerts_now`: its colour, counts by state, and its alerts - open ones always, others that came within
+/// `hours` - the worst first, then the newest. Hidden alerts are never told; dismissed ones only when asked for.
+pub fn alerts_now(feed: &Feed, data: &FeedData, now: i64, hours: f64, states: &[String], limit: usize) -> Value {
+    let from = now * 1000 - (hours * 3_600_000.0) as i64;
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut found: Vec<(&Alert, &str)> = Vec::new();
+    for a in &data.alerts {
+        let state = alert_state(a, now, feed.open_hours);
+        if state == "hidden" || (a.at < from && state != "open") {
+            continue;
+        }
+        *counts.entry(state).or_default() += 1;
+        if if states.is_empty() { state != "dismissed" } else { states.iter().any(|s| s == state) } {
+            found.push((a, state));
+        }
+    }
+    let matched = found.len();
+    found.sort_by_key(|(a, state)| (*state != "open", std::cmp::Reverse(a.level), std::cmp::Reverse(a.at)));
+    let alerts: Vec<Value> = found
+        .into_iter()
+        .take(limit)
+        .map(|(a, state)| {
+            let last = a.actions.first().map(|n| format!("{} by {}{}", n.action, n.by, n.comment.as_ref().map(|c| format!(": {c}")).unwrap_or_default()));
+            let agent = a.agent_note.as_ref().map(|n| format!("{} - {}", n.action, n.comment));
+            serde_json::json!({ "doc": a.doc, "at": a.at, "title": a.title, "source": a.source, "severity": a.severity, "level": a.level.meaning(), "state": state, "text": a.text.chars().take(300).collect::<String>(), "last": last, "agent": agent })
+        })
+        .collect();
+    let paused = data.paused || !feed.enabled;
+    serde_json::json!({ "name": feed.name, "title": feed.shown_title(), "level": data.level(feed, now).meaning(), "paused": paused, "lastPoll": data.last_poll, "error": data.last_error, "counts": counts, "matched": matched, "alerts": alerts })
 }
 
 // ─── Storage ────────────────────────────────────────────────────────────────
@@ -1700,6 +1796,49 @@ mod tests {
         ("Commit a1b2c3d4e5 broke the build", "commit <id> broke the build"),
         ("  Queue   v2  depth 1,204 ", "queue v2 depth <n>"),
     ];
+
+    #[test]
+    fn a_failed_autosys_job_is_looked_up_and_cleared_once_it_recovers() {
+        let mk = |key: &str| Alert { key: key.into(), title: key.into(), level: Level::Red, at: 1000 * 1000, first_seen: 1000, ..Default::default() };
+        let mut data = FeedData { alerts: vec![mk("a"), mk("b"), mk("c")], ..Default::default() };
+        assert!(job_check_due(&data.alerts[0], 900, 1010));
+        assert!(!job_check_due(&data.alerts[0], 1005, 1010), "older than the agent");
+        assert!(!job_check_due(&Alert { level: Level::Green, ..mk("x") }, 0, 1010));
+        assert!(!job_check_due(&mk("x"), 0, 1000 + 4 * 86_400));
+        data.alerts[2].acked_at = Some(1005); // a person has it
+        let results = vec![
+            serde_json::json!({ "key": "a", "jobs": ["LOAD_A"], "seen": { "LOAD_A": "FAILURE|1" }, "state": "LOAD_A: FAILURE", "over": false }),
+            serde_json::json!({ "key": "b", "jobs": [], "seen": {}, "state": "", "over": false }),
+            serde_json::json!({ "key": "c", "jobs": ["LOAD_C"], "seen": {}, "state": "LOAD_C: SUCCESS", "over": true, "comment": "ran" }),
+        ];
+        let (changed, actions) = apply_job_checks(&mut data, &results, 1010);
+        assert_eq!((changed.len(), actions.len()), (3, 0));
+        assert!(!data.alerts[2].dismissed, "a person's alert is left alone");
+        assert!(!job_check_due(&data.alerts[0], 0, 1200) && job_check_due(&data.alerts[0], 0, 1310));
+        assert!(!job_check_due(&data.alerts[1], 0, 90_000), "not an AutoSys job: never asked again");
+        let over = vec![serde_json::json!({ "key": "a", "jobs": ["LOAD_A"], "seen": {}, "state": "LOAD_A: SUCCESS", "over": true, "comment": "It ran." })];
+        let (_, actions) = apply_job_checks(&mut data, &over, 1400);
+        assert_eq!(actions, vec![("a".to_string(), "dismiss".to_string(), "It ran.".to_string(), None)]);
+        assert!(data.alerts[0].dismissed && data.alerts[0].agent_note.as_ref().unwrap().comment == "It ran.");
+        // Feeds saved before this have it on.
+        assert!(serde_json::from_str::<FeedAgent>(r#"{"enabled":true}"#).unwrap().check_jobs);
+    }
+
+    #[test]
+    fn alerts_now_lists_open_ones_whatever_their_age_worst_first_and_never_hidden_ones() {
+        let mk = |key: &str, level: Level, at: i64| Alert { key: key.into(), doc: key.into(), title: key.into(), level, at: at * 1000, ..Default::default() };
+        let now = 1_000_000;
+        let mut data = FeedData { alerts: vec![mk("ok", Level::Green, now - 60), mk("amber", Level::Amber, now - 60), mk("oldred", Level::Red, now - 90_000), mk("gone", Level::Red, now - 60), mk("hid", Level::Red, now - 60), mk("oldok", Level::Green, now - 90_000)], ..Default::default() };
+        data.alerts[3].dismissed = true;
+        data.alerts[4].hidden = true;
+        let feed = Feed { open_hours: 0, ..Default::default() };
+        let got = alerts_now(&feed, &data, now, 24.0, &[], 50);
+        let names: Vec<&str> = got["alerts"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(names, ["oldred", "amber", "ok"]);
+        assert_eq!(got["counts"]["dismissed"], 1);
+        let only = alerts_now(&feed, &data, now, 24.0, &["dismissed".to_string()], 50);
+        assert_eq!(only["alerts"].as_array().unwrap().len(), 1);
+    }
 
     #[test]
     fn the_same_alert_is_decided_as_core_decides_it() {

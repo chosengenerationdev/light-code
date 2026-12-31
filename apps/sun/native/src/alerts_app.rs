@@ -48,6 +48,10 @@ pub struct FeedState {
     /// When each feed was last looked over for the agent (epoch seconds), and successes to send it once more.
     agent_looked: HashMap<String, i64>,
     agent_again: HashMap<String, Vec<String>>,
+    /// Feeds whose failed jobs are being looked up in AutoSys, and when the next look may be after AutoSys was not
+    /// connected or could not be asked.
+    jobs_busy: std::collections::HashSet<String>,
+    jobs_wait: HashMap<String, Instant>,
     /// This person's user id, as the team's index records it (from the answer to the first action written), so their
     /// own actions read back are not applied a second time.
     me: Option<String>,
@@ -60,6 +64,8 @@ const AGENT_BATCH: usize = 20;
 /// How often one alert is sent when no decision comes back, and the pause between.
 const AGENT_TRIES: u32 = 3;
 const AGENT_RETRY: Duration = Duration::from_secs(120);
+/// How long AutoSys is left alone when it is not connected or could not be asked.
+const JOBS_RETRY: Duration = Duration::from_secs(900);
 
 /// What a window's operation is called in the team's record.
 fn action_word(op: &str) -> Option<&'static str> {
@@ -123,6 +129,8 @@ impl FeedState {
             agent_resumed: Default::default(),
             agent_looked: HashMap::new(),
             agent_again: HashMap::new(),
+            jobs_busy: Default::default(),
+            jobs_wait: HashMap::new(),
             me: None,
             store,
             data: HashMap::new(),
@@ -172,7 +180,7 @@ fn alert_view(feed: &Feed, a: &Alert, now: i64, known: &HashMap<String, bool>) -
         "key": a.key, "at": a.at, "severity": a.severity, "level": a.level, "title": a.title, "source": a.source,
         "fields": a.fields, "seen": a.seen, "ackedAt": a.acked_at, "ackedUntil": a.acked_until, "dismissed": a.dismissed,
         "snoozedUntil": a.snoozed_until, "text": text, "format": a.format, "hidden": a.hidden, "repaired": a.repaired,
-        "repairMissing": a.repair_missing, "past": a.past, "actions": a.actions, "agentNote": a.agent_note,
+        "repairMissing": a.repair_missing, "past": a.past, "actions": a.actions, "agentNote": a.agent_note, "jobWatch": a.job_watch,
         "state": alert_state(a, now, feed.open_hours),
         "signature": alerts::signature(a),
         "skillName": skill,
@@ -268,7 +276,70 @@ impl App {
         let agents: Vec<Feed> = self.monitoring.feeds.file.feeds.iter().filter(|f| f.enabled && f.agent.enabled).cloned().collect();
         for feed in agents {
             self.run_agent(&feed);
+            self.check_jobs(&feed);
         }
+    }
+
+    /// Open problems whose AutoSys job is due to be looked up again (`alerts::job_check_due`), a batch at a time.
+    fn check_jobs(&mut self, feed: &Feed) {
+        if !feed.agent.check_jobs || self.monitoring.feeds.jobs_busy.contains(&feed.name) || self.fire_code_does_the_telling() {
+            return;
+        }
+        if self.monitoring.feeds.jobs_wait.get(&feed.name).map(|t| t.elapsed() < JOBS_RETRY).unwrap_or(false) {
+            return;
+        }
+        let now = monitor::now_secs();
+        let batch: Vec<Value> = {
+            let root = self.monitoring.feeds.store.root.clone();
+            let data = self.monitoring.feeds.data_ref(&feed.name);
+            let Some(since) = data.agent_since else { return };
+            data.alerts
+                .iter()
+                .filter(|a| alerts::job_check_due(a, since, now))
+                .take(AGENT_BATCH)
+                .map(|a| {
+                    let mut sent = json!({ "key": a.key, "title": a.title, "source": a.source, "level": a.level.meaning(), "atMs": a.at, "sameKey": a.same_key, "fields": a.fields, "text": alerts::full_text(&root, &feed.name, a).chars().take(3000).collect::<String>() });
+                    if let Some(w) = &a.job_watch {
+                        sent["jobs"] = json!(w.jobs);
+                        sent["seen"] = json!(w.seen);
+                    }
+                    sent
+                })
+                .collect()
+        };
+        if batch.is_empty() {
+            return;
+        }
+        let request = json!({ "kind": "jobCheck", "feed": feed.shown_title(), "profileId": feed.agent.profile_id, "model": feed.agent.model, "alerts": batch });
+        match self.exec_request(request, Pending::JobCheck { feed: feed.name.clone(), started: Instant::now() }) {
+            Ok(_) => {
+                self.monitoring.feeds.jobs_busy.insert(feed.name.clone());
+            }
+            Err(_) => {
+                self.monitoring.feeds.jobs_wait.insert(feed.name.clone(), Instant::now());
+            }
+        }
+    }
+
+    fn jobs_checked(&mut self, name: &str, result: Result<Value, String>, webview: &WebView) {
+        self.monitoring.feeds.jobs_busy.remove(name);
+        let answer = match result {
+            Ok(answer) if answer.get("enabled").and_then(Value::as_bool) == Some(true) => answer,
+            other => {
+                self.monitoring.feeds.jobs_wait.insert(name.to_string(), Instant::now());
+                // Not connected is no fault; anything else is said where the agent's other failures are.
+                if let Err(error) = other {
+                    self.monitoring.feeds.data(name).agent_error = Some(format!("Failed jobs could not be looked up in AutoSys: {error}"));
+                    let message = self.feed_patch(name, &[], &[]);
+                    self.monitoring.grid_out.push((format!("{FEED_PREFIX}{name}"), message));
+                }
+                return;
+            }
+        };
+        let results = answer.get("results").and_then(Value::as_array).cloned().unwrap_or_default();
+        let now = monitor::now_secs();
+        let (changed, actions) = alerts::apply_job_checks(self.monitoring.feeds.data(name), &results, now);
+        self.agent_applied(name, &changed, actions, now, webview);
     }
 
     fn poll_feed(&mut self, feed: &Feed, now: i64, webview: &WebView) {
@@ -415,6 +486,7 @@ impl App {
                 let message = self.feed_patch(&feed, &[], &[]);
                 self.monitoring.grid_out.push((format!("{FEED_PREFIX}{feed}"), message));
             }
+            Pending::JobCheck { feed, .. } => self.jobs_checked(&feed, result, webview),
             Pending::FeedAgent { feed, keys, earlier, .. } => self.agent_decided(&feed, &keys, &earlier, result, webview),
             Pending::FeedReview { feed, keys, earlier, why, .. } => self.agent_reviewed(&feed, &keys, &earlier, why, result, webview),
             Pending::FeedSearch { feed, .. } => {
@@ -686,6 +758,9 @@ impl App {
                     "text": alerts::full_text(&root, &feed.name, a).chars().take(1500).collect::<String>(),
                     "allowed": allowed, "earlier": earlier,
                 });
+                if let Some(w) = a.job_watch.as_ref().filter(|w| !w.jobs.is_empty()) {
+                    sent["job"] = json!(format!("AutoSys at {}: {}", iso(w.at * 1000), w.state));
+                }
                 if review {
                     sent["later"] = json!(alerts::later_related(&data.alerts, a).into_iter().map(|e| brief(e)).collect::<Vec<_>>());
                     sent["facts"] = json!(alerts::agent_facts(feed, &data, a).iter().map(|f| times_in_utc(f)).collect::<Vec<_>>());
@@ -1542,6 +1617,7 @@ impl App {
                 let team = self.team_ready().ok().map(|(store, index)| json!({ "storeId": store, "index": index }));
                 Ok(json!({ "feeds": self.feed_infos(), "team": team }))
             }
+            "alertsNow" => self.alerts_now(args),
             "alertDescribe" | "alertAct" => {
                 let name = args.get("feed").and_then(Value::as_str).ok_or("Name the feed (\"feed\").")?.to_string();
                 let feed = self.monitoring.feeds.feed(&name).cloned().or_else(|| self.monitoring.feeds.file.feeds.iter().find(|f| f.shown_title().eq_ignore_ascii_case(&name)).cloned()).ok_or_else(|| format!("No alert feed called \"{name}\"."))?;
@@ -1582,6 +1658,34 @@ impl App {
             }
             _ => Err(format!("Unknown alert operation \"{op}\".")),
         }
+    }
+
+    /// The feeds and their alerts as the dashboard shows them, for a chat's or a scheduled report's `alerts_now`.
+    fn alerts_now(&mut self, args: &Value) -> Result<Value, String> {
+        let now = monitor::now_secs();
+        let hours = args.get("hours").and_then(Value::as_f64).unwrap_or(24.0);
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+        let states: Vec<String> = args.get("states").and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default();
+        let feeds: Vec<Feed> = match args.get("feed").and_then(Value::as_str) {
+            None => self.monitoring.feeds.file.feeds.clone(),
+            Some(name) => vec![self
+                .monitoring
+                .feeds
+                .file
+                .feeds
+                .iter()
+                .find(|f| f.name == name || f.shown_title().eq_ignore_ascii_case(name))
+                .cloned()
+                .ok_or_else(|| format!("No alert feed called \"{name}\". Feeds: {}.", self.monitoring.feeds.file.feeds.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ")))?],
+        };
+        let out: Vec<Value> = feeds
+            .iter()
+            .map(|feed| {
+                let _ = self.monitoring.feeds.data(&feed.name);
+                alerts::alerts_now(feed, &self.monitoring.feeds.data_ref(&feed.name), now, hours, &states, limit)
+            })
+            .collect();
+        Ok(json!({ "feeds": out }))
     }
 
     /// A shared feed's settings to the team's index - without the connections, which are each person's own.

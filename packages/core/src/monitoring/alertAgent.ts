@@ -77,6 +77,8 @@ export interface AgentAlert {
   doc?: string
   /** The feed's same-alert key, when it maps one. */
   sameKey?: string
+  /** The AutoSys job it is about and how that stands, when Fire Code has looked it up (`jobCheck.ts`). */
+  job?: string
   /** Filled by the executor: the alert's own past, so the basics need no tool call (`alertHistoryBrief`). */
   history?: AlertHistoryBrief
 }
@@ -150,9 +152,13 @@ const REPLY_FORMAT = [
 
 /** What it is told when it has tools: check before deciding, and hand the decisions in through attempt_completion. */
 export function alertAgentToolNote(toolNames: readonly string[], answering = false): string {
+  const jobTools = toolNames.filter((name) => name.startsWith('autosys_'))
   return [
     `You may use these tools to look things up before deciding: ${toolNames.join(', ')}.`,
     'The alert tools (investigate_alert, alert_history, alert_stats, alert_context, alert_incidents, alert_search) take the feed\'s name and an alert\'s "doc". Use them when an alert is not plain from what it says and its "history" - for a problem you are unsure of, a storm of alerts, or something that may share a cause with other feeds - not for every alert.',
+    ...(jobTools.length > 0
+      ? ['AutoSys, the job scheduler, is connected. When a problem is about one of its jobs, look the job up (autosys_status, autosys_runs; autosys_job_log for why it failed) instead of judging from the alert alone. A job that has run successfully since is over: say when it ran in your comment.']
+      : []),
     'Nobody is watching and nobody can answer a question - do not ask one. Use a tool only when it helps decide.',
     answering ? 'When you know the answer, call attempt_completion with it as the result.' : 'When you have decided, call attempt_completion with the JSON list of decisions (described below) as its result.',
   ].join('\n')

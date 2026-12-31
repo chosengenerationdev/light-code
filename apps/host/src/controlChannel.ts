@@ -195,6 +195,15 @@ export class StdioControl {
                     ...(message['team'] !== null && typeof message['team'] === 'object' ? { team: message['team'] as { storeId?: string; index?: string } } : {}),
                     ...(message['review'] !== null && typeof message['review'] === 'object' ? { review: message['review'] as Record<string, unknown> } : {}),
                   }
+              : kind === 'jobCheck'
+                ? {
+                    kind,
+                    id,
+                    feed: String(message['feed'] ?? ''),
+                    ...(typeof message['profileId'] === 'string' && message['profileId'].length > 0 ? { profileId: message['profileId'] } : {}),
+                    ...(typeof message['model'] === 'string' && message['model'].length > 0 ? { model: message['model'] } : {}),
+                    alerts: Array.isArray(message['alerts']) ? (message['alerts'] as Record<string, unknown>[]) : [],
+                  }
               : kind === 'repairHtml'
                 ? { kind, id, html: String(message['html'] ?? ''), ...(typeof message['problem'] === 'string' ? { problem: message['problem'] } : {}) }
               : kind === 'agentTools'

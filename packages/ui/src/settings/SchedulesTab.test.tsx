@@ -32,6 +32,7 @@ const TOOLS: ScheduleToolInfo[] = [
   { name: 'apply_diff', description: 'Edit a file.', group: 'edit' },
   { name: 'execute_command', description: 'Run a shell command.', group: 'command' },
   { name: 'confluence__create_page', description: 'Publish a page to the wiki.', group: 'mcp' },
+  { name: 'outlook_send_email', description: 'Send an email from your Outlook.', group: 'command' },
   { name: 'attempt_completion', description: 'Finish.', group: 'always' },
 ]
 
@@ -122,6 +123,43 @@ function type(placeholder: string, value: string): void {
     input?.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+
+describe('letting a schedule send mail', () => {
+  const setMail = (value: string): void => {
+    const box = container.querySelector<HTMLTextAreaElement>('#lc-sched-mail')
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, value)
+      box?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  it('asks who it may write to once ticked, and saves only with real addresses', () => {
+    const saved: Schedule[] = []
+    openEditor(saved)
+    expect(container.querySelector('#lc-sched-mail')).toBeNull()
+    click(checkboxFor('outlook_send_email'))
+    save()
+    expect(saved).toHaveLength(0)
+    setMail('Ana')
+    expect(container.textContent).toContain('Not an email address: Ana')
+    save()
+    expect(saved).toHaveLength(0)
+    setMail('ana@corp.example; ben@corp.example')
+    save()
+    expect(saved[0]).toMatchObject({ allowedTools: ['outlook_send_email'], emailTo: ['ana@corp.example', 'ben@corp.example'] })
+  })
+
+  it('drops the addresses when the tool is unticked', () => {
+    const saved: Schedule[] = []
+    openEditor(saved)
+    click(checkboxFor('outlook_send_email'))
+    setMail('ana@corp.example')
+    click(checkboxFor('outlook_send_email'))
+    save()
+    expect(saved[0]).toBeDefined()
+    expect(saved[0]?.emailTo).toBeUndefined()
+  })
+})
 
 describe('the schedule tool picker', () => {
   /** A schedule runs unattended, so every capability must be an explicit decision. */

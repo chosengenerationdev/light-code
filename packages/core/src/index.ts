@@ -415,6 +415,7 @@ export {
   type ScheduleTrigger,
 } from './schedule/types.js'
 export { nextFireTime, isDue, describeTrigger, describeNextRun } from './schedule/timing.js'
+export { parseMailAddresses, SEND_MAIL_TOOL } from './schedule/mail.js'
 export {
   filterToolsForSchedule,
   NEVER_AVAILABLE_TO_SCHEDULES,

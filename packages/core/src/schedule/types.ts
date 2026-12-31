@@ -100,6 +100,11 @@ export const scheduleSchema = z.object({
    */
   allowedSkills: z.array(z.string()).optional(),
   /**
+   * The only addresses this run may send mail to (`outlook_send_email`, schedule/mail.ts), approved by saving them here.
+   * Absent: it cannot send at all, whatever is ticked - also when an older window dropped the field.
+   */
+  emailTo: z.array(z.string()).optional(),
+  /**
    * When the timer will next run this, in epoch ms.
    *
    * **Stored rather than derived on every tick.** A "when next?" function always answers with

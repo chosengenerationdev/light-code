@@ -175,6 +175,7 @@ export type { SearchLogEntry, SearchLogSource } from './rag/searchLog.js'
  */
 export type { Schedule, ScheduleTrigger, Schedules, ScheduleRun } from './schedule/types.js'
 export { riskyGroupsIn } from './schedule/types.js'
+export { parseMailAddresses, SEND_MAIL_TOOL } from './schedule/mail.js'
 export { describeTrigger, describeNextRun, nextFireTime, isDue } from './schedule/timing.js'
 export type { AddonPageView, AddonView } from './agent/protocol.js'
 export type { DecisionModelSettings, DecisionTestResult, VisionModelSettings, VisionTestResult, SpeechModelSettings, SpeechTestResult, SubAgentSettingsView, SubAgentRun, ReadOnlySkillIndexView, RerankerSettings, RerankerTestResult, DocsIndexHealthInfo, FontSettings, WebChatTestResult } from './agent/protocol.js'

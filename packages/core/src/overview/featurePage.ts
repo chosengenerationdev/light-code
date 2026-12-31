@@ -151,7 +151,7 @@ export const GROUPS: FeatureGroup[] = [
     lead: 'The systems you already work in.',
     items: [
       { name: 'Excel', line: 'Read, trace, calculate, chart, pivot, create and save workbooks; check and run macros.', topic: 'office' },
-      { name: 'Outlook and Teams', line: 'Search and read mail, index a mailbox, draft messages; open a Teams chat ready to send.', topic: 'office' },
+      { name: 'Outlook and Teams', line: 'Search and read mail, index a mailbox, draft messages, or email a scheduled report to people you approved; open a Teams chat ready to send.', topic: 'office' },
       { name: 'Confluence', line: 'Search, read with pictures, write pages with diagrams - like this one.', topic: 'confluence' },
       { name: 'Jira and Bitbucket', line: 'Issues, comments, moves, pull requests and reviews.', topic: 'jira' },
       { name: 'Jenkins and AutoSys', line: 'Builds and logs; jobs, runs, run times and predecessors.', topic: 'jenkins' },

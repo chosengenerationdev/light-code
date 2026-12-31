@@ -73,6 +73,11 @@ export type MonitorRequest =
       feedName?: string; feeds?: Record<string, unknown>[]; team?: { storeId?: string; index?: string }
       /** The user asked about these alerts (`AlertReview`); `why` is answered `{ answer }` instead of decisions. */
       review?: Record<string, unknown> }
+  /**
+   * Open problems looked up in AutoSys again (`jobCheck.ts`): `data` is `{ enabled, results: JobCheckResult[] }`, `enabled`
+   * false when AutoSys is not connected in the settings monitoring runs with.
+   */
+  | { kind: 'jobCheck'; id: string; feed: string; profileId?: string; model?: string; alerts: Record<string, unknown>[] }
   /** An alert's HTML repaired for display by the model (`explain.ts` `REPAIR_HTML_SYSTEM`); `data` is the HTML. */
   | { kind: 'repairHtml'; id: string; html: string; problem?: string }
   /** Which of these skills exist in the settings monitoring runs with: `data` is the names found. */

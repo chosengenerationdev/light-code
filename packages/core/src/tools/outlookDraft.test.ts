@@ -50,37 +50,48 @@ const helperSource = readFileSync(fileURLToPath(new URL('../../../../apps/sun/na
 /** Without its own tests, which name `Send` to check it is absent. */
 const OFFICE_WORKER_SOURCE = helperSource.slice(0, helperSource.indexOf('#[cfg(test)]'))
 
-describe('the worker cannot send mail', () => {
-  it('has no Send call anywhere in it', () => {
+/** One function of the helper, from its name to the next one. */
+function routine(name: string): string {
+  const from = OFFICE_WORKER_SOURCE.indexOf(`fn ${name}(`)
+  const next = OFFICE_WORKER_SOURCE.slice(from + 4).search(/\n(?: {4})?fn /)
+  return OFFICE_WORKER_SOURCE.slice(from, from + 4 + next)
+}
+
+describe('a draft is never sent', () => {
+  it('sends from one routine only, the scheduled run\'s, and never from the draft\'s', () => {
     /*
-     * Read from the generated script rather than reasoned about, the way `office.test.ts` pins
-     * the absence of `Invoke-Expression`. This is the entire safety argument of the feature:
-     * the user asked for a draft they press Send on themselves, so there must be no path -
-     * flag, parameter or otherwise - by which the assistant sends it.
+     * Read from the source rather than reasoned about, the way `office.test.ts` pins the absence of
+     * `Invoke-Expression`. The user asked for a draft they press Send on themselves, so there must be no path - flag,
+     * parameter or otherwise - by which composing one sends it.
      */
-    expect(OFFICE_WORKER_SOURCE).not.toMatch(/"Send"/)
+    expect(OFFICE_WORKER_SOURCE.match(/"Send"/g)).toHaveLength(1)
+    expect(routine('outlook_send')).toContain('mail.call("Send", &[])')
+    expect(routine('outlook_create_draft')).not.toContain('"Send"')
+    expect(routine('compose_mail')).not.toContain('"Send"')
     expect(OFFICE_WORKER_SOURCE).not.toMatch(/\bolSend\b/)
+  })
+
+  it('never tries a send again once it may have gone', () => {
+    const send = routine('outlook_send')
+    // Only "busy", which Outlook answers without starting, reaches the usual retry.
+    expect(send).toContain('if TRANSIENT.contains(&e.code().as_str())')
+    expect(send).toContain('may have been sent or not')
+    expect(send.indexOf('!c.missing.is_empty()')).toBeLessThan(send.indexOf('mail.call("Send"'))
   })
 
   it('does not file the draft either, so closing it is the way out', () => {
     // `Display` and no `Save`: deciding against sending must not leave an item in Drafts. The
     // same escape hatch the Excel tools keep by leaving a workbook dirty.
-    const routine = OFFICE_WORKER_SOURCE.slice(
-      OFFICE_WORKER_SOURCE.indexOf('fn outlook_create_draft('),
-      OFFICE_WORKER_SOURCE.indexOf('fn outlook_display('),
-    )
-    expect(routine).toContain('mail.call("Display", &[bool_var(false)])')
-    expect(routine).not.toContain('"Save"')
+    const source = routine('outlook_create_draft') + routine('compose_mail')
+    expect(source).toContain('mail.call("Display", &[bool_var(false)])')
+    expect(source).not.toContain('"Save"')
   })
 
   it('attaches before it writes the body, or an embedded image renders broken', () => {
-    const routine = OFFICE_WORKER_SOURCE.slice(
-      OFFICE_WORKER_SOURCE.indexOf('fn outlook_create_draft('),
-      OFFICE_WORKER_SOURCE.indexOf('fn outlook_display('),
-    )
+    const source = routine('compose_mail')
     // The content id has to exist before the HTML that refers to it is set, or Outlook holds a
     // body whose img tags resolve to nothing — which looks like the picture failing to attach.
-    expect(routine.indexOf('0x3712001F')).toBeLessThan(routine.indexOf('mail.put("HTMLBody"'))
+    expect(source.indexOf('0x3712001F')).toBeLessThan(source.indexOf('mail.put("HTMLBody"'))
   })
 })
 

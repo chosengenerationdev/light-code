@@ -10,13 +10,15 @@ import type { Tool, ToolExecutionContext, ToolPreview, ToolResult } from './type
  * Requested in those terms: create the mail, attach or embed what it needs, fill in the
  * recipients that were given, show it, and let the person press Send.
  *
- * ## Why there is no send, not even behind a flag
+ * Sending exists in one place only, `outlookSend.ts`: a scheduled run, to addresses the user approved on that schedule.
+ *
+ * ## Why there is no send here, not even behind a flag
  *
  * A parameter called `send` is one wrong argument away from a half-written message reaching a
  * distribution list, and the model generating that argument is the same one that wrote the
  * body. There is nothing to approve that would make it safe either: the approval prompt shows
  * ground truth about the *draft*, and a person reading a draft is exactly the check the feature
- * exists to provide. So `Send` appears nowhere in the worker, and `outlookDraft.test.ts`
+ * exists to provide. So `Send` appears nowhere in the draft's routine, and `outlookDraft.test.ts`
  * asserts that by reading the script — the same habit `office.test.ts` applies to
  * `Invoke-Expression`.
  *
@@ -57,7 +59,8 @@ const addresses = z
   .max(100)
   .optional()
 
-const paramsSchema = z.object({
+/** A message's parameters, shared with the tool that sends (outlookSend.ts). */
+export const mailParamsSchema = z.object({
   to: addresses.describe('Recipients. Email addresses, or names Outlook can resolve.'),
   cc: addresses.describe('Carbon-copy recipients.'),
   bcc: addresses.describe('Blind carbon-copy recipients.'),
@@ -102,7 +105,7 @@ const paramsSchema = z.object({
     ),
 })
 
-export type OutlookCreateDraftParams = z.infer<typeof paramsSchema>
+export type OutlookCreateDraftParams = z.infer<typeof mailParamsSchema>
 
 interface DraftResult {
   displayed: boolean
@@ -125,6 +128,45 @@ function filesIn(params: OutlookCreateDraftParams): { path: string; inline: bool
   ]
 }
 
+/**
+ * The files a message names, through the ordinary gate - the deny list, confinement and the out-of-workspace prompt that
+ * every other file-reading tool applies. The worker is handed real paths it has already been told are allowed.
+ */
+export async function resolveMailFiles(
+  params: OutlookCreateDraftParams,
+  context: ToolExecutionContext,
+): Promise<{ ok: true; attachments: string[]; inlineImages: { path: string; cid: string }[] } | { ok: false; message: string }> {
+  const attachments: string[] = []
+  const inlineImages: { path: string; cid: string }[] = []
+
+  for (const file of params.attachments ?? []) {
+    const resolved = await resolveToolPath(context, file)
+    if (!resolved.ok) return { ok: false, message: resolved.message }
+    attachments.push(resolved.realPath)
+  }
+  for (const image of params.inlineImages ?? []) {
+    const resolved = await resolveToolPath(context, image.path)
+    if (!resolved.ok) return { ok: false, message: resolved.message }
+    inlineImages.push({ path: resolved.realPath, cid: image.cid })
+  }
+
+  if (params.html !== true && inlineImages.length > 0) {
+    /*
+     * Refused rather than quietly switched to HTML. An image cannot be embedded in a
+     * plain-text message, so "helpfully" converting the body would turn text the model wrote
+     * as prose into markup — every `<` and `&` in it silently changing meaning.
+     */
+    return {
+      ok: false,
+      message:
+        'Embedded images need html: true, and a plain-text body was given. Set html: true ' +
+        'and write the body as HTML with an <img src="cid:..."> for each image, or move ' +
+        'them to attachments to send them as ordinary attachments.',
+    }
+  }
+  return { ok: true, attachments, inlineImages }
+}
+
 export function createOutlookDraftTool(options: { bridge: OfficeBridge }): Tool<OutlookCreateDraftParams> {
   return {
     name: 'outlook_create_draft',
@@ -137,7 +179,7 @@ export function createOutlookDraftTool(options: { bridge: OfficeBridge }): Tool<
       'inlineImages with a cid, and put <img src="cid:THAT_CID"> in the body; anything in ' +
       'attachments instead arrives as an ordinary attachment. Leave out recipients the user ' +
       'did not give you rather than guessing at them.',
-    parametersSchema: paramsSchema,
+    parametersSchema: mailParamsSchema,
 
     /**
      * Ground truth: who it is addressed to, what it says, and what is attached — by name.
@@ -183,39 +225,9 @@ export function createOutlookDraftTool(options: { bridge: OfficeBridge }): Tool<
     },
 
     async execute(params, context: ToolExecutionContext): Promise<ToolResult> {
-      /*
-       * Resolved here rather than in the worker, so a path gets the deny list, confinement and
-       * the out-of-workspace prompt that every other file-reading tool applies. The worker is
-       * handed real paths it has already been told are allowed.
-       */
-      const attachments: string[] = []
-      const inlineImages: { path: string; cid: string }[] = []
-
-      for (const file of params.attachments ?? []) {
-        const resolved = await resolveToolPath(context, file)
-        if (!resolved.ok) return { content: resolved.message, isError: true }
-        attachments.push(resolved.realPath)
-      }
-      for (const image of params.inlineImages ?? []) {
-        const resolved = await resolveToolPath(context, image.path)
-        if (!resolved.ok) return { content: resolved.message, isError: true }
-        inlineImages.push({ path: resolved.realPath, cid: image.cid })
-      }
-
-      if (params.html !== true && inlineImages.length > 0) {
-        /*
-         * Refused rather than quietly switched to HTML. An image cannot be embedded in a
-         * plain-text message, so "helpfully" converting the body would turn text the model wrote
-         * as prose into markup — every `<` and `&` in it silently changing meaning.
-         */
-        return {
-          content:
-            'Embedded images need html: true, and a plain-text body was given. Set html: true ' +
-            'and write the body as HTML with an <img src="cid:..."> for each image, or move ' +
-            'them to attachments to send them as ordinary attachments.',
-          isError: true,
-        }
-      }
+      const files = await resolveMailFiles(params, context)
+      if (!files.ok) return { content: files.message, isError: true }
+      const { attachments, inlineImages } = files
 
       try {
         const result = await options.bridge.request<DraftResult>({

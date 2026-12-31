@@ -1,4 +1,5 @@
 import type { LightCodeConfig } from './schema.js'
+import { withoutMailPermission } from '../schedule/mail.js'
 import type { ProviderProfile } from '../providers/types.js'
 
 /**
@@ -706,6 +707,7 @@ export function buildExport(
       if (hasValue(value)) setPath(exported, path, value)
     }
     for (const path of section.strip ?? []) stripPath(exported, path)
+    if (section.id === 'schedules' && has(exported as LightCodeConfig, 'schedules')) exported['schedules'] = withoutMailPermission(exported['schedules'])
     if (section.carriesProfiles === true) {
       for (const key of section.keys) {
         const block = exported[key] as { profileId?: string; profile?: unknown; model?: string } | undefined
@@ -770,7 +772,8 @@ export function applyImport(
   for (const section of SHARE_SECTIONS) {
     if (!chosen.has(section.id)) continue
     for (const key of section.keys) {
-      if (has(imported, key)) merged[key] = imported[key]
+      // Nobody else's file may let a job send mail from this person's Outlook.
+      if (has(imported, key)) merged[key] = key === 'schedules' ? withoutMailPermission(imported[key]) : imported[key]
       else delete merged[key]
     }
     /*

@@ -164,6 +164,9 @@ describe('finding the right topic', () => {
      */
     const cases: [string, string][] = [
       ['how do I run something every morning', 'schedules'],
+      ['can a scheduled prompt send an email by itself', 'schedules'],
+      ['email the status report automatically every day', 'schedules'],
+      ['the monitoring agent did not clear the alert of a job that recovered', 'alert-feeds'],
       ['how do I share my agentic workspace setup with the team', 'agentic-workspace'],
       ['can I add read-only skills from an opensearch index', 'skills'],
       ['how do I group features by category in acceptance tests', 'acceptance-tests'],

@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 import { describeTrigger } from '../schedule/timing.js'
 import type { ScheduleTrigger } from '../schedule/types.js'
+import { parseMailAddresses, SEND_MAIL_TOOL } from '../schedule/mail.js'
 import type { FormField } from './askUserForm.js'
 import type { Tool, ToolPreview, ToolResult } from './types.js'
 
@@ -39,6 +40,10 @@ const paramsSchema = z.object({
     .string()
     .min(1)
     .describe('Exactly what to send when it runs, as if typed into the chat. Be specific: nobody is there to clarify.'),
+  emailTo: z
+    .array(z.string())
+    .optional()
+    .describe('Email addresses the user asked this job to send its result to, exactly as they gave them. The user confirms them.'),
 })
 export type ScheduleFromChatParams = z.infer<typeof paramsSchema>
 
@@ -52,6 +57,8 @@ export interface ScheduleProposal {
   prompt: string
   trigger: ScheduleTrigger
   allowedTools: string[]
+  /** Whom it may email by itself; only with `outlook_send_email` among the tools. */
+  emailTo?: string[]
 }
 
 export interface ScheduleFromChatOptions {
@@ -64,7 +71,7 @@ export interface ScheduleFromChatOptions {
 }
 
 /** Builds the form. Separate so the field shapes can be asserted without a host. */
-export function scheduleFormFields(tools: readonly SchedulableTool[]): FormField[] {
+export function scheduleFormFields(tools: readonly SchedulableTool[], emailTo: readonly string[] = []): FormField[] {
   return [
     {
       name: 'cadence',
@@ -124,6 +131,19 @@ export function scheduleFormFields(tools: readonly SchedulableTool[]): FormField
         'answer, it just cannot touch anything.',
       options: tools.map((tool) => ({ value: tool.name, label: tool.name })),
     },
+    // Only where this computer can send at all.
+    ...(tools.some((tool) => tool.name === SEND_MAIL_TOOL)
+      ? [
+          {
+            name: 'emailTo',
+            label: 'Who may it email by itself?',
+            type: 'string' as const,
+            required: false,
+            description: `Only used if you tick ${SEND_MAIL_TOOL} above. Full addresses, separated by commas. It is sent from your Outlook with nobody reading it first, and to nobody else.`,
+            ...(emailTo.length > 0 ? { defaultValue: emailTo.join(', ') } : {}),
+          },
+        ]
+      : []),
   ]
 }
 
@@ -189,14 +209,26 @@ export function createScheduleFromChatTool(
       }
 
       const tools = options.schedulableTools()
-      const answers = await options.requestForm(scheduleFormFields(tools), `Schedule "${params.name}"`)
+      const answers = await options.requestForm(scheduleFormFields(tools, params.emailTo), `Schedule "${params.name}"`)
       if (answers === undefined) {
         return { kind: 'text', text: 'The scheduling form was dismissed, so nothing will be created.' }
       }
 
-      const chosen = Array.isArray(answers.tools) ? answers.tools.map((entry) => String(entry)) : []
+      const ticked = Array.isArray(answers.tools) ? answers.tools.map((entry) => String(entry)) : []
+      const mail = parseMailAddresses(typeof answers.emailTo === 'string' ? answers.emailTo : '')
+      // Sending needs both halves. With one missing the job is made without it, and the approval says so.
+      const wantsMail = ticked.includes(SEND_MAIL_TOOL)
+      const mayMail = wantsMail && mail.bad.length === 0 && mail.addresses.length > 0
+      const chosen = mayMail ? ticked : ticked.filter((name) => name !== SEND_MAIL_TOOL)
+      const mailLines = mayMail
+        ? ['', `It will SEND EMAIL BY ITSELF from your Outlook, to these addresses only:\n${mail.addresses.map((address) => `  - ${address}`).join('\n')}`]
+        : wantsMail
+          ? ['', mail.bad.length > 0 ? `It will NOT be able to send email: not an address - ${mail.bad.join(', ')}.` : 'It will NOT be able to send email: no address was given.']
+          : mail.addresses.length + mail.bad.length > 0
+            ? ['', `It will NOT be able to send email: ${SEND_MAIL_TOOL} was not ticked.`]
+            : []
       const trigger = triggerFromAnswers(answers)
-      pending = { name: params.name, prompt: params.prompt, trigger, allowedTools: chosen }
+      pending = { name: params.name, prompt: params.prompt, trigger, allowedTools: chosen, ...(mayMail ? { emailTo: mail.addresses } : {}) }
 
       return {
         kind: 'text',
@@ -211,6 +243,7 @@ export function createScheduleFromChatTool(
           chosen.length === 0
             ? 'Tools it may use: none. It can answer, and nothing else.'
             : `Tools it may use, every time it runs:\n${chosen.map((name) => `  - ${name}`).join('\n')}`,
+          ...mailLines,
           '',
           'These tools are granted in advance — nobody will be asked again when it runs.',
         ].join('\n'),

@@ -338,6 +338,88 @@ fn attach_failure_message(prog_id: &str) -> String {
 
 // ─── The worker ──────────────────────────────────────────────────────────────
 
+/// What a composed message ended up with.
+struct Composed {
+    attached: Vec<String>,
+    inline: Vec<String>,
+    missing: Vec<String>,
+    unresolved: Vec<String>,
+}
+
+/// A message filled in, on an Outlook that is already running (attached, never launched), neither shown nor sent.
+/// Recipients are resolved so an unknown name is reported now, and left in place.
+/// Attachments are added before the body: an inline image is an attachment with a content id the HTML
+/// points at, and the other order renders as a broken picture.
+fn compose_mail(app: &Disp, r: &Value) -> R<(Disp, Composed)> {
+    let mail = app.obj_with("CreateItem", &[Var::Int(0)])?; // olMailItem
+    let mut unresolved = Vec::new();
+    // olTo = 1, olCC = 2, olBCC = 3.
+    for (key, kind) in [("to", 1), ("cc", 2), ("bcc", 3)] {
+        for address in list(r, key) {
+            let text = match &address {
+                Value::String(t) => t.trim().to_string(),
+                Value::Null => continue,
+                other => other.to_string(),
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let recipient = mail.obj("Recipients")?.obj_with("Add", &[Var::Str(text.clone())])?;
+            recipient.put("Type", Var::Int(kind))?;
+            if !recipient.call("Resolve", &[])?.truthy() {
+                unresolved.push(text);
+            }
+        }
+    }
+    if present(r, "subject") {
+        mail.put("Subject", Var::Str(s(r, "subject")))?;
+    }
+    let mut attached = Vec::new();
+    let mut missing = Vec::new();
+    let mut inline = Vec::new();
+    for file in list(r, "attachments") {
+        let path = file.as_str().unwrap_or_default().to_string();
+        if blank(&path) {
+            continue;
+        }
+        if !Path::new(&path).exists() {
+            missing.push(path);
+            continue;
+        }
+        mail.obj("Attachments")?.call("Add", &[Var::Str(absolute(&path))])?;
+        attached.push(file_name(&path));
+    }
+    for image in list(r, "inlineImages") {
+        let path = s(&image, "path");
+        if blank(&path) {
+            continue;
+        }
+        if !Path::new(&path).exists() {
+            missing.push(path);
+            continue;
+        }
+        let item = mail.obj("Attachments")?.obj_with("Add", &[Var::Str(absolute(&path))])?;
+        let mut cid = s(&image, "cid");
+        if blank(&cid) {
+            cid = format!("img{}", inline.len() + 1);
+        }
+        // PR_ATTACH_CONTENT_ID_W makes it an embedded picture rather than a paperclip. Refused on some
+        // stores; an ordinary attachment is a far better outcome than no draft, and it is reported.
+        let set = item.obj("PropertyAccessor").and_then(|pa| pa.call("SetProperty", &[Var::Str("http://schemas.microsoft.com/mapi/proptag/0x3712001F".into()), Var::Str(cid.clone())]));
+        match set {
+            Ok(_) => inline.push(cid),
+            Err(_) => attached.push(file_name(&path)),
+        }
+    }
+    let body = s(r, "body");
+    if is_true(r, "html") {
+        mail.put("HTMLBody", Var::Str(body))?;
+    } else {
+        mail.put("Body", Var::Str(body))?;
+    }
+    Ok((mail, Composed { attached, inline, missing, unresolved }))
+}
+
 #[derive(Default)]
 struct Worker {
     /// Cached between requests. Reconnecting per call would take a second each time and, worse, could
@@ -407,6 +489,7 @@ impl Worker {
             "outlook.validateFolder" => self.outlook_validate_folder(r),
             "outlook.harvest" => self.outlook_harvest(r),
             "outlook.createDraft" => self.outlook_create_draft(r),
+            "outlook.send" => self.outlook_send(r),
             "outlook.display" => self.outlook_display(r),
             "outlook.search" => self.outlook_search(r),
             "outlook.read" => self.outlook_read(r),
@@ -1537,85 +1620,40 @@ impl Worker {
         Ok(json!({ "messages": harvested, "truncated": truncated, "skipped": skipped, "incomplete": incomplete }))
     }
 
-    /// Composes a message and puts it on screen. It never sends one - there is no Send call in here at all, not
+    /// Composes a message and puts it on screen. It never sends one - there is no Send call in this routine, not
     /// behind a flag - and it does not file the draft either: closing the window offers to save it, which is the
-    /// user's way out. Recipients are resolved so an unknown name is reported now, and left in place.
-    /// Attachments are added before the body: an inline image is an attachment with a content id the HTML
-    /// points at, and the other order renders as a broken picture.
+    /// user's way out.
     fn outlook_create_draft(&mut self, r: &Value) -> R<Value> {
-        // Attached, never launched: creating an item on an Outlook that is not running would start it
-        // invisibly and put the draft somewhere nobody is looking.
         let app = self.office_app(OUTLOOK)?;
-        let mail = app.obj_with("CreateItem", &[Var::Int(0)])?; // olMailItem
-        let mut unresolved = Vec::new();
-        // olTo = 1, olCC = 2, olBCC = 3.
-        for (key, kind) in [("to", 1), ("cc", 2), ("bcc", 3)] {
-            for address in list(r, key) {
-                let text = match &address {
-                    Value::String(t) => t.trim().to_string(),
-                    Value::Null => continue,
-                    other => other.to_string(),
-                };
-                if text.is_empty() {
-                    continue;
-                }
-                let recipient = mail.obj("Recipients")?.obj_with("Add", &[Var::Str(text.clone())])?;
-                recipient.put("Type", Var::Int(kind))?;
-                if !recipient.call("Resolve", &[])?.truthy() {
-                    unresolved.push(text);
-                }
-            }
-        }
-        if present(r, "subject") {
-            mail.put("Subject", Var::Str(s(r, "subject")))?;
-        }
-        let mut attached = Vec::new();
-        let mut missing = Vec::new();
-        let mut inline = Vec::new();
-        for file in list(r, "attachments") {
-            let path = file.as_str().unwrap_or_default().to_string();
-            if blank(&path) {
-                continue;
-            }
-            if !Path::new(&path).exists() {
-                missing.push(path);
-                continue;
-            }
-            mail.obj("Attachments")?.call("Add", &[Var::Str(absolute(&path))])?;
-            attached.push(file_name(&path));
-        }
-        for image in list(r, "inlineImages") {
-            let path = s(&image, "path");
-            if blank(&path) {
-                continue;
-            }
-            if !Path::new(&path).exists() {
-                missing.push(path);
-                continue;
-            }
-            let item = mail.obj("Attachments")?.obj_with("Add", &[Var::Str(absolute(&path))])?;
-            let mut cid = s(&image, "cid");
-            if blank(&cid) {
-                cid = format!("img{}", inline.len() + 1);
-            }
-            // PR_ATTACH_CONTENT_ID_W makes it an embedded picture rather than a paperclip. Refused on some
-            // stores; an ordinary attachment is a far better outcome than no draft, and it is reported.
-            let set = item.obj("PropertyAccessor").and_then(|pa| pa.call("SetProperty", &[Var::Str("http://schemas.microsoft.com/mapi/proptag/0x3712001F".into()), Var::Str(cid.clone())]));
-            match set {
-                Ok(_) => inline.push(cid),
-                Err(_) => attached.push(file_name(&path)),
-            }
-        }
-        let body = s(r, "body");
-        if is_true(r, "html") {
-            mail.put("HTMLBody", Var::Str(body))?;
-        } else {
-            mail.put("Body", Var::Str(body))?;
-        }
+        let (mail, composed) = compose_mail(&app, r)?;
         // Shown, not sent and not saved. Display(false) is non-modal: a modal call would hold the single
         // request pipe and time out every other Office tool behind it.
         mail.call("Display", &[bool_var(false)])?;
-        Ok(json!({ "displayed": true, "subject": mail.str("Subject")?, "attached": attached, "inline": inline, "missing": missing, "unresolved": unresolved }))
+        Ok(json!({ "displayed": true, "subject": mail.str("Subject")?, "attached": composed.attached, "inline": composed.inline, "missing": composed.missing, "unresolved": composed.unresolved }))
+    }
+
+    /// Sends a message at once, for a scheduled run whose addresses the user approved (outlookSend.ts, which checks them).
+    /// All or nothing: with a file missing or an address unresolved nothing is sent, and the item is simply let go.
+    fn outlook_send(&mut self, r: &Value) -> R<Value> {
+        let app = self.office_app(OUTLOOK)?;
+        let (mail, c) = compose_mail(&app, r)?;
+        let subject = mail.str("Subject")?;
+        if !c.missing.is_empty() || !c.unresolved.is_empty() {
+            return Ok(json!({ "sent": false, "subject": subject, "offline": false, "attached": c.attached, "inline": c.inline, "missing": c.missing, "unresolved": c.unresolved }));
+        }
+        if mail.obj("Recipients")?.int("Count")? < 1 {
+            bail!("The message has no recipients.");
+        }
+        let offline = app.obj("Session").and_then(|ns| ns.get("Offline")).map(|v| v.truthy()).unwrap_or(false);
+        if let Err(e) = mail.call("Send", &[]) {
+            // Refused because Outlook was busy: it never started, so the usual retry may compose it afresh. Anything else
+            // may have happened after it left, and a retry would send it twice - so the code is dropped and it ends here.
+            if TRANSIENT.contains(&e.code().as_str()) {
+                return Err(e);
+            }
+            bail!("Outlook reported a problem while sending, so it may have been sent or not ({}).", e.text());
+        }
+        Ok(json!({ "sent": true, "subject": subject, "offline": offline, "attached": c.attached, "inline": c.inline, "missing": [], "unresolved": [] }))
     }
 
     /// Shows one message in Outlook's own read window. Nothing is modified and nothing is sent.
@@ -3037,10 +3075,12 @@ mod tests {
     }
 
     #[test]
-    fn nothing_here_sends_mail() {
+    fn only_the_scheduled_send_sends_mail() {
         let whole = include_str!("office.rs");
         let source = &whole[..whole.find("#[cfg(test)]").unwrap()];
-        assert!(!source.contains("\"Send\""));
+        assert_eq!(source.matches("\"Send\"").count(), 1);
+        let send = &source[source.find("fn outlook_send(").unwrap()..source.find("/// Shows one message in Outlook's own read window.").unwrap()];
+        assert!(send.contains("mail.call(\"Send\""));
         assert!(!source.contains("olSend"));
     }
 }

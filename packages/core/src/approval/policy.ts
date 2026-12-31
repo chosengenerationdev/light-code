@@ -151,6 +151,8 @@ export const ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
    * name rather than by count, which is only useful if somebody is shown it.
    */
   'outlook_create_draft',
+  // Only a schedule is ever offered it, under its own gate; were a chat to have it, it would ask every time.
+  'outlook_send_email',
   /*
    * The plan is what holds the assistant to work the user agreed, so a category toggle must
    * never stand in for reading the change. Auto-approving this would mean an agent could widen

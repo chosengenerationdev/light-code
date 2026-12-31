@@ -1,5 +1,5 @@
 import type { Schedule, SchedulerStatus, ScheduleTrigger, ScheduleToolInfo } from '@light-code/core/browser'
-import { describeNextRun, describeTrigger, riskyGroupsIn } from '@light-code/core/browser'
+import { describeNextRun, describeTrigger, parseMailAddresses, riskyGroupsIn, SEND_MAIL_TOOL } from '@light-code/core/browser'
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { ChevronIcon, CopyIcon, PauseIcon, PlayIcon, TrashIcon } from '../icons.js'
 import { activeMentionQuery, insertMention, opensInside } from '../mentions.js'
@@ -207,6 +207,18 @@ export function SchedulesTab(props: SchedulesTabProps): ReactElement {
                     title="This schedule can change things without anyone watching"
                   >
                     can act
+                  </span>
+                )}
+                {schedule.allowedTools.includes(SEND_MAIL_TOOL) && (
+                  <span
+                    style={{ ...badgeStyle('warning'), fontSize: fs(9) }}
+                    title={
+                      (schedule.emailTo ?? []).length > 0
+                        ? `Sends email by itself, to ${(schedule.emailTo ?? []).join(', ')}`
+                        : 'No address is saved, so it cannot send email. Edit it and say who it may write to.'
+                    }
+                  >
+                    {(schedule.emailTo ?? []).length > 0 ? 'sends email' : 'email: no address'}
                   </span>
                 )}
 
@@ -436,6 +448,8 @@ function ScheduleEditor(props: {
   onCancel: () => void
 }): ReactElement {
   const [draft, setDraft] = useState<Schedule>(props.schedule)
+  // Kept as typed, so a half-written address is not rewritten under the cursor.
+  const [mailText, setMailText] = useState((props.schedule.emailTo ?? []).join(', '))
   const [filter, setFilter] = useState('')
   const [skillFilter, setSkillFilter] = useState('')
   /*
@@ -509,7 +523,10 @@ function ScheduleEditor(props: {
     setDraft((current) => ({ ...current, trigger: { ...current.trigger, ...patch } as ScheduleTrigger }))
 
   const risky = riskyGroupsIn(props.tools, draft.allowedTools)
-  const valid = draft.name.trim().length > 0 && draft.prompt.trim().length > 0
+  const sendsMail = draft.allowedTools.includes(SEND_MAIL_TOOL)
+  const mail = parseMailAddresses(mailText)
+  const mailReady = !sendsMail || (mail.addresses.length > 0 && mail.bad.length === 0)
+  const valid = draft.name.trim().length > 0 && draft.prompt.trim().length > 0 && mailReady
 
   const needle = filter.trim().toLowerCase()
   const matches = (tool: ScheduleToolInfo): boolean => {
@@ -829,6 +846,34 @@ function ScheduleEditor(props: {
         </div>
       ))}
 
+      {/* Both halves of the permission to send: the tick above, and who it may write to. */}
+      {sendsMail && (
+        <div style={{ border: `1px solid ${colors.accent}`, borderRadius: 8, padding: 8, marginBottom: 12 }}>
+          <label style={labelStyle()} htmlFor="lc-sched-mail">
+            Who it may email
+          </label>
+          <textarea
+            id="lc-sched-mail"
+            value={mailText}
+            rows={2}
+            spellCheck={false}
+            placeholder="ana@company.com, team-reports@company.com"
+            onChange={(event) => setMailText(event.target.value)}
+            style={{ ...textFieldStyle(), resize: 'vertical', fontFamily: monospace }}
+          />
+          {mail.bad.length > 0 && (
+            <span role="alert" style={{ display: 'block', color: colors.error, fontSize: fs(11), marginTop: 4 }}>
+              Not an email address: {mail.bad.join(', ')}
+            </span>
+          )}
+          <span style={{ display: 'block', color: colors.muted, fontSize: fs(11), marginTop: 4 }}>
+            Saving is your approval: this schedule sends from your Outlook, to these addresses and nobody else, without
+            asking again and without anybody reading the message first. Outlook has to be open when it runs. Press Run once
+            to see what it sends.
+          </span>
+        </div>
+      )}
+
       {/*
         Skills, chosen the same way tools are — and for the same reason. What differs is the
         default: an unticked *tool* is withheld, but a schedule that has never been edited has
@@ -1000,8 +1045,12 @@ function ScheduleEditor(props: {
         <button
           type="button"
           style={primaryButtonStyle(!valid)}
-          {...disabledWhen([draft.name.trim().length === 0, 'Give the schedule a name.'], [draft.prompt.trim().length === 0, 'Write the prompt it should run.'])}
-          onClick={() => props.onSave({ ...draft, name: draft.name.trim(), prompt: draft.prompt.trim() })}
+          {...disabledWhen([draft.name.trim().length === 0, 'Give the schedule a name.'], [draft.prompt.trim().length === 0, 'Write the prompt it should run.'], [!mailReady, mail.bad.length > 0 ? 'Correct the email addresses.' : `Say who it may email, or untick ${SEND_MAIL_TOOL}.`])}
+          onClick={() => {
+            const { emailTo: _before, ...rest } = draft
+            void _before
+            props.onSave({ ...rest, name: draft.name.trim(), prompt: draft.prompt.trim(), ...(sendsMail ? { emailTo: mail.addresses } : {}) })
+          }}
         >
           Save
         </button>

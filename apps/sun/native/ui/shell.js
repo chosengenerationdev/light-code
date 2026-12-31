@@ -5116,7 +5116,7 @@ function feedDialog(existing) {
     : { name: '', title: '', storeId: stores[0]?.id ?? '', index: '', timeField: '@timestamp', htmlField: 'html', severityField: 'severity', titleField: '', sourceField: 'source', skillField: '', query: '', everySecs: 60, skill: null, sourceSkills: {}, severityMap: {}, openHours: 24, notifyFrom: 'amber', mode: null, firstHours: 24, enabled: true, messageFormat: 'auto', codebase: '' }
   delete draft.history
   draft.codebase = draft.codebase ?? ''
-  draft.agent = { enabled: false, profileId: '', model: '', prompt: data.defaultAgentPrompt ?? '', levels: ['blue', 'green', 'grey'], resolveProblems: true, snoozeUsual: true, ...(draft.agent ?? {}) }
+  draft.agent = { enabled: false, profileId: '', model: '', prompt: data.defaultAgentPrompt ?? '', levels: ['blue', 'green', 'grey'], resolveProblems: true, snoozeUsual: true, checkJobs: true, ...(draft.agent ?? {}) }
   if (!draft.agent.prompt) draft.agent.prompt = data.defaultAgentPrompt ?? ''
   const test = { pending: false, result: undefined, error: undefined }
   const pairs = (obj) =>
@@ -5325,6 +5325,7 @@ function feedDialog(existing) {
         'div',
         { class: 'agent-levels' },
         option('resolveProblems', 'Dismiss a problem a later alert says is over', 'it names the earlier alert; the decision model confirms it when one is set up'),
+        option('checkJobs', 'Look failed AutoSys jobs up again, and dismiss the alert once the job has run successfully', 'while AutoSys is connected in Settings → DevOps; every 5 to 30 minutes, for three days'),
         option('snoozeUsual', 'Snooze problems that are usual at this time', 'judged from the last two weeks in the index; the decision model confirms it when one is set up'),
       )
       return el(

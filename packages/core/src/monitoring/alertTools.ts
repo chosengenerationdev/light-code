@@ -253,6 +253,72 @@ export function createAlertReadTools(access: AlertAccess): Tool[] {
 
 export const ALERT_READ_TOOL_NAMES = ['investigate_alert', 'alert_history', 'alert_stats', 'alert_context', 'alert_incidents', 'alert_search'] as const
 
+const nowSchema = z.object({
+  feed: z.string().optional().describe('One feed, by name; every feed when absent.'),
+  hours: z.number().min(1).max(720).optional().describe('Only alerts that came in the last so many hours; 24 when absent. Open ones are always included.'),
+  states: z
+    .array(z.enum(['open', 'acknowledged', 'snoozed', 'older', 'info', 'dismissed']))
+    .optional()
+    .describe('Only these states. Absent: all but dismissed. "older" is a problem past the time the feed counts as open, never acted on.'),
+  limit: z.number().int().min(1).max(200).optional().describe('How many alerts to list per feed, worst first then newest; 50 when absent.'),
+})
+
+interface AlertsNowAnswer {
+  feeds: {
+    name: string
+    title: string
+    level: string
+    paused: boolean
+    lastPoll?: number | null
+    error?: string | null
+    counts: Record<string, number>
+    matched: number
+    alerts: { doc: string; at: number; title: string; source: string; severity: string; level: string; state: string; text: string; last?: string; agent?: string }[]
+  }[]
+}
+
+/**
+ * The alerts as the dashboard shows them, in one call - for "email me the state of alerts every morning". The other tools
+ * ask the feed's index, which does not know what is open, acknowledged or snoozed here; Fire Code does.
+ */
+export function createAlertsNowTool(ask: (args: Record<string, unknown>) => Promise<unknown>): Tool<z.infer<typeof nowSchema>> {
+  return {
+    name: 'alerts_now',
+    group: 'read',
+    description:
+      "The current state of Fire Code's alert feeds, as its dashboard shows them: each feed's colour and counts, and its alerts with state (open, acknowledged, " +
+      'snoozed...), severity, source, time, message and what was last done with each. Start here for a status report or "what is alerting now"; needs no feed name.',
+    parametersSchema: nowSchema,
+    async execute(params): Promise<ToolResult> {
+      try {
+        const answer = (await ask({ ...params })) as AlertsNowAnswer
+        if (answer.feeds.length === 0) return { content: 'No alert feeds are set up in Fire Code.' }
+        return {
+          content: answer.feeds
+            .map((feed) => {
+              const counts = Object.entries(feed.counts).map(([state, n]) => `${n} ${state}`).join(', ')
+              return [
+                `## ${feed.title} (${feed.name}): ${feed.level.toUpperCase()}${feed.paused ? ' - PAUSED' : ''} · ${counts || 'no alerts'} · last read ${iso(feed.lastPoll ? feed.lastPoll * 1000 : undefined)}`,
+                // Said first: a feed that cannot be read must not pass for a quiet one.
+                ...(feed.error ? [`This feed could not be read last time, so what follows may be out of date: ${feed.error}`] : []),
+                ...(feed.matched > feed.alerts.length ? [`Listing ${feed.alerts.length} of ${feed.matched}.`] : []),
+                ...feed.alerts.map(
+                  (a) =>
+                    `- [${a.state}] ${a.severity || a.level} · ${iso(a.at)} · "${a.title}" (${a.source || '-'}) doc ${a.doc}` +
+                    `${a.text ? `\n  ${a.text.replace(/\s+/g, ' ').trim()}` : ''}${a.last ? `\n  Last action: ${a.last}` : ''}${a.agent ? `\n  Monitoring agent: ${a.agent}` : ''}`,
+                ),
+                ...(feed.alerts.length === 0 ? ['Nothing in that time.'] : []),
+              ].join('\n')
+            })
+            .join('\n\n'),
+        }
+      } catch (error) {
+        return { content: message(error), isError: true }
+      }
+    },
+  }
+}
+
 const actionSchema = z.object({
   feed: z.string().describe('The alert feed, by name.'),
   docs: z.array(z.string()).min(1).max(50).describe("The alerts' document ids."),

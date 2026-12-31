@@ -1435,7 +1435,7 @@ Compose a message in the running Outlook — recipients, cc, bcc, subject, body,
 images embedded in the body — and put it on screen. Requested in exactly those terms: fill it in,
 show it, and let the user press Send.
 
-- **There is no send, not behind a flag.** A `send` parameter is one wrong argument away from a
+- **There is no send, not behind a flag** (in a chat; a schedule may send to approved addresses since 2026-12-31, §12ci). A `send` parameter is one wrong argument away from a
   half-written message reaching a distribution list, and the model generating that argument is the
   one that wrote the body. `outlookDraft.test.ts` asserts `.Send(` appears nowhere in the worker,
   the way `office.test.ts` pins the absence of `Invoke-Expression`.
@@ -5812,6 +5812,25 @@ keyed like `model-choices.json`. Switch `learnContextLimits` (absent = on, asked
 - `windowFrom` goes with `contextUsage` and `capabilities`; the bar never shows a guess as a limit. The count ratio (`calibrate`) is kept too.
 - The web chat keeps its own (`withLearnedLimit`), since it counts characters. OpenCode: `learned` in the layer, taught by `session.error`.
   **OpenCode 2's own error event is assumed to carry `error`, not seen.**
+
+## 12ci. A schedule that emails, alerts in its report, and failed AutoSys jobs looked up again (VS Code 0.298.0, host 0.282.0, Fire Code 0.192.0, Fire Open Code 0.3.69, fire-fs 1.11.0)
+
+- **Sending mail, for schedules only** (asked for: "it should be able send email from user's outlook. It can take pre approval"). This reverses
+  §12k for one case. `outlook_send_email` (`tools/outlookSend.ts`) is made by `scheduleOnlyTools` in the bridge, never registered for a chat or a
+  feed's agent. The approval is two halves on the schedule (`schedule/mail.ts`): the tick and `emailTo`. **The address list is the boundary**: what
+  a run reads may be an injection, so recipients are checked in code and one unapproved address sends nothing. `withCheckedMail` checks again
+  host-side; `withoutMailPermission` keeps it out of exports and imports. A dropped `emailTo` (older window) means no tool.
+- **Never twice.** Once Outlook may have taken a message nothing retries it: `outlook_send` drops the error code (so `with_retry` stops), except
+  "busy", which never started; the tool remembers recipients + subject for the run. Files missing or names unresolved: nothing is sent.
+- **`alerts_now`** (Fire Code op `alertsNow`, `alerts::alerts_now`): every feed's colour and alerts with their state. The other alert tools ask the
+  index, which does not know what is open or acknowledged here, and need a feed's name.
+- **AutoSys jobs behind open problems** (`monitoring/jobCheck.ts`, executor `jobCheck`, Rust `check_jobs`, `FeedAgent.check_jobs`, on by default;
+  asked for: "recheck the job status using autosys tools to auto clear it"). The agent sees an alert once and a rerun job often sends no success, so
+  this looks by itself. **AutoSys, not a model, says which name is a job and whether it ran**; a model is asked once, when it has recovered, whether
+  the alert is about that run. A run already seen can only be ended by a *different* one, since AutoSys times carry no zone; the clock counts on the
+  first look only. A refused sign-in stops it for six hours (lockouts). The agent also always has five read-only AutoSys tools (`AGENT_JOB_TOOLS`).
+- `postSchedules` reads the settings first: its tool list came from empty defaults on a panel's first request.
+- **Not verified**: a real send from Outlook (none is sent from here), or a live AutoSys.
 
 ---
 

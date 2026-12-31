@@ -1,5 +1,11 @@
 # @chosengeneration/fire-code
 
+## 0.192.0 (Fire Open Code 0.3.69)
+
+- **A scheduled prompt can send email from your Outlook,** for a status report nobody has to press Send on. Tick `outlook_send_email` on the schedule and say who it may email; saving is the approval. It writes to those addresses only, never sends the same message twice in a run, and Outlook has to be open. A chat still only drafts. The permission never travels in an exported settings file.
+- **Scheduled prompts can report on alerts.** The new `alerts_now` tool gives every alert feed's colour and its alerts with their state, severity, time and what was last done.
+- **The monitoring agent looks failed AutoSys jobs up again.** With AutoSys connected, an open problem's job is checked every 5 to 30 minutes and the alert dismissed once the job has run successfully since. The agent can also read a job's status, runs and log while it decides. On by default, in the feed's monitoring agent settings.
+
 ## 0.191.0 (Fire Open Code 0.3.68)
 
 - **The context limit of every model is learned and remembered.** When a model refuses a chat as too long, its real limit is kept and used in every later chat, on any provider: for the token bar, automatic handoff and compaction, and specialists. How it counts tokens is remembered too, so a new chat's first estimate is close. If the server later reports or takes a different size, that wins. It also corrects a size you set by hand. On by default; the switch is in the opened token bar.
