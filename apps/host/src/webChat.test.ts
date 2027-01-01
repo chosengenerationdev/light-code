@@ -67,7 +67,7 @@ process.stdin.on('data', async (chunk) => {
     else if (message.method === 'tools/call' && message.params.name === 'list_pages') say({ content: [{ type: 'text', text: '1: Chat (${ORIGIN}/chat) [selected]' }] })
     else if (message.method === 'tools/call' && message.params.name === 'list_network_requests') say({ content: [{ type: 'text', text: 'reqid=4 GET ${ORIGIN}/api/models [200]' }] })
     else if (message.method === 'tools/call' && message.params.name === 'get_network_request') say({ content: [{ type: 'text', text: '### Response Body\n{"data":[{"id":"gemini-pro"},{"id":"office-large"}]}' }] })
-    else if (message.method === 'tools/call') vm.runInContext('(' + message.params.arguments.function + ')', page)().then((value) => say({ content: [{ type: 'text', text: JSON.stringify(value) }] }))
+    else if (message.method === 'tools/call') vm.runInContext('(' + message.params.arguments.function + ')', page)().then((value) => say({ content: [{ type: 'text', text: 'Script ran on page and returned:\n${'```'}json\n' + JSON.stringify(value) + '\n${'```'}' }] }))
     else say({})
   }
 })

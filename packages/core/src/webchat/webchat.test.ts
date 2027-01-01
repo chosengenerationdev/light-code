@@ -219,6 +219,17 @@ describe('the request made in the page', () => {
     expect(scriptResult('Script ran on page and returned:\n```json\n{"ok":true}\n```')).toEqual({ ok: true })
     expect(watchScript('https://ai-chat.example.internal', MARKER)).toContain(JSON.stringify(MARKER))
   })
+
+  it('reads an answer that holds code blocks, whole or part way through one', () => {
+    const wrap = (value: unknown, after = '') => 'Script ran on page and returned:\n```json\n' + JSON.stringify(value) + '\n```' + after
+    for (const text of ['Run:\n```bash\nnpm test\n```\nDone "}" \\', 'Here:\n```json\n{"a": [1, {', '```', 'a } ] "quoted" \\" ```']) {
+      const value = { ok: true, known: true, done: false, text }
+      expect(scriptResult(wrap(value))).toEqual(value)
+      expect(scriptResult(wrap(value, '\n## Pages\n1: Chat {x} [selected]\n```\nmore\n```'))).toEqual(value)
+      expect(scriptResult(JSON.stringify(value))).toEqual(value)
+    }
+    expect(scriptResult('nothing here')).toBeUndefined()
+  })
 })
 
 describe('ask_web_chat', () => {

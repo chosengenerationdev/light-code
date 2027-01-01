@@ -342,23 +342,42 @@ export function typeTextScript(origin: string, text: string, options: { afterFil
 }`
 }
 
-/** The value a successful `evaluate_script` returned, from its text output (a fenced JSON block, or the bare JSON). */
-export function scriptResult(text: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text)
-  const candidate = (fenced?.[1] ?? text).trim()
-  try {
-    return JSON.parse(candidate)
-  } catch {
-    const start = candidate.indexOf('{')
-    const end = candidate.lastIndexOf('}')
-    if (start >= 0 && end > start) {
+/** The first whole JSON object or list in some text, its strings respected - so what they hold (braces, code fences) ends nothing. */
+function firstJson(text: string): unknown {
+  const start = text.search(/[{[]/)
+  if (start < 0) return undefined
+  let depth = 0
+  let inString = false
+  for (let i = start; i < text.length; i += 1) {
+    const char = text[i]
+    if (inString) {
+      if (char === '\\') i += 1
+      else if (char === '"') inString = false
+    } else if (char === '"') inString = true
+    else if (char === '{' || char === '[') depth += 1
+    else if ((char === '}' || char === ']') && --depth === 0) {
       try {
-        return JSON.parse(candidate.slice(start, end + 1))
+        return JSON.parse(text.slice(start, i + 1))
       } catch {
         return undefined
       }
     }
-    return undefined
+  }
+  return undefined
+}
+
+/**
+ * The value a successful `evaluate_script` returned, from its text output (a fenced JSON block, or the bare JSON). The block
+ * is never taken to end at the next fence: the web chat's answer is inside it, and an answer with code has fences of its own.
+ */
+export function scriptResult(text: string): unknown {
+  // Only a fence before the value wraps it; one after its start is part of an answer that came bare.
+  const open = /^[^{[]*?```(?:json)?\s*/.exec(text)
+  const body = (open ? text.slice(open[0].length) : text).trim()
+  try {
+    return JSON.parse(body.replace(/\s*```$/, ''))
+  } catch {
+    return firstJson(body)
   }
 }
 

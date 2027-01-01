@@ -1,5 +1,9 @@
 # @chosengeneration/light-code
 
+## 0.284.1
+
+- **Web chat: an answer with a code block in it no longer fails** with "Chrome returned something unexpected". The reply was taken to end at the code block's own ``` marks, so the web chat failed as an assistant as soon as it wrote code.
+
 ## 0.284.0
 
 - **Web chat: follows the model you select on its page.** Change the model in the web chat's Chrome and Light Code's next question goes to that one, with nothing to set here. It is on until you choose a model in Settings → Agents → Web chat; pick **Follow the web chat page** there to go back to it. It holds for every chat, except one that has picked a web chat model of its own. When the page's words cannot be matched to a model, the last one is kept and the panel says why.

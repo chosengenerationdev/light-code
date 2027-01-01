@@ -5864,6 +5864,9 @@ Asked for: "Possible to make it respect the model selected in web chat too?" `we
 - Choosing on the page for one chat (`chooseOnPage`) changes what the user sees there, so `__lcPicked` in the page keeps the user's own choice; it goes
   when they pick that model themselves. Never open a tab, or Chrome, just to look.
 - `limitKey`: a learned length belongs to the model followed, not to `web-chat`. `pickerParts(label, names)` recognises in-house names.
+- **chrome-devtools-mcp wraps what a script returns in a ```json fence, and an answer with code holds fences of its own**: read it with
+  `scriptResult`, never a regex up to the next fence (reported: the assistant failed the moment it wrote code; VS Code 0.300.1, host 0.284.1,
+  Fire Code 0.194.1, Fire Open Code 0.3.72). Stand-in Chromes in tests must wrap as the real one does - returning bare JSON hid this.
 - `chromeReal.test.ts` "follows the model" uses genuine clicks and keys. **Not verified against the office's web chat.**
 
 ---

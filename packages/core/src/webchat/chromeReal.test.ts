@@ -240,8 +240,8 @@ describe.skipIf(!run)('the web chat through the real chrome-devtools-mcp 1.13.0 
     expect(JSON.stringify(candidate.setup)).not.toContain('page-token-123')
 
     // A consultation: the token comes from the page, the question is written in, the answer read back.
-    const answer = await askWebChat(chrome, candidate.setup, 'Is "this" fine?\nTwo lines.')
-    expect(answer).toBe('Echo from gemini-pro: Is "this" fine?\nTwo lines.')
+    const answer = await askWebChat(chrome, candidate.setup, 'Is "this" fine?\n```js\nconst a = { b: "}" }\n```\nTwo lines.')
+    expect(answer).toBe('Echo from gemini-pro: Is "this" fine?\n```js\nconst a = { b: "}" }\n```\nTwo lines.')
     expect(seen.at(-1)?.authorization).toBe('Bearer page-token-123')
 
     // Asked again: the open tab is found and reused, not a new one opened.
