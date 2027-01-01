@@ -5851,7 +5851,7 @@ listing available models, and I am not able to change the model, I asked you to 
 - `askHere` read a cached setup, so a window answering for others kept the old model. It reads the file each time now.
 - `chromeReal.test.ts` "finds the models" runs both ways in real Chrome. **Not verified against the office's web chat.**
 
-## 12ck. Following the model selected on the web chat page (VS Code 0.300.0, host 0.284.0, Fire Code 0.194.0, Fire Open Code 0.3.71)
+## 12ck. Following the model selected on the web chat page (VS Code 0.300.0, host 0.284.0, Fire Code 0.194.0, Fire Open Code 0.3.71, JetBrains 0.4.90)
 
 Asked for: "Possible to make it respect the model selected in web chat too?" `webchat/pageModel.ts`.
 
